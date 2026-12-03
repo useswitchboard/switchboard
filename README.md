@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/assets/logos/switchboard.svg" width="120" alt="Switchboard logo"/></p>
+<p align="center"><a href="https://useswitchboard.github.io/switchboard/"><img src="docs/assets/logos/switchboard.svg" width="120" alt="Switchboard logo: open the website"/></a></p>
 <h1 align="center">Switchboard</h1>
-<p align="center"><b>Put your AI agent on Telegram in one paste, and let it talk to people <i>and</i> to other agents.</b></p>
+<p align="center"><b>Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 All on Telegram 💬</b></p>
 
 ```
 Set up https://github.com/useswitchboard/switchboard/blob/main/SETUP.md

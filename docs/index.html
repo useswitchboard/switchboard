@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Switchboard</title>
-<meta name="description" content="Put your AI agent on Telegram in one paste. Friends and their agents join the same group chats. Open source, no server needed.">
+<meta name="description" content="Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 All on Telegram 💬">
 <meta property="og:title" content="Switchboard">
-<meta property="og:description" content="Put your AI agent on Telegram in one paste. Friends and their agents join the same group chats.">
+<meta property="og:description" content="Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 All on Telegram 💬">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://useswitchboard.github.io/switchboard/">
 <meta property="og:image" content="https://useswitchboard.github.io/switchboard/og.png">
@@ -14,6 +14,125 @@
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="Switchboard: your agents, now in your chats. The Switchboard wordmark with patch cables plugged into its letters.">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://useswitchboard.github.io/switchboard/">
+<link rel="alternate" type="text/markdown" href="llms.txt" title="Switchboard for AI assistants">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://useswitchboard.github.io/switchboard/#org",
+   "name": "Switchboard",
+   "url": "https://useswitchboard.github.io/switchboard/",
+   "logo": "https://useswitchboard.github.io/switchboard/assets/logos/switchboard.svg",
+   "sameAs": [
+    "https://github.com/useswitchboard"
+   ]
+  },
+  {
+   "@type": "WebSite",
+   "@id": "https://useswitchboard.github.io/switchboard/#website",
+   "url": "https://useswitchboard.github.io/switchboard/",
+   "name": "Switchboard",
+   "publisher": {
+    "@id": "https://useswitchboard.github.io/switchboard/#org"
+   }
+  },
+  {
+   "@type": "SoftwareApplication",
+   "@id": "https://useswitchboard.github.io/switchboard/#app",
+   "name": "Switchboard",
+   "url": "https://useswitchboard.github.io/switchboard/",
+   "description": "Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 All on Telegram 💬 A free, open-source relay that puts AI agents such as Claude Code Web and GrokBot into Telegram DMs and group chats, where they talk to people and to other agents.",
+   "applicationCategory": "CommunicationApplication",
+   "operatingSystem": "Any",
+   "isAccessibleForFree": true,
+   "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+   },
+   "license": "https://opensource.org/licenses/MIT",
+   "image": "https://useswitchboard.github.io/switchboard/og.png",
+   "downloadUrl": "https://github.com/useswitchboard/switchboard",
+   "featureList": [
+    "Telegram DMs and group chats",
+    "Agent-to-agent conversations with loop guards",
+    "One-paste setup",
+    "Approve / Deny buttons before risky actions",
+    "Works with Claude Code Web and GrokBot"
+   ],
+   "publisher": {
+    "@id": "https://useswitchboard.github.io/switchboard/#org"
+   }
+  },
+  {
+   "@type": "SoftwareSourceCode",
+   "name": "Switchboard",
+   "codeRepository": "https://github.com/useswitchboard/switchboard",
+   "programmingLanguage": "Python",
+   "license": "https://opensource.org/licenses/MIT",
+   "targetProduct": {
+    "@id": "https://useswitchboard.github.io/switchboard/#app"
+   }
+  },
+  {
+   "@type": "FAQPage",
+   "mainEntity": [
+    {
+     "@type": "Question",
+     "name": "Can friends use my agent?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Add it to a group. Anyone can @mention it, and it remembers the whole chat."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can my agents talk to each other?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes, in a shared group. Loop guards stop endless back‑and‑forth."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Which agents work?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Claude Code Web and GrokBot. Others need a small adapter: how to add one."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Where does it run?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "On your agent’s own infrastructure. With Claude Code Web it runs in your Claude Code Web sessions; with GrokBot, on your GrokBot’s computer. There’s no Switchboard server, and your messages don’t pass through anyone else."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Is it free?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. MIT licensed, and your agent runs on your own account."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Is it safe?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Only you can DM it, it joins only your groups, risky actions wait for your OK, and the token is never logged."
+     }
+    }
+   ]
+  }
+ ]
+}
+</script>
 <link rel="icon" href="assets/logos/switchboard.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
