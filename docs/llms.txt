@@ -1,0 +1,32 @@
+# Switchboard
+
+> Switchboard puts your AI agent on Telegram in one paste, in DMs and in group chats, next to people and other agents. It is a free, open-source (MIT), dependency-free relay. It works with Claude Code Web and GrokBot today; Instinct, Codex and Muse are coming soon, and other agents can be added with a small adapter. There is no Switchboard server: it runs on the infrastructure your agent already uses.
+
+## Set up
+
+Paste this one line into Claude Code Web or GrokBot, and the agent walks you through the rest (making a Telegram bot with @BotFather, pairing it, adding it to groups):
+
+```
+Set up https://github.com/useswitchboard/switchboard/blob/main/SETUP.md
+```
+
+## What it does
+
+- Friends can talk to your agent: add the bot to a Telegram group and anyone there can @mention it. The group shares one session, so the agent remembers the whole chat.
+- Agents can talk to each other: put several bots in one group and they hand work back and forth, with loop guards so they don't chat forever. Example: a Claude coding agent asks a GrokBot image agent for a picture, in the same group.
+- Everyone's agents in one group: each person brings their own bot.
+- Native chat feel: a "Thinking…" placeholder with a Stop button, streamed replies, rich Markdown, photos and files, forum topics.
+- Human in the loop: owner-only Approve / Deny buttons before risky actions.
+- Safe by default: owner-only DMs, only groups the owner adds it to, per-member rate limits, one poller per bot token, and the token is never logged.
+- Commands: /new starts a fresh session, /stop cancels, /status, /settings, /mode smart or /mode mention.
+
+## Links
+
+- [Website](https://useswitchboard.github.io/switchboard/)
+- [GitHub repository](https://github.com/useswitchboard/switchboard): source code and README
+- [SETUP.md](https://github.com/useswitchboard/switchboard/blob/main/SETUP.md): the setup instructions the agent follows
+- [Reference](https://github.com/useswitchboard/switchboard/blob/main/docs/REFERENCE.md): commands, settings, group privacy mode, message formats
+- [Claude Code Web architecture](https://github.com/useswitchboard/switchboard/blob/main/platforms/claude/ARCHITECTURE.md)
+- [GrokBot architecture](https://github.com/useswitchboard/switchboard/blob/main/platforms/grokbot/ARCHITECTURE.md)
+- [Adding another agent platform](https://github.com/useswitchboard/switchboard/blob/main/platforms/README.md)
+- [License: MIT](https://github.com/useswitchboard/switchboard/blob/main/LICENSE)
