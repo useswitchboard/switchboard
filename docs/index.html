@@ -766,6 +766,20 @@ html { scroll-behavior: smooth; }
   .faq details[open] p { animation: rise .3s ease-out; }
 }
 </style>
+<!-- Analytics: PostHog in cookieless mode. No cookies, no stored IDs, IPs dropped.
+     The phc_ key below is PostHog's public project key: it can only send events, not read them. -->
+<script>
+!function(t,e){var o,n,p,r;e.__SV||(window.posthog && window.posthog.__loaded)||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}p||((p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",p.onerror=function(){p=null},(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r));var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],Object.defineProperty(u,"toString",{configurable:!0,enumerable:!0,writable:!0,value:function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e}}),Object.defineProperty(u.people,"toString",{configurable:!0,enumerable:!0,writable:!0,value:function(){return u.toString(1)+".people (stub)"}}),o="init capture register register_once register_for_session unregister unregister_for_session getFeatureFlag getFeatureFlagResult isFeatureEnabled reloadFeatureFlags updateEarlyAccessFeatureEnrollment getEarlyAccessFeatures on onFeatureFlags onSessionId getSurveys getActiveMatchingSurveys renderSurvey canRenderSurvey getNextSurveyStep identify setPersonProperties group resetGroups setPersonPropertiesForFlags resetPersonPropertiesForFlags setGroupPropertiesForFlags resetGroupPropertiesForFlags reset get_distinct_id getGroups get_session_id get_session_replay_url alias set_config startSessionRecording stopSessionRecording sessionRecordingStarted captureException loadToolbar get_property getSessionProperty createPersonProfile opt_in_capturing opt_out_capturing has_opted_in_capturing has_opted_out_capturing clear_opt_in_out_capturing debug".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
+posthog.init('phc_xfZxbnioGvHRnYq3SW9uKE5ronaiFNZDvFRiYDBKP4MN', {
+  api_host: 'https://eu.i.posthog.com',
+  defaults: '2026-08-30',
+  cookieless_mode: 'always',
+  autocapture: false,
+  disable_session_recording: true,
+  capture_exceptions: false,
+  person_profiles: 'identified_only'
+});
+</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -915,6 +929,7 @@ html { scroll-behavior: smooth; }
       <details><summary>Where does it run?</summary><p>On your agent’s own infrastructure. With Claude Code Web it runs in your Claude Code Web sessions; with GrokBot, on your GrokBot’s computer. There’s no Switchboard server, and your messages don’t pass through anyone else.</p></details>
       <details><summary>Is it free?</summary><p>Yes. MIT licensed, and your agent runs on your own account.</p></details>
       <details><summary>Is it safe?</summary><p>Only you can DM it, it joins only your groups, risky actions wait for your OK, and the token is never logged.</p></details>
+      <details><summary>Does this site track me?</summary><p>Only lightly. We count visits and clicks on the Copy button with <a href="https://posthog.com">PostHog</a> in cookieless mode: no cookies, no stored IDs, and IP addresses are dropped.</p></details>
     </div>
   </div>
 </section>
@@ -937,6 +952,14 @@ html { scroll-behavior: smooth; }
 </footer>
 
 <script>
+/* analytics: the setup command being copied, and clicks out to GitHub, Telegram and the agent apps */
+function track(e, p) { if (window.posthog && posthog.capture) posthog.capture(e, p || {}); }
+document.addEventListener('click', function (ev) {
+  var a = ev.target.closest && ev.target.closest('a[href^="http"]'); if (!a) return;
+  var sec = a.closest('section, header, footer');
+  track('outbound_click', { url: a.href, host: a.hostname, text: (a.textContent || '').trim().slice(0, 60), section: sec ? (sec.id || sec.className.split(' ')[0]) : '' });
+}, true);
+
 /* copy */
 (function () {
   var btn = document.getElementById('copy'), bt = btn.querySelector('.bt');
@@ -947,6 +970,7 @@ html { scroll-behavior: smooth; }
     bt.textContent = /Mac/.test(navigator.platform) ? 'Press ⌘C' : 'Press Ctrl+C';
   }
   btn.addEventListener('click', function () {
+    track('setup_command_copied', { button: 'hero' });
     if (!(navigator.clipboard && window.isSecureContext)) return fallback();
     navigator.clipboard.writeText(text).then(function () {
       btn.setAttribute('data-on', ''); bt.textContent = 'Copied'; btn.setAttribute('aria-label', 'Copied');
@@ -2009,6 +2033,7 @@ html { scroll-behavior: smooth; }
 document.querySelectorAll('.mini-copy').forEach(function (b) {
   b.addEventListener('click', function () {
     var t = b.getAttribute('data-copy');
+    track('setup_command_copied', { button: 'setup_step' });
     var ok = function () { b.setAttribute('data-on', ''); b.textContent = '✅ Copied'; setTimeout(function () { b.removeAttribute('data-on'); b.textContent = '📋 Copy'; }, 1800); };
     if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(ok, function () { b.textContent = 'Select & copy'; });
     else { document.getElementById('copy').click(); }
