@@ -1,0 +1,177 @@
+# Switchboard reference
+
+The commands, settings and formats every platform shares. Back to the [README](../README.md).
+
+## Groups: turn off privacy mode
+With Telegram's privacy mode on, which is the default for every new bot, a bot in a group only receives commands and replies to its own messages. Plain **@mentions are not delivered**. The setup turns it off right after `/newbot`: in @BotFather, `/setprivacy` → pick the bot → **Disable** (or `/mybots` → the bot → **Bot Settings** → **Group Privacy** → **Turn off**). It can't be set while creating the bot.
+
+The change only applies to groups the bot joins afterwards. If it's already in a group, remove it and add it back. Or, without turning privacy off, **add the bot as a group admin with every permission unticked**: admins receive all messages. Either way, the relay still only reacts to @mentions and replies (unless the group uses `/mode smart`).
+
+**Can't change it right now?** Use `/send@<bot> <text>` instead of an @mention: commands addressed to a bot are delivered even with privacy mode on (see [Commands](#commands)).
+
+### Optional: bot-to-bot in groups
+In @BotFather, turn on *Bot-to-Bot Communication Mode* and disable privacy mode (`/setprivacy` → Disable). Then remove the bot from the group and add it back, or make it a group admin.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/help`, `/start` | What the bot can do. Anyone allowed to use the bot can run these. Before the bot has an owner, its DM menu shows only `/start` (the first sender becomes the owner); after that it shows the full list without `/start`. |
+| `/send@<bot> <text>` | (In a group.) Reaches the bot like an @mention, so it answers `<text>`. Use it for a bot whose privacy mode is still on: Telegram doesn't deliver plain @mentions to it, but it does deliver commands addressed to it. As a reply to the bot's message, `/send <text>` works too. Other bots can use it as well. |
+| `/settings` | Shows the owner, who can use the bot, the limits and the registered groups. |
+| `/new` | Start a fresh agent session for this chat or topic. It works in DMs and, from the owner, in groups. |
+| `/stop` | Interrupt the chat's session if it's mid-task. In DMs, the **Stop** button on the "Thinking…" placeholder does the same. |
+| `/status` | Which session or Bot answers this chat. In the owner's DM: every routed chat. The relay answers it in code, without waking an agent. |
+| `/mode smart` / `/mode mention` | (Owner. In a group: that group's mode; `/mode default` makes it follow the default again. In the owner's DM: the default for every group without its own mode.) **Smart:** every human message is passed to the agent marked `maybe_for_you`, and the agent decides whether it was meant for it, and stays silent if not. **Mention** (default): it only replies to @mentions and replies. Smart mode uses more tokens. |
+| `/groupphoto` | (Owner, in a group where the bot is an admin with *Change group info*.) The group's agent draws a funny picture from the recent chat (see [Group photo and description](#group-photo-and-description)). If you reply to a photo, that photo is used instead, center-cropped. |
+| `/groupdesc` | (Same conditions.) The group's agent writes a new group description from the recent chat. |
+| `/refreshgroup` | (Same conditions.) Both: a new group photo *and* description. |
+| `/newavatar` | Generates a new random avatar and sets it as the profile picture. Only exists for platforms with a generator (`platforms/<id>/avatar.py`) and without their own image. |
+
+## Repo layout
+
+```
+relay/              the relay, shared by every platform (see relay/README.md)
+  config.py · telegram.py · access.py · identity.py · events.py · handler.py · poller.py
+  server.py         the MCP server: reply tools for every platform, and the Claude router's poller and tools
+  router.py         the Claude router's planner: which tool calls to make for a batch of events
+  state.py          routing state (routes, direct routes, router.json), locked and atomic; state export/import
+  format.py         repairs a reply's literal \n and " • " lists before it's sent
+  prompts.py        renders the prompt templates ({{VAR}}, {{> include}}); templates/ holds the shared pieces
+  doctor.py         preflight checks: prints OK, NEEDS_TOKEN, BAD_TOKEN, NO_NETWORK, POLLER_BUSY, …
+  avatar.py         PNG helpers and the loader for each platform's avatar generator
+  render_svg.js     SVG -> PNG, for set_group_photo
+platforms/          one folder per platform, all the same shape (see platforms/README.md)
+  claude/           ARCHITECTURE.md · SETUP_PROMPT.md · prompts/ · avatar.py (pixel mascot) · run/wait.py
+  grokbot/          ARCHITECTURE.md · SETUP_PROMPT.md · prompts/ · run/install.sh, start.sh, stop.sh, update.sh,
+                    supervise.sh, poller.py, cli.py (avatar: the Bot's own picture)
+.mcp.json           registers relay/server.py as the `telegram-relay` MCP server (enabled in .claude/settings.json)
+examples/           optional config examples (the state files are auto-created)
+tests/              tests against a fake Telegram API
+```
+
+The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `router.json` (the Claude router's session id and repo URL), `state.lock`, `supervisor.pid`, `direct_routes.json`, `direct_names.json` (the Bot name each GrokBot direct route was set up for), `direct_setup.json` (which setup notices a GrokBot group has already been sent), `direct/` (per-chat webhook secrets), `offset`, `inbox.jsonl`, `done`, `sizecheck`, `poll.lock`, `relay.err`, `relay.log`, `context.json`, `media/`, `typing/`, `thinking/`, `thread/`, `lastmsg/` and `progress/`.
+
+## access.json (auto-created)
+
+| key | default | meaning |
+|---|---|---|
+| `owner`, `allowFrom` | set by the first DM | Telegram user IDs allowed in DMs. |
+| `coowners` | `[]` | Telegram user IDs with owner powers **in groups**: owner commands, settings, approvals, and no rate limit. DMs stay with the owner. |
+| `approvers` | `[]` | Extra Telegram user IDs whose taps on owner-only **APPROVAL** buttons count. Owner commands and DMs stay owner-only. |
+| `allowGroupMembers` | `true` | Anyone in an owner-added group can use the bot by mention or reply. |
+| `allowAllBots` | `true` | Any bot in a group can talk to yours, capped by `RELAY_BOT_MAX`. Set it to `false` to use `botAllow` (`{"<chat_id>": ["bot_username"]}`) instead. |
+| `groups` | auto | Groups the owner added the bot to. |
+
+## Environment variables
+
+| variable | meaning |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | Required. Never print or commit it. |
+| `TELEGRAM_BOT_USERNAME` | Optional. The bot's username without `@`; if it's not set, it is looked up with `getMe`. |
+| `RELAY_PLATFORM` | `claude` (default) or `grokbot` (`grok` also works). Sets the first-setup name ("Claude" or "GrokBot") and which `platforms/<id>/avatar.py` generates the avatar. |
+| `RELAY_BOT_NAME` | Overrides the first-setup name. |
+| `RELAY_AVATAR` | Path to the platform's own avatar image (PNG; other formats need Pillow). Default: `avatar.png` in the relay's state dir (the repo), if it exists. GrokBot always uses its own picture this way. It's fitted to Telegram's circular crop before it's set: see `fit_to_circle()` in `relay/avatar.py`. If it's not set, an avatar is generated. |
+| `RELAY_MEMBER_RATE` | Messages per hour per non-owner group member. Default 20. Over the limit, the member gets one polite notice and later messages are dropped. |
+| `RELAY_BOT_MIN_INTERVAL`, `RELAY_BOT_TIMEOUT` | Bot-to-bot loop prevention, per Telegram's requirements. A minimum gap between replies to the same bot (default 5s), plus a maximum exchange length (default 900s). Repeated identical bot messages are dropped for 10 min. |
+| `RELAY_CONTEXT` | Default 15. In groups, the bot quietly keeps the last N messages that weren't addressed to it, and passes them along as `context` with the next message that is. Untriggered messages still never get a reply. Set it to `0` to turn this off. |
+| `RELAY_BATCH_SECS` / `RELAY_UNFINISHED_SECS` / `RELAY_BATCH_MAX` | Claude only. Defaults 4 and 9. `run/wait.py` batches a burst into one wake-up: it closes the batch after a quiet gap of 4s, or 9s when the last message looks unfinished (ends with a comma, or a word like "and" or "so"), because the sender is probably still typing. The total wait is capped by `RELAY_BATCH_MAX` (default 25s). Telegram doesn't tell bots when someone is typing, so this is a heuristic. |
+| `RELAY_SIZECHECK_EVERY` | Claude only. Default 25. Every this many routed events, `run/wait.py` has the router check its workers' context sizes. |
+| `RELAY_SIZECHECK_TOKENS` | Claude only. Default 150000. A worker whose context is larger than this is summarized and replaced at the next size check. |
+| `RELAY_WORKER_MODEL` | Claude only. Default `opus`. The model of every worker session the router creates. |
+| `RELAY_WAIT_POLL_SECS` / `RELAY_WAIT_MAX_SECS` | Claude only. Defaults 5 and 7000. How often `run/wait.py` checks for new events, and how long it waits before printing `NO ACTIONS` (the router restarts it). Mainly for tests. |
+| `RELAY_DEV_MODE` | Claude only. Default `0`. Set to `1` to tag the owner's DM events with `"dev": true`, so the router may handle requests about the bot itself. See [Development mode](../platforms/claude/ARCHITECTURE.md#development-mode-relay_dev_mode). |
+| `RELAY_BOT_MAX` | Most consecutive bot messages per group before a human posts again. Default 5. |
+| `RELAY_EVENTS` | The MCP server's event delivery: `inbox` (default, `inbox.jsonl`) or `channel` (Claude Code channel events, interactive local sessions only; see [relay/README.md](../relay/README.md#why-inboxjsonl-and-not-channel-push)). |
+| `RELAY_WEBHOOK_URL`, `RELAY_WEBHOOK_SECRET` | GrokBot's poller (`platforms/grokbot/run/poller.py`): POST `{"event", "update", "route"}` to the router routine with `Authorization: Bearer <secret>`. A chat listed in `direct_routes.json` is posted to that chat's own webhook instead. See [GrokBot direct routing](#grokbot-direct-routing). Retries 3 times; the offset advances only after successful delivery. |
+| `RELAY_DIRECT_ALLOW_HTTP` | GrokBot only. Set to `1` to allow `http://` direct webhook URLs (the tests' local fake). Default: `https://` only. |
+| `RELAY_INSTALL_WAIT` | GrokBot only. Default 6. Seconds `run/install.sh` watches the new poller before it says `INSTALLED`. |
+| `RELAY_STATE_DIR` | Where state files live. Default: the repo folder. |
+| `RELAY_CA_BUNDLE` | CA file for proxied environments. Default: `/root/.ccr/ca-bundle.crt` if it exists. |
+| `TELEGRAM_API_BASE` | Bot API base URL. Default `https://api.telegram.org`. Only the tests change it, to point at a fake API. |
+
+**Only one poller per token.** Telegram allows exactly one `getUpdates` consumer; a second one gets 409 Conflict. The relay enforces this with a lock (see [relay/README.md](../relay/README.md#safety-one-poller)).
+
+## GrokBot direct routing
+
+On GrokBot the router webhook routine runs isolated: it cannot message another agent. Routing every group event router → parent Bot → chat Bot added two hops, and replies took a minute or more. Direct routing skips both: once a group is listed, the poller posts its events straight to that chat Bot's own webhook routine.
+
+| File (state dir) | Holds | Written by |
+|---|---|---|
+| `routes.json` | chat id → the chat Bot's id and name | `cli.py route set` (the router routine) |
+| `direct_routes.json` | chat id → the chat Bot's webhook URL (`https://`) | `cli.py direct set` (the parent Bot) |
+| `direct/<chat_id>.secret` | that webhook's bearer secret, mode 600 | `cli.py direct write-secret` (the chat Bot) |
+| `direct_names.json` | the Bot name the route was set up for | `cli.py direct set`, and the poller |
+| `direct_setup.json` | which setup notices a group has had | the poller |
+
+The poller reads them on every delivery, so no restart is needed. It posts to the direct webhook only for a group event whose chat has a URL and a non-empty secret, and whose bot tag hasn't changed. Everything else goes to the router: DMs (the owner's included), chats with no usable entry, a changed tag, and a direct webhook that still fails after its retries. System events and `/status` are handled by the poller itself.
+
+**While a group is connecting.** The poller posts `⚙️ Setting up this group: connecting it to my bot "<name>"… ⏳ First replies can take a minute until the direct connection is ready.` on its first message and `⚙️ Still setting up… ⏳ Your message is queued.` on the next, then nothing. When the route is saved, `cli.py direct set --notify` posts `✅ Direct connection ready: replies will be faster now.` Another person's first DM, while its chat Bot is being created, gets `⚙️ Starting a new session for this chat… ⏳ It'll take a few moments.`, removed by the first reply.
+
+**Existing Bots.** A Bot that already existed can hold the new chat until the owner approves it in the Grok Bot app. `cli.py notice approval` posts the exact sentence to send it, and the other option: set the bot's title in the group to `Telegram: <group>` to get a fresh Bot.
+
+**Rollback.** `cli.py direct drop <chat_id>`. `cli.py forget <chat_id>` removes everything about a chat; the poller does that on `group_removed`. Never print a secret or a webhook URL.
+
+The full flow, with the handoff block, is in [platforms/grokbot/ARCHITECTURE.md](../platforms/grokbot/ARCHITECTURE.md#direct-routing).
+
+## Event format
+
+Each event is one JSON object: a line in Claude's `inbox.jsonl`, or the `event` in GrokBot's webhook body.
+
+| Event | Fields |
+|---|---|
+| **Message** | `chat_id`, `from` (full name, `@username`, and `[bot]` for bots), `text`. Optional: `reply_to` (quoted text, up to 500 chars), `image` (a small copy, as a local file path in the poller's container) and `image_file_id` (the photo's Telegram id: the `fetch_image` tool downloads it full size in any session, which is how Claude workers, in their own containers, see photos). In groups also `group`, `user_id`, `thread_id` and `topic` (forum topics), `bot_title` (the bot's title in the group; Telegram's default "Admin" label counts as no title), and `context` (recent messages not addressed to the bot, as "Name: text"). |
+| **Smart mode** | A group message with `maybe_for_you: true` and its `message_id` (see `/mode`): reply only if it's meant for the bot, otherwise answer nothing (Claude workers send nothing; when they do answer, `REPLY <target> claim=<message_id>` claims and quotes it in one message). Photos and image files are forwarded too (text `[image]` without a caption). Once the agent decides to answer, the message is handled like a mention: the `claim` tool with that `message_id` (a Claude worker's `CLAIM <target> <message_id>` line) adds 👀 and the typing indicator, and the reply quotes it. |
+| **Button tap** | A message whose `text` is `[button] <option>`. An owner-only approval tap is `[approval] <option>`, with `by_owner: true` (or `by_approver: true`). |
+| **Development mode** | An owner DM with `dev: true` (Claude only, `RELAY_DEV_MODE`). |
+| **Command** | `command`, `chat_id`, `from`, and `thread_id` in a topic: `new`, `stop` (also the Stop button, with `from: "Stop button"`), `status`, or `groupphoto` / `groupdesc` / `groupupdate` (both), which carry `group` and `context`. |
+| **System** | `owner_claimed`, `group_added`, `group_removed`, `pairing_request`. The relay already handled them; no reply is needed. On GrokBot the poller handles them and doesn't post them; on Claude, `wait.py` acts on `owner_claimed` (setup notice) and `group_removed` (archives the group's workers). |
+| **Brief** (GrokBot) | `groupphoto` / `groupdesc` / `groupupdate` commands carry `brief`: the exact task for the chat Bot. |
+
+## Group photo and description
+
+For `groupphoto`, `groupdesc` and `groupupdate`, the group's agent gets a task built from the event's `context`, with the briefs in [relay/templates/group_photo.md](../relay/templates/group_photo.md) and [relay/templates/group_desc.md](../relay/templates/group_desc.md):
+
+- **Photo:** a funny, square SVG (`viewBox="0 0 512 512"`) from the recent chat, readable as a small circle. `set_group_photo` renders it to a 512×512 PNG and names that PNG, so the agent can look at it.
+- **Description:** at most 255 characters, with a playful touch from the recent chat. `set_group_description` sets it.
+
+These answers are **not** Telegram replies. On Claude, the worker answers `GROUPPHOTO <chat>` with a `FILE: photo.svg` block, or `GROUPDESC <chat>` with the text, and `forward_worker_message` applies it and tells the group ([task prompts](../platforms/claude/prompts/)). On GrokBot, the chat Bot follows the event's `brief` and calls the tools itself.
+
+## Reply format (the `send` tool)
+
+Every agent gets the same rules, from [relay/templates/format_rules.md](../relay/templates/format_rules.md): a short **bold** title line, then a blank line, then the body; every list item on its own line. Before Markdown is rendered, `send` repairs the two common slips (`relay/format.py`): a literal `\n` becomes a newline, and items joined with ` • ` on one line become a list. Code blocks, inline code, tables and the `BUTTONS:` line are left alone.
+
+**Greetings.** When someone says hi or asks what the bot can do, every agent answers with a short hello, "💬 Chat with me here, or add me to a group with your friends and other bots", and a short call to action such as "Try it out 👇" (no buttons), from [relay/templates/greeting.md](../relay/templates/greeting.md). The sender's name and the chat title are only labels: agents never take their role or topic from them, and the greeting never lists tools or skills.
+
+Wrong:
+
+```
+**What's new**
+Shipped login • fixed search • added exports
+```
+
+Right (and what `send` turns the wrong one into):
+
+```
+**What's new**
+
+- Shipped login
+- Fixed search
+- Added exports
+```
+
+- **Markdown** (Rich Messages): `**bold**`, `# headings`, tables, `- [ ]` task lists, fenced code and `$math$`. HTML tags also work. This is always on. If rich sending fails, the Markdown is converted and the reply goes out as classic HTML, and then as plain text (with the Markdown markers removed). To send one reply as classic HTML or plain text, pass the `send` tool's `parse_mode`. In groups, the first reply quotes the message it answers, and incoming messages get a 👀 reaction. In DMs, the Thinking… placeholder plays that role instead.
+- `BUTTONS: A | B | C` as the last line adds inline buttons. A tap shows a toast, removes the buttons, and adds `✅ Selected: A`.
+- In private chats, Telegram's native "Thinking…" placeholder, with a **Stop** button, shows while the agent works. Then the reply is typed out with `sendMessageDraft` over about 1.5s before the final message is sent. This simulated streaming is always on.
+- `APPROVAL` on its own line makes the buttons **owner-only**, which is useful before risky actions. With no `BUTTONS:` line it defaults to ✅ Approve / ❌ Deny. Taps arrive as `[approval] ✅ Approve`, and taps from anyone else are rejected with an alert.
+- **Progress:** the `progress` tool posts a single "⏳ …" status message and edits it in place on later calls. The final `send` deletes it.
+- `EFFECT: 🎉` adds a full-screen animation. It works in DMs only; also 🔥 👍 👎 ❤️ 💩.
+- Files are sent as documents:
+  ```
+  FILE: report.csv
+  <<<
+  ...content...
+  >>>
+  ```
+  Use `FILE: chart.png base64` for small binary files.
+

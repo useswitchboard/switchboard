@@ -1,0 +1,474 @@
+"""The Telegram Bot API: calls, uploads, replies (Markdown, buttons, files, effects), edits, reactions,
+images, forum topics, and the typing indicator / Thinking… placeholder."""
+import json, os, random, re, sys, time, urllib.parse, urllib.request
+
+from .config import API, BASE, CTX, EFFECTS, STATE, TOKEN, TYP
+from .format import normalize
+
+
+def call(method, **p):
+    if not TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
+    data = urllib.parse.urlencode(p).encode()
+    with urllib.request.urlopen(API + method, data, timeout=70, context=CTX) as r:
+        return json.load(r)
+
+def upload(method, field, name, data, **p):
+    """multipart/form-data upload (sendDocument / sendPhoto)."""
+    if not TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
+    b = "----relay" + str(random.randint(10**9, 10**10)); body = b""
+    for k, v in p.items():
+        body += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    body += f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
+    req = urllib.request.Request(API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
+    with urllib.request.urlopen(req, timeout=120, context=CTX) as r: return json.load(r)
+
+def extract_files(text):
+    """FILE: name [base64]\\n<<<\\n...\\n>>> blocks -> (text without blocks, [(name, bytes)])."""
+    import base64, re
+    files = []
+    def grab(mo):
+        name, enc, body = mo.group(1).strip(), mo.group(2), mo.group(3)
+        try: data = base64.b64decode(body) if enc else body.encode()
+        except Exception: data = body.encode()
+        files.append((os.path.basename(name) or "file.txt", data)); return ""
+    text = re.sub(r"^FILE:\s*(\S+)(\s+base64)?\s*\n<<<\n(.*?)\n>>>\s*$", grab, text, flags=re.S | re.M)
+    return text.strip(), files
+
+def stream_draft(chat, text):
+    """Simulated streaming (private chats): type the reply out via sendMessageDraft before the final send."""
+    import re
+    if str(chat).startswith("-") or len(text) < 40: return
+    plain = re.sub(r"<[^>]+>", "", text).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    did = thinking_id(chat) or random.randint(1, 2**31 - 1); steps = 6
+    try:
+        for k in range(1, steps):
+            call("sendMessageDraft", chat_id=chat, draft_id=did, text=plain[: max(1, len(plain) * k // steps)])
+            time.sleep(0.25)
+    except Exception: pass
+
+def progress(chat, text, prefix="⏳ "):
+    """One status message per chat, edited in place; removed when the final reply is sent."""
+    chat = str(chat); th = None
+    claim(chat, auto=True)
+    if ":" in chat: chat, th = chat.split(":", 1)
+    os.makedirs(f"{STATE}/progress", exist_ok=True); fp = f"{STATE}/progress/{chat}"
+    mid = open(fp).read().strip() if os.path.exists(fp) else ""
+    if mid:
+        try: call("editMessageText", chat_id=chat, message_id=mid, text=prefix + text); return
+        except Exception: pass
+    extra = {"message_thread_id": th} if th else {}
+    r = call("sendMessage", chat_id=chat, text=prefix + text, disable_notification="true", **extra)
+    open(fp, "w").write(str(r["result"]["message_id"]))
+
+def clear_progress(chat):
+    fp = f"{STATE}/progress/{chat}"
+    if os.path.exists(fp):
+        try: call("deleteMessage", chat_id=chat, message_id=open(fp).read().strip())
+        except Exception: pass
+        os.remove(fp)
+
+def keyboard(opts, approval=False):
+    """Inline keyboard JSON, one button per row. Approval buttons carry a leading '!' (owner-only)."""
+    opts = [o.strip() for o in opts if o and o.strip()]
+    if not opts: return None
+    if approval: opts = ["!" + o for o in opts]
+    return json.dumps({"inline_keyboard": [[{"text": o.lstrip("!")[:60], "callback_data": o.encode()[:64].decode("utf-8","ignore")}] for o in opts]})
+
+def split_text(text, n=4096):
+    """Split at <= n chars, preferring paragraph / line / word boundaries."""
+    out = []
+    while len(text) > n:
+        cut = max(text.rfind("\n\n", 0, n), text.rfind("\n", 0, n), text.rfind(" ", 0, n))
+        if cut < n // 2: cut = n
+        out.append(text[:cut]); text = text[cut:].lstrip("\n")
+    return out + [text]
+
+def _mid(r):
+    return (r.get("result") or {}).get("message_id") if isinstance(r, dict) and isinstance(r.get("result"), dict) else None
+
+_TAG = re.compile(r"</?(?:b|strong|i|em|u|ins|s|strike|del|a|code|pre|blockquote|tg-spoiler|span|tg-emoji)\b[^<>]*>|&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);")
+
+def _esc(t):
+    """Escape <, > and & for Telegram HTML, keeping the tags and entities it supports (so HTML replies still work)."""
+    out, pos = [], 0
+    for m in _TAG.finditer(t):
+        out.append(t[pos:m.start()].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")); out.append(m.group()); pos = m.end()
+    out.append(t[pos:].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    return "".join(out)
+
+def _plain_esc(t): return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+def md_to_html(text):
+    """Markdown -> Telegram HTML, for the classic fallback when a Rich Markdown send is refused:
+    code, bold, italic, strikethrough, links, headings, bullets and task lists. Existing HTML tags pass through."""
+    out = []
+    for k, seg in enumerate(re.split(r"```[^\n`]*\n?(.*?)```", text, flags=re.S)):
+        if k % 2: out.append(f"<pre>{_plain_esc(seg.rstrip(chr(10)))}</pre>"); continue
+        codes = []
+        def keep(m): codes.append(f"<code>{_plain_esc(m.group(1))}</code>"); return f"\x00{len(codes)-1}\x00"
+        seg = re.sub(r"`([^`\n]+)`", keep, seg)
+        links = []
+        def link(m): links.append((m.group(1), m.group(2))); return f"\x01{len(links)-1}\x01"
+        seg = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", link, seg)
+        seg = _esc(seg)
+        seg = re.sub(r"^#{1,6}\s+(.+)$", r"<b>\1</b>", seg, flags=re.M)
+        seg = re.sub(r"^(\s*)[-*+]\s+\[ \]\s+", r"\1☐ ", seg, flags=re.M)
+        seg = re.sub(r"^(\s*)[-*+]\s+\[[xX]\]\s+", r"\1☑ ", seg, flags=re.M)
+        seg = re.sub(r"^(\s*)[-*+]\s+", r"\1• ", seg, flags=re.M)
+        seg = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"<b>\1</b>", seg)
+        seg = re.sub(r"~~(?=\S)(.+?)(?<=\S)~~", r"<s>\1</s>", seg)
+        seg = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])", r"<i>\1</i>", seg)
+        seg = re.sub(r"(?<!\w)_(?=\S)([^_\n]+?)(?<=\S)_(?!\w)", r"<i>\1</i>", seg)
+        seg = re.sub("\x01(\\d+)\x01", lambda m: '<a href="{}">{}</a>'.format(_plain_esc(links[int(m.group(1))][1]).replace('"', "&quot;"), _esc(links[int(m.group(1))][0])), seg)
+        seg = re.sub("\x00(\\d+)\x00", lambda m: codes[int(m.group(1))], seg)
+        out.append(seg)
+    return "".join(out)
+
+def md_to_plain(text):
+    """Markdown markers removed, for the last-resort plain-text send."""
+    t = re.sub(r"```[^\n`]*\n?(.*?)```", r"\1", text, flags=re.S)
+    t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", t)
+    t = re.sub(r"^#{1,6}\s+", "", t, flags=re.M)
+    t = re.sub(r"^(\s*)[-*+]\s+", r"\1• ", t, flags=re.M)
+    t = re.sub(r"\*\*(.+?)\*\*", r"\1", t); t = re.sub(r"~~(.+?)~~", r"\1", t)
+    return re.sub(r"`([^`\n]+)`", r"\1", t)
+
+def _is_fence(line): return line.lstrip().startswith("```")
+
+def md_parts(text, n=4096):
+    """Split Markdown so each part's HTML (md_to_html) fits in n chars. Splits fall between lines; a code
+    block cut in two is closed at the end of one part and reopened (same language) at the start of the next."""
+    if len(md_to_html(text)) <= n: return [text]
+    parts, cur, fence = [], [], None   # fence: the opening ``` line while inside a code block
+    def body(lines, open_fence): return "\n".join(lines) + ("\n```" if open_fence else "")
+    for line in text.split("\n"):
+        nxt = (None if fence else line.strip()) if _is_fence(line) else fence
+        if cur and len(md_to_html(body(cur + [line], nxt))) > n:
+            parts.append(body(cur, fence)); cur = [fence] if fence else []
+        while len(md_to_html(body(cur + [line], nxt))) > n:   # one line too long by itself: cut the longest prefix that fits
+            lo, hi = 1, len(line)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if len(md_to_html(body(cur + [line[:mid]], nxt))) <= n: lo = mid
+                else: hi = mid - 1
+            sp = line.rfind(" ", 0, lo); cut = sp if sp > lo // 2 else lo
+            parts.append(body(cur + [line[:cut]], nxt)); line = line[cut:].lstrip(" "); cur = [fence] if fence else []
+        cur.append(line); fence = nxt
+    if any(x.strip() for x in cur): parts.append(body(cur, fence))
+    return parts
+
+def send_classic(chat, text, extra, parse_mode="HTML", markdown=False):
+    """sendMessage with parse_mode, falling back to plain text if the markup is rejected.
+    markdown: text is Markdown (the Rich fallback), converted to HTML, or stripped for plain text.
+    Text over Telegram's 4096-char limit is split (reply/effect on the first part, buttons on the last);
+    Markdown is split so each converted part fits and code blocks stay closed."""
+    if markdown and parse_mode: parts = md_parts(text)
+    else: parts = split_text(text) if len(text) > 4096 else [text]
+    ids = []
+    for i, c in enumerate(parts):
+        ex = {k: v for k, v in extra.items()
+              if (k != "reply_markup" or i == len(parts) - 1) and (k not in ("reply_parameters", "message_effect_id") or i == 0)}
+        if parse_mode:
+            try: r = call("sendMessage", chat_id=chat, text=md_to_html(c) if markdown else c, parse_mode=parse_mode, **ex)
+            except Exception: r = call("sendMessage", chat_id=chat, text=md_to_plain(c) if markdown else c, **ex)  # bad markup -> plain text
+        else: r = call("sendMessage", chat_id=chat, text=c, **ex)
+        ids.append(_mid(r))
+    return ids
+
+def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
+    """Send a reply (Markdown/HTML + BUTTONS/APPROVAL/EFFECT/FILE directives). Returns the sent message ids.
+    reply_to: quote this message id. parse_mode: None = Rich Markdown with HTML fallback (default);
+    "HTML"/"MarkdownV2" = classic only; "none" = plain text.
+    claim_pending: an agent's reply may answer a pending smart-mode message (see claim). The relay's own
+    replies (owner commands, /help) pass False so they never quote or 👀 a member's message."""
+    chat = str(chat); th_override = None
+    if ":" in chat: chat, th_override = chat.split(":", 1)
+    try: os.remove(f"{TYP}/{chat}")
+    except Exception: pass
+    text, files = extract_files(text)
+    text = normalize(text, markdown=not parse_mode)   # literal \n -> newline; "a • b • c" -> a list
+    clear_progress(chat)
+    btns = None; eff = None; lines = text.rstrip("\n").split("\n")
+    for k, ln in enumerate(lines):
+        if ln.startswith("EFFECT:"):
+            eff = EFFECTS.get(ln[7:].strip()); del lines[k]; text = "\n".join(lines); break
+    approval = False
+    for k, ln in enumerate(lines):
+        if ln.strip() == "APPROVAL":
+            approval = True; del lines[k]; text = "\n".join(lines); break
+    if approval and not (lines and lines[-1].startswith("BUTTONS:")):
+        lines.append("BUTTONS: ✅ Approve | ❌ Deny")
+    if lines and lines[-1].startswith("BUTTONS:"):
+        btns = keyboard(lines[-1][8:].split("|"), approval)
+        text = "\n".join(lines[:-1]) or "Choose:"
+    try: th = open(f"{STATE}/thread/{chat}").read().strip()
+    except Exception: th = ""
+    if th_override: th = th_override
+    if claim_pending:   # smart mode: answering a maybe_for_you message makes it a mention (👀 + quote)
+        if reply_to: claim(chat, message_id=reply_to, typing=False)
+        else: claim(f"{chat}:{th}" if th else chat, typing=False, auto=True)
+        _maybe_sent(chat)
+    try: quote = open(f"{STATE}/lastmsg/{chat}").read().strip(); os.remove(f"{STATE}/lastmsg/{chat}")
+    except Exception: quote = ""
+    if reply_to: quote = str(reply_to)
+    rich = not parse_mode   # Rich Markdown unless the caller asks for a classic parse_mode
+    pm = "HTML" if not parse_mode else (None if parse_mode.lower() in ("none", "plain") else parse_mode)
+    base = {"message_thread_id": th} if th else {}; ids = []
+    if text.strip() or not files:
+        size = 30000 if rich else 4000
+        chunks = [text[i:i+size] for i in range(0, max(len(text),1), size)]
+        stream_draft(chat, chunks[0])
+        for n, c in enumerate(chunks):
+            extra = dict(base)
+            if btns and n == len(chunks)-1: extra["reply_markup"] = btns
+            if eff and n == 0 and not chat.startswith("-"): extra["message_effect_id"] = eff
+            if quote and n == 0: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
+            if rich:
+                try: ids.append(_mid(call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": c}), **extra))); continue
+                except Exception as e: print(f"sendRichMessage failed, falling back to HTML: {e}", file=sys.stderr, flush=True)
+            ids += send_classic(chat, c, extra, pm, markdown=rich)
+    for name, data in files:
+        ids.append(_mid(upload("sendDocument", "document", name, data, chat_id=chat, **base)))
+    stop_thinking(chat)
+    return ids
+
+def edit_message(chat, message_id, text, buttons=None, approval=False, parse_mode="HTML"):
+    """Edit a message the bot sent (classic HTML with plain-text fallback); buttons replace the keyboard."""
+    extra = {"reply_markup": keyboard(buttons, approval)} if buttons else {}
+    pm = None if (parse_mode or "").lower() in ("", "none", "plain") else parse_mode
+    p = dict(chat_id=chat, message_id=message_id, text=(text or " ")[:4096], **extra)
+    if pm:
+        try: return call("editMessageText", parse_mode=pm, **p)
+        except Exception: pass
+    return call("editMessageText", **p)
+
+def react(chat, message_id, emoji):
+    """Set (or with an empty emoji, clear) the bot's reaction on a message."""
+    return call("setMessageReaction", chat_id=chat, message_id=message_id,
+                reaction=json.dumps([{"type": "emoji", "emoji": emoji}] if emoji else []))
+
+def ack(m):
+    """Groups only: 👀 reaction on receipt + remember the message to quote in the reply.
+    (Private chats already show the native Thinking… placeholder, so no reaction or quote there.)"""
+    if m["chat"]["type"] == "private": return
+    try:
+        os.makedirs(f"{STATE}/lastmsg", exist_ok=True)
+        open(f"{STATE}/lastmsg/{m['chat']['id']}", "w").write(str(m["message_id"]))
+        call("setMessageReaction", chat_id=m["chat"]["id"], message_id=m["message_id"], reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
+    except Exception: pass
+
+MAYBE_TTL = 900   # a smart-mode message not answered within 15 min is no longer claimed implicitly
+
+def _maybe_load(chat):
+    try: st = json.load(open(f"{STATE}/maybemsg/{chat}"))
+    except Exception: st = {}
+    now = time.time()
+    return {"sent": st.get("sent", 0), "pending": [e for e in st.get("pending", []) if now - e.get("t", 0) < MAYBE_TTL]}
+
+def _maybe_save(chat, st):
+    try:
+        os.makedirs(f"{STATE}/maybemsg", exist_ok=True)
+        json.dump(st, open(f"{STATE}/maybemsg/{chat}", "w"))
+    except Exception: pass
+
+def _maybe_sent(chat):
+    """The agent replied in this chat: smart-mode messages received before now aren't claimed implicitly any more."""
+    st = _maybe_load(chat)
+    if st["pending"]: st["sent"] = time.time(); _maybe_save(chat, st)
+
+def claim(chat, message_id=None, typing=True, auto=False):
+    """Smart mode: the agent decided a pending maybe_for_you message is for it. Treat it exactly like a
+    mention from here on: 👀 on it, the typing indicator (and Thinking…), and quote it in the reply.
+
+    chat may be "<chat_id>:<thread_id>". message_id names the message; without it, the latest pending one
+    (in that topic, if given). auto: an implicit claim by send/progress, which only takes a message received
+    since the agent's last reply, and never while a mention is waiting for its reply (its quote wins)."""
+    chat = str(chat); th = ""
+    if ":" in chat: chat, th = chat.split(":", 1)
+    st = _maybe_load(chat)
+    if message_id is not None:
+        pick = next((e for e in st["pending"] if str(e["id"]) == str(message_id)), None)
+    elif auto and os.path.exists(f"{STATE}/lastmsg/{chat}"):
+        pick = None
+    else:
+        cands = [e for e in st["pending"] if (not th or e["th"] == th) and (not auto or e["t"] > st["sent"])]
+        pick = cands[-1] if cands else None
+    if not pick: return False
+    # this message is answered, and earlier ones in its topic were passed over
+    st["pending"] = [e for e in st["pending"] if not (e["th"] == pick["th"] and e["t"] <= pick["t"])]
+    _maybe_save(chat, st)
+    try:
+        os.makedirs(f"{STATE}/lastmsg", exist_ok=True); open(f"{STATE}/lastmsg/{chat}", "w").write(str(pick["id"]))
+        call("setMessageReaction", chat_id=chat, message_id=int(pick["id"]), reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
+    except Exception: pass
+    if typing: mark_typing(chat)
+    return True
+
+def remember_maybe(m):
+    """Smart mode: remember a maybe_for_you group message, so it gets 👀 and a quote only if the agent answers it."""
+    chat = str(m["chat"]["id"]); st = _maybe_load(chat)
+    th = str(m["message_thread_id"]) if m.get("is_topic_message") and m.get("message_thread_id") else ""
+    st["pending"] = (st["pending"] + [{"id": m["message_id"], "th": th, "t": time.time()}])[-50:]
+    _maybe_save(chat, st)
+
+def rich_text(rm):
+    """Flatten a RichMessage (blocks of RichText) into plain text, so mentions and content are readable."""
+    out = []
+    def walk(x):
+        if isinstance(x, str): return
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k in ("text", "url", "plain") and isinstance(v, str): out.append(v)
+                else: walk(v)
+            if x.get("type", "").startswith("paragraph") or x.get("type") in ("section_heading", "list_item"): out.append("\n")
+        elif isinstance(x, list):
+            for v in x:
+                if isinstance(v, str): out.append(v)   # plain text segments are bare strings
+                else: walk(v)
+    walk(rm.get("blocks", rm))
+    return re.sub(r"[ \t]*\n[ \t\n]*", "\n", "".join(out)).strip()
+
+def msg_text(m, default=""):
+    """Text of any message: text, caption, or a flattened rich message."""
+    if not m: return default
+    return m.get("text") or m.get("caption") or (rich_text(m["rich_message"]) if m.get("rich_message") else "") or default
+
+GETFILE_MAX = 20 * 1024 * 1024   # the largest file the Bot API's getFile downloads
+
+def image_file_id(m):
+    """The file_id of a message's photo (its largest size) or image document, or None.
+    Worker sessions run in other containers, so events carry this id and workers fetch the photo themselves."""
+    if m.get("photo"):
+        sizes = [x for x in m["photo"] if x.get("file_size", 0) <= GETFILE_MAX] or m["photo"][:1]
+        return max(sizes, key=lambda x: (x.get("file_size", 0), x.get("width", 0)))["file_id"]
+    d = m.get("document") or {}
+    if d.get("mime_type", "").startswith("image/") and d.get("file_size", 0) <= GETFILE_MAX: return d["file_id"]
+    return None
+
+def _download(fid, stem):
+    """Download a file by file_id into the state dir's media/ folder. Returns the local path."""
+    r = call("getFile", file_id=fid)
+    if not r.get("ok"): raise RuntimeError(f"Telegram refused the file: {r.get('description')}")
+    fp = r["result"]["file_path"]
+    os.makedirs(f"{STATE}/media", exist_ok=True)
+    out = f"{STATE}/media/{stem}{os.path.splitext(fp)[1] or '.jpg'}"
+    with urllib.request.urlopen(f"{BASE}/file/bot{TOKEN}/{fp}", timeout=60, context=CTX) as r:
+        open(out, "wb").write(r.read())
+    return out
+
+def fetch_image(m):
+    """Download a photo (or image document) at a size small enough to base64 into a session message (~45KB)."""
+    try:
+        fid = None
+        if m.get("photo"):
+            sizes = sorted(m["photo"], key=lambda x: x.get("file_size", 0))
+            ok = [x for x in sizes if x.get("file_size", 0) <= 45000] or sizes[:1]
+            fid = ok[-1]["file_id"]
+        elif (m.get("document") or {}).get("mime_type", "").startswith("image/") and m["document"].get("file_size", 0) <= 45000:
+            fid = m["document"]["file_id"]
+        if not fid: return None
+        return _download(fid, f"{m['chat']['id']}_{m['message_id']}")
+    except Exception:
+        return None
+
+def fetch_by_id(fid):
+    """Download the photo behind an event's image_file_id, full size (the worker sessions' fetch_image tool)."""
+    fid = str(fid).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,256}", fid): raise ValueError("that isn't a Telegram file_id")
+    import hashlib
+    return _download(fid, "img-" + hashlib.sha256(fid.encode()).hexdigest()[:16])
+
+def set_thread(m):
+    """Remember the forum topic of the latest forwarded message so replies go back to it."""
+    os.makedirs(f"{STATE}/thread", exist_ok=True); fp = f"{STATE}/thread/{m['chat']['id']}"
+    if m.get("is_topic_message") and m.get("message_thread_id"): open(fp, "w").write(str(m["message_thread_id"]))
+    elif os.path.exists(fp): os.remove(fp)
+
+_ME = {}; _TITLES = {}
+# Telegram labels admins "Admin" by default; that isn't a tag anyone chose, so it means no tag.
+DEFAULT_LABELS = {"admin", "administrator"}
+
+def clean_title(t):
+    t = (t or "").strip()
+    return "" if t.lower() in DEFAULT_LABELS else t
+
+def my_title(chat):
+    """The bot's custom title in a group, cached 10 min.
+
+    "" means the lookup succeeded and the bot has no tag (Telegram's default "Admin" label counts as none). None means the lookup failed
+    and there is no cached value: callers must not treat that as "tag removed".
+    """
+    try:
+        if "id" not in _ME: _ME["id"] = call("getMe")["result"]["id"]
+        c = _TITLES.get(chat)
+        if not c or time.time() - c[0] > 600:
+            r = call("getChatMember", chat_id=chat, user_id=_ME["id"])["result"]
+            c = (time.time(), clean_title(r.get("custom_title") or r.get("tag")))
+            _TITLES[chat] = c
+        return c[1]
+    except Exception:
+        c = _TITLES.get(chat)
+        return c[1] if c else None
+
+def typing_loop():
+    while True:
+        try:
+            for f in os.listdir(TYP):
+                fp = f"{TYP}/{f}"
+                if time.time() - os.path.getmtime(fp) > 180: os.remove(fp); continue
+                call("sendChatAction", chat_id=f, action="typing")
+                did = thinking_id(f)
+                if did and int(time.time()) % 20 < 4:
+                    call("sendMessageDraft", chat_id=f, draft_id=did, text="", can_stop="true")
+        except Exception: pass
+        time.sleep(4)
+
+def start_thinking(chat):
+    """Private chats: native 'Thinking…' draft with a Stop button (sendMessageDraft with empty text)."""
+    if str(chat).startswith("-"): return
+    os.makedirs(f"{STATE}/thinking", exist_ok=True); did = random.randint(1, 2**31 - 1)
+    open(f"{STATE}/thinking/{chat}", "w").write(str(did))
+    try: call("sendMessageDraft", chat_id=chat, draft_id=did, text="", can_stop="true")
+    except Exception: pass
+
+def thinking_id(chat):
+    try: return int(open(f"{STATE}/thinking/{chat}").read().strip())
+    except Exception: return None
+
+def stop_thinking(chat):
+    try: os.remove(f"{STATE}/thinking/{chat}")
+    except Exception: pass
+
+def mark_typing(chat):
+    os.makedirs(TYP, exist_ok=True); open(f"{TYP}/{chat}", "w").close()
+    start_thinking(chat)
+
+def can_change_info(chat):
+    """True if the bot is an admin allowed to change the group's photo and description."""
+    try:
+        if "id" not in _ME: _ME["id"] = call("getMe")["result"]["id"]
+        r = call("getChatMember", chat_id=chat, user_id=_ME["id"])["result"]
+        return r.get("status") == "creator" or (r.get("status") == "administrator" and r.get("can_change_info"))
+    except Exception: return False
+
+def set_group_photo(chat, data, name="group.png"):
+    """setChatPhoto with a square image (multipart upload)."""
+    b = "----relay" + str(random.randint(10**9, 10**10))
+    body = f'--{b}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat}\r\n'.encode()
+    body += f'--{b}\r\nContent-Disposition: form-data; name="photo"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
+    req = urllib.request.Request(API + "setChatPhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
+    with urllib.request.urlopen(req, timeout=60, context=CTX) as r: return json.load(r)
+
+def set_group_description(chat, text):
+    """setChatDescription (max 255 characters)."""
+    return call("setChatDescription", chat_id=chat, description=text.strip()[:255])
+
+def square_image(path):
+    """Return a square, centered crop of a downloaded photo if Pillow is available; otherwise the original bytes."""
+    try:
+        from PIL import Image; import io
+        im = Image.open(path).convert("RGB"); s = min(im.size)
+        im = im.crop(((im.width - s) // 2, (im.height - s) // 2, (im.width + s) // 2, (im.height + s) // 2)).resize((512, 512))
+        out = io.BytesIO(); im.save(out, "PNG"); return out.getvalue()
+    except Exception:
+        return open(path, "rb").read()

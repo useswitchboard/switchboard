@@ -1,0 +1,1 @@
+Design a new group photo that is funny and fits this group: a joke, a running gag or a moment from the recent chat (context below), as a cartoon or meme-style scene. Make it a square SVG (viewBox="0 0 512 512"), bold and colourful, readable when shown as a small circle: keep the main subject centered, no small text, at most a few big words. No real people's faces or logos.

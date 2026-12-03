@@ -1,0 +1,924 @@
+"""Tests for the relay's MCP server (relay/server.py) against a fake Telegram API. Never touches the real bot.
+
+Run (always without a real token): env -u TELEGRAM_BOT_TOKEN python3 -m unittest discover -s tests -v
+"""
+import asyncio, importlib, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
+from unittest import mock
+
+from fake_telegram import FAKE_TOKEN, ROOT, FakeTelegram, clean_env
+
+SERVER = os.path.join(ROOT, "relay", "server.py")
+OWNER, STRANGER, GROUP, MEMBER = 111, 222, -1009, 333
+G = {"id": GROUP, "type": "supergroup", "title": "Team"}
+ANN = {"id": OWNER, "first_name": "Ann", "username": "ann"}
+EVE = {"id": MEMBER, "first_name": "Eve", "last_name": "Smith", "username": "eve"}
+OBOT = {"id": 5, "first_name": "Other", "username": "OtherBot", "is_bot": True}
+
+
+class Proc:
+    """Raw newline-delimited JSON-RPC client over the server's stdio."""
+
+    def __init__(self, env):
+        self.p = subprocess.Popen([sys.executable, "-I", SERVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, env=env, text=True)
+        self.msgs = []; self.cv = threading.Condition(); self.err = []; self.raw = []
+        threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=lambda: self.err.extend(self.p.stderr), daemon=True).start()
+        self.n = 0
+
+    def _read(self):
+        for line in self.p.stdout:
+            self.raw.append(line)
+            with self.cv: self.msgs.append(json.loads(line)); self.cv.notify_all()
+
+    def send(self, obj):
+        self.p.stdin.write(json.dumps(obj) + "\n"); self.p.stdin.flush()
+
+    def wait(self, pred, timeout=10):
+        end = time.time() + timeout
+        with self.cv:
+            while True:
+                for m in self.msgs:
+                    if pred(m): self.msgs.remove(m); return m
+                if time.time() > end: raise AssertionError(f"timeout; have {self.msgs}; stderr: {''.join(self.err)[-2000:]}")
+                self.cv.wait(end - time.time())
+
+    def request(self, method, params=None):
+        self.n += 1; i = self.n
+        self.send({"jsonrpc": "2.0", "id": i, "method": method, "params": params or {}})
+        return self.wait(lambda m: m.get("id") == i, 20)
+
+    def tool(self, name, **args):
+        return self.request("tools/call", {"name": name, "arguments": args})["result"]
+
+    def ok(self, name, **args):
+        r = self.tool(name, **args)
+        assert not r.get("isError"), r
+        return r["content"][0]["text"]
+
+    def handshake(self):
+        r = self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}})
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        return r
+
+    def channel(self, timeout=10):
+        return self.wait(lambda m: m.get("method") == "notifications/claude/channel", timeout)["params"]
+
+    def no_channel(self, timeout=1.5):
+        try: ev = self.channel(timeout)
+        except AssertionError: return
+        raise AssertionError(f"unexpected channel event {ev}")
+
+    def close(self):
+        try: self.p.stdin.close()
+        except Exception: pass
+        try: self.p.wait(5)
+        except Exception: self.p.kill()
+
+
+def dm(uid, text, mid=1, frm=None, **kw):
+    frm = frm or {"id": uid, "first_name": "Ann", "username": "ann"}
+    return {"message": dict({"message_id": mid, "chat": {"id": uid, "type": "private"}, "from": frm, "text": text}, **kw)}
+
+
+def gm(uid, frm, text, chat=G, **kw):
+    return {"update_id": uid, "message": dict({"message_id": uid, "chat": chat, "from": frm, "text": text}, **kw)}
+
+
+def tap(uid, frm, data, chat, mid=50, text="Pick one", **kw):
+    return {"update_id": uid, "callback_query": {"id": f"cb{uid}", "from": frm, "data": data,
+            "message": dict({"message_id": mid, "chat": chat, "text": text}, **kw)}}
+
+
+class Base(unittest.TestCase):
+    access = {"dmPolicy": "allowlist", "allowFrom": [str(OWNER)], "owner": str(OWNER), "pending": {}, "identity_set": True}
+
+    def setUp(self):
+        self.tg = FakeTelegram(); self.dir = tempfile.mkdtemp()
+        if self.access is not None:
+            json.dump(self.access, open(f"{self.dir}/access.json", "w"))
+        self.env = clean_env(TELEGRAM_API_BASE=self.tg.base, TELEGRAM_BOT_USERNAME="testbot", RELAY_STATE_DIR=self.dir,
+                             RELAY_BOT_MAX="2", RELAY_BOT_MIN_INTERVAL="0", RELAY_EVENTS="channel")
+        self.procs = []
+
+    def tearDown(self):
+        for p in self.procs: p.close()
+        self.tg.shutdown(); shutil.rmtree(self.dir, ignore_errors=True)
+
+    def start(self, poll=True, expect="polling", **env):
+        """A server after the MCP handshake; with poll, also after start_polling, as the router does at setup.
+        expect: start_polling's answer (None: don't check it; the test does). It's kept as p.polling."""
+        p = Proc(dict(self.env, **env)); self.procs.append(p); p.handshake()
+        if poll:
+            r = p.tool("start_polling"); p.polling = r["content"][0]["text"]
+            if expect: assert not r.get("isError") and p.polling == expect, r
+        return p
+
+    def acc(self): return json.load(open(f"{self.dir}/access.json"))
+
+    def sent(self):
+        """Texts of everything sent as a message (rich or classic), in order."""
+        out = []
+        for m, p in self.tg.calls:
+            if m == "sendRichMessage": out.append(json.loads(p["rich_message"])["markdown"])
+            elif m == "sendMessage": out.append(p["text"])
+        return out
+
+
+# ---------------------------------------------------------------- protocol & outbound
+
+class TestProtocolAndTools(Base):
+    def test_handshake_and_tools(self):
+        p = Proc(self.env); self.procs.append(p); r = p.handshake()["result"]
+        self.assertEqual(r["capabilities"]["experimental"], {"claude/channel": {}})
+        self.assertIn("tools", r["capabilities"]); self.assertEqual(r["protocolVersion"], "2025-06-18")
+        tools = p.request("tools/list")["result"]["tools"]; names = {t["name"] for t in tools}
+        self.assertEqual(names, {"send", "edit", "react", "send_file", "progress", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image",
+                                 "forward_worker_message", "route_set", "route_replace", "worker_lost", "router_setup", "size_check"})
+        self.assertEqual(p.request("ping")["result"], {})
+
+    def test_outbound_only_never_polls(self):
+        p = self.start(poll=False); time.sleep(1)
+        self.assertEqual(self.tg.find("getUpdates"), [])
+        self.assertIn("sent 1", p.ok("send", chat=OWNER, text="hi"))
+
+    def test_send_rich_markdown_buttons_thread_reply(self):
+        p = self.start(poll=False)
+        res = p.ok("send", chat=f"{GROUP}:77", text="**hi** | a table", buttons=["Yes", "No"], reply_to_message_id=5)
+        rm = self.tg.find("sendRichMessage"); self.assertEqual(len(rm), 1); c = rm[0]
+        self.assertEqual(json.loads(c["rich_message"]), {"markdown": "**hi** | a table"})
+        self.assertEqual((c["chat_id"], c["message_thread_id"]), (str(GROUP), "77"))
+        self.assertEqual(json.loads(c["reply_parameters"])["message_id"], 5)
+        self.assertEqual([r[0]["callback_data"] for r in json.loads(c["reply_markup"])["inline_keyboard"]], ["Yes", "No"])
+        self.assertEqual(self.tg.find("sendMessage"), [])
+        self.assertIn("message_id=1001", res)
+
+    def test_rich_fallback_converts_markdown(self):
+        self.tg.rich = False; p = self.start(poll=False)
+        p.ok("send", chat=GROUP, text="**Title**\n\n- one\n- see [PR](https://x.io/1) & `a<b`")
+        self.assertEqual(self.tg.find("sendMessage")[-1]["text"],
+                         '<b>Title</b>\n\n• one\n• see <a href="https://x.io/1">PR</a> &amp; <code>a&lt;b</code>')
+
+    def test_rich_fallback_html_chunked_then_plain(self):
+        self.tg.rich = False; p = self.start(poll=False)
+        text = ("word " * 2000).strip()  # ~10k chars
+        p.ok("send", chat=f"{GROUP}:77", text=text, buttons=["Yes", "No"], reply_to_message_id=5)
+        self.assertEqual(len(self.tg.find("sendRichMessage")), 1)
+        sm = self.tg.find("sendMessage"); self.assertEqual(len(sm), 3)
+        self.assertTrue(all(len(c["text"]) <= 4096 and c["parse_mode"] == "HTML" and c["message_thread_id"] == "77" for c in sm))
+        self.assertIn("reply_parameters", sm[0]); self.assertNotIn("reply_parameters", sm[1])
+        self.assertNotIn("reply_markup", sm[0]); self.assertIn("reply_markup", sm[-1])
+        self.assertEqual(" ".join(c["text"] for c in sm).split(), text.split())
+        # bad HTML -> plain text, BUTTONS: line still parsed
+        self.tg.calls.clear()
+        p.ok("send", chat=OWNER, text="pick <b>one\nBUTTONS: A | B")   # unclosed tag
+        sm = self.tg.find("sendMessage"); self.assertEqual(len(sm), 2)
+        self.assertNotIn("parse_mode", sm[1]); self.assertEqual(sm[1]["text"], "pick <b>one")
+        self.assertEqual(len(json.loads(sm[1]["reply_markup"])["inline_keyboard"]), 2)
+
+    def test_parse_mode_none_and_html(self):
+        p = self.start(poll=False)
+        p.ok("send", chat=OWNER, text="<b>x</b>", parse_mode="none")
+        p.ok("send", chat=OWNER, text="<b>y</b>", parse_mode="HTML")
+        self.assertEqual(self.tg.find("sendRichMessage"), [])
+        sm = self.tg.find("sendMessage")
+        self.assertNotIn("parse_mode", sm[0]); self.assertEqual(sm[1]["parse_mode"], "HTML")
+
+    def test_edit_react_send_file(self):
+        p = self.start(poll=False)
+        self.assertEqual(p.ok("edit", chat=OWNER, message_id=5, text="new", buttons=["X"]), "edited")
+        e = self.tg.find("editMessageText")[0]
+        self.assertEqual((e["message_id"], e["text"], e["parse_mode"]), ("5", "new", "HTML"))
+        self.assertEqual(json.loads(e["reply_markup"])["inline_keyboard"][0][0]["callback_data"], "X")
+        p.ok("react", chat=OWNER, message_id=5, emoji="👍")
+        self.assertEqual(json.loads(self.tg.find("setMessageReaction")[0]["reaction"])[0]["emoji"], "👍")
+        img = os.path.join(tempfile.gettempdir(), f"relay_mcp_test_pic_{os.getpid()}.png"); open(img, "wb").write(b"\x89PNGfake")
+        try:
+            p.ok("send_file", chat=f"{GROUP}:9", path=img, caption="cap")
+            body = self.tg.find("sendPhoto")[0]["_multipart"]
+            self.assertIn(f'name="photo"; filename="{os.path.basename(img)}"'.encode(), body); self.assertIn(b"cap", body)
+            self.assertIn(b'name="message_thread_id"\r\n\r\n9', body)
+        finally: os.remove(img)
+        r = p.tool("send_file", chat=OWNER, path=f"{self.dir}/access.json")
+        self.assertTrue(r["isError"]); self.assertIn("refusing", r["content"][0]["text"])
+
+    def test_progress_edits_in_place_and_send_clears(self):
+        p = self.start(poll=False)
+        p.ok("progress", chat=OWNER, text="🔍 searching")
+        p.ok("progress", chat=OWNER, text="✍️ writing")
+        s = self.tg.find("sendMessage"); self.assertEqual(len(s), 1)
+        self.assertEqual((s[0]["text"], s[0]["disable_notification"]), ("⏳ 🔍 searching", "true"))
+        self.assertEqual(self.tg.find("editMessageText")[0]["text"], "⏳ ✍️ writing")
+        p.ok("send", chat=OWNER, text="done")
+        self.assertEqual(self.tg.find("deleteMessage")[0]["message_id"], "1001")
+        self.assertFalse(os.path.exists(f"{self.dir}/progress/{OWNER}"))
+
+    def test_file_blocks_and_effect(self):
+        p = self.start(poll=False)
+        p.ok("send", chat=OWNER, text="here you go\nEFFECT: 🎉\nFILE: report.csv\n<<<\na,b\n1,2\n>>>")
+        rm = self.tg.find("sendRichMessage")[0]
+        self.assertEqual(json.loads(rm["rich_message"])["markdown"], "here you go")
+        self.assertEqual(rm["message_effect_id"], "5046509860389126442")
+        body = self.tg.find("sendDocument")[0]["_multipart"]
+        self.assertIn(b'filename="report.csv"', body); self.assertIn(b"a,b\n1,2", body)
+        p.ok("send", chat=GROUP, text="no effects in groups\nEFFECT: 🎉")
+        self.assertNotIn("message_effect_id", self.tg.find("sendRichMessage")[1])
+
+    def test_approval_buttons_are_owner_only(self):
+        p = self.start(poll=False)
+        p.ok("send", chat=GROUP, text="Deploy?", approval=True)
+        p.ok("send", chat=GROUP, text="Ship?\nAPPROVAL\nBUTTONS: Go | Wait")
+        a, b = [json.loads(c["reply_markup"])["inline_keyboard"] for c in self.tg.find("sendRichMessage")]
+        self.assertEqual([(r[0]["text"], r[0]["callback_data"]) for r in a], [("✅ Approve", "!✅ Approve"), ("❌ Deny", "!❌ Deny")])
+        self.assertEqual([r[0]["callback_data"] for r in b], ["!Go", "!Wait"])
+
+    def test_no_token_reports_error_without_calls(self):
+        self.env["TELEGRAM_BOT_TOKEN"] = ""
+        p = self.start(expect=None); self.assertIn("TELEGRAM_BOT_TOKEN is not set", p.polling)
+        r = p.tool("send", chat=OWNER, text="x"); self.assertTrue(r["isError"]); self.assertIn("not set", r["content"][0]["text"])
+        time.sleep(0.5); self.assertEqual(self.tg.calls, [])
+
+    def test_token_never_on_stdout_or_stderr(self):
+        self.env["TELEGRAM_API_BASE"] = "http://127.0.0.1:1"  # connection refused
+        p = self.start(poll=False)
+        r = p.tool("send", chat=OWNER, text="x"); self.assertTrue(r["isError"])
+        p.close(); blob = "".join(p.raw) + "".join(p.err)
+        self.assertNotIn(FAKE_TOKEN, blob); self.assertNotIn("FAKE-test-token", blob)
+
+    def test_stdout_is_protocol_only(self):
+        p = self.start(poll=True)
+        self.tg.push(gm(1, EVE, "no mention here"))  # relay logs a "skip group msg" line: must go to stderr
+        self.tg.wait_for("getUpdates", 2); time.sleep(0.5)
+        p.ok("send", chat=OWNER, text="x")
+        for line in p.raw: self.assertEqual(json.loads(line)["jsonrpc"], "2.0")
+        self.assertIn("skip group msg", "".join(p.err))
+
+
+# ---------------------------------------------------------------- inbound (relay.handle via the MCP sink)
+
+class TestInbound(Base):
+    def test_dm_with_image_reply_and_offset(self):
+        self.tg.push({"update_id": 10, **dm(OWNER, None, mid=7, caption="look", photo=[
+            {"file_id": "big", "file_size": 90000}, {"file_id": "small", "file_size": 30000}],
+            reply_to_message={"message_id": 6, "text": "earlier", "from": {"id": 999, "is_bot": True}})})
+        p = self.start(); ev = p.channel()
+        self.assertEqual(ev["content"], "look")
+        m = ev["meta"]
+        self.assertEqual((m["kind"], m["chat_id"], m["message_id"], m["from"], m["reply_to"], m["user_id"]),
+                         ("message", str(OWNER), "7", "Ann @ann", "earlier", str(OWNER)))
+        self.assertTrue(all(isinstance(v, str) for v in m.values()))
+        self.assertTrue(os.path.exists(m["image"]))
+        self.assertEqual(self.tg.find("getFile")[0]["file_id"], "small")
+        self.assertEqual(m["image_file_id"], "big")   # the full-size photo, for workers in other containers
+        deadline = time.time() + 3
+        while open(f"{self.dir}/offset").read() != "11" and time.time() < deadline: time.sleep(0.05)
+        self.assertEqual(open(f"{self.dir}/offset").read(), "11")
+        self.assertEqual(self.tg.find("setMessageReaction"), [])  # no 👀 in DMs
+        self.assertTrue(self.tg.wait_for("sendChatAction", timeout=6))  # typing until we reply
+        p.ok("send", chat=OWNER, text="ok"); n = len(self.tg.find("sendChatAction")); time.sleep(5)
+        self.assertEqual(len(self.tg.find("sendChatAction")), n)
+        self.assertNotIn("reply_parameters", self.tg.find("sendRichMessage")[0])  # no quote in DMs
+
+    def test_get_updates_resets_allowed_updates_and_sets_commands(self):
+        p = self.start(); self.tg.wait_for("getUpdates")
+        self.assertEqual(self.tg.find("getUpdates")[0]["allowed_updates"], "[]")
+        cmds = json.loads(self.tg.wait_for("setMyCommands")[0]["commands"])
+        self.assertEqual([c["command"] for c in cmds], ["help", "settings", "new", "stop", "status", "mode", "newavatar"])
+
+    def test_pairing_and_allowlist(self):
+        a = dict(self.access, dmPolicy="pairing"); json.dump(a, open(f"{self.dir}/access.json", "w"))
+        self.tg.push({"update_id": 1, **dm(STRANGER, "hello", frm={"id": STRANGER, "first_name": "Bo"})})
+        p = self.start(); ev = p.channel()
+        self.assertEqual((ev["meta"]["kind"], ev["meta"]["from"], ev["meta"]["user_id"]), ("pairing", "Bo", str(STRANGER)))
+        code = ev["meta"]["pairing_request"]
+        self.assertIn(code, self.acc()["pending"]); self.assertIn(code, self.sent()[0])
+        a["dmPolicy"] = "allowlist"; json.dump(a, open(f"{self.dir}/access.json", "w"))
+        self.tg.push({"update_id": 2, **dm(STRANGER, "again", mid=2)}, {"update_id": 3, **dm(OWNER, "me", mid=3)})
+        self.assertEqual(p.channel()["content"], "me")  # stranger dropped silently
+
+
+class TestOwnerAndIdentity(Base):
+    access = None  # fresh bot: no access.json
+
+    def test_owner_claim_identity_and_welcome(self):
+        self.tg.push({"update_id": 1, **dm(555, "/start", frm={"id": 555, "first_name": "Bob", "username": "bob"})})
+        p = self.start(); ev = p.channel()
+        self.assertEqual(ev["meta"]["kind"], "owner_claimed")
+        self.assertEqual((ev["meta"]["owner_claimed"], ev["meta"]["from"]), ("555", "Bob @bob"))
+        a = self.acc()
+        self.assertEqual((a["owner"], a["allowFrom"], a["dmPolicy"], a["identity_set"]), ("555", ["555"], "allowlist", True))
+        self.assertEqual(self.tg.find("setMyName")[0]["name"], "Claude")
+        self.assertIn(b"\x89PNG", self.tg.find("setMyProfilePhoto")[0]["_multipart"])
+        self.assertIn("You're now this bot's owner", self.sent()[0])
+        # unclaimed at startup: the DM menu offered only /start; once claimed, /start is gone and the full menu is in place
+        dm_menus = [[c["command"] for c in json.loads(x["commands"])] for x in self.tg.find("setMyCommands") if "all_private_chats" in x["scope"]]
+        self.assertEqual((dm_menus[0], dm_menus[-1]), (["start"], ["help", "settings", "new", "stop", "status", "mode", "newavatar"]))
+        # a second person is not the owner
+        self.tg.push({"update_id": 2, **dm(666, "me too", frm={"id": 666, "first_name": "Mal"})})
+        time.sleep(1.5); self.assertEqual(self.acc()["owner"], "555")
+
+
+class TestGroups(Base):
+    def test_membership_leave_non_owner_groups_and_register_owner_groups(self):
+        def mcm(uid, by, chat, old, new):
+            return {"update_id": uid, "my_chat_member": {"chat": chat, "from": by, "old_chat_member": {"status": old},
+                                                         "new_chat_member": {"status": new}}}
+        spam = {"id": -2002, "type": "group", "title": "Spam"}
+        self.tg.push(mcm(1, {"id": STRANGER, "first_name": "Mal"}, spam, "left", "member"),
+                     mcm(2, ANN, G, "left", "administrator"))
+        p = self.start(); ev = p.channel()
+        self.assertEqual((ev["meta"]["kind"], ev["meta"]["group_added"], ev["meta"]["added_by"]), ("group_added", str(GROUP), "Ann"))
+        self.assertEqual(self.tg.find("leaveChat")[0]["chat_id"], "-2002")
+        texts = self.sent()
+        self.assertTrue(any("tried to add me" in t and "Spam" in t for t in texts))
+        self.assertTrue(any(t.startswith("👋 Hi! Ann added me") for t in texts))
+        self.assertEqual(self.acc()["groups"][str(GROUP)]["title"], "Team")
+        self.tg.push(mcm(3, ANN, G, "administrator", "left"))
+        ev = p.channel(); self.assertEqual((ev["meta"]["kind"], ev["meta"]["group_removed"]), ("group_removed", str(GROUP)))
+        self.assertNotIn(str(GROUP), self.acc()["groups"])
+
+    def test_topic_routing_titles_names_receipts_and_quote(self):
+        self.tg.push(gm(1, ANN, "no mention"),
+                     gm(2, EVE, "hey @testbot", is_topic_message=True, message_thread_id=77,
+                        reply_to_message={"message_id": 77, "forum_topic_created": {"name": "Ops"}, "from": {"id": OWNER}}))
+        p = self.start(); ev = p.channel(); m = ev["meta"]
+        self.assertEqual(ev["content"], "hey @testbot")
+        self.assertEqual((m["group"], m["thread_id"], m["topic"], m["bot_title"], m["from"], m["user_id"], m["message_id"]),
+                         ("Team", "77", "Ops", "Helper", "Eve Smith @eve", str(MEMBER), "2"))
+        r = self.tg.find("setMessageReaction")
+        self.assertEqual((r[0]["message_id"], json.loads(r[0]["reaction"])[0]["emoji"]), ("2", "👀"))
+        p.ok("send", chat=GROUP, text="reply")  # remembered topic + quote of the triggering message
+        p.ok("send", chat=GROUP, text="second")
+        a, b = self.tg.find("sendRichMessage")
+        self.assertEqual((a["message_thread_id"], json.loads(a["reply_parameters"])["message_id"]), ("77", 2))
+        self.assertNotIn("reply_parameters", b)
+        self.tg.push(gm(3, ANN, "@testbot plain"))  # not a topic message: thread forgotten
+        p.channel(); p.ok("send", chat=GROUP, text="x")
+        self.assertNotIn("message_thread_id", self.tg.find("sendRichMessage")[-1])
+
+    def test_smart_mode_eyes_only_when_answered(self):
+        json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
+        self.tg.push(gm(1, EVE, "this message is not for the bot at all"))
+        p = self.start(); ev = p.channel(); self.assertEqual(ev["meta"]["maybe_for_you"], "true")
+        self.assertEqual(self.tg.find("setMessageReaction"), [])  # no 👀 while the agent decides
+        self.tg.push(gm(2, EVE, "this message is for the bot, please answer"))
+        p.channel(); p.ok("send", chat=GROUP, text="answer")
+        r = self.tg.find("setMessageReaction")
+        self.assertEqual([(x["message_id"], json.loads(x["reaction"])[0]["emoji"]) for x in r], [("2", "👀")])
+        self.assertEqual(json.loads(self.tg.find("sendRichMessage")[-1]["reply_parameters"])["message_id"], 2)
+        p.ok("send", chat=GROUP, text="follow-up"); self.assertEqual(len(self.tg.find("setMessageReaction")), 1)
+
+    def test_mode_default_from_owner_dm(self):
+        p = self.start()
+        self.tg.push({"update_id": 1, **dm(OWNER, "/mode smart")})
+        deadline = time.time() + 5
+        while self.acc().get("mode") != "smart" and time.time() < deadline: time.sleep(0.1)
+        self.assertEqual(self.acc()["mode"], "smart")
+        self.tg.push(gm(2, EVE, "anyone know how to restart the relay"))
+        self.assertEqual(p.channel()["meta"]["maybe_for_you"], "true")   # group follows the DM default
+        self.tg.push(gm(3, ANN, "/mode@testbot mention"), gm(4, EVE, "this one should be ignored now"))
+        p.no_channel()
+        self.assertEqual(self.acc()["groups"][str(GROUP)]["mode"], "mention")
+        self.tg.push(gm(5, ANN, "/mode@testbot default"), gm(6, EVE, "and now it follows the default again"))
+        self.assertEqual(p.channel()["content"], "and now it follows the default again")
+        self.assertNotIn("mode", self.acc()["groups"][str(GROUP)])
+
+    def test_smart_mode_claim_acts_like_a_mention(self):
+        json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
+        p = self.start()
+        self.assertEqual(p.ok("claim", chat=GROUP), "nothing pending")
+        self.tg.push(gm(1, EVE, "can someone check the build for me"))
+        p.channel()
+        self.assertEqual(p.ok("claim", chat=GROUP), "claimed")
+        r = self.tg.find("setMessageReaction"); self.assertEqual(r[0]["message_id"], "1")
+        self.assertTrue(os.path.exists(f"{self.dir}/typing/{GROUP}"))
+        p.ok("send", chat=GROUP, text="on it")
+        self.assertEqual(json.loads(self.tg.find("sendRichMessage")[-1]["reply_parameters"])["message_id"], 1)
+        self.assertEqual(len(self.tg.find("setMessageReaction")), 1)   # no second 👀
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}"))
+
+    def test_smart_mode_forwards_images(self):
+        json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
+        self.tg.push({"update_id": 1, "message": {"message_id": 1, "chat": G, "from": EVE, "photo": [{"file_id": "shot", "file_size": 30000}]}},
+                     {"update_id": 2, "message": {"message_id": 2, "chat": G, "from": EVE, "caption": "see this", "photo": [{"file_id": "shot2", "file_size": 30000}]}})
+        p = self.start()
+        a, b = p.channel(), p.channel()
+        self.assertEqual((a["content"], a["meta"]["maybe_for_you"]), ("[image]", "true"))
+        self.assertEqual(b["content"], "see this")
+        self.assertTrue(os.path.exists(a["meta"]["image"]) and os.path.exists(b["meta"]["image"]))
+        self.assertEqual((a["meta"]["image_file_id"], b["meta"]["image_file_id"]), ("shot", "shot2"))
+
+    def test_image_in_replied_message(self):
+        self.tg.push({"update_id": 1, **dm(OWNER, "can you read that?", mid=8, reply_to_message={
+            "message_id": 7, "chat": {"id": OWNER, "type": "private"}, "caption": "x",
+            "photo": [{"file_id": "thumb", "file_size": 2000}, {"file_id": "full", "file_size": 400000}]})})
+        p = self.start(); m = p.channel()["meta"]
+        self.assertEqual(m["image_file_id"], "full")
+        self.assertTrue(os.path.exists(m["image"]))
+
+    def test_fetch_image_tool(self):
+        p = self.start(poll=False)   # a worker's server: never polls
+        path = p.ok("fetch_image", file_id="AgACAgQAAxkBAAIB")
+        self.assertEqual(open(path, "rb").read(), b"\xff\xd8fakejpeg")
+        self.assertTrue(path.startswith(self.dir + "/media/") and path.endswith(".jpg"))
+        self.assertEqual(self.tg.find("getFile")[-1]["file_id"], "AgACAgQAAxkBAAIB")
+        self.assertNotIn("getUpdates", self.tg.methods())
+        for bad in ("../../etc/passwd", "a b", "short"):
+            self.assertTrue(p.tool("fetch_image", file_id=bad).get("isError"), bad)
+
+    def smart(self):
+        json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
+
+    def reactions(self): return [int(x["message_id"]) for x in self.tg.find("setMessageReaction")]
+
+    def quoted(self): return json.loads(self.tg.find("sendRichMessage")[-1].get("reply_parameters", "{}")).get("message_id")
+
+    def test_smart_mode_mention_in_flight_keeps_its_quote(self):
+        """A smart-mode message arriving while the agent works on a mention doesn't take the mention's quote."""
+        self.smart(); p = self.start()
+        self.tg.push(gm(1, EVE, "@testbot summarize the logs")); p.channel()
+        self.tg.push(gm(2, EVE, "anyone for lunch?")); p.channel()
+        p.ok("send", chat=GROUP, text="summary")
+        self.assertEqual((self.quoted(), self.reactions()), (1, [1]))
+        p.ok("send", chat=GROUP, text="more")   # a second send for the same answer doesn't pick up message 2 either
+        self.assertEqual(self.reactions(), [1])
+
+    def test_smart_mode_claim_by_message_id(self):
+        """Two pending messages: claiming by message_id quotes that one, not the latest."""
+        self.smart(); p = self.start()
+        self.tg.push(gm(1, EVE, "bot, what's the build status?"), gm(2, ANN, "nice weather today"))
+        self.assertEqual(str(p.channel()["meta"]["message_id"]), "1"); p.channel()
+        self.assertEqual(p.ok("claim", chat=GROUP, message_id=1), "claimed")
+        p.ok("send", chat=GROUP, text="green")
+        self.assertEqual((self.quoted(), self.reactions()), (1, [1]))
+        # send(reply_to_message_id=...) claims that message too
+        self.tg.push(gm(3, EVE, "and the deploy?"), gm(4, ANN, "lunch?")); p.channel(); p.channel()
+        p.ok("send", chat=GROUP, text="done", reply_to_message_id=3)
+        self.assertEqual((self.quoted(), self.reactions()), (3, [1, 3]))
+
+    def test_smart_mode_skipped_message_not_claimed_later(self):
+        """A message the agent passed over isn't quoted by the relay's own replies or by a later reply."""
+        self.smart(); p = self.start()
+        self.tg.push(gm(1, EVE, "anyone up for coffee later?")); p.channel()   # the agent SKIPs it
+        self.tg.push(gm(2, ANN, "/mode@testbot smart"))
+        deadline = time.time() + 5
+        while not self.tg.find("sendRichMessage") and time.time() < deadline: time.sleep(0.1)
+        self.assertEqual((self.quoted(), self.reactions()), (None, []))
+        self.tg.push(gm(3, EVE, "@testbot hi")); p.channel(); p.ok("send", chat=GROUP, text="hello")
+        p.ok("send", chat=GROUP, text="anything else?")
+        self.assertEqual(self.reactions(), [3])
+
+    def test_smart_mode_image_caption_filters(self):
+        """A photo whose caption is a command isn't forwarded in smart mode."""
+        self.smart()
+        self.tg.push({"update_id": 1, "message": {"message_id": 1, "chat": G, "from": EVE, "caption": "/start@otherbot", "photo": [{"file_id": "s", "file_size": 3}]}})
+        p = self.start(); p.no_channel()
+
+    def test_rich_fallback_long_code_block_parts_fit(self):
+        """The HTML fallback splits after converting: every part fits 4096 chars and keeps its code block closed."""
+        self.tg.rich = False; p = self.start(poll=False)
+        code = "\n".join(f"if a[{i}] < b && c > d: x = '<&>'" for i in range(300))
+        p.ok("send", chat=GROUP, text="**Intro**\n\n```py\n" + code + "\n```\nafter")
+        sm = self.tg.find("sendMessage"); self.assertGreater(len(sm), 1)
+        for x in sm:
+            self.assertLessEqual(len(x["text"]), 4096); self.assertEqual(x.get("parse_mode"), "HTML")
+            self.assertEqual(x["text"].count("<pre>"), x["text"].count("</pre>"))
+        self.assertEqual(sum(x["text"].count("&lt;&amp;&gt;") for x in sm), 300)
+
+    def test_rich_message_reading(self):
+        rich = {"blocks": [{"type": "paragraph", "text": ["hi ", {"type": "mention", "text": "@testbot"}, " see table"]}]}
+        self.tg.push({"update_id": 1, "message": {"message_id": 1, "chat": G, "from": EVE, "rich_message": rich,
+                                                  "reply_to_message": {"message_id": 0, "rich_message": {"blocks": [{"type": "paragraph", "text": ["older"]}]}}}})
+        p = self.start(); ev = p.channel()
+        self.assertEqual((ev["content"], ev["meta"]["reply_to"]), ("hi @testbot see table", "older"))
+
+    def test_send_command_reaches_the_bot_without_a_mention(self):
+        self.tg.push(gm(1, EVE, "/send@otherbot not for me"), gm(2, EVE, "/send@testbot hello there"),
+                     gm(3, EVE, "/send@testbot"), gm(4, EVE, "@testbot last"))
+        p = self.start()
+        self.assertEqual(p.channel()["content"], "hello there")
+        self.assertEqual(p.channel()["content"], "@testbot last")
+        self.assertIn("Usage: `/send@testbot your message`", "\n".join(self.sent()))
+
+    def test_allow_group_members_off(self):
+        json.dump(dict(self.access, allowGroupMembers=False), open(f"{self.dir}/access.json", "w"))
+        self.tg.push(gm(1, EVE, "@testbot hi"), gm(2, ANN, "@testbot owner"))
+        p = self.start(); self.assertEqual(p.channel()["content"], "@testbot owner")
+
+    def test_member_rate_limit(self):
+        self.tg.push(*[gm(i, EVE, f"@testbot {i}") for i in (1, 2, 3, 4)])
+        p = self.start(RELAY_MEMBER_RATE="2")
+        self.assertEqual([p.channel()["content"] for _ in range(2)], ["@testbot 1", "@testbot 2"])
+        p.no_channel()
+        notes = [c for c in self.tg.find("sendMessage") if "hit the limit" in c["text"]]
+        self.assertEqual(len(notes), 1)  # one notice, later messages dropped quietly
+        self.assertEqual(json.loads(notes[0]["ephemeral_message_parameters"])["receiver_user_id"], MEMBER)
+        self.tg.push(gm(5, ANN, "@testbot owner is not limited")); self.assertEqual(p.channel()["content"], "@testbot owner is not limited")
+
+    def test_all_bots_capped_and_reset_by_human(self):
+        self.tg.push(gm(1, OBOT, "@testbot 1"), gm(2, OBOT, "@testbot 2"), gm(3, OBOT, "@testbot 3 (capped)"))
+        p = self.start()
+        e1 = p.channel(); self.assertEqual(e1["meta"]["from"], "Other @OtherBot [bot]")
+        self.assertEqual(p.channel()["content"], "@testbot 2"); p.no_channel()
+        self.tg.push(gm(4, ANN, "@testbot reset"), gm(5, OBOT, "@testbot after reset"))
+        self.assertEqual(p.channel()["content"], "@testbot reset"); self.assertEqual(p.channel()["content"], "@testbot after reset")
+
+    def test_bot_allowlist_when_all_bots_off(self):
+        json.dump(dict(self.access, allowAllBots=False, botAllow={str(GROUP): ["otherbot"]}), open(f"{self.dir}/access.json", "w"))
+        rogue = {"id": 6, "first_name": "Rogue", "username": "roguebot", "is_bot": True}
+        self.tg.push(gm(1, rogue, "@testbot hi"), gm(2, OBOT, "@testbot allowed"))
+        p = self.start(); self.assertEqual(p.channel()["content"], "@testbot allowed"); p.no_channel()
+
+    def test_bot_loop_guard_dedupe(self):
+        self.tg.push(gm(1, OBOT, "@testbot same"), gm(2, ANN, "@testbot human"), gm(3, OBOT, "@testbot same"))
+        p = self.start()
+        self.assertEqual([p.channel()["content"] for _ in range(2)], ["@testbot same", "@testbot human"]); p.no_channel()
+
+    def test_bot_loop_guard_min_interval(self):
+        self.tg.push(gm(1, OBOT, "@testbot a"), gm(2, OBOT, "@testbot b"))
+        p = self.start(RELAY_BOT_MIN_INTERVAL="60")
+        self.assertEqual(p.channel()["content"], "@testbot a"); p.no_channel()
+
+    def test_bot_loop_guard_timeout(self):
+        self.tg.push(gm(1, OBOT, "@testbot a"))
+        p = self.start(RELAY_BOT_TIMEOUT="-1")
+        p.no_channel(2)
+
+
+class TestButtons(Base):
+    def test_tap_clears_buttons_and_forwards(self):
+        dmchat = {"id": OWNER, "type": "private"}
+        self.tg.push(tap(1, ANN, "Yes", dmchat), tap(2, {"id": STRANGER, "first_name": "X"}, "No", dmchat))
+        p = self.start(); ev = p.channel()
+        self.assertEqual((ev["content"], ev["meta"]["kind"], ev["meta"]["message_id"], ev["meta"]["user_id"]),
+                         ("[button] Yes", "button", "50", str(OWNER)))
+        self.tg.wait_for("answerCallbackQuery", 2)
+        ans = {c["callback_query_id"]: c for c in self.tg.find("answerCallbackQuery")}
+        self.assertEqual((ans["cb1"]["text"], ans["cb2"]["text"]), ("✅ Yes", "Not allowed."))
+        self.assertEqual(self.tg.find("editMessageText")[0]["text"], "Pick one\n\n✅ Selected: Yes")
+        p.no_channel(1)
+
+    def test_approval_taps_owner_only_in_groups(self):
+        self.tg.push(tap(1, EVE, "!✅ Approve", G), tap(2, EVE, "Plain", G, mid=51, is_topic_message=True, message_thread_id=77),
+                     tap(3, ANN, "!✅ Approve", G, mid=52))
+        p = self.start()
+        ev = p.channel()  # Eve's plain (non-approval) tap is fine for group members
+        self.assertEqual((ev["content"], ev["meta"]["group"], ev["meta"]["thread_id"]), ("[button] Plain", "Team", "77"))
+        ev = p.channel()
+        self.assertEqual((ev["content"], ev["meta"]["kind"], ev["meta"]["by_owner"]), ("[approval] ✅ Approve", "button", "true"))
+        ans = {c["callback_query_id"]: c for c in self.tg.find("answerCallbackQuery")}
+        self.assertEqual((ans["cb1"]["text"], ans["cb1"]["show_alert"]), ("Only the owner can choose this.", "True"))
+        edits = [c["text"] for c in self.tg.find("editMessageText")]
+        self.assertIn("Pick one\n\n🔐 Approved: ✅ Approve (by Ann)", edits)
+
+
+class TestThinkingStreamingCommands(Base):
+    def test_thinking_draft_stop_button_and_streaming(self):
+        self.tg.push({"update_id": 1, **dm(OWNER, "write me a poem")})
+        p = self.start(); p.channel()
+        d = self.tg.wait_for("sendMessageDraft")[0]
+        self.assertEqual((d["text"], d["can_stop"]), ("", "true"))
+        did = d["draft_id"]
+        self.assertEqual(open(f"{self.dir}/thinking/{OWNER}").read(), did)
+        p.ok("send", chat=OWNER, text="Roses are red, violets are blue, this reply is streamed to you.")
+        drafts = [c for c in self.tg.find("sendMessageDraft") if c["text"]]
+        self.assertGreaterEqual(len(drafts), 3)
+        self.assertTrue(all(c["draft_id"] == did for c in drafts))
+        self.assertEqual(sorted(len(c["text"]) for c in drafts), [len(c["text"]) for c in drafts])  # growing
+        self.assertLess(self.tg.methods().index("sendMessageDraft"), self.tg.methods().index("sendRichMessage"))
+        self.assertFalse(os.path.exists(f"{self.dir}/thinking/{OWNER}"))
+        # Stop button on the Thinking… placeholder
+        self.tg.push({"update_id": 2, **dm(OWNER, "again", mid=2)}); p.channel()
+        self.tg.push({"update_id": 3, "stopped_message_generation": {"chat": {"id": OWNER, "type": "private"}}})
+        ev = p.channel()
+        self.assertEqual((ev["content"], ev["meta"]["kind"], ev["meta"]["command"], ev["meta"]["from"], ev["meta"]["chat_id"]),
+                         ("/stop", "command", "stop", "Stop button", str(OWNER)))
+        self.assertFalse(os.path.exists(f"{self.dir}/thinking/{OWNER}"))
+
+    def test_owner_commands(self):
+        self.tg.push({"update_id": 1, **dm(OWNER, "/help")}, {"update_id": 2, **dm(OWNER, "/settings", mid=2)},
+                     {"update_id": 3, **dm(OWNER, "/new", mid=3)})
+        p = self.start(RELAY_MEMBER_RATE="7")
+        ev = p.channel()
+        self.assertEqual((ev["content"], ev["meta"]["kind"], ev["meta"]["command"], ev["meta"]["from"]), ("/new", "command", "new", "Ann"))
+        self.tg.wait_for("sendRichMessage", 3); texts = self.sent()
+        self.assertIn("**Commands**", texts[0]); self.assertIn("limit 7/hour", texts[1]); self.assertIn("Starting a fresh session", texts[2])
+        self.tg.push({"update_id": 4, **dm(OWNER, "/status", mid=4)}, {"update_id": 5, **dm(OWNER, "/stop", mid=5)})
+        self.assertEqual([p.channel()["meta"]["command"] for _ in range(2)], ["status", "stop"])
+        # owner commands in a forum topic carry thread_id (group commands must name this bot: /cmd@testbot)
+        self.tg.push(gm(6, ANN, "/new@testbot", is_topic_message=True, message_thread_id=77))
+        ev = p.channel(); self.assertEqual((ev["meta"]["command"], ev["meta"]["thread_id"], ev["meta"]["chat_id"]), ("new", "77", str(GROUP)))
+        # /newavatar regenerates and shows the picture
+        self.tg.push({"update_id": 7, **dm(OWNER, "/newavatar", mid=7)})
+        self.assertTrue(self.tg.wait_for("sendPhoto"))
+        self.assertIn(b"New profile picture", self.tg.find("sendPhoto")[0]["_multipart"])
+        self.assertTrue(self.tg.find("setMyProfilePhoto"))
+        # non-owners can't run them
+        self.tg.push(gm(8, EVE, "/new @testbot"))
+        ev = p.channel(); self.assertEqual(ev["meta"]["kind"], "message")
+
+
+# ---------------------------------------------------------------- poller safety
+
+class TestGroupPhotoAndDescription(Base):
+    def test_groupphoto_always_asks_the_agent_with_context(self):
+        p = self.start()
+        self.tg.push(gm(1, EVE, "the coffee machine exploded again"), gm(2, ANN, "/groupphoto@testbot grid"))
+        ev = p.channel()
+        self.assertEqual((ev["meta"]["kind"], ev["meta"]["command"]), ("command", "groupphoto"))
+        self.assertIn("coffee machine exploded", ev["meta"]["context"])
+        self.tg.wait_for("sendRichMessage"); self.assertIn("funny", self.sent()[-1])
+        self.assertEqual(self.tg.find("setChatPhoto"), [])   # no generated grid any more
+
+    def test_set_group_photo_renders_svg(self):
+        if not shutil.which("node"): self.skipTest("node not installed")
+        # relay/render_svg.js needs Playwright and its Chromium; resolve them from relay/, as the script does.
+        if subprocess.run(["node", "-e", "process.exit(+!require('fs').existsSync(require('playwright').chromium.executablePath()))"],
+                          cwd=os.path.join(ROOT, "relay"), capture_output=True).returncode:
+            self.skipTest("playwright or its chromium not installed for node")
+        svg = os.path.join(tempfile.mkdtemp(), "photo.svg")
+        open(svg, "w").write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#fc6"/></svg>')
+        p = self.start(poll=False)
+        res = p.ok("set_group_photo", chat=GROUP, path=svg)
+        self.assertIn("rendered PNG", res)
+        body = self.tg.find("setChatPhoto")[0]["_multipart"]
+        self.assertIn(b"\x89PNG", body); self.assertIn(str(GROUP).encode(), body)
+
+    def test_set_group_photo_refuses_state_files_and_sets_description(self):
+        p = self.start(poll=False)
+        r = p.tool("set_group_photo", chat=GROUP, path=f"{self.dir}/access.json")
+        self.assertTrue(r["isError"]); self.assertIn("refusing", r["content"][0]["text"])
+        self.assertEqual(p.ok("set_group_description", chat=GROUP, text="x" * 300), "group description set")
+        d = self.tg.find("setChatDescription")[0]
+        self.assertEqual((d["chat_id"], len(d["description"])), (str(GROUP), 255))
+
+
+class TestPollerSafety(Base):
+    def test_lock_second_instance_never_polls(self):
+        p1 = self.start(); self.assertTrue(self.tg.wait_for("getUpdates"))
+        p2 = self.start(expect=None); self.assertIn("poll lock", p2.polling)
+        ev = p2.channel(); self.assertEqual(ev["meta"]["kind"], "status"); self.assertIn("poll lock", ev["content"])
+        self.assertIn("sent", p2.ok("send", chat=OWNER, text="x"))  # p2 still serves outbound tools
+        self.assertEqual(open(f"{self.dir}/poll.lock").read().strip(), str(p1.p.pid))
+
+    def test_relay_py_for_another_bot_does_not_block_polling(self):
+        """A relay.py polling a different token (e.g. a real bot on the same machine) must not make this server outbound-only."""
+        other = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)", "relay.py"],
+                                 env=dict(self.env, TELEGRAM_BOT_TOKEN="999:other-bot-token"))
+        try:
+            time.sleep(0.3); p = self.start()
+            self.assertTrue(self.tg.wait_for("getUpdates"))
+            self.assertFalse(any(m.get("method") == "notifications/claude/channel" and "already polling" in json.dumps(m) for m in p.msgs))
+        finally:
+            other.kill(); other.wait()
+
+    def test_relay_py_for_same_bot_blocks_polling(self):
+        twin = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)", "relay.py"], env=self.env)
+        try:
+            time.sleep(0.3); p = self.start(expect=None); self.assertIn("already polling", p.polling)
+            ev = p.channel(); self.assertEqual(ev["meta"]["kind"], "status"); self.assertIn("already polling", ev["content"])
+            time.sleep(0.5); self.assertEqual(self.tg.find("getUpdates"), [])
+        finally:
+            twin.kill(); twin.wait()
+
+    def test_409_backoff_stops_polling(self):
+        """In-process: the shared poller with sleep patched out; three 409s -> one status event, polling stops, lock released."""
+        self.tg.fail["getUpdates"] = (409, "Conflict: terminated by other getUpdates request")
+        env = self.env
+        drop = lambda: [sys.modules.pop(m) for m in list(sys.modules) if m == "relay" or m.startswith("relay.")]
+        sys.path.insert(0, ROOT)
+        try:
+            with mock.patch.dict(os.environ, env, clear=True):
+                drop(); rm = importlib.import_module("relay.server")
+                out = []
+                with mock.patch.object(rm, "write", out.append), mock.patch.object(rm.poller.time, "sleep", lambda s: None), \
+                        mock.patch.object(rm.telegram, "typing_loop", lambda: None):
+                    self.assertTrue(rm.poller.acquire_lock())
+                    t = threading.Thread(target=rm.poller.run, kwargs={"status": rm.status}, daemon=True); t.start(); t.join(10)
+                self.assertFalse(t.is_alive())
+                self.assertEqual(len(self.tg.find("getUpdates")), 3)
+                self.assertEqual(len(out), 1); self.assertIn("409 Conflict", out[0]["params"]["content"])
+                self.assertEqual(out[0]["params"]["meta"]["kind"], "status")
+                self.assertIsNone(rm.poller._LOCK)   # released, so wait.sh reports RELAY_DOWN and start_polling can retry
+                # the token is redacted from anything the server writes
+                self.assertEqual(rm.red(f"x {FAKE_TOKEN} y"), "x *** y")
+        finally:
+            sys.path.remove(ROOT); drop()
+
+
+class TestRouterTools(Base):
+    """The Claude router's tools: worker messages and the route file are handled in code, not by the router."""
+
+    def setUp(self):
+        super().setUp()
+        self.p = self.start(poll=False)
+        self.assertEqual(self.p.ok("router_setup", session_id="session_R"), "router set up")
+        self.assertIn("route -1009 -> session_G", self.p.ok("route_set", key=str(GROUP), session_id="session_G", title="Team"))
+        self.p.ok("route_set", key=str(OWNER), session_id="session_A", title="Ann")
+
+    def test_reply_goes_to_telegram_unchanged_and_fixed(self):
+        out = self.p.ok("forward_worker_message", text=f"REPLY {GROUP}\n**News**\nShipped login • fixed search\nBUTTONS: A | B")
+        self.assertIn("sent 1", out)
+        rm = json.loads(self.tg.find("sendRichMessage")[0]["rich_message"])["markdown"]
+        self.assertEqual(rm, "**News**\n\n- Shipped login\n- fixed search")
+        self.assertEqual(self.tg.find("sendRichMessage")[0]["chat_id"], str(GROUP))
+
+    def test_only_routed_chats_and_real_worker_messages(self):
+        for text in ("REPLY 222\nhi", "hello there", f"REPLY {GROUP}\n", "REPLY"):
+            with self.subTest(text):
+                r = self.p.tool("forward_worker_message", text=text)
+                self.assertTrue(r.get("isError"), r)
+        self.assertEqual(self.tg.find("sendRichMessage") + self.tg.find("sendMessage"), [])
+
+    def test_skip_progress_and_claim(self):
+        self.assertEqual(self.p.ok("forward_worker_message", text="SKIP"), "skipped")
+        self.p.ok("forward_worker_message", text=f"PROGRESS {OWNER}\n🔍 searching")
+        self.assertEqual(self.tg.find("sendMessage")[0]["text"], "⏳ 🔍 searching")
+        self.assertFalse(self.p.tool("forward_worker_message", text=f"CLAIM {GROUP} 5").get("isError"))
+
+    def test_reply_with_inline_claim(self):
+        """REPLY <target> claim=<message_id> claims and quotes that smart-mode message: no separate CLAIM round trip."""
+        json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
+        self.p.ok("start_polling")
+        self.tg.push(gm(1, EVE, "bot, is the build green?"), gm(2, ANN, "nice weather"))
+        self.p.channel(); self.p.channel()
+        self.assertIn("sent 1", self.p.ok("forward_worker_message", text=f"REPLY {GROUP} claim=1\nIt is ✅"))
+        sent = self.tg.find("sendRichMessage")[-1]
+        self.assertEqual(json.loads(sent["rich_message"])["markdown"], "It is ✅")
+        self.assertEqual(json.loads(sent["reply_parameters"])["message_id"], 1)
+        self.assertEqual([int(x["message_id"]) for x in self.tg.find("setMessageReaction")], [1])
+        self.assertTrue(self.p.tool("forward_worker_message", text=f"REPLY {GROUP} claim=2").get("isError"))   # no text
+
+    def test_group_description_is_applied_and_confirmed(self):
+        self.p.ok("forward_worker_message", text=f"GROUPDESC {GROUP}\nWe ship things.")
+        self.assertEqual(self.tg.find("setChatDescription")[0]["description"], "We ship things.")
+        self.assertIn("description", json.loads(self.tg.find("sendRichMessage")[-1]["rich_message"])["markdown"])
+
+    def test_summary_returns_the_successor_actions(self):
+        out = self.p.ok("forward_worker_message", text="SUMMARY session_G\nThey like short answers.")
+        self.assertTrue(out.startswith("ACTIONS\n1. create_session"), out)
+        self.assertIn("They like short answers.", out)
+        self.assertIn('then: telegram-relay route_replace {"old": "session_G", "new": "<new session id>"}', out)
+        self.assertEqual(self.p.ok("route_replace", old="session_G", new="session_H"), "moved 1 route(s) to session_H")
+        self.assertEqual(json.load(open(f"{self.dir}/routes.json"))[str(GROUP)], {"id": "session_H", "name": "Team"})
+
+    def test_size_check_and_worker_lost(self):
+        out = self.p.ok("size_check", results=[{"session_id": "session_A", "status_bucket": "completed",
+                                                "external_metadata": {"context_usage": {"used_tokens": 999999}}}])
+        self.assertIn("SUMMARY session_A", out)
+        out = self.p.ok("worker_lost", session_id="session_A", message="EVENT {}")
+        self.assertTrue(out.startswith("ACTIONS\n1. create_session"), out)
+        self.assertNotIn(str(OWNER), json.load(open(f"{self.dir}/routes.json")))
+
+    def test_bad_route_keys_are_refused(self):
+        self.assertTrue(self.p.tool("route_set", key="../x", session_id="s").get("isError"))
+
+
+class TestInboxAndStartPolling(Base):
+    """The default setup (Claude Code on the web): start_polling from the router, events into inbox.jsonl, wait.sh wakes it."""
+
+    def setUp(self):
+        super().setUp(); self.env.pop("RELAY_EVENTS")   # the default: inbox
+
+    def inbox(self):
+        try: return [json.loads(l) for l in open(f"{self.dir}/inbox.jsonl")]
+        except FileNotFoundError: return []
+
+    def until(self, pred, timeout=10):
+        end = time.time() + timeout
+        while time.time() < end:
+            v = pred()
+            if v: return v
+            time.sleep(0.1)
+        raise AssertionError("timeout")
+
+    def wait_sh(self, timeout=30):
+        env = dict(self.env, RELAY_BATCH_SECS="0.2", RELAY_UNFINISHED_SECS="0.2")
+        return subprocess.run(["bash", os.path.join(ROOT, "platforms", "claude", "run", "wait.sh"), "--raw"], env=env, capture_output=True, text=True, timeout=timeout).stdout
+
+    def test_no_polling_until_start_polling(self):
+        p = self.start(poll=False); time.sleep(1)
+        self.assertEqual(self.tg.find("getUpdates"), [])
+        self.assertEqual(p.ok("start_polling"), "polling")
+        self.assertTrue(self.tg.wait_for("getUpdates"))
+        self.assertEqual(p.ok("start_polling"), "already polling")
+
+    def test_events_go_to_inbox_unchanged_and_wait_sh_prints_them(self):
+        self.assertIn("RELAY_DOWN", self.wait_sh())   # nobody polls yet
+        p = self.start(poll=False); p.ok("start_polling")
+        self.tg.push({"update_id": 1, **dm(OWNER, "hello")})
+        evs = self.until(self.inbox)
+        self.assertEqual(evs, [{"chat_id": OWNER, "from": "Ann @ann", "text": "hello"}])
+        p.no_channel(1)   # nothing pushed as a channel event in inbox mode
+        self.assertEqual([json.loads(l) for l in self.wait_sh().splitlines()], evs)
+
+    def test_system_events_in_the_inbox_unchanged(self):
+        """The exact JSON of the system events: the contract with every platform's router."""
+        a = dict(self.access, dmPolicy="pairing"); json.dump(a, open(f"{self.dir}/access.json", "w"))
+        p = self.start(poll=False); p.ok("start_polling")
+        ann = {"id": OWNER, "first_name": "Ann", "username": "ann"}
+        self.tg.push(
+            {"update_id": 1, "my_chat_member": {"chat": {"id": -5, "type": "group", "title": "New"}, "from": ann,
+                                                "old_chat_member": {"status": "left"}, "new_chat_member": {"status": "member"}}},
+            {"update_id": 2, "my_chat_member": {"chat": {"id": -5, "type": "group", "title": "New"}, "from": ann,
+                                                "old_chat_member": {"status": "member"}, "new_chat_member": {"status": "left"}}},
+            {"update_id": 3, **dm(444, "hi", frm={"id": 444, "first_name": "Zed"})})
+        evs = self.until(lambda: (lambda e: e if len(e) >= 3 else None)(self.inbox()))
+        code = next(iter(json.load(open(f"{self.dir}/access.json"))["pending"]))
+        self.assertEqual([json.dumps(e) for e in evs], [
+            '{"group_added": -5, "group": "New", "added_by": "Ann"}',
+            '{"group_removed": -5, "group": "New"}',
+            '{"pairing_request": "%s", "from": "Zed"}' % code])
+
+    def test_dev_flag_reaches_inbox(self):
+        p = self.start(poll=False, RELAY_DEV_MODE="1"); p.ok("start_polling")
+        self.tg.push({"update_id": 1, **dm(OWNER, "resync")})
+        self.assertEqual(self.until(self.inbox)[0].get("dev"), True)
+
+    def test_dev_flag_on_owner_dm_taps_reaches_inbox(self):
+        p = self.start(poll=False, RELAY_DEV_MODE="1"); p.ok("start_polling")
+        ann = {"id": OWNER, "first_name": "Ann"}
+        self.tg.push(tap(1, ann, "Yes", {"id": OWNER, "type": "private"}, text="🛠️ Router: go?"), tap(2, ann, "Yes", G))
+        evs = self.until(lambda: (lambda e: e if len(e) >= 2 else None)(self.inbox()))
+        self.assertEqual([(e["chat_id"], e.get("dev"), e.get("reply_to")) for e in evs], [(OWNER, True, "🛠️ Router: go?"), (GROUP, None, None)])
+
+    def test_status_notices_go_to_inbox(self):
+        twin = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)", "relay.py"], env=self.env)
+        try:
+            time.sleep(0.3); p = self.start(poll=False)
+            self.assertIn("already polling", p.ok("start_polling"))
+            self.assertIn("already polling", self.until(self.inbox)[0]["status"])
+        finally:
+            twin.kill(); twin.wait()
+
+    def test_reply_only_when_another_poller_serves_the_bot(self):
+        """GrokBot: its poller holds the bot, so the MCP server offers only the reply tools, with no flags."""
+        holder = subprocess.Popen([sys.executable, "-I", "-c",
+                                   "import fcntl,sys,time; f=open(sys.argv[1],'a+'); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(60)",
+                                   f"{self.dir}/poll.lock"])
+        try:
+            time.sleep(0.3); p = self.start(poll=False)
+            names = {t["name"] for t in p.request("tools/list")["result"]["tools"]}
+            self.assertNotIn("start_polling", names); self.assertIn("send", names)
+            r = p.tool("start_polling"); self.assertNotEqual(r["content"][0]["text"], "polling")
+            self.assertIn("sent 1", p.ok("send", chat=OWNER, text="hi"))
+            self.assertEqual(self.tg.find("getUpdates"), [])
+        finally:
+            holder.kill(); holder.wait()
+
+    def test_grokbot_poller_holds_the_same_lock(self):
+        p = self.start(poll=False); p.ok("start_polling"); self.tg.wait_for("getUpdates")
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "platforms", "grokbot", "run", "poller.py")],
+                           env=dict(self.env, TELEGRAM_BOT_TOKEN="999:other", RELAY_WEBHOOK_URL="http://127.0.0.1:1/"),
+                           capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(r.returncode, 0); self.assertIn("poll.lock", r.stderr)
+
+
+class TestOfficialClient(Base):
+    """Handshake with the official MCP Python SDK client (skipped if `mcp` isn't installed)."""
+
+    def test_sdk_client(self):
+        try:
+            from mcp import ClientSession, StdioServerParameters
+            from mcp.client.stdio import stdio_client
+        except ImportError:
+            self.skipTest("mcp SDK not installed")
+        self.tg.push({"update_id": 1, **dm(OWNER, "from sdk test", mid=9)})
+        import anyio
+        env = self.env; seen = []
+
+        async def run():
+            # The SDK drops notifications it has no type for (1.x logs "Failed to validate notification"; 2.x needs a
+            # binding), so record the channel events from the raw stream, before the session sees them.
+            params = StdioServerParameters(command=sys.executable, args=["-I", SERVER], env=env)
+            async with stdio_client(params) as (r, w):
+                tap_send, tap_recv = anyio.create_memory_object_stream(100)
+
+                async def tap():
+                    async with tap_send:
+                        async for m in r:
+                            if "notifications/claude/channel" in repr(m): seen.append(m)
+                            await tap_send.send(m)
+                async with anyio.create_task_group() as tg:
+                    tg.start_soon(tap)
+                    async with ClientSession(tap_recv, w) as s:
+                        init = await s.initialize()
+                        await s.call_tool("start_polling", {})
+                        tools = await s.list_tools()
+                        res = await s.call_tool("send", {"chat": OWNER, "text": "via sdk"})
+                        for _ in range(50):
+                            if any("from sdk test" in repr(m) for m in seen): break
+                            await asyncio.sleep(0.1)
+                    tg.cancel_scope.cancel()
+                    return init, tools, res
+
+        init, tools, res = asyncio.run(run())
+        self.assertIn("claude/channel", init.capabilities.experimental)
+        self.assertEqual({t.name for t in tools.tools}, {"send", "edit", "react", "send_file", "progress", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image",
+                                 "forward_worker_message", "route_set", "route_replace", "worker_lost", "router_setup", "size_check"})
+        self.assertFalse(getattr(res, "isError", None) or getattr(res, "is_error", None)); self.assertEqual(json.loads(self.tg.find("sendRichMessage")[0]["rich_message"])["markdown"], "via sdk")
+        self.assertTrue(any("from sdk test" in repr(m) for m in seen), seen)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,87 @@
+"""A fake Telegram Bot API for tests (stdlib HTTP server). Never talks to the real API."""
+import json, os, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
+
+FAKE_TOKEN = "123456:FAKE-test-token"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+
+
+def clean_env(**extra):
+    """os.environ without any real Telegram/relay settings, plus a FAKE token and `extra`."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_"))}
+    env.update(TELEGRAM_BOT_TOKEN=FAKE_TOKEN, RELAY_CA_BUNDLE="/nonexistent")
+    env.update(extra)
+    return env
+
+
+class FakeTelegram(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.calls = []; self.updates = []; self.mid = 1000; self.lock = threading.Lock()
+        self.fail = {}          # method -> (http_code, description): always fail that method
+        self.rich = True        # False: sendRichMessage is rejected (exercise the HTML fallback)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    @property
+    def base(self): return f"http://127.0.0.1:{self.server_address[1]}"
+
+    def handle_error(self, request, client_address): pass  # clients killed mid-poll (broken pipe) are expected
+
+    def find(self, method): return [p for m, p in self.calls if m == method]
+
+    def methods(self): return [m for m, _ in self.calls]
+
+    def push(self, *updates):
+        with self.lock: self.updates.extend(updates)
+
+    def wait_for(self, method, n=1, timeout=8):
+        end = time.time() + timeout
+        while len(self.find(method)) < n and time.time() < end: time.sleep(0.05)
+        return self.find(method)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def reply(self, code, obj=None, raw=None):
+        body = raw if raw is not None else json.dumps(obj).encode()
+        self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    def err(self, code, desc):
+        return self.reply(code, {"ok": False, "error_code": code, "description": desc})
+
+    def do_GET(self):
+        assert self.path.startswith(f"/file/bot{FAKE_TOKEN}/"), self.path
+        self.reply(200, raw=b"\xff\xd8fakejpeg")
+
+    def do_POST(self):
+        srv = self.server; tok, method = self.path.split("/")[1:3]
+        assert tok == f"bot{FAKE_TOKEN}", self.path
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.headers.get("Content-Type", "").startswith("multipart/"):
+            p = {"_multipart": body}
+        else:
+            p = {k: v[0] for k, v in parse_qs(body.decode(), keep_blank_values=True).items()}
+        with srv.lock: srv.calls.append((method, p))
+        if method in srv.fail:
+            return self.err(*srv.fail[method])
+        if method == "getUpdates":
+            with srv.lock: ups, srv.updates = srv.updates, []
+            if not ups: time.sleep(0.2)
+            return self.reply(200, {"ok": True, "result": ups})
+        if method == "getMe": return self.reply(200, {"ok": True, "result": {"id": 999, "is_bot": True, "username": "testbot"}})
+        if method == "getChatMember": return self.reply(200, {"ok": True, "result": {"status": "administrator", "custom_title": "Helper", "can_change_info": True}})
+        if method == "getFile": return self.reply(200, {"ok": True, "result": {"file_path": "photos/x.jpg"}})
+        if method == "sendRichMessage" and not srv.rich:
+            return self.err(400, "Bad Request: method not supported")
+        if method in ("sendMessage", "editMessageText") and p.get("parse_mode") == "HTML" and "<b" in p.get("text", "") and "</b>" not in p.get("text", ""):
+            return self.err(400, "Bad Request: can't parse entities")
+        if method == "sendMessage" and len(p.get("text", "")) > 4096:
+            return self.err(400, "Bad Request: message is too long")
+        if method in ("sendMessage", "sendRichMessage", "sendPhoto", "sendDocument"):
+            with srv.lock: srv.mid += 1; mid = srv.mid
+            return self.reply(200, {"ok": True, "result": {"message_id": mid}})
+        return self.reply(200, {"ok": True, "result": True})

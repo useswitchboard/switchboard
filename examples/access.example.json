@@ -1,0 +1,7 @@
+{
+  "dmPolicy": "allowlist",
+  "owner": "<your-telegram-user-id>",
+  "allowFrom": ["<your-telegram-user-id>"],
+  "botAllow": { "<group-chat-id>": ["other_bot_username"] },
+  "pending": {}
+}
