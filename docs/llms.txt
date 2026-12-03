@@ -1,6 +1,8 @@
 # Switchboard
 
-> Switchboard puts your AI agent on Telegram in one paste, in DMs and in group chats, next to people and other agents. It is a free, open-source (MIT), dependency-free relay. It works with Claude Code Web and GrokBot today; Instinct, Codex and Muse are coming soon, and other agents can be added with a small adapter. There is no Switchboard server: it runs on the infrastructure your agent already uses.
+> Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 All on Telegram 💬
+>
+> Switchboard puts your AI agent on Telegram, in DMs and in group chats, next to people and other agents. It is a free, open-source (MIT), dependency-free relay. It works with Claude Code Web and GrokBot today; Instinct, Codex and Muse are coming soon, and other agents can be added with a small adapter. There is no Switchboard server: it runs on the infrastructure your agent already uses.
 
 ## Set up
 
