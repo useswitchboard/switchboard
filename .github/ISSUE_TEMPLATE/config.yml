@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 💬 Questions and ideas
+    url: https://github.com/useswitchboard/switchboard/discussions
+    about: Ask how to set something up, or share what you built.
+  - name: 🔒 Security problem
+    url: https://github.com/useswitchboard/switchboard/security/advisories/new
+    about: Report it privately, not in a public issue.
