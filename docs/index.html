@@ -135,10 +135,14 @@
 }
 </script>
 <link rel="icon" href="assets/logos/switchboard.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" href="assets/fonts/poppins-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+/* Poppins, self-hosted (latin subset, SIL OFL: assets/fonts/OFL.txt) */
+@font-face { font-family: "Poppins"; font-style: normal; font-weight: 400; font-display: swap; src: url(assets/fonts/poppins-400.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Poppins"; font-style: normal; font-weight: 500; font-display: swap; src: url(assets/fonts/poppins-500.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Poppins"; font-style: normal; font-weight: 600; font-display: swap; src: url(assets/fonts/poppins-600.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Poppins"; font-style: normal; font-weight: 700; font-display: swap; src: url(assets/fonts/poppins-700.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 :root {
   --bg: #f6f7f7;
   --surface: #ffffff;
@@ -159,8 +163,8 @@
   --shadow: 0 1px 2px rgba(18,26,29,.06), 0 4px 14px rgba(18,26,29,.06);
   /* Telegram (light) */
   --tg-head: #ffffff; --tg-wall: #c8dbb4; --tg-wall-2: #a9c9a6; --tg-in: #ffffff; --tg-out: #effdde; --tg-text: #000000;
-  --tg-time: #8a9aa6; --tg-time-out: #5fae5a; --tg-link: #168acd; --tg-svc: rgba(60, 80, 60, .38); --tg-btn: rgba(60, 80, 60, .32);
-  --tg-sub: #8a9aa6; --tg-bar: #ffffff; --tg-icon: #8d969c;
+  --tg-time: #66727b; --tg-time-out: #447d41; --tg-link: #1377b0; --tg-svc: rgba(60, 80, 60, .38); --tg-btn: rgba(60, 80, 60, .32);
+  --tg-sub: #66727b; --tg-bar: #ffffff; --tg-icon: #6f767b;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sans: "Poppins", system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
   --emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
@@ -172,8 +176,8 @@
     --accent: #7aaeff; --accent-soft: #1b2a40; --on: #3ccf8e; --off: #33434a; --jack: #1d282c; --jack-ring: #5c6e75; --hole: #070b0c; --avatar: #e3e9ea; --tint-before: #1c1414; --tint-now: #0f1d16;
     --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px rgba(0,0,0,.25);
     --tg-head: #17212b; --tg-wall: #0e1621; --tg-wall-2: #0e1621; --tg-in: #182533; --tg-out: #2b5278; --tg-text: #f5f5f5;
-    --tg-time: #6d8396; --tg-time-out: #7da8d3; --tg-link: #71baf2; --tg-svc: rgba(0,0,0,.35); --tg-btn: rgba(255,255,255,.08);
-    --tg-sub: #6d8396; --tg-bar: #17212b; --tg-icon: #6d8396;
+    --tg-time: #7b8fa0; --tg-time-out: #aac6e2; --tg-link: #71baf2; --tg-svc: rgba(0,0,0,.35); --tg-btn: rgba(255,255,255,.08);
+    --tg-sub: #7b8fa0; --tg-bar: #17212b; --tg-icon: #7b8fa0;
     color-scheme: dark;
   }
 }
@@ -182,8 +186,8 @@
   --accent: #7aaeff; --accent-soft: #1b2a40; --on: #3ccf8e; --off: #33434a; --jack: #1d282c; --jack-ring: #5c6e75; --hole: #070b0c; --avatar: #e3e9ea; --tint-before: #1c1414; --tint-now: #0f1d16;
   --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px rgba(0,0,0,.25);
   --tg-head: #17212b; --tg-wall: #0e1621; --tg-wall-2: #0e1621; --tg-in: #182533; --tg-out: #2b5278; --tg-text: #f5f5f5;
-  --tg-time: #6d8396; --tg-time-out: #7da8d3; --tg-link: #71baf2; --tg-svc: rgba(0,0,0,.35); --tg-btn: rgba(255,255,255,.08);
-  --tg-sub: #6d8396; --tg-bar: #17212b; --tg-icon: #6d8396;
+  --tg-time: #7b8fa0; --tg-time-out: #aac6e2; --tg-link: #71baf2; --tg-svc: rgba(0,0,0,.35); --tg-btn: rgba(255,255,255,.08);
+  --tg-sub: #7b8fa0; --tg-bar: #17212b; --tg-icon: #7b8fa0;
   color-scheme: dark;
 }
 
@@ -222,8 +226,8 @@ h1 { font: 600 clamp(38px, 6vw, 78px)/1.12 var(--sans); letter-spacing: -0.03em;
   transition: width .55s cubic-bezier(.3,.8,.2,1); }
 .slot .it { position: absolute; left: 0; top: 0; line-height: 1.2em; display: inline-flex; align-items: center; gap: .2em; white-space: nowrap;
   transition: transform .55s cubic-bezier(.3,.8,.2,1), opacity .4s ease; }
-.slot .it.below { transform: translateY(90%); opacity: 0; }
-.slot .it.above { transform: translateY(-90%); opacity: 0; }
+.slot .it.below { transform: translateY(110%); } /* slide only (no fade): the slot clips it, and the text never dips below contrast mid-swap */
+.slot .it.above { transform: translateY(-110%); }
 .slot .ic { width: .82em; height: .82em; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--avatar); border: 1px solid var(--line); }
 .slot .ic img { width: .5em; height: .5em; }
 .slot .ic.g { border: 0; font: .48em/1 var(--emoji); width: 1.7em; height: 1.7em; }
@@ -413,7 +417,9 @@ h1 { font: 600 clamp(38px, 6vw, 78px)/1.12 var(--sans); letter-spacing: -0.03em;
   position: relative; background: var(--tg-in); color: var(--tg-text); border-radius: 14px 14px 14px 4px;
   padding: 5px 10px 6px; font-size: 14.5px; line-height: 1.38; box-shadow: 0 1px 1px rgba(0,0,0,.12); min-width: 0;
 }
-.bub .from { display: block; font-weight: 600; font-size: 13.5px; line-height: 1.35; }
+.bub .from { display: block; font-weight: 600; font-size: 13.5px; line-height: 1.35; color: color-mix(in srgb, var(--nc) 73%, #000); } /* Telegram's name colours, darkened to stay readable on white */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bub .from { color: var(--nc); } }
+:root[data-theme="dark"] .bub .from { color: var(--nc); }
 .bub .txt { overflow-wrap: anywhere; }
 .bub .at { color: var(--tg-link); }
 .bub .t { float: right; margin: 6px 0 -4px 10px; font-size: 11.5px; line-height: 1; color: var(--tg-time); white-space: nowrap; }
@@ -475,9 +481,9 @@ section.band { padding: 112px 0; }
   background: var(--surface); border: 2px solid var(--line); box-shadow: var(--shadow);
   transition: border-color .35s, background-color .35s, transform .35s cubic-bezier(.3,1.5,.5,1), filter .35s, opacity .35s;
 }
-.steps li > div { padding-top: 2px; transition: opacity .35s, transform .35s ease-out; }
+.steps li > div { padding-top: 2px; transition: color .35s, transform .35s ease-out; }
 .steps.scroll li:not(.on)::before { filter: grayscale(1); opacity: .45; transform: scale(.85); }
-.steps.scroll li:not(.on) > div { opacity: .4; transform: translateX(-6px); }
+.steps.scroll li:not(.on) > div { color: var(--ink-2); transform: translateX(-6px); }
 .steps li.on::before { border-color: var(--on); }
 .steps span { color: var(--ink-2); font-size: 16px; }
 .e-inline { font-family: var(--emoji); font-weight: 400; margin-right: 6px; }
@@ -730,7 +736,7 @@ section.band { padding: 112px 0; }
 .ai-b .pic, .ai-u .pic { width: 170px; max-width: 100%; }
 .ai-b img.mk { width: 18px; height: 18px; flex: none; margin-top: 2px; border-radius: 50%; background: var(--avatar); padding: 2px; }
 .ai-in { margin: 6px 10px 22px; border-radius: 20px; padding: 9px 14px; font-size: 12.5px; background: #1e1e22; color: #8b8b93; }
-.ai.light .ai-in { background: #fff; color: #8f8b80; border: 1px solid #e3dfd4; }
+.ai.light .ai-in { background: #fff; color: #78756c; border: 1px solid #e3dfd4; }
 .toast { position: absolute; left: 50%; bottom: 46%; transform: translateX(-50%); background: rgba(20,20,22,.86); color: #fff; font-size: 12.5px; font-weight: 500; padding: 7px 14px; border-radius: 18px; z-index: 7; white-space: nowrap; opacity: 0; pointer-events: none; }
 .toast.show { animation: toast 1.2s ease-out both; }
 @keyframes toast { 0% { opacity: 0; transform: translate(-50%, 8px) scale(.95); } 15%, 75% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
@@ -1322,7 +1328,7 @@ document.addEventListener('click', function (ev) {
     if (m.type === 's') return '<div class="tsvc' + n + '">' + m.html + '</div>';
     var out = m.from === YOU;
     var h = '<div class="tm' + (out ? ' out' : '') + n + '"><div class="ava" aria-hidden="true">' + avHTML(m.from) + '</div><div class="bub">' +
-      (out ? '' : '<span class="from" style="color:' + m.from.col + '">' + esc(m.from.name) + '</span>') +
+      (out ? '' : '<span class="from" style="--nc:' + m.from.col + '">' + esc(m.from.name) + '</span>') +
       '<span class="txt">' + m.html + '</span><span class="t">' + m.t + (out ? ' ✓✓' : '') + '</span></div></div>';
     if (m.kb) h += '<div class="kb' + n + '" aria-hidden="true">' + m.kb.map(function (b) { return '<span>' + b + '</span>'; }).join('') + '</div>';
     return h;
@@ -1688,7 +1694,7 @@ document.addEventListener('click', function (ev) {
   // message builders
   function tin(who, html, t) {
     var p = PEOPLE[who];
-    return '<div class="tm"><div class="ava" aria-hidden="true">' + p.av + '</div><div class="bub"><span class="from" style="color:' + p.col + '">' + p.name + '</span><span class="txt">' + html + '</span><span class="t">' + t + '</span></div></div>';
+    return '<div class="tm"><div class="ava" aria-hidden="true">' + p.av + '</div><div class="bub"><span class="from" style="--nc:' + p.col + '">' + p.name + '</span><span class="txt">' + html + '</span><span class="t">' + t + '</span></div></div>';
   }
   function tout(html, t) { return '<div class="tm out"><div class="bub"><span class="txt">' + html + '</span><span class="t">' + t + ' ✓✓</span></div></div>'; }
   function at(h) { return '<span class="at">@' + h + '</span>'; }
