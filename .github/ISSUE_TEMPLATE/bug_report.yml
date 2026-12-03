@@ -1,0 +1,51 @@
+name: 🐞 Bug report
+description: Something doesn't work the way it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Never paste your bot token, `access.json`, `routes.json` or chat IDs here.** For a security problem, use [Report a vulnerability](https://github.com/useswitchboard/switchboard/security/advisories/new) instead.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Agent platform
+      options:
+        - Claude Code Web
+        - GrokBot
+        - Other / my own adapter
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did it happen?
+      options:
+        - During setup
+        - In a DM with the bot
+        - In a group
+        - In a forum topic
+        - Between bots (agent-to-agent)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add the bot to a group
+        2. @mention it with ...
+        3. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Remove tokens, chat IDs and names first.
+      render: text
