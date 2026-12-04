@@ -306,6 +306,52 @@ class TestInbound(Base):
         self.assertEqual(p.channel()["content"], "me")  # stranger dropped silently
 
 
+class TestShare(Base):
+    """Get your own: the pointers to Switchboard where people meet a bot that isn't theirs (relay/share.py)."""
+
+    def test_stranger_dm_gets_one_pointer_a_week(self):
+        self.tg.push({"update_id": 1, **dm(STRANGER, "hi", frm={"id": STRANGER, "first_name": "Bo"})})
+        p = self.start(); self.tg.wait_for("sendRichMessage")
+        text = self.sent()[0]
+        self.assertIn("only chat with my owner", text)
+        self.assertIn("utm_medium=dm", text)
+        self.tg.push({"update_id": 2, **dm(STRANGER, "hello?", mid=2, frm={"id": STRANGER, "first_name": "Bo"})},
+                     {"update_id": 3, **dm(OWNER, "me", mid=3)})
+        self.assertEqual(p.channel()["content"], "me")            # the stranger never reaches the agent
+        self.assertEqual(sum("only chat with my owner" in t for t in self.sent()), 1)   # and is told once
+        self.assertIn(str(STRANGER), json.load(open(f"{self.dir}/share.json"))["dm"])
+
+    def test_profile_text_filled_once_and_never_over_the_owners(self):
+        p = self.start(); self.tg.wait_for("setMyShortDescription")
+        self.assertIn("Switchboard", self.tg.find("setMyDescription")[0]["description"])
+        self.assertLessEqual(len(self.tg.find("setMyShortDescription")[0]["short_description"]), 120)
+        self.assertLessEqual(len(self.tg.find("setMyDescription")[0]["description"]), 512)
+        p.close(); self.procs.remove(p); self.tg.calls.clear()
+        p = self.start(); self.tg.wait_for("getUpdates"); time.sleep(0.3)
+        self.assertEqual(self.tg.find("getMyDescription"), [])     # done once per install
+
+    def test_profile_keeps_the_owners_own_text(self):
+        self.tg.profile = {"description": "Ann's family helper", "short_description": ""}
+        self.start(); self.tg.wait_for("setMyShortDescription")
+        self.assertEqual(self.tg.find("setMyDescription"), [])
+
+    def test_group_welcome_and_help_point_to_switchboard(self):
+        self.tg.push({"update_id": 1, "my_chat_member": {"chat": {"id": -2003, "type": "group", "title": "Fam"}, "from": ANN,
+                                                         "old_chat_member": {"status": "left"}, "new_chat_member": {"status": "member"}}},
+                     gm(2, EVE, "/help@testbot"))
+        self.start(); self.tg.wait_for("sendRichMessage")
+        welcome = next(p for m, p in self.tg.calls if m == "sendMessage" and p["text"].startswith("👋 Hi! Ann added me"))
+        self.assertEqual(welcome["parse_mode"], "HTML"); self.assertIn("utm_medium=welcome", welcome["text"])
+        self.assertIn("utm_medium=group", self.sent()[-1])
+
+    def test_relay_share_off(self):
+        self.tg.push({"update_id": 1, **dm(STRANGER, "hi", frm={"id": STRANGER, "first_name": "Bo"})},
+                     gm(2, EVE, "/help@testbot"), {"update_id": 3, **dm(OWNER, "me", mid=3)})
+        p = self.start(RELAY_SHARE="0"); p.channel(); self.tg.wait_for("sendRichMessage")
+        self.assertFalse(any("Switchboard" in t for t in self.sent()))
+        self.assertEqual((self.tg.find("getMyDescription"), self.tg.find("setMyDescription")), ([], []))
+
+
 class TestOwnerAndIdentity(Base):
     access = None  # fresh bot: no access.json
 
