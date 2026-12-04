@@ -99,11 +99,15 @@ Currently Claude Code, GrokBot and Muse. Want yours in? A new platform is just a
 
 </details>
 <details>
-<summary><b>Muse asks whether to go ahead with the setup. Is that OK?</b></summary>
+<summary><b>Muse asks me to approve things during setup. Is that OK?</b></summary>
 
-Yes, say yes.
-Muse checks every web page it's asked to follow, and the setup page has it download and run code, so Muse asks you to confirm once.
-That's Muse protecting you, as it should: only say yes to a link you trust, like this repo's own `SETUP.md`.
+Yes. Muse checks with you before it follows a web page or goes online, so a first setup asks a few times:
+
+- **Go ahead with the setup?** The setup page has Muse download and run code. Say yes.
+- **Share info with github.com** and **Web access for this task**: Muse downloads Switchboard from GitHub. Allow them.
+- **Connect** (Telegram Bot): paste your bot's token there, never in the chat.
+
+That's Muse protecting you, as it should: only approve these for a link you trust, like this repo's own `SETUP.md`.
 
 </details>
 <details>
