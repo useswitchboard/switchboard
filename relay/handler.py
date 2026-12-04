@@ -183,6 +183,11 @@ def owner_command(m, text):
 # The group keeps everything: its settings, its routes (so the same agent session), its buffered context.
 
 WELCOMED = {}   # chat id -> [(chat, message_id)] of the join notices sent this run (removed if the join was a migration)
+# A join into a supergroup may be a migration whose service messages Telegram delivers a moment later (seen live:
+# about 2s, in the next batch). Its welcome, owner notice and group_added wait JOIN_WAIT seconds; a migration in
+# that time cancels them, so nothing is posted and deleted again. chat id -> (due time, welcome args)
+JOIN_WAIT = 5
+PENDING_JOINS = {}
 MOVE_DIRS = ("thread", "typing", "stopped")       # per-chat state that stays valid in the new chat
 DROP_DIRS = ("quote", "maybemsg", "progress")     # message ids of the old chat: they mean nothing in the new one
 
@@ -214,6 +219,7 @@ def migrate(old, new, title=""):
     if o in allow:
         allow[n] = list(dict.fromkeys(allow.get(n, []) + allow.pop(o))); changed = True
     if changed: save(a); set_commands()
+    PENDING_JOINS.pop(n, None)   # a join still waiting for its welcome was this migration: no welcome at all
     if joined_first:   # that join already sent a welcome and an owner notice: take the duplicates back
         for chat, mid in WELCOMED.pop(n, []):
             try: call("deleteMessage", chat_id=chat, message_id=mid)
@@ -258,6 +264,29 @@ def migrations_first(updates):
         except Exception as e: print(f"migration {mig} failed: {e}", file=sys.stderr, flush=True)
 
 
+def _welcome(chat, title, wname, owner, u):
+    """Greet a group the owner added, tell the owner, and emit group_added."""
+    sent = []
+    try: sent.append((chat, call("sendMessage", chat_id=chat, text=f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")["result"]["message_id"]))
+    except Exception: pass
+    if owner:
+        try: sent.append((owner, call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")["result"]["message_id"]))
+        except Exception: pass
+    WELCOMED[str(chat)] = sent
+    emit({"group_added": chat, "group": title, "added_by": wname}, u)
+
+
+def flush_joins(now=None):
+    """Welcome the supergroup joins that waited JOIN_WAIT with no migration. Returns the seconds until the next one
+    is due (the poller polls no longer than that), or None when none is waiting."""
+    now = time.time() if now is None else now
+    for k, (due, args) in list(PENDING_JOINS.items()):
+        if due <= now:
+            PENDING_JOINS.pop(k, None)
+            if k in load().get("groups", {}): _welcome(*args)   # still a group of ours (not removed meanwhile)
+    return max(0.0, min(d for d, _ in PENDING_JOINS.values()) - now) if PENDING_JOINS else None
+
+
 def on_membership(mcm, u):
     """Bot added to or removed from a group. Owner-added: greet the group and notify the owner. Anyone else: leave."""
     ch = mcm["chat"]; who = mcm.get("from", {}); uid = str(who.get("id"))
@@ -274,14 +303,9 @@ def on_membership(mcm, u):
             return
         if uid in a.get("allowFrom", []):
             a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid}; save(a); set_commands()
-            sent = []
-            try: sent.append((ch["id"], call("sendMessage", chat_id=ch["id"], text=f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")["result"]["message_id"]))
-            except Exception: pass
-            if owner:
-                try: sent.append((owner, call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")["result"]["message_id"]))
-                except Exception: pass
-            WELCOMED[str(ch["id"])] = sent
-            emit({"group_added": ch["id"], "group": title, "added_by": wname}, u)
+            if ch["type"] == "supergroup":   # maybe a migration: welcome once JOIN_WAIT passes with none (flush_joins)
+                PENDING_JOINS[str(ch["id"])] = (time.time() + JOIN_WAIT, (ch["id"], title, wname, owner, u)); return
+            _welcome(ch["id"], title, wname, owner, u)
         else:
             try: call("leaveChat", chat_id=ch["id"])
             except Exception: pass
@@ -291,6 +315,7 @@ def on_membership(mcm, u):
     elif new in ("left", "kicked"):
         if state.migrated_to(ch["id"]): return   # the old basic group after its migration: everything moved already
         state.drop_migrations(ch["id"])          # a later re-add is a new group
+        PENDING_JOINS.pop(str(ch["id"]), None)
         a.get("groups", {}).pop(str(ch["id"]), None); save(a)
         if owner and uid not in a.get("allowFrom", []) + [str(_ME.get("id"))]:
             try: call("sendMessage", chat_id=owner, text=f"ℹ️ I was removed from “{title}” by {wname}.")

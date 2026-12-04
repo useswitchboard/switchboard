@@ -2,7 +2,7 @@
 
 Run (always without a real token): env -u TELEGRAM_BOT_TOKEN python3 -m unittest discover -s tests -v
 """
-import asyncio, importlib, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
+import asyncio, importlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 from fake_telegram import FAKE_TOKEN, ROOT, FakeTelegram, clean_env
@@ -705,6 +705,11 @@ def joined(uid, chat, by=ANN, old="left", new="administrator"):
                                                  "new_chat_member": {"status": new}}}
 
 
+def handler_join_wait():
+    """relay/handler.py's JOIN_WAIT: how long a supergroup join's welcome waits for a migration."""
+    return int(re.search(r"^JOIN_WAIT = (\d+)", open(os.path.join(ROOT, "relay", "handler.py")).read(), re.M).group(1))
+
+
 class TestSupergroupMigration(Base):
     """A basic group that becomes a supergroup (bot made admin, or Topics on) gets a new chat id: it stays the same group."""
     access = dict(Base.access, allowAllBots=False, groups={str(OLD): {"title": "Team", "added_by": str(OWNER), "mode": "smart"}},
@@ -767,6 +772,26 @@ class TestSupergroupMigration(Base):
         self.assertNotIn(str(OLD), self.acc()["groups"])
         self.tg.push(migrate_to(3)); p.no_channel()   # the other service message changes nothing
         self.assertEqual(json.load(open(f"{self.dir}/routes.json"))[str(NEW)]["id"], "session_G")
+
+    def test_migration_soon_after_the_join_sends_no_welcome(self):
+        """The order seen live: the new supergroup's join in one batch, the migration ~2s later in the next."""
+        p = self.start()
+        self.tg.push(joined(1, NEWG))
+        time.sleep(2)
+        self.tg.push(migrate_to(2), migrate_from(3))
+        ev = p.channel(); self.assertEqual(ev["meta"]["kind"], "group_migrated")
+        time.sleep(handler_join_wait() + 1)
+        p.no_channel()   # no group_added, ever
+        self.assertEqual(self.welcomes(), []); self.assertEqual(self.tg.find("deleteMessage"), [])
+        self.assertEqual(self.acc()["groups"][str(NEW)]["mode"], "smart")
+
+    def test_a_new_supergroup_is_welcomed_after_the_wait(self):
+        json.dump(dict(self.access, groups={}, botAllow={}), open(f"{self.dir}/access.json", "w"))
+        p = self.start()
+        t = time.time(); self.tg.push(joined(1, NEWG))
+        self.assertEqual(p.channel()["meta"]["kind"], "group_added")
+        self.assertGreaterEqual(time.time() - t, handler_join_wait() - 1)
+        self.assertEqual(len(self.welcomes()), 2)
 
     def test_unknown_group_migration_is_ignored(self):
         json.dump(dict(self.access, groups={}, botAllow={}), open(f"{self.dir}/access.json", "w"))
