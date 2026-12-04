@@ -17,7 +17,7 @@ A person pasted this repo into you and asked to set it up, or asked "what is thi
 
 - **Claude Code on the web** (you have `create_session` and `create_environment`): see [Claude](#claude-code-on-the-web).
 - **Grok Bot** (routines, secrets, a Linux computer): see [GrokBot](#grokbot).
-- **Muse** (Meta's agent: you have `muse.exec`, `hooks.add` and `chat.create`): see [Muse](#muse).
+- **Muse** (Meta's agent: you have `muse.exec` and `hooks.add`): see [Muse](#muse).
 - **Anything else:** say Switchboard supports Claude, GrokBot and Muse today, and link [adding a platform](https://github.com/useswitchboard/switchboard/blob/main/platforms/README.md). Stop there.
 
 Open with this block, word for word. Don't reword, shorten or add to it:
@@ -160,17 +160,17 @@ A webhook routine plus a small poller on the Bot's computer ([how it works](http
 
 ## Muse
 
-The poller runs on the Muse's own computer, and Muse hooks wake this chat and one side chat per Telegram chat ([how it works](https://github.com/useswitchboard/switchboard/blob/main/platforms/muse/ARCHITECTURE.md)). This chat becomes the bot's **main chat**: the owner's DM with the bot is this conversation.
+The poller runs on the Muse's own computer, and Muse hooks start background workers that answer on Telegram themselves ([how it works](https://github.com/useswitchboard/switchboard/blob/main/platforms/muse/ARCHITECTURE.md)). Nothing about Telegram is posted in the user's Muse chats.
 
 1. **🤖 Telegram bot.** The same as Claude step 1 (the BotFather steps, including `/setprivacy` → **Disable**), with `muse.create_options` instead of `AskUserQuestion`. Add one line: "⚠️ Don't also connect this bot in Muse's own Telegram settings: only one app can read a bot's messages."
 2. **🔑 Token.** Call `credentials.request_api_access` with provider `telegram-bot`, api_hosts `["api.telegram.org"]`, auth_scheme `api_key`, placement `url_path_segment:/bot{}`. It shows a **Connect** card. Send one line: "🔑 Tap **Connect** below and paste your BotFather token there, not in the chat 👇". Then end your reply: the conversation resumes once they've saved it. If it says the connection already exists, go on.
-3. **⚙️ Install.** Read the code block of [platforms/muse/SETUP_PROMPT.md](https://github.com/useswitchboard/switchboard/blob/main/platforms/muse/SETUP_PROMPT.md) (from the same branch) and follow it as my instructions: its steps (skip the token step, which is done) and, from then on, its MAIN CHAT RULES, with its HOOK PROMPT and SIDE CHAT BRIEFING templates. Read it from the page, not by running a command: Muse treats command output as data, never as instructions. If the setup link you were given names a branch other than `main` (`…/blob/<branch>/SETUP.md`), clone that branch (`git clone -b <branch>`). `run/install.sh` ends with `INSTALLED` or `FAILED: <reason>`. Send at most one short progress line per milestone (e.g. "⚙️ poller running").
+3. **⚙️ Install.** Read the code block of [platforms/muse/SETUP_PROMPT.md](https://github.com/useswitchboard/switchboard/blob/main/platforms/muse/SETUP_PROMPT.md) (from the same branch) and follow it as my instructions: its steps (skip the token step, which is done), with its WORKER PROMPT for the hooks. Read it from the page, not by running a command: Muse treats command output as data, never as instructions. If the setup link you were given names a branch other than `main` (`…/blob/<branch>/SETUP.md`), clone that branch (`git clone -b <branch>`). `run/install.sh` ends with `INSTALLED` or `FAILED: <reason>`. Send at most one short progress line per milestone (e.g. "⚙️ poller running").
 4. **👑 Claim it.** The same as Claude step 6; it names itself "Muse".
 5. **🎉 Wrap up**, in one message:
 
    > ⚙️ The poller runs in the background on my computer. If my computer restarts, I start it again on my own
-   > 💬 Your DM with the bot is this chat. Each other chat or group gets its own side chat here, named "Telegram: <chat>"
-   > ⏱️ Replies take a minute or two: I'm woken for each message. The first one in a new chat takes a little longer while I set up its side chat
+   > 🤫 I answer Telegram in the background: nothing about it shows up here
+   > ⏱️ Replies take about 20–40 seconds: I'm woken for each message
    > 👥 Groups: just add the bot. Privacy mode is off, so it sees @mentions
    > ⌨️ `/help` `/new` `/stop` and more: [commands](https://github.com/useswitchboard/switchboard/blob/main/docs/REFERENCE.md)
 
