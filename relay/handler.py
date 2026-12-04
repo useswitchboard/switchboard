@@ -8,7 +8,7 @@ from .config import DEV_MODE, STATE
 from .events import emit
 from .identity import generates_avatars, set_avatar, setup_identity
 from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, image_file_id, mark_typing, msg_text, my_title,
-                       set_group_photo, set_thread, square_image, clear_activity, upload)
+                       set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
 from . import telegram
 
 
@@ -124,9 +124,17 @@ def owner_command(m, text):
     if cmd in ("/new", "/stop", "/status"):
         ev = {"command": cmd[1:], "chat_id": m["chat"]["id"], "from": m["from"].get("first_name", "")}
         if m.get("is_topic_message") and m.get("message_thread_id"): ev["thread_id"] = m["message_thread_id"]
-        if cmd in ("/new", "/stop"): clear_activity(f"{m['chat']['id']}:{ev['thread_id']}" if ev.get("thread_id") else m["chat"]["id"])
+        key = f"{m['chat']['id']}:{ev['thread_id']}" if ev.get("thread_id") else str(m["chat"]["id"])
+        if cmd in ("/new", "/stop"): clear_activity(key)
+        if cmd == "/stop": mark_stopped(key)   # from now on the agent's late output for this conversation is dropped
         emit(ev, {})
-        send(m["chat"]["id"], {"/new": "🆕 Starting a fresh session for this chat…", "/stop": "⏹ Stopping the current task…", "/status": "📊 Checking sessions…"}[cmd])
+        if cmd != "/stop":
+            send(m["chat"]["id"], {"/new": "🆕 Starting a fresh session for this chat…", "/status": "📊 Checking sessions…"}[cmd]); return True
+        ids = send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly
+        # Nothing reports back when the agent has halted, but nothing it still sends for this task reaches the chat
+        # (see telegram.late), so for the user it has stopped once the stop is recorded and passed on.
+        try: telegram.edit_message(m["chat"]["id"], ids[-1], "⏹ Stopped.", parse_mode=None)
+        except Exception: pass
         return True
     if cmd == "/newavatar":
         if not generates_avatars():
@@ -180,7 +188,7 @@ def on_membership(mcm, u):
 def handle(u):
     smg = u.get("stopped_message_generation")
     if smg:
-        cid = smg["chat"]["id"]; clear_activity(cid)
+        cid = smg["chat"]["id"]; clear_activity(cid); mark_stopped(str(cid))
         emit({"command": "stop", "chat_id": cid, "from": "Stop button"}, u); return
     mcm = u.get("my_chat_member")
     if mcm:

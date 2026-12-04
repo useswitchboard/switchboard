@@ -17,6 +17,7 @@ __pycache__/
 lastmsg/
 progress/
 thinking/
+stopped/
 context.json
 sizecheck
 .pytest_cache/
