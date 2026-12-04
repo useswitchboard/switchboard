@@ -28,6 +28,13 @@ In @BotFather, turn on *Bot-to-Bot Communication Mode* and disable privacy mode 
 | `/refreshgroup` | (Same conditions.) Both: a new group photo *and* description. |
 | `/newavatar` | Generates a new random avatar and sets it as the profile picture. Only exists for platforms with a generator (`platforms/<id>/avatar.py`) and without their own image. |
 
+**Commands in a group.** `/cmd@<bot>` always reaches the bot, and `/cmd@<another bot>` never does. A plain `/cmd` (what Telegram sends when the group has only one bot) reaches it when:
+- it's a reply to the bot's message (a reply to another bot's message is for that bot),
+- it's an owner command (`/new`, `/stop`, `/status`, `/settings`, `/mode`, `/groupphoto`, `/groupdesc`, `/refreshgroup`, `/newavatar`) from the owner or a co-owner, or
+- it's `/help` and the bot hasn't seen another bot in the group (a message from one, a reply to one, one joining, or a `/cmd@<another bot>`). With other bots around, use `/help@<bot>`; Telegram's command menu adds the `@` for you there.
+
+When someone else sends an owner command addressed to the bot, it answers `🔒 Only my owner can use /<cmd>.` (that counts toward their `RELAY_MEMBER_RATE`).
+
 ## Repo layout
 
 ```
@@ -74,7 +81,7 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-
 | `RELAY_AVATAR` | Path to the platform's own avatar image (PNG; other formats need Pillow). Default: `avatar.png` in the relay's state dir (the repo), if it exists. GrokBot always uses its own picture this way. It's fitted to Telegram's circular crop before it's set: see `fit_to_circle()` in `relay/avatar.py`. If it's not set, an avatar is generated. |
 | `RELAY_MEMBER_RATE` | Messages per hour per non-owner group member. Default 20. Over the limit, the member gets one polite notice and later messages are dropped. |
 | `RELAY_TYPING_TTL` | How long the typing indicator and the Thinking… placeholder stay up with no activity (no new request or progress update) while a request is still unanswered. Default 900 (seconds). |
-| `RELAY_BOT_MIN_INTERVAL`, `RELAY_BOT_TIMEOUT` | Bot-to-bot loop prevention, per Telegram's requirements. A minimum gap between replies to the same bot (default 5s), plus a maximum exchange length (default 900s). Repeated identical bot messages are dropped for 10 min. |
+| `RELAY_BOT_MIN_INTERVAL`, `RELAY_BOT_TIMEOUT` | Bot-to-bot loop prevention, per Telegram's requirements. A minimum gap between replies to the same bot (default 5s), plus a maximum exchange length (default 900s). Repeated identical bot messages are dropped for 10 min. These checks, and `RELAY_BOT_MAX`, apply only to bot messages addressed to this bot (an @mention, a reply to it, or `/send@<bot>`). Other bot messages never get a reply, so they just go to the `RELAY_CONTEXT` buffer, and so do the ones these checks drop. |
 | `RELAY_CONTEXT` | Default 15. In groups, the bot quietly keeps the last N messages that weren't addressed to it, and passes them along as `context` with the next message that is. Untriggered messages still never get a reply. Set it to `0` to turn this off. |
 | `RELAY_BATCH_SECS` / `RELAY_UNFINISHED_SECS` / `RELAY_BATCH_MAX` | Claude only. Defaults 4 and 9. `run/wait.py` batches a burst into one wake-up: it closes the batch after a quiet gap of 4s, or 9s when the last message looks unfinished (ends with a comma, or a word like "and" or "so"), because the sender is probably still typing. The total wait is capped by `RELAY_BATCH_MAX` (default 25s). Telegram doesn't tell bots when someone is typing, so this is a heuristic. |
 | `RELAY_SIZECHECK_EVERY` | Claude only. Default 25. Every this many routed events, `run/wait.py` has the router check its workers' context sizes. |
@@ -82,7 +89,7 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-
 | `RELAY_WORKER_MODEL` | Claude only. Default `opus`. The model of every worker session the router creates. |
 | `RELAY_WAIT_POLL_SECS` / `RELAY_WAIT_MAX_SECS` | Claude only. Defaults 5 and 7000. How often `run/wait.py` checks for new events, and how long it waits before printing `NO ACTIONS` (the router restarts it). Mainly for tests. |
 | `RELAY_DEV_MODE` | Claude only. Default `0`. Set to `1` to tag the owner's DM events with `"dev": true`, so the router may handle requests about the bot itself. See [Development mode](../platforms/claude/ARCHITECTURE.md#development-mode-relay_dev_mode). |
-| `RELAY_BOT_MAX` | Most consecutive bot messages per group before a human posts again. Default 5. |
+| `RELAY_BOT_MAX` | Most consecutive bot messages addressed to this bot per group before a human posts again. Default 5. |
 | `RELAY_EVENTS` | The MCP server's event delivery: `inbox` (default, `inbox.jsonl`) or `channel` (Claude Code channel events, interactive local sessions only; see [relay/README.md](../relay/README.md#why-inboxjsonl-and-not-channel-push)). |
 | `RELAY_WEBHOOK_URL`, `RELAY_WEBHOOK_SECRET` | GrokBot's poller (`platforms/grokbot/run/poller.py`): POST `{"event", "update", "route"}` to the router routine with `Authorization: Bearer <secret>`. A chat listed in `direct_routes.json` is posted to that chat's own webhook instead. See [GrokBot direct routing](#grokbot-direct-routing). Retries 3 times; the offset advances only after successful delivery. |
 | `RELAY_DIRECT_ALLOW_HTTP` | GrokBot only. Set to `1` to allow `http://` direct webhook URLs (the tests' local fake). Default: `https://` only. |

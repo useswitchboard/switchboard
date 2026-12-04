@@ -1,6 +1,6 @@
 """One Telegram update in, events out: access rules, the owner claim, group membership, owner commands,
 smart mode, rate limits, bot loop guards, and the event fields every platform receives."""
-import json, os, random, string, sys, time
+import json, os, random, re, string, sys, time
 
 from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter, load, rate_ok,
                      remember_context, save, take_context)
@@ -18,6 +18,8 @@ def send(chat, text, **kw):
 
 BOT = os.environ.get("TELEGRAM_BOT_USERNAME", "").lower().lstrip("@")
 BOT_MAX = int(os.environ.get("RELAY_BOT_MAX", "5"))
+# owner commands the relay runs in a group (owner and co-owners only)
+OWNER_GROUP_CMDS = ("/new", "/stop", "/status", "/settings", "/mode", "/groupphoto", "/groupdesc", "/refreshgroup", "/newavatar")
 
 
 def _put_image(d, *msgs):
@@ -177,6 +179,22 @@ def on_membership(mcm, u):
                     except Exception: pass
         emit({"group_removed": ch["id"], "group": title}, u)
 
+def _note_other_bots(m, acc, cid, cmd_target):
+    """Keep groups[cid]["bots"]: the other bots we've seen in this group (their messages, replies to them, bots
+    joining or leaving, "/cmd@otherbot"). With another bot around, a plain /help may be meant for it.
+    Telegram has no cheap "list the bots in this group" call (getChatAdministrators only lists admins)."""
+    us = {"", BOT}
+    seen = {(x.get("username") or "").lower() for x in [m.get("from") or {}, (m.get("reply_to_message") or {}).get("from") or {}]
+            + list(m.get("new_chat_members") or []) if x.get("is_bot")}
+    if cmd_target.endswith("bot"): seen.add(cmd_target)   # every bot username ends in "bot"; skips typos like /help@foo
+    left = m.get("left_chat_member") or {}
+    gone = {(left.get("username") or "").lower()} if left.get("is_bot") else set()
+    g = acc.get("groups", {}).get(cid) or {}
+    known = set(g.get("bots", []))
+    new = (known | seen) - us - gone
+    if new != known:
+        acc.setdefault("groups", {}).setdefault(cid, {"title": m["chat"].get("title", "")})["bots"] = sorted(new); save(acc)
+
 def handle(u):
     smg = u.get("stopped_message_generation")
     if smg:
@@ -224,33 +242,42 @@ def handle(u):
     if m["chat"]["type"] != "private":
         t = msg_text(m)
         rf = (m.get("reply_to_message") or {}).get("from", {})
-        to_bot = bool(BOT and "@" + BOT in t.lower()) or (rf.get("is_bot") and (rf.get("username") or "").lower() == BOT)
+        replied_to_me = bool(rf.get("is_bot") and (rf.get("username") or "").lower() == BOT)
+        first = (t.split() or [""])[0]
+        cmd = first.split("@")[0].lower() if first.startswith("/") else ""
+        cmd_target = first.split("@", 1)[1].lower() if cmd and "@" in first else ""
         acc = load(); cid = str(m["chat"]["id"])
+        _note_other_bots(m, acc, cid, cmd_target)
         is_bot = m["from"].get("is_bot"); uname = (m["from"].get("username") or "").lower()
         bot_ok = is_bot and (acc.get("allowAllBots", True) or uname in [b.lower() for b in acc.get("botAllow", {}).get(cid, [])])
         is_admin = uid in acc["allowFrom"] or uid in [str(x) for x in acc.get("coowners", [])]   # co-owners: owner powers in groups, no DM access
-        if is_admin: BOTRUN[cid] = 0
         human_ok = not is_bot and (is_admin or acc.get("allowGroupMembers", True))
-        if human_ok: BOTRUN[cid] = 0
-        elif bot_ok:
-            if BOTRUN.get(cid, 0) >= BOT_MAX: return
-            if not bot_guard(cid, uid, t): return
+        # Is a command for *this* bot? "/cmd@thisbot" yes, "/cmd@otherbot" never. A plain "/cmd" sent as a reply to a bot
+        # is for that bot. Any other plain "/cmd" (what Telegram clients send when the group has one bot): an owner
+        # command from the owner or a co-owner is ours (only they can run it), and /help is ours unless we've seen
+        # another bot in this group (then it could be meant for that one, and the menu sends "/help@<bot>" there).
+        if not cmd: for_me = False
+        elif cmd_target: for_me = cmd_target == BOT
+        elif rf.get("is_bot"): for_me = replied_to_me
+        else: for_me = not is_bot and ((is_admin and cmd in OWNER_GROUP_CMDS) or (cmd == "/help" and not acc.get("groups", {}).get(cid, {}).get("bots")))
+        to_bot = bool(BOT and re.search("@" + re.escape(BOT) + r"(?!\w)", t, re.I)) or replied_to_me or for_me
+        if is_admin or human_ok: BOTRUN[cid] = 0
+        elif bot_ok and to_bot:
+            # Telegram's bot-to-bot loop prevention, only for bot messages addressed to us: unaddressed ones never
+            # reach the agent, so they don't count toward RELAY_BOT_MAX and just go to the context buffer below.
+            if BOTRUN.get(cid, 0) >= BOT_MAX or not bot_guard(cid, uid, t):
+                print(f"bot loop guard: dropped bot msg chat={cid} from={uid} run={BOTRUN.get(cid, 0)}", file=sys.stderr, flush=True)
+                remember_context(m, t); return
             BOTRUN[cid] = BOTRUN.get(cid, 0) + 1
-        # group commands must be for *this* bot: "/cmd@thisbot", or a plain "/cmd" sent as a reply to this bot
-        first = (t.split() or [""])[0]
-        cmd_target = first.split("@", 1)[1].lower() if "@" in first else ""
-        for_me = (cmd_target == BOT) if cmd_target else bool(rf.get("is_bot") and (rf.get("username") or "").lower() == BOT)
-        if for_me and human_ok and first.split("@")[0].lower() == "/help":
-            set_thread(m); send(m["chat"]["id"], HELP_TEXT); return
         # /send@thisbot <text>: reaches the bot like an @mention. Telegram delivers commands addressed to a bot
         # even when its privacy mode is on, while plain @mentions aren't delivered then.
-        if for_me and first.split("@")[0].lower() == "/send" and (human_ok or bot_ok):
+        if for_me and cmd == "/send" and (human_ok or bot_ok):
             rest = t[len(first):].strip()
             if not rest:
                 if human_ok: set_thread(m); send(m["chat"]["id"], f"Usage: `/send@{BOT} your message`")
                 return
-            t = rest; to_bot = True
-        if is_admin and for_me and t.startswith(("/new", "/stop", "/status", "/settings", "/groupphoto", "/groupdesc", "/refreshgroup", "/mode")):
+            t = rest; cmd = ""
+        if is_admin and for_me and cmd in OWNER_GROUP_CMDS:
             set_thread(m)
             if owner_command(m, t): return
         if to_bot and human_ok and not is_admin:
@@ -265,6 +292,10 @@ def handle(u):
                         try: call("sendMessage", chat_id=m["chat"]["id"], text=f"{m['from'].get('first_name','')}: " + note, reply_parameters=json.dumps({"message_id": m["message_id"], "allow_sending_without_reply": True}), **th)
                         except Exception: pass
                 return
+        if for_me and human_ok and cmd == "/help":
+            set_thread(m); send(m["chat"]["id"], HELP_TEXT); return
+        if for_me and human_ok and cmd in OWNER_GROUP_CMDS:   # a member's owner command, addressed to us: say why nothing happens
+            set_thread(m); send(m["chat"]["id"], f"🔒 Only my owner can use {cmd}."); return
         smart = acc.get("groups", {}).get(cid, {}).get("mode", acc.get("mode", "mention")) == "smart"   # group's own mode, else the DM-set default
         has_img = bool(m.get("photo") or (m.get("document") or {}).get("mime_type", "").startswith("image/"))
         if smart and not to_bot and human_ok and (has_img or t) and not (t and (t.startswith("/") or is_chatter(t))):

@@ -539,6 +539,54 @@ class TestGroups(Base):
         p = self.start(RELAY_BOT_MIN_INTERVAL="60")
         self.assertEqual(p.channel()["content"], "@testbot a"); p.no_channel()
 
+    def test_plain_group_commands_are_ours(self):
+        # one bot in the group: Telegram clients send "/mode smart", not "/mode@testbot smart"
+        self.tg.push(gm(1, ANN, "/mode smart"), gm(2, ANN, "/new"))
+        p = self.start(); ev = p.channel()
+        self.assertEqual((ev["meta"]["kind"], ev["meta"]["command"]), ("command", "new"))
+        self.assertEqual(self.acc()["groups"][str(GROUP)]["mode"], "smart")
+        self.assertTrue(any("Smart mode" in x for x in self.sent()))
+        self.tg.push(gm(3, EVE, "/help")); self.tg.wait_for("sendRichMessage", 3)
+        self.assertIn("**Commands**", self.sent()[-1])
+        # a command for another bot is never ours, and once another bot is known, a plain /help may be for it
+        n = len(self.sent())
+        self.tg.push(gm(4, EVE, "/help@otherbot"), gm(5, EVE, "/help"),
+                     gm(6, ANN, "/stop", reply_to_message={"message_id": 9, "from": OBOT}),   # a reply to the other bot
+                     gm(7, ANN, "/status@otherbot"), gm(8, ANN, "/status"))
+        self.assertEqual(p.channel()["meta"]["command"], "status"); p.no_channel(1)
+        self.assertEqual(self.acc()["groups"][str(GROUP)]["bots"], ["otherbot"])
+        self.assertEqual(len(self.sent()), n + 1)   # only "Checking sessions…"
+        self.tg.push(gm(9, EVE, "/help@testbot")); self.tg.wait_for("sendRichMessage", n + 2)
+        self.assertIn("**Commands**", self.sent()[-1])
+        # the other bot leaves: a plain /help is ours again
+        self.tg.push(gm(10, ANN, "", left_chat_member=OBOT), gm(11, EVE, "/help")); self.tg.wait_for("sendRichMessage", n + 3)
+        self.assertIn("**Commands**", self.sent()[-1]); self.assertEqual(self.acc()["groups"][str(GROUP)]["bots"], [])
+
+    def test_member_owner_command_addressed_to_us_gets_a_short_no(self):
+        self.tg.push(gm(1, EVE, "/mode@testbot smart"), gm(2, EVE, "/mode smart"), gm(3, EVE, "@testbot hi"))
+        p = self.start(); ev = p.channel()
+        self.assertEqual(ev["content"], "@testbot hi")
+        self.assertIn("/mode smart", ev["meta"]["context"])   # the plain one may be for another bot: context only
+        self.assertEqual(self.sent(), ["🔒 Only my owner can use /mode."])
+        self.assertNotIn("mode", self.acc().get("groups", {}).get(str(GROUP), {}))
+
+    def test_unaddressed_bot_messages_dont_count_toward_the_cap(self):
+        # RELAY_BOT_MAX=2: chatter between bots doesn't use up the exchange, it goes to the context buffer
+        self.tg.push(gm(1, OBOT, "just chatting"), gm(2, OBOT, "still chatting"),
+                     gm(3, OBOT, "@testbot a"), gm(4, OBOT, "/send@testbot b"), gm(5, OBOT, "@testbot c (capped)"))
+        p = self.start(); ev = p.channel()
+        self.assertEqual(ev["content"], "@testbot a")
+        self.assertIn("Other [bot]: just chatting", ev["meta"]["context"]); self.assertIn("still chatting", ev["meta"]["context"])
+        self.assertEqual(p.channel()["content"], "b"); p.no_channel()
+        self.tg.push(gm(6, ANN, "@testbot reset"))
+        ev = p.channel(); self.assertIn("@testbot c (capped)", ev["meta"]["context"])   # a dropped one isn't lost
+
+    def test_unaddressed_bot_message_doesnt_trip_the_min_interval(self):
+        self.tg.push(gm(1, OBOT, "just chatting"), gm(2, OBOT, "@testbot photo please", photo=[{"file_id": "f1", "width": 9, "height": 9}]))
+        p = self.start(RELAY_BOT_MIN_INTERVAL="60")
+        self.assertEqual(p.channel()["content"], "@testbot photo please")
+        self.assertEqual(json.loads(self.tg.find("setMessageReaction")[0]["reaction"])[0]["emoji"], "👀")
+
     def test_bot_loop_guard_timeout(self):
         self.tg.push(gm(1, OBOT, "@testbot a"))
         p = self.start(RELAY_BOT_TIMEOUT="-1")
@@ -675,7 +723,7 @@ print(json.dumps(out))
         self.assertIn("**Commands**", texts[0]); self.assertIn("limit 7/hour", texts[1]); self.assertIn("Starting a fresh session", texts[2])
         self.tg.push({"update_id": 4, **dm(OWNER, "/status", mid=4)}, {"update_id": 5, **dm(OWNER, "/stop", mid=5)})
         self.assertEqual([p.channel()["meta"]["command"] for _ in range(2)], ["status", "stop"])
-        # owner commands in a forum topic carry thread_id (group commands must name this bot: /cmd@testbot)
+        # owner commands in a forum topic carry thread_id
         self.tg.push(gm(6, ANN, "/new@testbot", is_topic_message=True, message_thread_id=77))
         ev = p.channel(); self.assertEqual((ev["meta"]["command"], ev["meta"]["thread_id"], ev["meta"]["chat_id"]), ("new", "77", str(GROUP)))
         # /newavatar regenerates and shows the picture
