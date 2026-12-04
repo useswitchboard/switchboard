@@ -27,6 +27,7 @@ Service:
     cli.py status                           the poller, and each lane's chats and waiting events
     cli.py health                           "running" or "down: <how to start it>"
     cli.py forget <chat>                    a chat's lane, history and waiting events
+    cli.py identity                         sets the bot's name ("Muse") and picture (avatar.png) again
 Never prints the bot token.
 """
 import fcntl, json, os, sys
@@ -152,6 +153,9 @@ def main(argv=None):
         r = s.t_send(args[1], text, reply_to_message_id=reply)
         if r.startswith("sent"): _remember_reply(args[1], text)
         print(r); return
+    if c == ["identity"]:
+        from relay import access, identity
+        identity.setup_identity(access.load(), force=True); print("identity set"); return
     if c == ["progress"] and n == 2: print(s.t_progress(args[1], sys.stdin.read())); return
     if c == ["claim"] and n in (2, 3): print(s.t_claim(args[1], args[2] if n == 3 else None)); return
     if c == ["react"] and n == 4: print(s.t_react(args[1], args[2], args[3])); return

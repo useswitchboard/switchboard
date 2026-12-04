@@ -43,12 +43,26 @@ def generates_avatars():
     # platforms that supply their own image don't regenerate, nor do platforms without a generator
     return not own_avatar() and avatar.has_avatar(platform())
 
-def setup_identity(a):
+def setup_identity(a, force=False):
     """One-time bot identity on first setup: platform name + avatar (platform image if given, else generated)."""
-    if a.get("identity_set"): return
+    if a.get("identity_set") and not force: return
     plat = platform()
     name = os.environ.get("RELAY_BOT_NAME") or PLATFORM_NAMES.get(plat, plat.title())
     try: call("setMyName", name=name)
     except Exception as e: print(f"setMyName failed: {e}", file=sys.stderr, flush=True)
     set_avatar()
     a["identity_set"] = True; save(a)
+
+
+def track_bot(bot_id):
+    """Remember which bot this state belongs to. When the token is now a different bot's (the owner switched bots,
+    keeping the state), that bot gets the platform's name and avatar too: an owner who claimed the old bot never
+    sends the new one the /start that would set them. State from before bot_id was kept just records it."""
+    from .access import load
+    a = load(); prev = a.get("bot_id")
+    if prev == bot_id: return False
+    a["bot_id"] = bot_id
+    if prev is not None and a.get("owner"):
+        print(f"the token is a different bot now ({prev} -> {bot_id}): setting its name and avatar", file=sys.stderr, flush=True)
+        a["identity_set"] = False; save(a); setup_identity(a); return True
+    save(a); return False

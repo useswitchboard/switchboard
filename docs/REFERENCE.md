@@ -69,6 +69,7 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-
 | `allowGroupMembers` | `true` | Anyone in an owner-added group can use the bot by mention or reply. |
 | `allowAllBots` | `true` | Any bot in a group can talk to yours, capped by `RELAY_BOT_MAX`. Set it to `false` to use `botAllow` (`{"<chat_id>": ["bot_username"]}`) instead. |
 | `groups` | auto | Groups the owner added the bot to. |
+| `bot_id`, `identity_set` | auto | Which bot this state belongs to, and whether its name and avatar were set (on the first DM). If the token later belongs to a different bot, the poller gives that bot the name and avatar too, keeping the owner. |
 
 ## Environment variables
 

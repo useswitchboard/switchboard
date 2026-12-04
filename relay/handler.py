@@ -6,7 +6,7 @@ from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter
                      remember_context, save, take_context)
 from .config import DEV_MODE, STATE
 from .events import emit
-from .identity import generates_avatars, set_avatar, setup_identity
+from .identity import generates_avatars, set_avatar, setup_identity, track_bot
 from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, image_file_id, mark_typing, msg_text, my_title,
                        set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
 from . import state, telegram
@@ -508,11 +508,15 @@ def handle(u):
         emit({"pairing_request": code, "from": name}, u)
 
 def init_bot():
-    """Learn our own @username (for group mention detection) if TELEGRAM_BOT_USERNAME isn't set."""
+    """Learn who we are: our @username (for group mention detection) if TELEGRAM_BOT_USERNAME isn't set, and our id
+    (a new bot behind the same state gets the platform's name and avatar, see identity.track_bot)."""
     global BOT
-    if not BOT:   # no TELEGRAM_BOT_USERNAME set: ask Telegram who we are
-        try: BOT = call("getMe")["result"]["username"].lower()
-        except Exception as e: print(f"getMe failed, group @mentions won't be detected: {e}", file=sys.stderr, flush=True)
+    try: me = call("getMe")["result"]
+    except Exception as e:
+        print(f"getMe failed, group @mentions won't be detected: {e}", file=sys.stderr, flush=True); return
+    if not BOT: BOT = me["username"].lower()   # no TELEGRAM_BOT_USERNAME set: ask Telegram who we are
+    try: track_bot(me["id"])   # a different bot than this state's: it gets the platform's name and avatar
+    except Exception as e: print(f"bot identity check failed: {e}", file=sys.stderr, flush=True)
 
 def set_commands():
     """Register command menus (Telegram's / autocomplete):

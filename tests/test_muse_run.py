@@ -150,6 +150,18 @@ class TestMuseRun(unittest.TestCase):
         self.assertNotIn(str(GROUP), json.load(open(os.path.join(self.dir, "muse", "lanes.json"))))
         self.assertFalse(os.path.exists(hist))
 
+    def test_a_new_bot_behind_old_state_gets_the_muse_name(self):
+        a = json.load(open(f"{self.dir}/access.json"))
+        self.start_poller(); self.tg.wait_for("getMe"); time.sleep(0.5)
+        self.assertEqual(self.tg.find("setMyName"), [])   # the same bot (its id just recorded): no rename
+        self.assertEqual(json.load(open(f"{self.dir}/access.json"))["bot_id"], 999)
+        self.p.kill(); self.p.wait(); self.p = None
+        json.dump(dict(a, bot_id=12345), open(f"{self.dir}/access.json", "w"))   # this state was another bot's
+        self.start_poller()
+        self.assertEqual(self.tg.wait_for("setMyName")[0]["name"], "Muse")
+        acc = json.load(open(f"{self.dir}/access.json"))
+        self.assertEqual((acc["bot_id"], acc["owner"], acc["identity_set"]), (999, str(OWNER), True))
+
     def test_hooks_are_written_for_every_lane(self):
         r = subprocess.run([os.path.join(os.path.dirname(CLI), "sb"), "hooks"], env=self.env, capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
