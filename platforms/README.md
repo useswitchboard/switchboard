@@ -17,6 +17,7 @@ Everything shared lives in [`relay/`](../relay/README.md): the Telegram logic, t
 |---|---|---|---|
 | **Claude** (Claude Code on the web) | The MCP server (`relay/server.py`) polls inside the router session and writes `inbox.jsonl`. `run/wait.py` wakes the router with the exact tool calls to make, which forward events to one worker session per chat. | worker → router → `forward_worker_message` | `wait.py` |
 | **GrokBot** (Grok Bot agents) | `run/poller.py` polls, handles system events and `/status` itself, and POSTs each event. A chat listed in `direct_routes.json` goes straight to that chat Bot's own webhook routine. Every other chat goes to the router routine, with a `route` that says what to do, until a direct route exists. | the MCP `send` tool (the server only replies), or `run/cli.py` | `install.sh`, `start.sh`, `stop.sh`, `update.sh`, `supervise.sh`, `poller.py`, `cli.py` |
+| **Muse** (Meta's personal agent) | `run/poller.py` polls on the Muse's computer and writes each event to a spool file. A Muse hook (a bash detector Muse runs every 5 s) wakes the main chat, or the chat's own side chat, which reads the events with `run/cli.py take`. The token is a Muse connection: the relay only sees a surrogate. | `run/cli.py send` (no stdio MCP on Muse) | `install.sh`, `start.sh`, `stop.sh`, `update.sh`, `supervise.sh`, `poller.py`, `spool.py`, `hook.sh`, `cli.py` |
 
 ## Adding a new platform
 
