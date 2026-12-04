@@ -27,6 +27,7 @@ sizecheck
 .pytest_cache/
 relay.log
 /avatar.png
+/name.txt
 router.json
 state.lock
 supervisor.pid

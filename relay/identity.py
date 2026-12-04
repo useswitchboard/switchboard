@@ -17,6 +17,17 @@ def own_avatar():
     av = os.environ.get("RELAY_AVATAR", "") or os.path.join(STATE, "avatar.png")
     return av if os.path.isfile(av) else ""
 
+def own_name():
+    """The bot's name: RELAY_BOT_NAME, else name.txt in the relay's state dir (an agent's own name, such as the one its
+    owner gave a Muse), else the platform's name ("Claude", "GrokBot", "Muse")."""
+    name = os.environ.get("RELAY_BOT_NAME", "").strip()
+    if not name:
+        try:
+            with open(os.path.join(STATE, "name.txt"), encoding="utf-8") as f: name = f.readline().strip()
+        except OSError: pass
+    plat = platform()
+    return (name or PLATFORM_NAMES.get(plat, plat.title()))[:64]   # Telegram's limit for a bot's name
+
 def set_avatar(force_generate=False):
     """Set the bot's profile photo: the platform image (RELAY_AVATAR, fitted to the circular crop) or a freshly generated one.
     Returns the image bytes."""
@@ -44,11 +55,9 @@ def generates_avatars():
     return not own_avatar() and avatar.has_avatar(platform())
 
 def setup_identity(a, force=False):
-    """One-time bot identity on first setup: platform name + avatar (platform image if given, else generated)."""
+    """One-time bot identity on first setup: its name (see own_name) + avatar (platform image if given, else generated)."""
     if a.get("identity_set") and not force: return
-    plat = platform()
-    name = os.environ.get("RELAY_BOT_NAME") or PLATFORM_NAMES.get(plat, plat.title())
-    try: call("setMyName", name=name)
+    try: call("setMyName", name=own_name())
     except Exception as e: print(f"setMyName failed: {e}", file=sys.stderr, flush=True)
     set_avatar()
     a["identity_set"] = True; save(a)

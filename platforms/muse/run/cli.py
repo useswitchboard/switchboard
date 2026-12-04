@@ -27,7 +27,7 @@ Service:
     cli.py status                           the poller, and each lane's chats and waiting events
     cli.py health                           "running" or "down: <how to start it>"
     cli.py forget <chat>                    a chat's lane, history and waiting events
-    cli.py identity                         sets the bot's name ("Muse") and picture (avatar.png) again
+    cli.py identity                         sets the bot's name (name.txt) and picture (avatar.png) again
 Never prints the bot token.
 """
 import fcntl, json, os, sys

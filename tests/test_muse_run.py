@@ -161,6 +161,11 @@ class TestMuseRun(unittest.TestCase):
         self.assertEqual(self.tg.wait_for("setMyName")[0]["name"], "Muse")
         acc = json.load(open(f"{self.dir}/access.json"))
         self.assertEqual((acc["bot_id"], acc["owner"], acc["identity_set"]), (999, str(OWNER), True))
+        # The Muse's own name, when setup saved it: the owner called this one Mica.
+        open(f"{self.dir}/name.txt", "w").write("Mica\n")
+        r = self.cli("identity")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tg.find("setMyName")[-1]["name"], "Mica")
 
     def test_hooks_are_written_for_every_lane(self):
         r = subprocess.run([os.path.join(os.path.dirname(CLI), "sb"), "hooks"], env=self.env, capture_output=True, text=True, timeout=30)
