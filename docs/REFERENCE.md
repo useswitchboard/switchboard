@@ -50,7 +50,7 @@ examples/           optional config examples (the state files are auto-created)
 tests/              tests against a fake Telegram API
 ```
 
-The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `router.json` (the Claude router's session id and repo URL), `state.lock`, `supervisor.pid`, `direct_routes.json`, `direct_names.json` (the Bot name each GrokBot direct route was set up for), `direct_setup.json` (which setup notices a GrokBot group has already been sent), `direct/` (per-chat webhook secrets), `offset`, `inbox.jsonl`, `done`, `sizecheck`, `poll.lock`, `relay.err`, `relay.log`, `context.json`, `media/`, `typing/`, `thinking/`, `thread/`, `lastmsg/` and `progress/`.
+The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `migrated.json` (basic groups that became supergroups: old chat id → new), `router.json` (the Claude router's session id and repo URL), `state.lock`, `supervisor.pid`, `direct_routes.json`, `direct_names.json` (the Bot name each GrokBot direct route was set up for), `direct_setup.json` (which setup notices a GrokBot group has already been sent), `direct/` (per-chat webhook secrets), `offset`, `inbox.jsonl`, `done`, `sizecheck`, `poll.lock`, `relay.err`, `relay.log`, `context.json`, `media/`, `typing/`, `thinking/`, `thread/`, `lastmsg/` and `progress/`.
 
 ## access.json (auto-created)
 
@@ -115,6 +115,15 @@ The poller reads them on every delivery, so no restart is needed. It posts to th
 
 The full flow, with the handoff block, is in [platforms/grokbot/ARCHITECTURE.md](../platforms/grokbot/ARCHITECTURE.md#direct-routing).
 
+## Group → supergroup migration
+
+Making the bot an admin of a basic group (needed for `/groupphoto`), or turning on Topics, makes Telegram turn it into a supergroup with a **new chat id**. Telegram sends a service message with `migrate_to_chat_id` in the old chat and one with `migrate_from_chat_id` in the new chat, and the bot joins the new chat (`my_chat_member`). The relay treats it as the same group:
+
+- It moves everything kept under the old id to the new one: `access.json` `groups` (the group's `/mode` and title) and `botAllow`, `routes.json` (the chat and its topics, so the **same** Claude worker or GrokBot chat Bot answers), the GrokBot direct-route files and secret, the `context.json` buffer, and `thread/` and `typing/`. `lastmsg/`, `maybemsg/` and `progress/` hold message ids of the old chat, so they are dropped. The move is recorded in `migrated.json`.
+- No second welcome, no second "✅ You added me" DM, no `group_added`, and the bot doesn't leave, whoever made the change. If Telegram delivers the new chat's join before either service message, the join is greeted as usual and both notices are deleted when the migration arrives.
+- It emits `group_migrated` once, however many service messages arrive. Nothing needs to act on it, unless it lists `replaced`: on Claude, those workers are archived.
+- A worker that still answers the old id (`REPLY <old id>`, or `cli.py send <old id>`) reaches the new chat. A `claim=` message id from before the move is ignored.
+
 ## Event format
 
 Each event is one JSON object: a line in Claude's `inbox.jsonl`, or the `event` in GrokBot's webhook body.
@@ -126,7 +135,8 @@ Each event is one JSON object: a line in Claude's `inbox.jsonl`, or the `event` 
 | **Button tap** | A message whose `text` is `[button] <option>`. An owner-only approval tap is `[approval] <option>`, with `by_owner: true` (or `by_approver: true`). |
 | **Development mode** | An owner DM with `dev: true` (Claude only, `RELAY_DEV_MODE`). |
 | **Command** | `command`, `chat_id`, `from`, and `thread_id` in a topic: `new`, `stop` (also the Stop button, with `from: "Stop button"`), `status`, or `groupphoto` / `groupdesc` / `groupupdate` (both), which carry `group` and `context`. |
-| **System** | `owner_claimed`, `group_added`, `group_removed`, `pairing_request`. The relay already handled them; no reply is needed. On GrokBot the poller handles them and doesn't post them; on Claude, `wait.py` acts on `owner_claimed` (setup notice) and `group_removed` (archives the group's workers). |
+| **System** | `owner_claimed`, `group_added`, `group_removed`, `group_migrated`, `pairing_request`. The relay already handled them; no reply is needed. On GrokBot the poller handles them and doesn't post them; on Claude, `wait.py` acts on `owner_claimed` (setup notice), `group_removed` (archives the group's workers) and `group_migrated` (archives only the workers listed in `replaced`). |
+| **Group migration** | `{"group_migrated": <new chat_id>, "old_chat_id": <old chat_id>, "group": <title>}`, plus `replaced` (route ids the move displaced) when the new id already had its own. See [Group → supergroup migration](#group--supergroup-migration). |
 | **Brief** (GrokBot) | `groupphoto` / `groupdesc` / `groupupdate` commands carry `brief`: the exact task for the chat Bot. |
 
 ## Group photo and description

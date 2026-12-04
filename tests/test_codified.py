@@ -235,6 +235,12 @@ class TestRouterPlan(TempState):
         self.assertEqual([(a["tool"], a["args"]) for a in acts], [("archive_session", {"session_id": "session_G"})])
         self.assertEqual(list(state.routes()), ["111"])
 
+    def test_group_migrated_needs_nothing_unless_it_replaced_a_worker(self):
+        self.setup_router(); state.set_route("-1004001", "session_G", "Team"); state.set_route("111", "session_A", "Ann")
+        self.assertEqual(router.plan([ev(group_migrated=-1004001, old_chat_id=-4001, group="Team")]), [])
+        acts = router.plan([ev(group_migrated=-1004001, old_chat_id=-4001, group="Team", replaced=["session_N", "session_A"])])
+        self.assertEqual([(a["tool"], a["args"]) for a in acts], [("archive_session", {"session_id": "session_N"})])   # session_A still has a route
+
     def test_owner_claimed_tells_the_setup_session_once(self):
         with mock.patch.object(router, "_repo_url", return_value=""): router.setup("session_R", notify_session_id="session_S")
         acts = router.plan([ev(owner_claimed="111", **{"from": "Ann"})])
@@ -338,6 +344,27 @@ class TestState(TempState):
         self.assertEqual(oct(os.stat(state.secret_path("-5")).st_mode & 0o777), "0o600")
         state.set_route("-5", "bot-1", "Bot"); state.forget_chat("-5")
         self.assertEqual((state.direct_route("-5"), state.routes(), os.path.exists(state.secret_path("-5"))), ((None, None), {}, False))
+
+    def test_migrate_chat_moves_routes_and_direct_files_once(self):
+        state.set_route("-4001", "session_G", "Team"); state.set_route("-4001:3", "session_T", "Team / t")
+        state.set_route("-1004001", "session_N", "Team"); state.set_route("111", "session_A", "Ann")
+        state.write_secret("-4001", "s3cret"); state.direct_set("-4001", "https://h/x", "Bot"); state.set_setup_notice("-4001", "announced")
+        rec = state.migrate_chat(-4001, -1004001)
+        self.assertEqual(rec, {"to": "-1004001", "announced": False, "replaced": ["session_N"]})   # the old group's worker wins
+        self.assertEqual(state.routes(), {"-1004001": {"id": "session_G", "name": "Team"}, "-1004001:3": {"id": "session_T", "name": "Team / t"},
+                                          "111": {"id": "session_A", "name": "Ann"}})
+        self.assertEqual((state.direct_route("-1004001"), state.direct_name("-1004001"), state.setup_notice("-1004001")),
+                         (("https://h/x", "s3cret"), "Bot", "announced"))
+        self.assertEqual((state.direct_route("-4001"), os.path.exists(state.secret_path("-4001"))), ((None, None), False))
+        before = open(state.path("routes.json")).read()
+        self.assertEqual(state.migrate_chat("-4001", "-1004001"), rec)   # the second service message: nothing changes
+        self.assertEqual(open(state.path("routes.json")).read(), before)
+        self.assertEqual((state.migrated_to("-4001"), state.migrated_from("-1004001")), ("-1004001", "-4001"))
+        self.assertEqual((state.resolve("-4001"), state.resolve("-4001:3"), state.resolve("111")), ("-1004001", "-1004001:3", "111"))
+        self.assertEqual(router.check_target("-4001"), "-1004001")
+        state.mark_migration_announced("-4001"); self.assertTrue(json.load(open(state.path("migrated.json")))["-4001"]["announced"])
+        state.forget_chat("-1004001")
+        self.assertEqual((state.migrated_to("-4001"), state.resolve("-4001")), (None, "-4001"))
 
     def test_export_import_cli(self):
         state.set_route("111", "session_A", "Ann"); open(state.path("offset"), "w").write("42")

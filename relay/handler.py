@@ -9,7 +9,7 @@ from .events import emit
 from .identity import generates_avatars, set_avatar, setup_identity
 from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, image_file_id, mark_typing, msg_text, my_title,
                        set_group_photo, set_thread, square_image, clear_activity, upload)
-from . import telegram
+from . import state, telegram
 
 
 def send(chat, text, **kw):
@@ -140,6 +140,89 @@ def owner_command(m, text):
         return True
     return False
 
+# ---------------------------------------------------------------- group -> supergroup migration
+#
+# Making the bot an admin of a basic group, or turning on Topics, makes Telegram migrate the group to a supergroup
+# with a new chat id. Telegram sends a service message with migrate_to_chat_id in the old chat and one with
+# migrate_from_chat_id in the new chat, and the bot "joins" the new chat (my_chat_member, left -> member/admin).
+# The group keeps everything: its settings, its routes (so the same agent session), its buffered context.
+
+WELCOMED = {}   # chat id -> [(chat, message_id)] of the join notices sent this run (removed if the join was a migration)
+MOVE_DIRS = ("thread", "typing")                  # per-chat state that stays valid in the new chat
+DROP_DIRS = ("lastmsg", "maybemsg", "progress")   # message ids of the old chat: they mean nothing in the new one
+
+
+def migration_of(m):
+    """(old_chat_id, new_chat_id) when m is a migration service message (either one), else None."""
+    if not m or not m.get("chat"): return None
+    if m.get("migrate_to_chat_id"): return m["chat"]["id"], m["migrate_to_chat_id"]
+    if m.get("migrate_from_chat_id"): return m["migrate_from_chat_id"], m["chat"]["id"]
+    return None
+
+
+def migrate(old, new, title=""):
+    """Move what the relay keeps for group `old` to supergroup `new`: access.json (groups, botAllow), routes and
+    GrokBot's direct-route files (state.migrate_chat), the context buffer and the per-chat files. Idempotent.
+    Returns the state record, or None when `old` isn't a group the bot knows."""
+    o, n = str(old), str(new)
+    a = load(); groups = a.setdefault("groups", {})
+    if not (o in groups or state.migrated_to(o) == n or any(state.chat_of(k) == o for k in state.routes())): return None
+    rec = state.migrate_chat(o, n)
+    changed, joined_first = False, False
+    if o in groups:
+        prev = groups.get(n)
+        joined_first = prev is not None   # Telegram delivered the new chat's join before this message
+        entry = dict(prev or {}, **groups.pop(o))   # the old group's settings (mode, …) win
+        if title: entry["title"] = title
+        groups[n] = entry; changed = True
+    allow = a.get("botAllow") or {}
+    if o in allow:
+        allow[n] = list(dict.fromkeys(allow.get(n, []) + allow.pop(o))); changed = True
+    if changed: save(a); set_commands()
+    if joined_first:   # that join already sent a welcome and an owner notice: take the duplicates back
+        for chat, mid in WELCOMED.pop(n, []):
+            try: call("deleteMessage", chat_id=chat, message_id=mid)
+            except Exception: pass
+    keep = int(os.environ.get("RELAY_CONTEXT", "15"))
+    ctx = [k for k in CONTEXT if k == o or k.startswith(o + ":")]
+    for k in ctx:
+        nk = n + k[len(o):]
+        CONTEXT[nk] = (CONTEXT.pop(k) + CONTEXT.get(nk, []))[-keep:] if keep > 0 else []
+    if ctx: _save_context()
+    for d in MOVE_DIRS + DROP_DIRS:
+        folder = f"{STATE}/{d}"
+        for f in (os.listdir(folder) if os.path.isdir(folder) else []):
+            if f != o and not f.startswith(o + ":"): continue
+            src, dst = f"{folder}/{f}", f"{folder}/{n}{f[len(o):]}"
+            try:
+                if d in MOVE_DIRS and not os.path.exists(dst): os.replace(src, dst)
+                else: os.remove(src)
+            except OSError: pass
+    return rec
+
+
+def on_migrate(m, u):
+    """A migration service message (either chat's): move the group once, and emit group_migrated once."""
+    old, new = migration_of(m)
+    title = m["chat"].get("title") or ""
+    rec = migrate(old, new, title)
+    if not rec or rec.get("announced"): return
+    ev = {"group_migrated": new, "old_chat_id": old, "group": title}
+    if rec.get("replaced"): ev["replaced"] = rec["replaced"]
+    emit(ev, u)
+    state.mark_migration_announced(old)
+
+
+def migrations_first(updates):
+    """Before a batch of updates is handled: apply its migrations, so the new supergroup's join (which Telegram may
+    list first) is recognised as the same group, and the new chat's messages find its moved routes."""
+    for u in updates:
+        mig = migration_of(u.get("message"))
+        if not mig: continue
+        try: migrate(*mig, title=u["message"]["chat"].get("title") or "")
+        except Exception as e: print(f"migration {mig} failed: {e}", file=sys.stderr, flush=True)
+
+
 def on_membership(mcm, u):
     """Bot added to or removed from a group. Owner-added: greet the group and notify the owner. Anyone else: leave."""
     ch = mcm["chat"]; who = mcm.get("from", {}); uid = str(who.get("id"))
@@ -148,13 +231,21 @@ def on_membership(mcm, u):
     a = load(); owner = a.get("owner") or (a["allowFrom"][0] if a.get("allowFrom") else None)
     title = ch.get("title", str(ch["id"])); wname = who.get("first_name", "someone")
     if old in ("left", "kicked") and new in ("member", "administrator", "restricted"):
+        if state.migrated_from(ch["id"]):
+            # the supergroup a known group just became (migrate() moved it here): no second welcome, owner notice
+            # or group_added, and no leaving, whoever made the change
+            if str(ch["id"]) not in a.setdefault("groups", {}):
+                a["groups"][str(ch["id"])] = {"title": title, "added_by": uid}; save(a); set_commands()
+            return
         if uid in a.get("allowFrom", []):
             a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid}; save(a); set_commands()
-            try: call("sendMessage", chat_id=ch["id"], text=f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")
+            sent = []
+            try: sent.append((ch["id"], call("sendMessage", chat_id=ch["id"], text=f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")["result"]["message_id"]))
             except Exception: pass
             if owner:
-                try: call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")
+                try: sent.append((owner, call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")["result"]["message_id"]))
                 except Exception: pass
+            WELCOMED[str(ch["id"])] = sent
             emit({"group_added": ch["id"], "group": title, "added_by": wname}, u)
         else:
             try: call("leaveChat", chat_id=ch["id"])
@@ -163,6 +254,8 @@ def on_membership(mcm, u):
                 try: call("sendMessage", chat_id=owner, text=f"🚫 {wname} (id {uid}) tried to add me to “{title}”. I left, since only you can add me to groups.")
                 except Exception: pass
     elif new in ("left", "kicked"):
+        if state.migrated_to(ch["id"]): return   # the old basic group after its migration: everything moved already
+        state.drop_migrations(ch["id"])          # a later re-add is a new group
         a.get("groups", {}).pop(str(ch["id"]), None); save(a)
         if owner and uid not in a.get("allowFrom", []) + [str(_ME.get("id"))]:
             try: call("sendMessage", chat_id=owner, text=f"ℹ️ I was removed from “{title}” by {wname}.")
@@ -218,6 +311,8 @@ def handle(u):
                 d["reply_to"] = msg_text(cm, "[non-text]")[:500]   # the tapped message, so the router can tell if it asked
             emit(d, u)
         return
+    if migration_of(u.get("message")):
+        on_migrate(u["message"], u); return
     m = u.get("message") or u.get("edited_message")
     if not m or "from" not in m: return
     uid = str(m["from"]["id"])

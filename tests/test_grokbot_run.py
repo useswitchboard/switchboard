@@ -281,6 +281,34 @@ class TestGrokBotRun(unittest.TestCase):
         self.assertEqual(list(json.load(open(f"{self.dir}/direct_routes.json"))), [str(OWNER)])
         self.assertFalse(os.path.exists(f"{self.dir}/direct/-5.secret"))
 
+    def test_supergroup_migration_keeps_the_chat_bot_and_its_direct_route(self):
+        """A basic group that becomes a supergroup (new chat id) keeps its Bot, direct route and secret; no second welcome."""
+        old, new = -4001, -1004001
+        oldg, newg = {"id": old, "type": "group", "title": "Team"}, {"id": new, "type": "supergroup", "title": "Team"}
+        a = json.load(open(f"{self.dir}/access.json")); a["groups"] = {str(old): {"title": "Team", "added_by": str(OWNER), "mode": "smart"}}
+        json.dump(a, open(f"{self.dir}/access.json", "w"))
+        json.dump({str(old): {"id": "bot-1", "name": "Telegram: Team"}}, open(f"{self.dir}/routes.json", "w"))
+        chat = FakeWebhook(); self.addCleanup(chat.shutdown)
+        self.write_direct(old, chat.url, "chat-secret")
+        self.tg.push(
+            {"update_id": 1, "my_chat_member": {"chat": newg, "from": ANN, "old_chat_member": {"status": "left"},
+                                                "new_chat_member": {"status": "administrator"}}},
+            {"update_id": 2, "message": {"message_id": 30, "date": 0, "chat": oldg, "from": ANN, "migrate_to_chat_id": new}},
+            {"update_id": 3, "message": {"message_id": 1, "date": 0, "chat": newg, "from": ANN, "migrate_from_chat_id": old}},
+            {"update_id": 4, "message": {"message_id": 2, "chat": newg, "from": ANN, "text": "@testbot hi"}})
+        self.start_poller()
+        posts = self.wait_posts(chat, 1)
+        self.assertEqual([(auth, body["event"]["chat_id"], body["event"]["text"]) for auth, body in posts], [("Bearer chat-secret", new, "@testbot hi")])
+        self.assertEqual(self.hook.posts, [])   # group_migrated and the join are handled by the poller, never posted
+        self.assertFalse([p for p in self.tg.find("sendMessage") if p["text"].startswith(("👋 Hi!", "✅ You added me"))])
+        self.assertEqual(json.load(open(f"{self.dir}/routes.json")), {str(new): {"id": "bot-1", "name": "Telegram: Team"}})
+        self.assertEqual(list(json.load(open(f"{self.dir}/direct_routes.json"))), [str(new)])
+        self.assertEqual(sorted(os.listdir(f"{self.dir}/direct")), [f"{new}.secret"])
+        self.assertEqual(json.load(open(f"{self.dir}/access.json"))["groups"], {str(new): {"title": "Team", "added_by": str(OWNER), "mode": "smart"}})
+        r = self.run_cli("send", str(old), stdin="still here")   # a chat Bot that remembers the old id
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tg.find("sendRichMessage")[-1]["chat_id"], str(new))
+
     def test_missing_or_empty_direct_secret_falls_back_to_the_router(self):
         chat = FakeWebhook(); self.addCleanup(chat.shutdown)
         json.dump({str(GROUP): chat.url}, open(f"{self.dir}/direct_routes.json", "w"))
