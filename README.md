@@ -99,6 +99,14 @@ Currently Claude Code, GrokBot and Muse. Want yours in? A new platform is just a
 
 </details>
 <details>
+<summary><b>Muse asks whether to go ahead with the setup. Is that OK?</b></summary>
+
+Yes, say yes.
+Muse checks every web page it's asked to follow, and the setup page has it download and run code, so Muse asks you to confirm once.
+That's Muse protecting you, as it should: only say yes to a link you trust, like this repo's own `SETUP.md`.
+
+</details>
+<details>
 <summary><b>Is it free?</b></summary>
 
 Yes, it's open source under the [MIT license](LICENSE).
