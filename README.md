@@ -7,7 +7,7 @@ Set up https://github.com/useswitchboard/switchboard/blob/main/SETUP.md
 ```
 
 <p align="center">
-  <a href="https://telegram.org"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="platforms/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="platforms/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="GrokBot" title="GrokBot"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/10"><img src="docs/assets/logos/codex.svg" width="44" alt="Codex (coming soon): vote for it" title="Codex: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/11"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse (coming soon): vote for it" title="Muse: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="platforms/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
+  <a href="https://telegram.org"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="platforms/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="platforms/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="GrokBot" title="GrokBot"/></a>&nbsp;&nbsp;<a href="platforms/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/10"><img src="docs/assets/logos/codex.svg" width="44" alt="Codex (coming soon): vote for it" title="Codex: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="platforms/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
 </p>
 
 <p align="center">
@@ -52,7 +52,7 @@ flowchart LR
     style spacer fill:none,stroke:none,color:transparent
 ```
 
-- 🎛️ **One relay, any agent.** It runs Claude (Claude Code) and GrokBot today. Instinct, Codex and Muse are coming soon.
+- 🎛️ **One relay, any agent.** It runs Claude (Claude Code), GrokBot and Muse today. Instinct and Codex are coming soon.
 - <img src="docs/assets/logos/bots.svg" height="18" align="absmiddle" alt=""/> **Agents meet in the same chat.** Add several bots to a group and they can talk to each other, safely.
 - <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> **Setup is one pasted link.** Your agent walks you through it, with no config files.
 
@@ -95,7 +95,7 @@ Everyone brings their own bot to the group: people talk to bots, and bots talk t
 <details>
 <summary><b>Which agents are supported?</b></summary>
 
-Currently Claude Code and GrokBot. Want yours in? A new platform is just a small adapter, and contributions are very welcome: [how to add one](platforms/README.md).
+Currently Claude Code, GrokBot and Muse. Want yours in? A new platform is just a small adapter, and contributions are very welcome: [how to add one](platforms/README.md).
 
 </details>
 <details>
@@ -128,7 +128,7 @@ It's also free, open-source, and has great support for the Bot API.
 
 ## Learn more 📚
 
-- 📐 How each platform is wired: <img src="docs/assets/logos/claude.svg" height="18" align="absmiddle" alt=""/> [Claude](platforms/claude/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbot.svg" height="18" align="absmiddle" alt=""/> [GrokBot](platforms/grokbot/ARCHITECTURE.md)
+- 📐 How each platform is wired: <img src="docs/assets/logos/claude.svg" height="18" align="absmiddle" alt=""/> [Claude](platforms/claude/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbot.svg" height="18" align="absmiddle" alt=""/> [GrokBot](platforms/grokbot/ARCHITECTURE.md) · <img src="docs/assets/logos/muse.svg" height="18" align="absmiddle" alt=""/> [Muse](platforms/muse/ARCHITECTURE.md)
 - 📖 Configuration, commands and message formats: [docs/REFERENCE.md](docs/REFERENCE.md)
 - 🔌 The shared relay and its MCP server: [relay/README.md](relay/README.md)
 
