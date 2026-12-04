@@ -20,6 +20,31 @@ BOT = os.environ.get("TELEGRAM_BOT_USERNAME", "").lower().lstrip("@")
 BOT_MAX = int(os.environ.get("RELAY_BOT_MAX", "5"))
 
 
+def mark_chosen(cm, label):
+    """After a button tap: remove the buttons and append label ("✅ Selected: …") to the message, keeping its formatting.
+
+    * A text message is re-sent with its own entities. The label goes after the text, so their UTF-16 offsets
+      still hold.
+    * A rich message (sendRichMessage, the default reply) comes back as rich_message blocks, with no Markdown
+      source. Its blocks are sent back as they are, plus a paragraph with the label. Text blocks have the same
+      shape going in and out; if Telegram refuses the rebuild (media blocks, for example), the fallback runs.
+    * Fallback, and for any other message: only the buttons are removed (editMessageReplyMarkup). The message
+      keeps its formatting, and the tapper already saw the choice in the answerCallbackQuery toast."""
+    ids = dict(chat_id=cm["chat"]["id"], message_id=cm["message_id"])
+    try:
+        if cm.get("text"):
+            ent = {"entities": json.dumps(cm["entities"])} if cm.get("entities") else {}
+            call("editMessageText", text=cm["text"] + "\n\n" + label, **ids, **ent); return
+        rm = cm.get("rich_message")
+        if isinstance(rm, dict) and isinstance(rm.get("blocks"), list):
+            new = {"blocks": rm["blocks"] + [{"type": "paragraph", "text": label}]}
+            if rm.get("is_rtl"): new["is_rtl"] = True
+            call("editMessageText", rich_message=json.dumps(new), **ids); return
+    except Exception: pass
+    try: call("editMessageReplyMarkup", **ids)
+    except Exception: pass
+
+
 def _put_image(d, *msgs):
     """The first of msgs with an image: image_file_id (worker sessions fetch it with the fetch_image tool) and,
     when the download works, image (a small copy in this container)."""
@@ -202,10 +227,7 @@ def handle(u):
         except Exception: pass
         if cm.get("message_id"):
             label = ("🔐 " if approval else "✅ ") + ("Approved" if approval and data.startswith("✅") else "Denied" if approval else "Selected") + ": " + data + ("" if not in_group else f" (by {cq['from'].get('first_name','')})")
-            try: call("editMessageText", chat_id=cm["chat"]["id"], message_id=cm["message_id"], text=msg_text(cm) + "\n\n" + label)
-            except Exception:
-                try: call("editMessageReplyMarkup", chat_id=cm["chat"]["id"], message_id=cm["message_id"])
-                except Exception: pass
+            mark_chosen(cm, label)
         if cm:
             ch = cm["chat"]; mark_typing(ch["id"], cm.get("message_thread_id") if cm.get("is_topic_message") else None)
             if ch["type"] != "private": set_thread(cm)

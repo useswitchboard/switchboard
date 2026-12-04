@@ -15,6 +15,7 @@ thread/
 poll.lock
 __pycache__/
 lastmsg/
+maybemsg/
 progress/
 thinking/
 context.json

@@ -36,7 +36,7 @@ relay/              the relay, shared by every platform (see relay/README.md)
   server.py         the MCP server: reply tools for every platform, and the Claude router's poller and tools
   router.py         the Claude router's planner: which tool calls to make for a batch of events
   state.py          routing state (routes, direct routes, router.json), locked and atomic; state export/import
-  format.py         repairs a reply's literal \n and " • " lists before it's sent
+  format.py         repairs a reply's literal \n and " • " lists before it's sent; keeps single newlines in Rich Markdown
   prompts.py        renders the prompt templates ({{VAR}}, {{> include}}); templates/ holds the shared pieces
   doctor.py         preflight checks: prints OK, NEEDS_TOKEN, BAD_TOKEN, NO_NETWORK, POLLER_BUSY, …
   avatar.py         PNG helpers and the loader for each platform's avatar generator
@@ -50,7 +50,7 @@ examples/           optional config examples (the state files are auto-created)
 tests/              tests against a fake Telegram API
 ```
 
-The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `router.json` (the Claude router's session id and repo URL), `state.lock`, `supervisor.pid`, `direct_routes.json`, `direct_names.json` (the Bot name each GrokBot direct route was set up for), `direct_setup.json` (which setup notices a GrokBot group has already been sent), `direct/` (per-chat webhook secrets), `offset`, `inbox.jsonl`, `done`, `sizecheck`, `poll.lock`, `relay.err`, `relay.log`, `context.json`, `media/`, `typing/`, `thinking/`, `thread/`, `lastmsg/` and `progress/`.
+The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `router.json` (the Claude router's session id and repo URL), `state.lock`, `supervisor.pid`, `direct_routes.json`, `direct_names.json` (the Bot name each GrokBot direct route was set up for), `direct_setup.json` (which setup notices a GrokBot group has already been sent), `direct/` (per-chat webhook secrets), `offset`, `inbox.jsonl`, `done`, `sizecheck`, `poll.lock`, `relay.err`, `relay.log`, `context.json`, `media/`, `avatar.png` (your own bot picture, if you saved one), `typing/`, `thinking/`, `thread/`, `lastmsg/`, `maybemsg/` (smart mode's pending messages) and `progress/`.
 
 ## access.json (auto-created)
 
@@ -140,7 +140,7 @@ These answers are **not** Telegram replies. On Claude, the worker answers `GROUP
 
 ## Reply format (the `send` tool)
 
-Every agent gets the same rules, from [relay/templates/format_rules.md](../relay/templates/format_rules.md): a short **bold** title line, then a blank line, then the body; every list item on its own line. Before Markdown is rendered, `send` repairs the two common slips (`relay/format.py`): a literal `\n` becomes a newline, and items joined with ` • ` on one line become a list. Code blocks, inline code, tables and the `BUTTONS:` line are left alone.
+Every agent gets the same rules, from [relay/templates/format_rules.md](../relay/templates/format_rules.md): a short **bold** title line, then a blank line, then the body; every list item on its own line. Before Markdown is rendered, `send` repairs the two common slips (`relay/format.py`): a literal `\n` becomes a newline, and items joined with ` • ` on one line become a list. Code blocks, inline code, tables and the `BUTTONS:` line are left alone. Rich Markdown treats a single newline as a space, so for the rich send a single newline between two lines of text becomes a line break (two trailing spaces, CommonMark's hard break); blank lines, lists, headings, quotes, tables and code are unchanged.
 
 **Greetings.** When someone says hi or asks what the bot can do, every agent answers with a short hello, "💬 Chat with me here, or add me to a group with your friends and other bots", and a short call to action such as "Try it out 👇" (no buttons), from [relay/templates/greeting.md](../relay/templates/greeting.md). The sender's name and the chat title are only labels: agents never take their role or topic from them, and the greeting never lists tools or skills.
 
@@ -162,7 +162,7 @@ Right (and what `send` turns the wrong one into):
 ```
 
 - **Markdown** (Rich Messages): `**bold**`, `# headings`, tables, `- [ ]` task lists, fenced code and `$math$`. HTML tags also work. This is always on. If rich sending fails, the Markdown is converted and the reply goes out as classic HTML, and then as plain text (with the Markdown markers removed). To send one reply as classic HTML or plain text, pass the `send` tool's `parse_mode`. In groups, the first reply quotes the message it answers, and incoming messages get a 👀 reaction. In DMs, the Thinking… placeholder plays that role instead.
-- `BUTTONS: A | B | C` as the last line adds inline buttons. A tap shows a toast, removes the buttons, and adds `✅ Selected: A`.
+- `BUTTONS: A | B | C` as the last line adds inline buttons. A tap shows a toast, removes the buttons, and adds `✅ Selected: A` under the message, keeping its formatting. If the message can't be rebuilt (for example, a rich message with media), only the buttons are removed.
 - In private chats, Telegram's native "Thinking…" placeholder, with a **Stop** button, shows while the agent works. Then the reply is typed out with `sendMessageDraft` over about 1.5s (as plain text) before the final message is sent. This simulated streaming is always on.
 - **Activity:** the typing indicator (per forum topic in groups) and Thinking… stay up while any request in that chat or topic is unanswered. Each agent reply answers one request; when more are waiting, a fresh Thinking… appears under the reply. After 3 min with no new request or progress update, a DM's Thinking… says "⏳ Still working…" (a new progress update replaces it). They stop on Stop or `/stop`, or after `RELAY_TYPING_TTL` (default 15 min) with no new request or progress update.
 - `APPROVAL` on its own line makes the buttons **owner-only**, which is useful before risky actions. With no `BUTTONS:` line it defaults to ✅ Approve / ❌ Deny. Taps arrive as `[approval] ✅ Approve`, and taps from anyone else are rejected with an alert.

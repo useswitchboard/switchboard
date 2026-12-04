@@ -3,7 +3,7 @@ images, forum topics, and the typing indicator / Thinking… placeholder."""
 import json, os, random, re, sys, time, urllib.parse, urllib.request
 
 from .config import API, BASE, CTX, EFFECTS, STATE, TOKEN, TYP
-from .format import normalize
+from .format import hard_breaks, normalize
 
 
 def call(method, **p):
@@ -238,7 +238,7 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
             if eff and n == 0 and not chat.startswith("-"): extra["message_effect_id"] = eff
             if quote and n == 0: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
             if rich:
-                try: ids.append(_mid(call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": c}), **extra))); continue
+                try: ids.append(_mid(call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(c)}), **extra))); continue
                 except Exception as e: print(f"sendRichMessage failed, falling back to HTML: {e}", file=sys.stderr, flush=True)
             ids += send_classic(chat, c, extra, pm, markdown=rich)
     for name, data in files:

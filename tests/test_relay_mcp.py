@@ -153,6 +153,15 @@ class TestProtocolAndTools(Base):
         self.assertEqual(self.tg.find("sendMessage"), [])
         self.assertIn("message_id=1001", res)
 
+    def test_rich_markdown_keeps_single_newlines(self):
+        p = self.start(poll=False)
+        p.ok("send", chat=GROUP, text="**Poem**\nline one\nline two\n\n```\na\nb\n```\nBUTTONS: Yes | No")
+        self.assertEqual(json.loads(self.tg.find("sendRichMessage")[0]["rich_message"])["markdown"],
+                         "**Poem**  \nline one  \nline two\n\n```\na\nb\n```")
+        self.tg.rich = False   # the classic fallback keeps newlines as they are, so it gets the text unchanged
+        p.ok("send", chat=GROUP, text="line one\nline two")
+        self.assertEqual(self.tg.find("sendMessage")[-1]["text"], "line one\nline two")
+
     def test_rich_fallback_converts_markdown(self):
         self.tg.rich = False; p = self.start(poll=False)
         p.ok("send", chat=GROUP, text="**Title**\n\n- one\n- see [PR](https://x.io/1) & `a<b`")
@@ -570,6 +579,27 @@ class TestButtons(Base):
         self.assertEqual((ans["cb1"]["text"], ans["cb1"]["show_alert"]), ("Only the owner can choose this.", "True"))
         edits = [c["text"] for c in self.tg.find("editMessageText")]
         self.assertIn("Pick one\n\n🔐 Approved: ✅ Approve (by Ann)", edits)
+
+    def test_tap_keeps_the_message_formatting(self):
+        dmchat = {"id": OWNER, "type": "private"}
+        ents = [{"type": "bold", "offset": 0, "length": 5}, {"type": "pre", "offset": 6, "length": 9, "language": "csv"}]
+        blocks = [{"type": "paragraph", "text": [{"type": "bold", "text": "Pick"}, " one"]}]
+        self.tg.push(tap(1, ANN, "Yes", dmchat, mid=50, text="Title\na,b\n1,2,3", entities=ents),
+                     tap(2, ANN, "!✅ Approve", dmchat, mid=51, text=None, rich_message={"blocks": blocks}))
+        p = self.start(); p.channel(); p.channel()
+        e = {c["message_id"]: c for c in self.tg.wait_for("editMessageText", 2)}
+        self.assertEqual((e["50"]["text"], json.loads(e["50"]["entities"])), ("Title\na,b\n1,2,3\n\n✅ Selected: Yes", ents))
+        self.assertNotIn("text", e["51"])   # a rich message is rebuilt from its own blocks, plus the label
+        self.assertEqual(json.loads(e["51"]["rich_message"]),
+                         {"blocks": blocks + [{"type": "paragraph", "text": "🔐 Approved: ✅ Approve"}]})
+        self.assertEqual(self.tg.find("editMessageReplyMarkup"), [])
+
+    def test_tap_falls_back_to_removing_the_buttons(self):
+        self.tg.fail["editMessageText"] = (400, "Bad Request: can't edit")
+        self.tg.push(tap(1, ANN, "Yes", {"id": OWNER, "type": "private"}, text=None,
+                         rich_message={"blocks": [{"type": "photo", "photo": [{"file_id": "x"}]}]}))
+        p = self.start(); p.channel()
+        self.assertEqual(self.tg.wait_for("editMessageReplyMarkup")[0]["message_id"], "50")
 
 
 class TestThinkingStreamingCommands(Base):
