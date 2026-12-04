@@ -595,6 +595,76 @@ class TestThinkingStreamingCommands(Base):
                          ("/stop", "command", "stop", "Stop button", str(OWNER)))
         self.assertFalse(os.path.exists(f"{self.dir}/thinking/{OWNER}"))
 
+    def test_thinking_stays_up_until_every_request_is_answered(self):
+        self.tg.push({"update_id": 1, **dm(OWNER, "slow task")}, {"update_id": 2, **dm(OWNER, "quick one", mid=2)})
+        p = self.start(); p.channel(); p.channel()
+        first = self.tg.wait_for("sendMessageDraft")[0]["draft_id"]
+        self.assertEqual(len({d["draft_id"] for d in self.tg.find("sendMessageDraft")}), 1)   # one placeholder, no flicker
+        self.assertEqual(open(f"{self.dir}/typing/{OWNER}").read(), "2")
+        p.ok("send", chat=OWNER, text="Here's the **quick** answer, typed out as _plain_ text first.")
+        streamed = [d["text"] for d in self.tg.find("sendMessageDraft") if d["text"]]
+        self.assertTrue(streamed and not any("*" in t or "_plain" in t for t in streamed), streamed)
+        # still one request pending: typing stays, and a fresh Thinking… appears under the reply
+        self.assertEqual(open(f"{self.dir}/typing/{OWNER}").read(), "1")
+        did = open(f"{self.dir}/thinking/{OWNER}").read()
+        self.assertNotEqual(did, first)
+        self.assertEqual(self.tg.find("sendMessageDraft")[-1], {"chat_id": str(OWNER), "draft_id": did, "text": "", "can_stop": "true"})
+        # progress in a DM is the placeholder's text, not a separate message
+        p.ok("progress", chat=OWNER, text="🔍 searching")
+        self.assertEqual(self.tg.find("sendMessage"), [])
+        self.assertEqual(self.tg.find("sendMessageDraft")[-1]["text"], "⏳ 🔍 searching")
+        p.ok("send", chat=OWNER, text="slow answer")
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{OWNER}"))
+        self.assertFalse(os.path.exists(f"{self.dir}/thinking/{OWNER}"))
+
+    def test_relay_notices_leave_thinking_alone_and_stop_clears_it(self):
+        self.tg.push({"update_id": 1, **dm(OWNER, "work on this")}, {"update_id": 2, **dm(OWNER, "/settings", mid=2)})
+        p = self.start(); p.channel()
+        self.tg.wait_for("sendRichMessage")   # the /settings answer
+        self.assertTrue(os.path.exists(f"{self.dir}/thinking/{OWNER}"))
+        self.assertTrue(os.path.exists(f"{self.dir}/typing/{OWNER}"))
+        self.tg.push({"update_id": 3, **dm(OWNER, "/stop", mid=3)}); p.channel()
+        self.assertFalse(os.path.exists(f"{self.dir}/thinking/{OWNER}"))
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{OWNER}"))
+
+    def test_idle_placeholder_says_still_working_then_expires(self):
+        code = """
+import json, os, sys, time
+sys.path.insert(0, %r)
+from relay import telegram as t
+calls = []
+t.call = lambda method, **p: calls.append((method, p))
+t.mark_typing(111); t.progress("111", "searching")
+fp = os.path.join(os.environ["RELAY_STATE_DIR"], "typing", "111"); start = os.path.getmtime(fp)
+def tick(at): t._REFRESHED.clear(); calls.clear(); t.activity_tick("111", now=start + at); return [p.get("text") for m, p in calls if m == "sendMessageDraft"]
+out = {"early": tick(60), "idle": tick(200)}
+t.progress("111", "writing"); start = os.path.getmtime(fp)
+out["after_progress"] = tick(30)
+tick(start - os.path.getmtime(fp) + 2000)
+out["expired"] = [os.path.exists(fp), t.thinking_id(111)]
+print(json.dumps(out))
+""" % ROOT
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           env=dict(clean_env(), RELAY_STATE_DIR=self.dir, TELEGRAM_BOT_TOKEN=FAKE_TOKEN))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["early"], ["⏳ searching"])          # progress text while it's fresh
+        self.assertEqual(out["idle"], ["⏳ Still working…"])      # 3 min without activity
+        self.assertEqual(out["after_progress"], ["⏳ writing"])   # a new update replaces the note
+        self.assertEqual(out["expired"], [False, None])           # past RELAY_TYPING_TTL: cleared
+
+    def test_typing_is_per_forum_topic(self):
+        self.tg.push(gm(1, ANN, "hey @testbot", is_topic_message=True, message_thread_id=77),
+                     gm(2, ANN, "hey @testbot too", is_topic_message=True, message_thread_id=88))
+        p = self.start(); p.channel(); p.channel()
+        self.assertTrue(os.path.exists(f"{self.dir}/typing/{GROUP}:77"))
+        self.assertTrue(os.path.exists(f"{self.dir}/typing/{GROUP}:88"))
+        acts = self.tg.wait_for("sendChatAction", n=2)
+        self.assertEqual({a.get("message_thread_id") for a in acts}, {"77", "88"})
+        p.ok("send", chat=f"{GROUP}:88", text="topic 88 answer")
+        self.assertTrue(os.path.exists(f"{self.dir}/typing/{GROUP}:77"))   # the other topic is still working
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}:88"))
+
     def test_owner_commands(self):
         self.tg.push({"update_id": 1, **dm(OWNER, "/help")}, {"update_id": 2, **dm(OWNER, "/settings", mid=2)},
                      {"update_id": 3, **dm(OWNER, "/new", mid=3)})

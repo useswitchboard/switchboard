@@ -503,8 +503,9 @@ print("ok")
                      {"update_id": 2, "message": {"message_id": 2, "chat": bo, "from": {"id": 555, "first_name": "Bo"}, "text": "hi"}})
         self.start_poller()
         self.events(2)
-        starting = [c for c in self.tg.find("sendMessage") if c["text"].startswith("⚙️ Starting a new session")]
-        self.assertEqual([str(c["chat_id"]) for c in starting], ["555"])   # not the owner's DM
+        # in a DM it's the text of the Thinking… placeholder (sendMessageDraft), which then becomes the reply
+        starting = [c for c in self.tg.find("sendMessage") + self.tg.find("sendMessageDraft") if c.get("text", "").startswith("⚙️ Starting a new session")]
+        self.assertEqual({str(c["chat_id"]) for c in starting}, {"555"})   # not the owner's DM
         self.assertEqual(self.hook.posts[1][1]["route"]["bot_name"], "Telegram: Bo")
 
     def test_dm_with_a_bot_gets_no_starting_notice(self):

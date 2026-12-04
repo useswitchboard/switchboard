@@ -23,7 +23,7 @@ import json, os, re, sys, threading
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))   # the repo, so `relay` imports as a package
 from relay import events, poller, router, state, telegram  # noqa: E402  (importing them has no side effects)
-from relay.config import STATE, TOKEN, TYP, redact as red  # noqa: E402
+from relay.config import STATE, TOKEN, redact as red  # noqa: E402
 
 EVENTS = "channel" if os.environ.get("RELAY_EVENTS", "inbox").strip().lower() == "channel" else "inbox"
 INBOX = f"{STATE}/inbox.jsonl"
@@ -172,15 +172,13 @@ def t_send_file(chat, path, caption=None, thread_id=None):
     if not th:
         try: th = open(f"{STATE}/thread/{c}").read().strip()
         except Exception: th = None
-    try: os.remove(f"{TYP}/{c}")
-    except Exception: pass
     photo = os.path.splitext(rp)[1].lower() in (".jpg", ".jpeg", ".png", ".webp") and os.path.getsize(rp) <= 10 * 1024 * 1024
     method, field = ("sendPhoto", "photo") if photo else ("sendDocument", "document")
     p = {"chat_id": c}
     if caption: p["caption"] = caption[:1024]
     if th: p["message_thread_id"] = th
     r = telegram.upload(method, field, os.path.basename(rp).replace('"', "_"), open(rp, "rb").read(), **p)
-    telegram.stop_thinking(c)
+    telegram.answered(f"{c}:{th}" if th else c)
     return f"sent file, message_id={r['result']['message_id']}"
 
 

@@ -34,24 +34,38 @@ def extract_files(text):
     text = re.sub(r"^FILE:\s*(\S+)(\s+base64)?\s*\n<<<\n(.*?)\n>>>\s*$", grab, text, flags=re.S | re.M)
     return text.strip(), files
 
-def stream_draft(chat, text):
-    """Simulated streaming (private chats): type the reply out via sendMessageDraft before the final send."""
-    import re
+def stream_draft(chat, text, markdown=True):
+    """Simulated streaming (private chats): type the reply out via sendMessageDraft before the final send.
+    Drafts are plain text, so Markdown markers (or HTML tags) are removed first."""
     if str(chat).startswith("-") or len(text) < 40: return
-    plain = re.sub(r"<[^>]+>", "", text).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    if markdown:
+        plain = md_to_plain(text)
+        plain = re.sub(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])", r"\1", plain)   # *italic*
+        plain = re.sub(r"(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)", r"\1", plain)                  # _italic_
+    else:
+        plain = re.sub(r"<[^>]+>", "", text).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
     did = thinking_id(chat) or random.randint(1, 2**31 - 1); steps = 6
+    hold = _REFRESHED.setdefault(str(chat), [0, 0])
     try:
         for k in range(1, steps):
+            hold[1] = time.time() + 1   # keep typing_loop from resetting the draft to "Thinking…" mid-stream
             call("sendMessageDraft", chat_id=chat, draft_id=did, text=plain[: max(1, len(plain) * k // steps)])
             time.sleep(0.25)
     except Exception: pass
 
 def progress(chat, text, prefix="⏳ "):
-    """One status message per chat, edited in place; removed when the final reply is sent."""
-    chat = str(chat); th = None
-    claim(chat, auto=True)
-    if ":" in chat: chat, th = chat.split(":", 1)
-    os.makedirs(f"{STATE}/progress", exist_ok=True); fp = f"{STATE}/progress/{chat}"
+    """A status update for a chat or topic. In a private chat that's showing Thinking…, it becomes the text of
+    that placeholder (which then turns into the reply), so nothing appears and disappears. Otherwise it's one
+    status message per chat or topic, edited in place and removed when the final reply is sent."""
+    key = str(chat); chat, th = (key.split(":", 1) + [None])[:2]
+    claim(key, auto=True)
+    _touch(key)
+    if not th and thinking_id(chat):
+        _set_draft_text(chat, prefix + text)
+        try: call("sendMessageDraft", chat_id=chat, draft_id=thinking_id(chat), text=prefix + text, can_stop="true")
+        except Exception: pass
+        return
+    os.makedirs(f"{STATE}/progress", exist_ok=True); fp = f"{STATE}/progress/{key}"
     mid = open(fp).read().strip() if os.path.exists(fp) else ""
     if mid:
         try: call("editMessageText", chat_id=chat, message_id=mid, text=prefix + text); return
@@ -60,10 +74,10 @@ def progress(chat, text, prefix="⏳ "):
     r = call("sendMessage", chat_id=chat, text=prefix + text, disable_notification="true", **extra)
     open(fp, "w").write(str(r["result"]["message_id"]))
 
-def clear_progress(chat):
-    fp = f"{STATE}/progress/{chat}"
+def clear_progress(key):
+    key = str(key); fp = f"{STATE}/progress/{key}"
     if os.path.exists(fp):
-        try: call("deleteMessage", chat_id=chat, message_id=open(fp).read().strip())
+        try: call("deleteMessage", chat_id=key.split(":", 1)[0], message_id=open(fp).read().strip())
         except Exception: pass
         os.remove(fp)
 
@@ -179,15 +193,13 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     """Send a reply (Markdown/HTML + BUTTONS/APPROVAL/EFFECT/FILE directives). Returns the sent message ids.
     reply_to: quote this message id. parse_mode: None = Rich Markdown with HTML fallback (default);
     "HTML"/"MarkdownV2" = classic only; "none" = plain text.
-    claim_pending: an agent's reply may answer a pending smart-mode message (see claim). The relay's own
-    replies (owner commands, /help) pass False so they never quote or 👀 a member's message."""
+    claim_pending: an agent's reply may answer a pending smart-mode message (see claim), and it answers one
+    pending request (see mark_typing). The relay's own replies (owner commands, /help) pass False so they
+    never quote or 👀 a member's message, and leave the typing indicator and Thinking… as they are."""
     chat = str(chat); th_override = None
     if ":" in chat: chat, th_override = chat.split(":", 1)
-    try: os.remove(f"{TYP}/{chat}")
-    except Exception: pass
     text, files = extract_files(text)
     text = normalize(text, markdown=not parse_mode)   # literal \n -> newline; "a • b • c" -> a list
-    clear_progress(chat)
     btns = None; eff = None; lines = text.rstrip("\n").split("\n")
     for k, ln in enumerate(lines):
         if ln.startswith("EFFECT:"):
@@ -204,6 +216,8 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     try: th = open(f"{STATE}/thread/{chat}").read().strip()
     except Exception: th = ""
     if th_override: th = th_override
+    key = f"{chat}:{th}" if th else chat
+    if claim_pending: clear_progress(key)
     if claim_pending:   # smart mode: answering a maybe_for_you message makes it a mention (👀 + quote)
         if reply_to: claim(chat, message_id=reply_to, typing=False)
         else: claim(f"{chat}:{th}" if th else chat, typing=False, auto=True)
@@ -217,7 +231,7 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     if text.strip() or not files:
         size = 30000 if rich else 4000
         chunks = [text[i:i+size] for i in range(0, max(len(text),1), size)]
-        stream_draft(chat, chunks[0])
+        if claim_pending: stream_draft(chat, chunks[0], markdown=rich)
         for n, c in enumerate(chunks):
             extra = dict(base)
             if btns and n == len(chunks)-1: extra["reply_markup"] = btns
@@ -229,7 +243,7 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
             ids += send_classic(chat, c, extra, pm, markdown=rich)
     for name, data in files:
         ids.append(_mid(upload("sendDocument", "document", name, data, chat_id=chat, **base)))
-    stop_thinking(chat)
+    if claim_pending: answered(key)
     return ids
 
 def edit_message(chat, message_id, text, buttons=None, approval=False, parse_mode="HTML"):
@@ -301,7 +315,7 @@ def claim(chat, message_id=None, typing=True, auto=False):
         os.makedirs(f"{STATE}/lastmsg", exist_ok=True); open(f"{STATE}/lastmsg/{chat}", "w").write(str(pick["id"]))
         call("setMessageReaction", chat_id=chat, message_id=int(pick["id"]), reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
     except Exception: pass
-    if typing: mark_typing(chat)
+    if typing: mark_typing(chat, th or None)
     return True
 
 def remember_maybe(m):
@@ -410,38 +424,112 @@ def my_title(chat):
         c = _TITLES.get(chat)
         return c[1] if c else None
 
+# Activity: while a chat (or forum topic) has requests waiting for an answer, it shows the typing indicator,
+# and a private chat also shows the native Thinking… placeholder with a Stop button.
+#   typing/<key>    key = "<chat_id>" or "<chat_id>:<thread_id>"; holds how many requests are pending; its
+#                   mtime is the last activity (a new request or a progress update)
+#   thinking/<chat> private chats: the placeholder's draft id, then optionally its text (a progress update)
+# Each agent reply answers one request; the indicators stop when none is left, on Stop or /stop, or after
+# RELAY_TYPING_TTL seconds (default 900) with no activity. After STILL_WORKING_AFTER seconds with no activity,
+# a private chat's placeholder says "Still working…", so a long task (or a stuck one) is visible as such.
+TYPING_EVERY, DRAFT_EVERY, STILL_WORKING_AFTER = 4, 10, 180
+STILL_WORKING = "⏳ Still working…"
+_REFRESHED = {}
+
+def _ttl():
+    try: return float(os.environ.get("RELAY_TYPING_TTL", "900"))
+    except ValueError: return 900.0
+
+def _key(chat, thread=None):
+    return f"{chat}:{thread}" if thread else str(chat)
+
+def _pending(key):
+    try: return int(open(f"{TYP}/{key}").read().strip() or 1)
+    except FileNotFoundError: return 0
+    except Exception: return 1
+
+def _touch(key):
+    if os.path.exists(f"{TYP}/{key}"):
+        try: os.utime(f"{TYP}/{key}")
+        except Exception: pass
+
 def typing_loop():
     while True:
-        try:
-            for f in os.listdir(TYP):
-                fp = f"{TYP}/{f}"
-                if time.time() - os.path.getmtime(fp) > 180: os.remove(fp); continue
-                call("sendChatAction", chat_id=f, action="typing")
-                did = thinking_id(f)
-                if did and int(time.time()) % 20 < 4:
-                    call("sendMessageDraft", chat_id=f, draft_id=did, text="", can_stop="true")
-        except Exception: pass
-        time.sleep(4)
+        for f in sorted(os.listdir(TYP)) if os.path.isdir(TYP) else []:
+            try: activity_tick(f)
+            except Exception: pass   # one chat failing (left, blocked…) never stops the others
+        time.sleep(1)
+
+def activity_tick(key, now=None):
+    """Refresh one conversation's indicators: typing every 4 s, the Thinking… draft every 10 s."""
+    now = now or time.time(); fp = f"{TYP}/{key}"
+    idle = now - os.path.getmtime(fp)
+    if idle > _ttl(): clear_activity(key); return
+    chat, th = (key.split(":", 1) + [None])[:2]; last = _REFRESHED.setdefault(key, [0, 0])
+    if now - last[0] >= TYPING_EVERY:
+        last[0] = now
+        call("sendChatAction", chat_id=chat, action="typing", **({"message_thread_id": th} if th else {}))
+    did = None if th else thinking_id(chat)
+    if did and now - last[1] >= DRAFT_EVERY:
+        last[1] = now
+        text = STILL_WORKING if idle >= STILL_WORKING_AFTER else _draft_text(chat)
+        call("sendMessageDraft", chat_id=chat, draft_id=did, text=text, can_stop="true")
 
 def start_thinking(chat):
-    """Private chats: native 'Thinking…' draft with a Stop button (sendMessageDraft with empty text)."""
-    if str(chat).startswith("-"): return
+    """Private chats: native 'Thinking…' draft with a Stop button (sendMessageDraft with empty text).
+    An existing placeholder is kept, so a second request doesn't make it flicker."""
+    if str(chat).startswith("-") or thinking_id(chat): return
     os.makedirs(f"{STATE}/thinking", exist_ok=True); did = random.randint(1, 2**31 - 1)
     open(f"{STATE}/thinking/{chat}", "w").write(str(did))
+    _REFRESHED.setdefault(str(chat), [0, 0])[1] = time.time()
     try: call("sendMessageDraft", chat_id=chat, draft_id=did, text="", can_stop="true")
     except Exception: pass
 
 def thinking_id(chat):
-    try: return int(open(f"{STATE}/thinking/{chat}").read().strip())
+    try: return int(open(f"{STATE}/thinking/{chat}").read().split("\n", 1)[0].strip())
     except Exception: return None
+
+def _draft_text(chat):
+    try: return open(f"{STATE}/thinking/{chat}").read().split("\n", 1)[1]
+    except Exception: return ""
+
+def _set_draft_text(chat, text):
+    did = thinking_id(chat)
+    if did: open(f"{STATE}/thinking/{chat}", "w").write(f"{did}\n{text}")
 
 def stop_thinking(chat):
     try: os.remove(f"{STATE}/thinking/{chat}")
     except Exception: pass
 
-def mark_typing(chat):
-    os.makedirs(TYP, exist_ok=True); open(f"{TYP}/{chat}", "w").close()
-    start_thinking(chat)
+def mark_typing(chat, thread=None):
+    """A request arrived that the agent will answer: one more pending request for this chat or topic."""
+    key = _key(chat, thread); os.makedirs(TYP, exist_ok=True)
+    n = _pending(key) + 1
+    open(f"{TYP}/{key}", "w").write(str(n))
+    if not thread: start_thinking(chat)
+
+def answered(key):
+    """An agent reply was sent: one request fewer. If more are pending, a fresh Thinking… appears under
+    the reply (the old placeholder became the reply); otherwise the indicators stop."""
+    key = str(key); chat, th = (key.split(":", 1) + [None])[:2]
+    n = _pending(key) - 1
+    if n <= 0: clear_activity(key); return
+    open(f"{TYP}/{key}", "w").write(str(n))
+    if not th:
+        text = _draft_text(chat)   # the remaining request's progress carries over to the new placeholder
+        stop_thinking(chat); start_thinking(chat)
+        if text:
+            _set_draft_text(chat, text)
+            try: call("sendMessageDraft", chat_id=chat, draft_id=thinking_id(chat), text=text, can_stop="true")
+            except Exception: pass
+
+def clear_activity(key):
+    """Stop the typing indicator and Thinking… for a chat or topic (also used by Stop and /stop)."""
+    key = str(key); chat, th = (key.split(":", 1) + [None])[:2]
+    try: os.remove(f"{TYP}/{key}")
+    except Exception: pass
+    _REFRESHED.pop(key, None)
+    if not th: stop_thinking(chat)
 
 def can_change_info(chat):
     """True if the bot is an admin allowed to change the group's photo and description."""

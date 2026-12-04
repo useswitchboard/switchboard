@@ -4,11 +4,11 @@ import json, os, random, string, sys, time
 
 from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter, load, rate_ok,
                      remember_context, save, take_context)
-from .config import DEV_MODE, STATE, TYP
+from .config import DEV_MODE, STATE
 from .events import emit
 from .identity import generates_avatars, set_avatar, setup_identity
 from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, image_file_id, mark_typing, msg_text, my_title,
-                       set_group_photo, set_thread, square_image, stop_thinking, upload)
+                       set_group_photo, set_thread, square_image, clear_activity, upload)
 from . import telegram
 
 
@@ -124,6 +124,7 @@ def owner_command(m, text):
     if cmd in ("/new", "/stop", "/status"):
         ev = {"command": cmd[1:], "chat_id": m["chat"]["id"], "from": m["from"].get("first_name", "")}
         if m.get("is_topic_message") and m.get("message_thread_id"): ev["thread_id"] = m["message_thread_id"]
+        if cmd in ("/new", "/stop"): clear_activity(f"{m['chat']['id']}:{ev['thread_id']}" if ev.get("thread_id") else m["chat"]["id"])
         emit(ev, {})
         send(m["chat"]["id"], {"/new": "🆕 Starting a fresh session for this chat…", "/stop": "⏹ Stopping the current task…", "/status": "📊 Checking sessions…"}[cmd])
         return True
@@ -169,17 +170,17 @@ def on_membership(mcm, u):
         # forget this group's buffered context and per-chat state
         for k in [k for k in CONTEXT if k == str(ch["id"]) or k.startswith(str(ch["id"]) + ":")]: CONTEXT.pop(k, None)
         _save_context()
-        for d in ("thread", "lastmsg", "maybemsg", "progress", "thinking"):
-            try: os.remove(f"{STATE}/{d}/{ch['id']}")
-            except Exception: pass
+        for d in ("thread", "lastmsg", "maybemsg", "progress", "thinking", "typing"):
+            for f in (os.listdir(f"{STATE}/{d}") if os.path.isdir(f"{STATE}/{d}") else []):
+                if f == str(ch["id"]) or f.startswith(f"{ch['id']}:"):
+                    try: os.remove(f"{STATE}/{d}/{f}")
+                    except Exception: pass
         emit({"group_removed": ch["id"], "group": title}, u)
 
 def handle(u):
     smg = u.get("stopped_message_generation")
     if smg:
-        cid = smg["chat"]["id"]; stop_thinking(cid)
-        try: os.remove(f"{TYP}/{cid}")
-        except Exception: pass
+        cid = smg["chat"]["id"]; clear_activity(cid)
         emit({"command": "stop", "chat_id": cid, "from": "Stop button"}, u); return
     mcm = u.get("my_chat_member")
     if mcm:
@@ -206,7 +207,7 @@ def handle(u):
                 try: call("editMessageReplyMarkup", chat_id=cm["chat"]["id"], message_id=cm["message_id"])
                 except Exception: pass
         if cm:
-            ch = cm["chat"]; mark_typing(ch["id"])
+            ch = cm["chat"]; mark_typing(ch["id"], cm.get("message_thread_id") if cm.get("is_topic_message") else None)
             if ch["type"] != "private": set_thread(cm)
             d = {"chat_id": ch["id"], "from": cq["from"].get("first_name",""), "user_id": cq["from"]["id"],
                  "text": ("[approval] " if approval else "[button] ") + data}
@@ -280,7 +281,7 @@ def handle(u):
             print(f"skip group msg chat={cid} from={uid} bot={bool(is_bot)} to_bot={bool(to_bot)} human_ok={bool(human_ok)} bot_ok={bool(bot_ok)}", file=sys.stderr, flush=True)
             remember_context(m, t)
         if to_bot and (human_ok or bot_ok):
-            mark_typing(m["chat"]["id"])
+            mark_typing(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None)
             ack(m)
             set_thread(m)
             d = {"chat_id": m["chat"]["id"], "group": m["chat"].get("title"), "from": (m["from"].get("first_name","") + (" " + m["from"]["last_name"] if m["from"].get("last_name") else "") + (" @" + m["from"]["username"] if m["from"].get("username") else "") + (" [bot]" if m["from"].get("is_bot") else "")), "user_id": m["from"]["id"], "text": t}
