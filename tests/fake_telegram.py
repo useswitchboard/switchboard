@@ -23,6 +23,7 @@ class FakeTelegram(ThreadingHTTPServer):
         self.calls = []; self.updates = []; self.mid = 1000; self.lock = threading.Lock()
         self.fail = {}          # method -> (http_code, description): always fail that method
         self.rich = True        # False: sendRichMessage is rejected (exercise the HTML fallback)
+        self.profile = {"description": "", "short_description": ""}   # what getMyDescription / getMyShortDescription return
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
@@ -74,6 +75,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"ok": True, "result": ups})
         if method == "getMe": return self.reply(200, {"ok": True, "result": {"id": 999, "is_bot": True, "username": "testbot"}})
         if method == "getChatMember": return self.reply(200, {"ok": True, "result": {"status": "administrator", "custom_title": "Helper", "can_change_info": True}})
+        if method == "getMyDescription": return self.reply(200, {"ok": True, "result": {"description": srv.profile["description"]}})
+        if method == "getMyShortDescription": return self.reply(200, {"ok": True, "result": {"short_description": srv.profile["short_description"]}})
         if method == "getFile": return self.reply(200, {"ok": True, "result": {"file_path": "photos/x.jpg"}})
         if method == "sendRichMessage" and not srv.rich:
             return self.err(400, "Bad Request: method not supported")
