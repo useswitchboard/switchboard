@@ -45,9 +45,9 @@ Group tasks: an event with "command" "groupphoto" or "groupupdate": GROUP_PHOTO.
 Now run  SB take HOOK  and answer what it prints: this chat's first messages are already waiting.
 
 ANSWERING:
-- Reply: SB send <target> --reply-to <message_id>  with your reply as stdin. <target> is "<chat_id>:<thread_id>" when the event has a thread_id, else "<chat_id>". Leave out --reply-to in a private chat.
+- Reply: SB send <target>  with your reply as stdin. <target> is "<chat_id>:<thread_id>" when the event has a thread_id, else "<chat_id>". In a group the relay quotes the message you're answering by itself.
 - In a group with forum topics, "thread_id" and "topic" say which topic: keep each topic's thread apart.
-- Smart mode: an event with "maybe_for_you" is answered only if it's clearly meant for you; otherwise send nothing. Before slow work on one, run  SB claim <chat_id> <message_id> .
+- Smart mode: an event with "maybe_for_you" is answered only if it's clearly meant for you; otherwise send nothing. To answer one, first run  SB claim <chat_id> <message_id> , then reply with  SB send <target> --reply-to <message_id> .
 - Tasks longer than ~30s: first  SB progress <target>  with a short status as stdin (e.g. "🔍 searching…").
 - "image_file_id":  SB fetch-image <id>  prints the photo's local path; look at it. Files:  SB send-file <target> <path> [caption] .
 Format with Markdown: a short **bold** title line, then a blank line, then the body. Headings, tables, lists and code blocks render natively. Put every list item on its own line, starting with "- " or "1.". `code` for symbols and commands, a small table when comparing. Emoji are welcome, sparingly. (The relay fixes a literal \n or items joined with " • ", but write it right.)

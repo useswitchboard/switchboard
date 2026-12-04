@@ -55,7 +55,7 @@ The token never enters the environment. It is saved in a Muse connection (`custo
 | Event in | `send_message` → `EVENT <json>` | the poller POSTs to a webhook | the poller writes `muse/q/sb-<chat>/`, the chat's hook wakes its side chat, which runs `cli.py take` |
 | New chat | `create_session` | create a Grok Bot | `HANDOFF`: the main chat runs `chat.create`, `sb route set`, `chat.send_message` (the briefing, which also has the side chat answer its first messages), `hooks.add`/`enable` |
 | Reply out | worker → router → `forward_worker_message` | the MCP `send` tool | `cli.py send` (Muse has no stdio MCP) |
-| `/new` | archive the worker | a fresh chat Bot | `NEW`: a fresh side chat, the hook re-pointed (`hooks.update`), the old one archived. Messages sent meanwhile wait in `muse/q/hold-<chat>/` (not the old side chat) and go to the new one. In the owner's DM: `START_OVER`, the main chat starts the topic over |
+| `/new` | archive the worker | a fresh chat Bot | `NEW`: a fresh side chat, the hook re-pointed (`hooks.update`), the old one archived. Messages sent meanwhile wait in `muse/q/hold-<chat>/` (not the old side chat) and go to the new one. In the owner's DM: `START_OVER`, the main chat starts the topic over. A fresh side chat has no earlier messages, but Muse's own memory spans all its chats, so it may still recall things |
 | `/stop` | `interrupt_session` | the chat Bot stops | `STOP` in the chat's events; the relay drops anything sent late for it either way |
 | `/status` | `wait.py` answers | the poller answers | the poller answers (no "Checking sessions…" first) |
 | Removed from a group | archive its workers | the poller forgets it | the poller forgets it and queues `FORGET`: the main chat removes the hook and archives the side chat |
