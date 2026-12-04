@@ -685,6 +685,106 @@ class TestReplyQuotesAndTopics(Base):
         self.assertEqual(sorted(int(x["message_id"]) for x in self.tg.find("setMessageReaction")), [1, 2])
 
 
+OLD, NEW = -4001, -1004001   # a basic group and the supergroup Telegram migrates it to (fake ids)
+OLDG = {"id": OLD, "type": "group", "title": "Team"}
+NEWG = {"id": NEW, "type": "supergroup", "title": "Team"}
+
+
+def migrate_to(uid):
+    """The service message Telegram sends in the old basic group."""
+    return {"update_id": uid, "message": {"message_id": 30, "date": 0, "chat": OLDG, "from": ANN, "migrate_to_chat_id": NEW}}
+
+
+def migrate_from(uid):
+    """The service message Telegram sends in the new supergroup."""
+    return {"update_id": uid, "message": {"message_id": 1, "date": 0, "chat": NEWG, "from": ANN, "migrate_from_chat_id": OLD}}
+
+
+def joined(uid, chat, by=ANN, old="left", new="administrator"):
+    return {"update_id": uid, "my_chat_member": {"chat": chat, "from": by, "old_chat_member": {"status": old},
+                                                 "new_chat_member": {"status": new}}}
+
+
+class TestSupergroupMigration(Base):
+    """A basic group that becomes a supergroup (bot made admin, or Topics on) gets a new chat id: it stays the same group."""
+    access = dict(Base.access, allowAllBots=False, groups={str(OLD): {"title": "Team", "added_by": str(OWNER), "mode": "smart"}},
+                  botAllow={str(OLD): ["helperbot"]})
+
+    def setUp(self):
+        super().setUp()
+        json.dump({str(OLD): {"id": "session_G", "name": "Team"}, str(OWNER): {"id": "session_A", "name": "Ann"}},
+                  open(f"{self.dir}/routes.json", "w"))
+        json.dump({str(OLD): [["Eve: lunch at noon?", None]]}, open(f"{self.dir}/context.json", "w"))
+        for d in ("quote", "maybemsg", "progress", "typing"):
+            os.makedirs(f"{self.dir}/{d}"); open(f"{self.dir}/{d}/{OLD}", "w").write("7" if d != "maybemsg" else "{}")
+
+    def welcomes(self):
+        return [t for t in self.sent() if t.startswith("👋 Hi!") or t.startswith("✅ You added me")]
+
+    def test_settings_routes_and_state_survive_with_no_second_welcome(self):
+        # the worst order: the new chat's join first, then both service messages, in one batch
+        self.tg.push(joined(1, NEWG, by=EVE), migrate_to(2), migrate_from(3))   # a member made the change: the bot stays
+        p = self.start(); ev = p.channel()
+        self.assertEqual((ev["meta"]["kind"], ev["meta"]["group_migrated"], ev["meta"]["old_chat_id"], ev["meta"]["group"]),
+                         ("group_migrated", str(NEW), str(OLD), "Team"))
+        p.no_channel()   # once, though both service messages arrived; and no group_added
+        self.assertEqual(self.welcomes(), [])
+        self.assertEqual(self.tg.find("leaveChat"), [])
+        a = self.acc()
+        self.assertEqual(a["groups"], {str(NEW): {"title": "Team", "added_by": str(OWNER), "mode": "smart"}})
+        self.assertEqual(a["botAllow"], {str(NEW): ["helperbot"]})
+        self.assertEqual(json.load(open(f"{self.dir}/routes.json")),
+                         {str(NEW): {"id": "session_G", "name": "Team"}, str(OWNER): {"id": "session_A", "name": "Ann"}})
+        self.assertEqual(json.load(open(f"{self.dir}/migrated.json")), {str(OLD): {"to": str(NEW), "announced": True, "replaced": []}})
+        self.assertEqual(sorted(os.listdir(f"{self.dir}/typing")), [str(NEW)])                    # moved
+        for d in ("quote", "maybemsg", "progress"): self.assertEqual(os.listdir(f"{self.dir}/{d}"), [])   # old chat's message ids
+        # smart mode survived, and the buffered context comes along with the next mention
+        self.tg.push(gm(4, EVE, "could someone check the build", chat=NEWG), gm(5, EVE, "@testbot hi", chat=NEWG))
+        self.assertEqual(p.channel()["meta"]["maybe_for_you"], "true")
+        m = p.channel()["meta"]; self.assertEqual((m["chat_id"], m["context"]), (str(NEW), str(["Eve: lunch at noon?"])))
+        # the worker still knows the old id: its reply reaches the new chat, and an old claim id is ignored
+        p.ok("forward_worker_message", text=f"REPLY {OLD} claim=4\nOn it")
+        sent = self.tg.find("sendRichMessage")[-1]
+        self.assertEqual((sent["chat_id"], json.loads(sent["rich_message"])["markdown"]), (str(NEW), "On it"))
+        self.assertEqual(json.loads(sent["reply_parameters"])["message_id"], 5)   # the mention's quote, not message 4
+        self.assertIn("sent", p.ok("send", chat=f"{OLD}", text="tool send"))
+        self.assertEqual(self.tg.find("sendRichMessage")[-1]["chat_id"], str(NEW))
+        # the old chat's member update, if Telegram sends one, removes nothing
+        self.tg.push(joined(6, OLDG, old="member", new="left"), gm(7, ANN, "@testbot still here", chat=NEWG))
+        self.assertEqual(p.channel()["content"], "@testbot still here")
+        self.assertIn(str(NEW), self.acc()["groups"]); self.assertIn(str(NEW), json.load(open(f"{self.dir}/routes.json")))
+
+    def test_join_delivered_before_the_migration_is_taken_back(self):
+        p = self.start()
+        self.tg.push(joined(1, NEWG))
+        self.assertEqual(p.channel()["meta"]["kind"], "group_added")   # nothing says it's a migration yet
+        self.assertEqual(len(self.welcomes()), 2)
+        welcome_ids = sorted(str(m) for m in range(1001, 1003))
+        self.tg.push(migrate_from(2))
+        ev = p.channel(); self.assertEqual(ev["meta"]["kind"], "group_migrated")
+        self.assertEqual(sorted(x["message_id"] for x in self.tg.wait_for("deleteMessage", 2)), welcome_ids)
+        self.assertEqual(self.acc()["groups"][str(NEW)]["mode"], "smart")
+        self.assertNotIn(str(OLD), self.acc()["groups"])
+        self.tg.push(migrate_to(3)); p.no_channel()   # the other service message changes nothing
+        self.assertEqual(json.load(open(f"{self.dir}/routes.json"))[str(NEW)]["id"], "session_G")
+
+    def test_unknown_group_migration_is_ignored(self):
+        json.dump(dict(self.access, groups={}, botAllow={}), open(f"{self.dir}/access.json", "w"))
+        os.remove(f"{self.dir}/routes.json")
+        self.tg.push(migrate_to(1)); p = self.start(); p.no_channel()
+        self.assertFalse(os.path.exists(f"{self.dir}/migrated.json"))
+
+    def test_removed_then_added_again_is_a_new_group(self):
+        self.tg.push(migrate_to(1), joined(2, NEWG))
+        p = self.start(); self.assertEqual(p.channel()["meta"]["kind"], "group_migrated")
+        self.tg.push(joined(3, NEWG, old="administrator", new="left"))
+        self.assertEqual(p.channel()["meta"]["kind"], "group_removed")
+        self.assertEqual(json.load(open(f"{self.dir}/migrated.json")), {})
+        self.tg.push(joined(4, NEWG))
+        self.assertEqual(p.channel()["meta"]["kind"], "group_added")
+        self.assertEqual(len(self.welcomes()), 2)
+
+
 class TestButtons(Base):
     def test_tap_clears_buttons_and_forwards(self):
         dmchat = {"id": OWNER, "type": "private"}
@@ -1147,6 +1247,14 @@ class TestInboxAndStartPolling(Base):
             '{"group_added": -5, "group": "New", "added_by": "Ann"}',
             '{"group_removed": -5, "group": "New"}',
             '{"pairing_request": "%s", "from": "Zed"}' % code])
+
+    def test_group_migrated_in_the_inbox_unchanged(self):
+        json.dump(dict(self.access, groups={str(OLD): {"title": "Team"}}), open(f"{self.dir}/access.json", "w"))
+        p = self.start(poll=False); p.ok("start_polling")
+        self.tg.push(migrate_from(1), migrate_to(2), gm(3, ANN, "@testbot hi", chat=NEWG))
+        evs = self.until(lambda: (lambda e: e if len(e) >= 2 else None)(self.inbox()))
+        self.assertEqual(json.dumps(evs[0]), '{"group_migrated": -1004001, "old_chat_id": -4001, "group": "Team"}')
+        self.assertEqual([e.get("text") for e in evs[1:]], ["@testbot hi"])   # one group_migrated for both service messages
 
     def test_dev_flag_reaches_inbox(self):
         p = self.start(poll=False, RELAY_DEV_MODE="1"); p.ok("start_polling")

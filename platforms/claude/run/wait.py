@@ -11,7 +11,7 @@ The MCP server (relay/server.py) appends events to inbox.jsonl and holds poll.lo
   capped at RELAY_BATCH_MAX seconds (default 25);
 - every RELAY_SIZECHECK_EVERY events (default 25) adds SIZECHECK_DUE;
 - hands it all to relay/router.py, which decides the calls. Events that need nothing (owner_claimed, group_added,
-  pairing_request) don't wake the router at all. /status is answered here, without the router, and a chat whose
+  pairing_request, and group_migrated unless it replaced a worker) don't wake the router at all. /status is answered here, without the router, and a chat whose
   message starts a new worker gets a "⚙️ Starting a new session… ⏳" note right away (its first reply replaces it).
 """
 import json, os, re, sys, time

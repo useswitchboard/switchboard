@@ -209,6 +209,12 @@ def plan(items, send_text=None, starting=None):
             if notify: actions.append(send(notify, "OWNER CLAIMED"))
             continue
         if any(k in ev for k in QUIET): continue
+        if "group_migrated" in ev:
+            # The relay already moved the group's routes to its new chat id, so its worker carries on. Only a worker
+            # the new id got before the move (Telegram delivered its join first) is left over: archive it.
+            for rid in dict.fromkeys(str(x) for x in ev.get("replaced") or []):
+                if not used_elsewhere(rid): actions.append(action("archive_session", {"session_id": rid}))
+            continue
         if "group_removed" in ev:
             gone = state.drop_chat_routes(ev["group_removed"])
             for k in gone: routes.pop(k, None); creating.pop(k, None)
@@ -324,8 +330,10 @@ def split_claim(body):
 
 
 def check_target(target):
-    """Workers may only answer chats that have a route."""
+    """Workers may only answer chats that have a route. A group that became a supergroup is answered at its new id
+    (its worker still knows the old one)."""
     if not state.valid_key(target): raise ValueError(f"not a chat target: {target!r}. Nothing was sent.")
+    target = state.resolve(target)
     chats = {state.chat_of(k) for k in state.routes()}
     if state.chat_of(target) not in chats: raise ValueError(f"chat {state.chat_of(target)} has no route. Nothing was sent.")
     return target

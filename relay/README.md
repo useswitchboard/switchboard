@@ -9,11 +9,11 @@ Switchboard's Telegram relay, shared by every platform: all the Telegram logic, 
 | `access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
 | `identity.py` | The bot's name and avatar on first setup. The generator is `platforms/<id>/avatar.py`, loaded through `avatar.py`. |
 | `events.py` | Where events go: a sink the platform's poller or the MCP server sets. |
-| `handler.py` | One Telegram update in, events out: the owner claim, group membership, owner commands, smart mode, the event fields. |
+| `handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |
 | `poller.py` | The single `getUpdates` loop, with the poll lock and the 409 backoff. |
 | `server.py` | The MCP server: the reply tools for every platform, and the Claude router's poller and tools. |
 | `router.py` | The Claude router's planner: turns a batch of events into the exact tool calls (`ACTIONS`) the router makes, and parses worker messages. |
-| `state.py` | Routing state in code: `routes.json`, the GrokBot direct-route files, `router.json`. Atomic writes, mode 600, under a lock; a broken file raises instead of being overwritten. `python3 -I relay/state.py export` / `import` move the router state to another environment. |
+| `state.py` | Routing state in code: `routes.json`, the GrokBot direct-route files, `router.json`, `migrated.json` (groups that became supergroups). Atomic writes, mode 600, under a lock; a broken file raises instead of being overwritten. `python3 -I relay/state.py export` / `import` move the router state to another environment. |
 | `format.py` | Repairs a reply before it's rendered: a literal `\n`, and items joined with ` • `. `hard_breaks()` keeps single newlines as line breaks in Rich Markdown. |
 | `prompts.py` | Renders the prompt templates (`{{VAR}}` and `{{> include}}`, strict). `python3 -I relay/prompts.py <name> [VAR=value …]`. Shared pieces are in `templates/`, platform prompts in `platforms/<id>/prompts/`. |
 | `doctor.py` | Preflight checks for setup: `python3 -I relay/doctor.py router` or `grokbot`. Prints one word last: `OK`, `NEEDS_TOKEN`, `BAD_TOKEN`, `NO_NETWORK`, `POLLER_BUSY`, `NEEDS_WEBHOOK` or `NEEDS_AVATAR`. |
@@ -59,7 +59,7 @@ Each line in `inbox.jsonl` is one event ([docs/REFERENCE.md](../docs/REFERENCE.m
 
 In channel mode, each event reaches Claude as a `<channel source="telegram-relay" ...>` tag instead of an `inbox.jsonl` line. The body is the event's `text` (or a short readable line for commands and system events), and its other fields become string attributes. Two are added:
 
-- `kind`: `message`, `button` (including `[approval] …` taps), `command`, `pairing`, `owner_claimed`, `group_added`, `group_removed`, or `status` (poller notices).
+- `kind`: `message`, `button` (including `[approval] …` taps), `command`, `pairing`, `owner_claimed`, `group_added`, `group_removed`, `group_migrated`, or `status` (poller notices).
 - `message_id`: the triggering message, for `react` and `reply_to_message_id`.
 
 ### Tools

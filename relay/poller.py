@@ -153,6 +153,7 @@ def run(status=_log):
             time.sleep(10); continue
         if reported: status("relay recovered: receiving messages now")
         err_since, reported, conflicts = None, False, 0
+        handler.migrations_first(res)   # a group -> supergroup migration applies before the batch's other updates
         for u in res:
             try: handler.handle(u)
             except DeliveryError as e:   # keep the offset: the same update is retried

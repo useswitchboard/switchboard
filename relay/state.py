@@ -10,6 +10,9 @@ Every file lives in the state dir (RELAY_STATE_DIR, default: the repo) and is wr
 routes.json   {"<key>": {"id": "<session_id or Grok Bot id>", "name": "<title or Bot name>"}}
               The key is "<chat_id>", or "<chat_id>:<thread_id>" for a Claude forum topic. Older installs stored
               a bare session_id string (Claude) or other field names (GrokBot); reads accept those.
+migrated.json {"<old chat_id>": {"to": "<new chat_id>", "announced": bool, "replaced": [ids]}}
+              Basic groups that Telegram turned into supergroups (a new chat id). Their routes moved to the new
+              id, and a reply to the old id goes to the new one (resolve()).
 """
 import base64, contextlib, fcntl, gzip, json, os, re, sys
 
@@ -17,7 +20,7 @@ if __package__ in (None, ""):   # run as a script: make `relay` importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from relay import config  # noqa: E402
 
-ROUTES, ROUTER = "routes.json", "router.json"
+ROUTES, ROUTER, MIGRATED = "routes.json", "router.json", "migrated.json"
 DIRECT_ROUTES, DIRECT_NAMES, DIRECT_SETUP, DIRECT_DIR = "direct_routes.json", "direct_names.json", "direct_setup.json", "direct"
 KEY = re.compile(r"-?\d+(:\d+)?")
 CHAT = re.compile(r"-?\d+")
@@ -254,12 +257,88 @@ def forget_chat(chat):
     direct_drop(chat)
     try: os.remove(secret_path(chat))
     except FileNotFoundError: pass
+    drop_migrations(chat)
     return gone
+
+
+# ---------------------------------------------------------------- group -> supergroup migration
+
+def _migrations():
+    try: return read_json(MIGRATED, {})
+    except StateError: return {}
+
+
+def migrated_to(chat):
+    """The supergroup id a migrated basic group became, or None."""
+    rec = _migrations().get(str(chat))
+    return str(rec["to"]) if isinstance(rec, dict) and valid_chat(rec.get("to")) else None
+
+
+def migrated_from(chat):
+    """The basic group id this supergroup was migrated from, or None."""
+    return next((old for old, rec in _migrations().items() if isinstance(rec, dict) and str(rec.get("to")) == str(chat)), None)
+
+
+def resolve(target):
+    """A reply target ("<chat_id>" or "<chat_id>:<thread_id>") with a migrated group's old id replaced by its new one."""
+    chat, sep, th = str(target).partition(":")
+    new = migrated_to(chat)
+    return new + sep + th if new else str(target)
+
+
+def migrate_chat(old, new):
+    """Telegram turned basic group `old` into supergroup `new`: move its routes (topics included), GrokBot direct route,
+    direct names, setup notices and secret to the new id, and remember the move. Idempotent: a second call (Telegram
+    sends a service message in each chat) changes nothing and returns the same record.
+    When the new id already had a route of its own, the old group's route wins (it has the conversation's memory)
+    and the displaced ids are listed in the record's "replaced"."""
+    o, n = str(old), str(new)
+    _need(valid_chat(o) and valid_chat(n) and o != n, "chat id pair", (old, new))
+    with locked():
+        mig = read_json(MIGRATED, {})
+        rec = mig.get(o)
+        if isinstance(rec, dict) and str(rec.get("to")) == n: return rec
+        r = read_json(ROUTES, {}); replaced = []
+        keys = [k for k in r if k == o or k.startswith(o + ":")]
+        for k in keys:
+            nk = n + k[len(o):]
+            if nk in r:
+                gone, kept = _entry(r[nk])["id"], _entry(r[k])["id"]
+                if gone and gone != kept: replaced.append(gone)
+            r[nk] = r.pop(k)
+        if keys: write_json(ROUTES, r)
+        for name in (DIRECT_ROUTES, DIRECT_NAMES, DIRECT_SETUP):
+            try: d = read_json(name, {})
+            except StateError: continue   # a broken file is never overwritten
+            if o in d:
+                d[n] = d.pop(o); write_json(name, d)
+        if os.path.exists(secret_path(o)): os.replace(secret_path(o), secret_path(n))
+        rec = {"to": n, "announced": False, "replaced": list(dict.fromkeys(replaced))}
+        for v in mig.values():   # a chain (a -> o -> n): a now leads to n
+            if isinstance(v, dict) and str(v.get("to")) == o: v["to"] = n
+        mig[o] = rec
+        write_json(MIGRATED, mig)
+    return rec
+
+
+def mark_migration_announced(old):
+    with editing(MIGRATED) as mig:
+        if isinstance(mig.get(str(old)), dict): mig[str(old)]["announced"] = True
+
+
+def drop_migrations(chat):
+    """Forget every migration into or out of this chat (the bot left it, so a later re-add is a new group)."""
+    def hit(k, v): return k == str(chat) or (isinstance(v, dict) and str(v.get("to")) == str(chat))
+    if not any(hit(k, v) for k, v in _migrations().items()): return
+    try:
+        with editing(MIGRATED) as mig:
+            for k in [k for k, v in mig.items() if hit(k, v)]: mig.pop(k)
+    except StateError: pass
 
 
 # ---------------------------------------------------------------- router handoff
 
-EXPORT = ("access.json", ROUTES, ROUTER, "offset", "context.json")
+EXPORT = ("access.json", ROUTES, ROUTER, MIGRATED, "offset", "context.json")
 PREFIX = "SWITCHBOARD-STATE "
 
 

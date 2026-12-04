@@ -7,7 +7,9 @@ Each event is POSTed as {"event": ..., "update": ..., "route": ...} with "Author
 
 Handled here, in code, so no routine run is spent on them:
 - system events: owner_claimed, group_added and pairing_request need nothing; group_removed forgets the chat
-  (routes.json, direct_routes.json, direct_names.json, direct_setup.json and direct/<chat_id>.secret). None are posted.
+  (routes.json, direct_routes.json, direct_names.json, direct_setup.json and direct/<chat_id>.secret); group_migrated
+  (a basic group became a supergroup with a new chat id) needs nothing either, because the relay already moved those
+  files to the new id, so the chat keeps its Bot and its direct route. None are posted.
 - /status: answered from routes.json (the owner's DM lists every chat; a group, its own Bot).
 - group setup notices: while a group has no direct route, its first message gets one "⚙️ Setting up…" line and
   the next one "⏳ Still setting up…" (direct_setup.json remembers which), then nothing.
@@ -37,7 +39,7 @@ from relay.config import CTX  # noqa: E402
 WEBHOOK = os.environ.get("RELAY_WEBHOOK_URL", "")
 SECRET = os.environ.get("RELAY_WEBHOOK_SECRET", "")
 # The router owns owner claim, group membership and pairing. Never send these to a chat Bot.
-SYSTEM = ("owner_claimed", "group_added", "group_removed", "pairing_request")
+SYSTEM = ("owner_claimed", "group_added", "group_removed", "group_migrated", "pairing_request")
 TASKS = {"groupphoto": ["grokbot/group_photo_task"], "groupdesc": ["grokbot/group_desc_task"],
          "groupupdate": ["grokbot/group_photo_task", "grokbot/group_desc_task"]}
 CLI = os.path.join(ROOT, "platforms", "grokbot", "run", "cli.py")
