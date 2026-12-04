@@ -77,7 +77,7 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-
 | `TELEGRAM_BOT_TOKEN` | Required, except on Muse (see `RELAY_TOKEN_CREDENTIAL`). Never print or commit it. |
 | `RELAY_TOKEN_CREDENTIAL` | Muse only (`platforms/muse/run` sets it to `custom.telegram-bot`). The Muse connection that holds the token. The relay asks Muse for a surrogate (`hsurr:…`) and uses it in place of the token; Muse's gateway swaps in the real token on requests to `api.telegram.org`, so the real token is never in the relay's memory, environment or files. Used only when `TELEGRAM_BOT_TOKEN` is not set. |
 | `RELAY_CREDENTIAL_HELPERS` | Muse only. The folder of Muse's `dynamic_credentials.py`. Default `/opt/muse/skills/custom-connector-setup/bin`. |
-| `RELAY_MUSE_HOOKS`, `RELAY_MUSE_POLL` | Muse only. Where `cli.py` writes the hook scripts (default `~/hooks/scripts`, where Muse requires them) and how often Muse runs them (default 5 seconds, Muse's minimum). |
+| `RELAY_MUSE_HOOKS`, `RELAY_MUSE_LANES` | Muse only. Where `cli.py` writes the hook scripts (default `~/hooks/scripts`, where Muse requires them) and how many hooks (lanes) answer Telegram at once (default 3). |
 | `TELEGRAM_BOT_USERNAME` | Optional. The bot's username without `@`; if it's not set, it is looked up with `getMe`. |
 | `RELAY_PLATFORM` | `claude` (default), `grokbot` (`grok` also works) or `muse`. Sets the first-setup name ("Claude", "GrokBot" or "Muse") and which `platforms/<id>/avatar.py` generates the avatar. |
 | `RELAY_BOT_NAME` | Overrides the first-setup name. |

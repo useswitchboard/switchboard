@@ -3,7 +3,7 @@
 # custom.telegram-bot holds the bot token (credentials.request_api_access; the token never enters the environment):
 #   bash platforms/muse/run/install.sh
 # It stops a running Switchboard poller, checks the token, network and avatar (relay/doctor.py muse), renders the
-# avatar preview, starts the supervised poller and checks it stays up, and writes the main hook's script.
+# avatar preview, and starts the supervised poller and checks it stays up.
 # Last line: INSTALLED, or FAILED: <reason>. Never prints the token.
 S=$(cd "$(dirname "$0")" && pwd); R=$(cd "$S/../../.." && pwd); D=${RELAY_STATE_DIR:-$R}; mkdir -p "$D"
 export RELAY_PLATFORM=${RELAY_PLATFORM:-muse}

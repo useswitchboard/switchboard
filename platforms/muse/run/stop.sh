@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stops Muse's poller and its supervisor, and turns off the main hook's "poller down" check.
+# Stops Muse's poller and its supervisor, and turns off the first hook's "poller down" check.
 S=$(cd "$(dirname "$0")" && pwd); R=$(cd "$S/../../.." && pwd); D=${RELAY_STATE_DIR:-$R}
 rm -f "$D/muse/enabled"
 [ -f "$D/supervisor.pid" ] && kill "$(cat "$D/supervisor.pid")" 2>/dev/null

@@ -1,5 +1,5 @@
 """Muse's run scripts against a fake Telegram API: the poller writing the spool (platforms/muse/run/poller.py), the CLI
-the Muse agents run (take, route set, send), the hook detector (run/hook.sh), and the token coming from a Muse
+the Muse hook workers run (take, send), the hook detector (run/hook.sh), and the token coming from a Muse
 connection surrogate instead of the environment. Never uses a real token.
 """
 import json, os, shutil, subprocess, sys, tempfile, time, unittest
@@ -58,101 +58,103 @@ class TestMuseRun(unittest.TestCase):
         """take's output as [(kind, value)]: every line is a keyword and one JSON value, no prose."""
         items = []
         for line in out.strip().splitlines():
+            if line in ("NOTHING", "POLLER DOWN"): items.append((line, None)); continue
             kind, _, rest = line.partition(" ")
-            self.assertIn(kind, ("EVENT", "HANDOFF", "NEW", "FORGET", "STOP", "START_OVER", "WAITING"), line)
+            self.assertIn(kind, ("CHAT", "HISTORY", "EVENT"), line)
             items.append((kind, json.loads(rest)))
         return items
+
+    def take(self, lane="switchboard-1"):
+        r = self.cli("take", lane)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [(k, v) for k, v in self.data(r.stdout) if k != "POLLER DOWN"]
 
     def msg(self, uid, chat, text, **extra):
         return {"update_id": uid, "message": dict({"message_id": uid, "chat": chat, "from": ANN, "text": text}, **extra)}
 
-    # ------------------------------------------------------------ the poller and the spool
+    # ------------------------------------------------------------ the poller, the lanes and the history
 
-    def test_owner_dm_goes_to_the_main_queue(self):
+    def test_each_chat_keeps_a_lane_and_its_history(self):
         self.start_poller()
         self.tg.push(self.msg(1, DM, "hello"))
-        rec = self.wait_queue("switchboard", 1)[0]
-        self.assertEqual(rec["route"], {"kind": "owner_dm"})
-        self.assertEqual((rec["event"]["chat_id"], rec["event"]["text"]), (OWNER, "hello"))
+        self.assertEqual(self.wait_queue("switchboard-1", 1)[0]["event"]["text"], "hello")
+        self.tg.push(self.msg(2, G, "@testbot hi"))
+        self.assertEqual(self.wait_queue("switchboard-2", 1)[0]["event"]["chat_id"], GROUP)   # the lane with fewest chats
+        self.assertFalse(self.tg.find("sendMessage"))   # no "setting up a chat": nothing to set up
+        items = self.take("switchboard-2")
+        self.assertEqual([k for k, _ in items], ["CHAT", "EVENT"])
+        self.assertEqual(items[0][1], {"chat": str(GROUP), "name": "Team"})
+        self.assertEqual(self.take("switchboard-2"), [("NOTHING", None)])
+        r = self.cli("send", str(GROUP), stdin="Hi Ann!")
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("sent", r.stdout)
+        self.tg.push(self.msg(3, G, "@testbot and again"))
+        self.wait_queue("switchboard-2", 1)
+        items = self.take("switchboard-2")
+        self.assertEqual([k for k, _ in items], ["CHAT", "HISTORY", "EVENT"])
+        self.assertEqual([(m["from"], m["text"]) for m in items[1][1]["messages"]],
+                         [("Ann @ann", "@testbot hi"), ("you", "Hi Ann!")])
+        self.assertEqual(items[2][1]["text"], "@testbot and again")
+        self.assertEqual(json.load(open(os.path.join(self.dir, "muse", "lanes.json"))), {str(OWNER): "switchboard-1", str(GROUP): "switchboard-2"})
 
-    def test_new_group_is_a_handoff_then_its_own_queue(self):
+    def test_a_burst_comes_in_one_take_and_typing_stops_when_the_worker_is_done(self):
+        self.start_poller()
+        for i in (1, 2, 3): self.tg.push(self.msg(i, G, f"@testbot q{i}"))
+        lane = "switchboard-1"
+        self.wait_queue(lane, 3)
+        typing = os.path.join(self.dir, "typing", str(GROUP))
+        self.assertTrue(os.path.exists(typing))
+        self.assertEqual([v["text"] for k, v in self.take(lane) if k == "EVENT"], ["@testbot q1", "@testbot q2", "@testbot q3"])
+        self.assertTrue(self.hook(lane).startswith("SILENT worker busy") or not self.queue(lane))
+        self.cli("send", str(GROUP), stdin="All three at once")   # one reply for three questions
+        self.assertTrue(os.path.exists(typing))                   # (one of three answered)
+        self.assertEqual(self.take(lane), [("NOTHING", None)])
+        self.assertFalse(os.path.exists(typing))                  # the worker is done: no endless "typing…"
+
+    def test_edits_new_stop_status_and_removal(self):
         self.start_poller()
         self.tg.push(self.msg(1, G, "@testbot hi"))
-        rec = self.wait_queue("switchboard", 1)[0]
-        self.assertEqual(rec["route"], {"kind": "handoff", "key": str(GROUP), "name": "Telegram: Team", "hook": "sb-n1009", "notify": str(GROUP)})
-        self.assertTrue(any("Setting up a chat" in c.get("text", "") for c in self.tg.wait_for("sendMessage")), self.tg.find("sendMessage"))
-        # The main chat sees the HANDOFF once; the event stays queued until route set moves it.
-        # take prints data only (Muse stops before acting on an exec result that reads like instructions).
-        self.assertEqual(self.data(self.cli("take", "switchboard").stdout), [("HANDOFF", {"chat": str(GROUP), "name": "Telegram: Team"})])
-        self.assertEqual(self.data(self.cli("take", "switchboard").stdout), [("WAITING", {"chat": str(GROUP)})])
-        r = self.cli("route", "set", str(GROUP), "chat-uuid-1", "Telegram: Team")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        out = json.loads(r.stdout)
-        self.assertEqual({k: out[k] for k in ("chat", "side_chat", "hook", "previous")},
-                         {"chat": str(GROUP), "side_chat": "chat-uuid-1", "hook": "sb-n1009", "previous": None})
-        self.assertTrue(os.path.isfile(out["script_path"]) and out["script_path"].startswith(self.home))
-        self.assertTrue(self.hook("sb-n1009").startswith("SILENT"))    # the briefing takes the moved event, not the hook
-        self.assertEqual(self.queue("switchboard"), [])
-        items = self.data(self.cli("take", "sb-n1009").stdout)
-        self.assertEqual([(k, v["chat_id"], v["text"]) for k, v in items], [("EVENT", GROUP, "@testbot hi")])
-        self.assertEqual(self.cli("take", "sb-n1009").stdout.strip(), "NOTHING")
-        # The next message goes straight to the side chat's queue.
-        self.tg.push(self.msg(2, G, "@testbot again"))
-        self.assertEqual(self.wait_queue("sb-n1009", 1)[0]["route"], {"kind": "chat", "key": str(GROUP)})
-
-    def test_new_status_and_removal_of_a_routed_chat(self):
-        self.cli("route", "set", str(GROUP), "chat-uuid-1", "Telegram: Team")
-        self.start_poller()
-        self.tg.push(self.msg(1, G, "/status@testbot"))
-        self.assertTrue(any("Telegram: Team" in c.get("text", "") or "Telegram: Team" in c.get("rich_message", "")
-                            for c in self.tg.wait_for("sendRichMessage") + self.tg.find("sendMessage")))
-        self.tg.push(self.msg(2, G, "/new@testbot"))
-        rec = self.wait_queue("switchboard", 1)[0]
-        self.assertFalse(any("Checking sessions" in json.dumps(c, ensure_ascii=False)
-                             for c in self.tg.find("sendMessage") + self.tg.find("sendRichMessage")))   # the status alone
-
-        self.assertEqual(rec["route"]["kind"], "new"); self.assertEqual(rec["route"]["old_chat"], "chat-uuid-1")
-        self.assertEqual(self.data(self.cli("take", "switchboard").stdout), [("NEW", {"chat": str(GROUP), "name": "Telegram: Team"})])
-        # Until the new side chat exists, the chat's messages are held: the old side chat must not answer them.
-        self.tg.push(self.msg(3, G, "@testbot what did I ask before?"))
-        self.assertEqual(len(self.wait_queue("hold-n1009", 1)), 1); self.assertEqual(self.queue("sb-n1009"), [])
-        self.tg.push(self.msg(4, G, "/new@testbot"))   # a second /new meanwhile changes nothing
+        self.wait_queue("switchboard-1", 1); self.take()
+        self.tg.push({"update_id": 2, "edited_message": {"message_id": 1, "chat": G, "from": ANN, "text": "@testbot hi there"}})
+        self.assertTrue(self.wait_queue("switchboard-1", 1)[0]["event"].get("edited"))
+        self.tg.push(self.msg(3, G, "/stop@testbot"))
         end = time.time() + 20
-        while sum("fresh session" in json.dumps(c, ensure_ascii=False) for c in self.tg.find("sendMessage") + self.tg.find("sendRichMessage")) < 2 and time.time() < end:
-            time.sleep(0.1)
-        time.sleep(0.3)
-        r = self.cli("route", "set", str(GROUP), "chat-uuid-2", "Telegram: Team")
-        self.assertEqual(json.loads(r.stdout)["previous"], "chat-uuid-1")   # the main chat re-points the hook, archives it
-        self.assertEqual([q["event"]["text"] for q in self.queue("sb-n1009")], ["@testbot what did I ask before?"])
-        self.assertEqual(self.queue("hold-n1009"), []); self.assertEqual(self.queue("switchboard"), [])
-        self.assertTrue(self.hook("sb-n1009").startswith("SILENT"))   # the new side chat's briefing takes it
-        self.cli("take", "sb-n1009")
-        self.tg.push({"update_id": 3, "my_chat_member": {"chat": G, "from": ANN, "date": 0,
+        while self.queue("switchboard-1") and time.time() < end: time.sleep(0.1)
+        self.assertEqual(self.queue("switchboard-1"), [])   # /stop drops what was waiting
+        self.tg.push(self.msg(4, G, "/status@testbot"))
+        self.assertTrue(any("My Muse answers this chat" in json.dumps(c, ensure_ascii=False)
+                            for c in self.tg.wait_for("sendRichMessage") + self.tg.find("sendMessage")))
+        self.assertFalse(any("Checking sessions" in json.dumps(c, ensure_ascii=False) for c in self.tg.find("sendMessage") + self.tg.find("sendRichMessage")))
+        hist = os.path.join(self.dir, "muse", "history", "n1009.jsonl")
+        self.assertTrue(os.path.exists(hist))
+        self.tg.push(self.msg(5, G, "/new@testbot"))
+        end = time.time() + 20
+        while os.path.exists(hist) and time.time() < end: time.sleep(0.1)
+        self.assertFalse(os.path.exists(hist))   # /new: the next worker starts without the old conversation
+        self.tg.push(self.msg(6, G, "@testbot fresh"))
+        self.wait_queue("switchboard-1", 1)
+        self.assertEqual([k for k, _ in self.take()], ["CHAT", "EVENT"])
+        self.tg.push({"update_id": 7, "my_chat_member": {"chat": G, "from": ANN, "date": 0,
                                                          "old_chat_member": {"user": {"id": 999}, "status": "member"},
                                                          "new_chat_member": {"user": {"id": 999}, "status": "left"}}})
-        rec = self.wait_queue("switchboard", 1)[0]
-        self.assertEqual((rec["route"]["kind"], rec["route"]["old_chat"], rec["route"]["hook"]), ("forget", "chat-uuid-2", "sb-n1009"))
-        self.assertEqual(self.data(self.cli("take", "switchboard").stdout),
-                         [("FORGET", {"chat": str(GROUP), "hook": "sb-n1009", "side_chat": "chat-uuid-2"})])
+        end = time.time() + 20
+        while str(GROUP) in json.load(open(os.path.join(self.dir, "muse", "lanes.json"))) and time.time() < end: time.sleep(0.1)
+        self.assertNotIn(str(GROUP), json.load(open(os.path.join(self.dir, "muse", "lanes.json"))))
+        self.assertFalse(os.path.exists(hist))
 
-    def test_main_chat_output_is_data(self):
-        r = subprocess.run([os.path.join(os.path.dirname(CLI), "sb"), "hook-main"], env=self.env, capture_output=True, text=True, timeout=30)
+    def test_hooks_are_written_for_every_lane(self):
+        r = subprocess.run([os.path.join(os.path.dirname(CLI), "sb"), "hooks"], env=self.env, capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
-        out = json.loads(r.stdout)
-        self.assertEqual(out["hook"], "switchboard"); self.assertTrue(os.path.isfile(out["script_path"]))
-        self.start_poller()
-        self.tg.push(self.msg(1, DM, "hello"))
-        self.wait_queue("switchboard", 1)
-        self.tg.push(self.msg(2, DM, "/stop"))
-        self.tg.push(self.msg(3, DM, "/new"))
-        self.wait_queue("switchboard", 3)
-        items = self.data(self.cli("take", "switchboard").stdout)
-        self.assertEqual([k for k, _ in items], ["EVENT", "STOP", "START_OVER"])
-        self.assertEqual(items[1][1], {"target": str(OWNER)})
+        lines = r.stdout.strip().splitlines()
+        self.assertTrue(all(l.startswith("HOOK ") for l in lines))
+        hooks = [json.loads(l[5:]) for l in lines]
+        self.assertEqual([h["hook"] for h in hooks], ["switchboard-1", "switchboard-2", "switchboard-3"])
+        self.assertTrue(all(os.path.isfile(h["script_path"]) and h["script_path"].startswith(self.home) for h in hooks))
 
-    def test_poller_down_is_reported_to_the_main_chat(self):
-        self.assertIn("POLLER DOWN", self.cli("take", "switchboard").stdout)
+    def test_poller_down_is_reported_on_the_first_lane_only(self):
+        self.assertEqual(self.data(self.cli("take", "switchboard-1").stdout), [("POLLER DOWN", None)])
+        self.assertEqual(self.data(self.cli("take", "switchboard-2").stdout), [("NOTHING", None)])
         self.assertTrue(self.cli("health").stdout.startswith("down"))
+        self.assertNotEqual(self.cli("take", "sb-n1009").returncode, 0)
 
     # ------------------------------------------------------------ the token from a Muse connection
 
@@ -179,31 +181,34 @@ class TestMuseRun(unittest.TestCase):
 
     # ------------------------------------------------------------ the hook detector
 
-    def hook(self, queue="switchboard", dry="0"):
+    def hook(self, queue="switchboard-1", dry="0"):
         runtime = os.path.join(self.home, "runtime.sh")
         open(runtime, "w").write('wake() { echo "WAKE $1 $2"; }\nsilent() { echo "SILENT $1 $2"; }\nlog() { :; }\n')
-        script = f'set -euo pipefail\nsource {runtime}\nSB_QUEUE={queue}\nSB_STATE={self.dir}\nsource {HOOK}\n'
+        script = f'set -euo pipefail\nsource {runtime}\nSB_QUEUE={queue}\nSB_FIRST=switchboard-1\nSB_STATE={self.dir}\nsource {HOOK}\n'
         r = subprocess.run(["bash", "-c", script], env=dict(self.env, HATCH_HOOK_DRY_RUN=dry), capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()
 
-    def test_hook_wakes_once_per_new_event(self):
+    def test_hook_wakes_once_per_new_event_and_not_while_a_worker_is_busy(self):
         self.assertTrue(self.hook().startswith("SILENT"))
-        q = os.path.join(self.dir, "muse", "q", "switchboard"); os.makedirs(q)
+        q = os.path.join(self.dir, "muse", "q", "switchboard-1"); os.makedirs(q)
         open(os.path.join(q, "100.json"), "w").write("{}")
-        self.assertEqual(self.hook(dry="1"), 'WAKE telegram {"queue":"switchboard","waiting":1}')
+        self.assertEqual(self.hook(dry="1"), 'WAKE telegram {"lane":"switchboard-1","waiting":1}')
         self.assertTrue(self.hook().startswith("WAKE telegram"))     # a dry run didn't use up the wake
         self.assertTrue(self.hook().startswith("SILENT"))            # already woken for it
+        busy = os.path.join(self.dir, "muse", "busy", "switchboard-1"); os.makedirs(os.path.dirname(busy)); open(busy, "w").close()
         open(os.path.join(q, "200.json"), "w").write("{}")
-        self.assertEqual(self.hook(), 'WAKE telegram {"queue":"switchboard","waiting":2}')
+        self.assertTrue(self.hook().startswith("SILENT worker busy"))   # the running worker takes it itself
+        old = time.time() - 600; os.utime(busy, (old, old))
+        self.assertEqual(self.hook(), 'WAKE telegram {"lane":"switchboard-1","waiting":2}')   # that worker died
 
     @unittest.skipUnless(shutil.which("flock"), "needs flock(1)")
     def test_hook_reports_a_down_poller_only_when_switchboard_is_on(self):
         self.assertTrue(self.hook().startswith("SILENT"))
         os.makedirs(os.path.join(self.dir, "muse"), exist_ok=True); open(os.path.join(self.dir, "muse", "enabled"), "w").close()
         self.assertTrue(self.hook().startswith("WAKE poller down"))
-        self.assertTrue(self.hook().startswith("SILENT"))            # at most every 5 minutes
-        self.assertTrue(self.hook("sb-n1009").startswith("SILENT"))  # side chats never restart it
+        self.assertTrue(self.hook().startswith("SILENT"))                 # at most every 5 minutes
+        self.assertTrue(self.hook("switchboard-2").startswith("SILENT"))  # only the first lane restarts it
 
 
 if __name__ == "__main__":
