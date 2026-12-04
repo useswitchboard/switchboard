@@ -545,6 +545,89 @@ class TestGroups(Base):
         p.no_channel(2)
 
 
+class TestReplyQuotesAndTopics(Base):
+    """Each reply quotes the message it answers and lands in its own chat or topic, with several requests waiting."""
+
+    def replies(self):
+        """(thread, quoted message id) of every reply, in order."""
+        return [(c.get("message_thread_id"), json.loads(c.get("reply_parameters", "{}")).get("message_id"))
+                for c in self.tg.find("sendRichMessage")]
+
+    def test_two_pending_messages_each_reply_quotes_its_own(self):
+        self.tg.push(gm(1, EVE, "@testbot what's 2+2?"), gm(2, EVE, "@testbot what's 5+5?"))
+        p = self.start(); p.channel(); p.channel()
+        self.assertEqual(open(f"{self.dir}/quote/{GROUP}").read().split(), ["1", "2"])
+        p.ok("send", chat=GROUP, text="Four")
+        self.assertTrue(os.path.exists(f"{self.dir}/typing/{GROUP}"))   # one request is still waiting
+        p.ok("send", chat=GROUP, text="Ten")
+        self.assertEqual(self.replies(), [(None, 1), (None, 2)])
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}"))
+        p.ok("send", chat=GROUP, text="anything else?")   # nothing left waiting: no quote
+        self.assertEqual(self.replies()[-1], (None, None))
+
+    def test_reply_to_takes_that_message_off_the_queue(self):
+        self.tg.push(gm(1, EVE, "@testbot first"), gm(2, EVE, "@testbot second"))
+        p = self.start(); p.channel(); p.channel()
+        p.ok("send", chat=GROUP, text="to the second", reply_to_message_id=2)
+        p.ok("send", chat=GROUP, text="to the first")
+        self.assertEqual(self.replies(), [(None, 2), (None, 1)])
+
+    def test_two_topics_each_reply_quotes_and_lands_in_its_own_topic(self):
+        self.tg.push(gm(1, EVE, "@testbot a poem please", is_topic_message=True, message_thread_id=77),
+                     gm(2, ANN, "@testbot a haiku please", is_topic_message=True, message_thread_id=88))
+        p = self.start(); p.channel(); p.channel()
+        p.ok("send", chat=f"{GROUP}:77", text="poem")    # as the Claude router and GrokBot target them
+        p.ok("send", chat=f"{GROUP}:88", text="haiku")
+        self.assertEqual(self.replies(), [("77", 1), ("88", 2)])
+        # without a thread, replies take the oldest waiting request in the chat, and go to its topic
+        self.tg.calls.clear()
+        self.tg.push(gm(3, EVE, "@testbot again", is_topic_message=True, message_thread_id=77),
+                     gm(4, ANN, "@testbot again too", is_topic_message=True, message_thread_id=88))
+        p.channel(); p.channel()
+        p.ok("send", chat=GROUP, text="a"); p.ok("send", chat=GROUP, text="b")
+        self.assertEqual(self.replies(), [("77", 3), ("88", 4)])
+        self.assertFalse(any(f.startswith(str(GROUP)) for f in os.listdir(f"{self.dir}/typing")))
+
+    def test_general_topic_reply_stays_out_of_other_topics(self):
+        """A plain chat target means the General topic when a request there is waiting, even after a later topic message."""
+        self.tg.push(gm(1, EVE, "@testbot in general"),
+                     gm(2, ANN, "@testbot in a topic", is_topic_message=True, message_thread_id=77))
+        p = self.start(); p.channel(); p.channel()
+        p.ok("send", chat=GROUP, text="general answer")
+        p.ok("send", chat=f"{GROUP}:77", text="topic answer")
+        self.assertEqual(self.replies(), [(None, 1), ("77", 2)])
+
+    def test_relay_notices_never_take_a_quote(self):
+        self.tg.push(gm(1, EVE, "@testbot summarize the logs"), gm(2, ANN, "/help@testbot"))
+        p = self.start(); p.channel()
+        self.tg.wait_for("sendRichMessage")
+        self.assertEqual(self.replies(), [(None, None)])   # /help: no quote
+        p.ok("send", chat=GROUP, text="summary")
+        self.assertEqual(self.replies()[-1], (None, 1))
+
+    def test_send_file_answers_its_own_request(self):
+        self.tg.push(gm(1, EVE, "@testbot send me the chart", is_topic_message=True, message_thread_id=77))
+        p = self.start(); p.channel()
+        img = os.path.join(tempfile.mkdtemp(), "chart.png"); open(img, "wb").write(b"\x89PNGfake")
+        p.ok("send_file", chat=GROUP, path=img)
+        body = self.tg.find("sendPhoto")[0]["_multipart"]
+        self.assertIn(b'name="message_thread_id"\r\n\r\n77', body)
+        self.assertIn(b'"message_id": 1', body)
+        self.assertFalse(os.path.exists(f"{self.dir}/quote/{GROUP}:77"))
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}:77"))
+
+    def test_smart_mode_claims_per_topic(self):
+        """A smart-mode message in one topic is claimed by a reply in that topic only."""
+        json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
+        self.tg.push(gm(1, EVE, "does anyone know the deploy status", is_topic_message=True, message_thread_id=77),
+                     gm(2, EVE, "what is the build status right now", is_topic_message=True, message_thread_id=88))
+        p = self.start(); p.channel(); p.channel()
+        p.ok("send", chat=f"{GROUP}:88", text="build is green")
+        p.ok("send", chat=f"{GROUP}:77", text="deploy is done")   # topic 88's reply didn't block topic 77's claim
+        self.assertEqual(self.replies(), [("88", 2), ("77", 1)])
+        self.assertEqual(sorted(int(x["message_id"]) for x in self.tg.find("setMessageReaction")), [1, 2])
+
+
 class TestButtons(Base):
     def test_tap_clears_buttons_and_forwards(self):
         dmchat = {"id": OWNER, "type": "private"}

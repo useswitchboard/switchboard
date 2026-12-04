@@ -1,6 +1,6 @@
 """The Telegram Bot API: calls, uploads, replies (Markdown, buttons, files, effects), edits, reactions,
 images, forum topics, and the typing indicator / Thinking… placeholder."""
-import json, os, random, re, sys, time, urllib.parse, urllib.request
+import json, os, random, re, sys, threading, time, urllib.parse, urllib.request
 
 from .config import API, BASE, CTX, EFFECTS, STATE, TOKEN, TYP
 from .format import normalize
@@ -58,6 +58,8 @@ def progress(chat, text, prefix="⏳ "):
     that placeholder (which then turns into the reply), so nothing appears and disappears. Otherwise it's one
     status message per chat or topic, edited in place and removed when the final reply is sent."""
     key = str(chat); chat, th = (key.split(":", 1) + [None])[:2]
+    if not th:
+        th = reply_thread(chat) or None; key = _key(chat, th)
     claim(key, auto=True)
     _touch(key)
     if not th and thinking_id(chat):
@@ -213,17 +215,17 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     if lines and lines[-1].startswith("BUTTONS:"):
         btns = keyboard(lines[-1][8:].split("|"), approval)
         text = "\n".join(lines[:-1]) or "Choose:"
-    try: th = open(f"{STATE}/thread/{chat}").read().strip()
-    except Exception: th = ""
-    if th_override: th = th_override
-    key = f"{chat}:{th}" if th else chat
-    if claim_pending: clear_progress(key)
-    if claim_pending:   # smart mode: answering a maybe_for_you message makes it a mention (👀 + quote)
-        if reply_to: claim(chat, message_id=reply_to, typing=False)
-        else: claim(f"{chat}:{th}" if th else chat, typing=False, auto=True)
-        _maybe_sent(chat)
-    try: quote = open(f"{STATE}/lastmsg/{chat}").read().strip(); os.remove(f"{STATE}/lastmsg/{chat}")
-    except Exception: quote = ""
+    th = th_override or reply_thread(chat, agent=claim_pending)
+    key = _key(chat, th)
+    claimed = False   # this reply answers a smart-mode message it claims itself (never counted as pending)
+    quote = None
+    if claim_pending:
+        clear_progress(key)
+        # smart mode: answering a maybe_for_you message makes it a mention (👀 + quote)
+        if reply_to: claimed = claim(chat, message_id=reply_to, typing=False)
+        else: claimed = claim(key, typing=False, auto=True)
+        _maybe_sent(chat, th)
+        quote = take_quote(key, reply_to)   # the message this reply answers: reply_to, else the oldest waiting one
     if reply_to: quote = str(reply_to)
     rich = not parse_mode   # Rich Markdown unless the caller asks for a classic parse_mode
     pm = "HTML" if not parse_mode else (None if parse_mode.lower() in ("none", "plain") else parse_mode)
@@ -243,7 +245,7 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
             ids += send_classic(chat, c, extra, pm, markdown=rich)
     for name, data in files:
         ids.append(_mid(upload("sendDocument", "document", name, data, chat_id=chat, **base)))
-    if claim_pending: answered(key)
+    if claim_pending and not claimed: answered(key)
     return ids
 
 def edit_message(chat, message_id, text, buttons=None, approval=False, parse_mode="HTML"):
@@ -261,13 +263,75 @@ def react(chat, message_id, emoji):
     return call("setMessageReaction", chat_id=chat, message_id=message_id,
                 reaction=json.dumps([{"type": "emoji", "emoji": emoji}] if emoji else []))
 
+# Quotes: in groups, every request waiting for a reply (a mention, or a claimed smart-mode message) is queued per
+# conversation, so each reply quotes the message it answers, in its own chat or topic.
+#   quote/<key>   key = "<chat_id>" or "<chat_id>:<thread_id>"; the waiting message ids, one per line, oldest first
+# An agent reply quotes its reply_to_message_id when given (and takes it off the queue), else the oldest waiting
+# message. The relay's own notices never touch the queue. Clearing a conversation's activity clears its queue.
+QUOTE = f"{STATE}/quote"
+_QLOCK = threading.Lock()
+
+def _quotes(key):
+    try: return open(f"{QUOTE}/{key}").read().split()
+    except Exception: return []
+
+def _quotes_save(key, q):
+    fp = f"{QUOTE}/{key}"
+    try:
+        if not q:
+            if os.path.exists(fp): os.remove(fp)
+            return
+        os.makedirs(QUOTE, exist_ok=True); tmp = f"{QUOTE}/.{key}.tmp"
+        open(tmp, "w").write("\n".join(q[-50:]) + "\n"); os.replace(tmp, fp)
+    except Exception: pass
+
+def queue_quote(chat, thread, message_id):
+    """A request in this chat or topic now waits for a reply that will quote it."""
+    key = _key(chat, thread)
+    with _QLOCK:
+        q = _quotes(key)
+        if str(message_id) not in q: _quotes_save(key, q + [str(message_id)])
+
+def take_quote(key, message_id=None):
+    """An agent reply in this conversation answers one waiting message: message_id if it's queued, else the oldest.
+    Takes it off the queue and returns its id (None if nothing is waiting)."""
+    key = str(key)
+    with _QLOCK:
+        q = _quotes(key)
+        if not q: return None
+        pick = str(message_id) if message_id is not None and str(message_id) in q else q[0]
+        q.remove(pick); _quotes_save(key, q)
+        return pick
+
+def clear_quotes(key):
+    with _QLOCK: _quotes_save(str(key), [])
+
+def reply_thread(chat, agent=True):
+    """The forum topic for a reply to a chat given without a thread ("" for none). Platforms that know the topic
+    pass "<chat_id>:<thread_id>", and then this isn't used; a plain chat id from them means the General topic or
+    a group without topics. So for an agent's reply: no topic if a request outside any topic is waiting, else
+    the topic of the oldest waiting request in the chat. With nothing waiting (and for the relay's own notices,
+    sent right after the message they answer), the topic of the latest forwarded message (thread/<chat>)."""
+    chat = str(chat)
+    if agent and not chat.startswith("-"): agent = False   # private chats have no topics
+    if agent:
+        if _quotes(chat) or _pending(chat): return ""
+        heads = []
+        for f in os.listdir(QUOTE) if os.path.isdir(QUOTE) else []:
+            if f.startswith(chat + ":"):
+                q = _quotes(f)
+                try: heads.append((int(q[0]), f.split(":", 1)[1]))
+                except (IndexError, ValueError): pass
+        if heads: return min(heads)[1]   # message ids grow within a chat: the smallest is the oldest
+    try: return open(f"{STATE}/thread/{chat}").read().strip()
+    except Exception: return ""
+
 def ack(m):
-    """Groups only: 👀 reaction on receipt + remember the message to quote in the reply.
+    """Groups only: 👀 reaction on receipt + queue the message to quote in its reply.
     (Private chats already show the native Thinking… placeholder, so no reaction or quote there.)"""
     if m["chat"]["type"] == "private": return
+    queue_quote(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None, m["message_id"])
     try:
-        os.makedirs(f"{STATE}/lastmsg", exist_ok=True)
-        open(f"{STATE}/lastmsg/{m['chat']['id']}", "w").write(str(m["message_id"]))
         call("setMessageReaction", chat_id=m["chat"]["id"], message_id=m["message_id"], reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
     except Exception: pass
 
@@ -277,7 +341,8 @@ def _maybe_load(chat):
     try: st = json.load(open(f"{STATE}/maybemsg/{chat}"))
     except Exception: st = {}
     now = time.time()
-    return {"sent": st.get("sent", 0), "pending": [e for e in st.get("pending", []) if now - e.get("t", 0) < MAYBE_TTL]}
+    sent = st.get("sent") if isinstance(st.get("sent"), dict) else {}   # per topic ("" = none): the agent's last reply
+    return {"sent": sent, "pending": [e for e in st.get("pending", []) if now - e.get("t", 0) < MAYBE_TTL]}
 
 def _maybe_save(chat, st):
     try:
@@ -285,37 +350,41 @@ def _maybe_save(chat, st):
         json.dump(st, open(f"{STATE}/maybemsg/{chat}", "w"))
     except Exception: pass
 
-def _maybe_sent(chat):
-    """The agent replied in this chat: smart-mode messages received before now aren't claimed implicitly any more."""
+def _maybe_sent(chat, th=""):
+    """The agent replied in this chat or topic: its smart-mode messages received before now aren't claimed
+    implicitly any more."""
     st = _maybe_load(chat)
-    if st["pending"]: st["sent"] = time.time(); _maybe_save(chat, st)
+    if st["pending"]: st["sent"][th] = time.time(); _maybe_save(chat, st)
 
 def claim(chat, message_id=None, typing=True, auto=False):
     """Smart mode: the agent decided a pending maybe_for_you message is for it. Treat it exactly like a
     mention from here on: 👀 on it, the typing indicator (and Thinking…), and quote it in the reply.
 
     chat may be "<chat_id>:<thread_id>". message_id names the message; without it, the latest pending one
-    (in that topic, if given). auto: an implicit claim by send/progress, which only takes a message received
-    since the agent's last reply, and never while a mention is waiting for its reply (its quote wins)."""
+    (in that topic, if given). auto: an implicit claim by send/progress, which only takes a message in that
+    same chat or topic received since the agent's last reply there, and never while a request there is waiting
+    for its reply (its quote wins)."""
     chat = str(chat); th = ""
     if ":" in chat: chat, th = chat.split(":", 1)
     st = _maybe_load(chat)
     if message_id is not None:
         pick = next((e for e in st["pending"] if str(e["id"]) == str(message_id)), None)
-    elif auto and os.path.exists(f"{STATE}/lastmsg/{chat}"):
+    elif auto and _quotes(_key(chat, th)):
         pick = None
+    elif auto:
+        cands = [e for e in st["pending"] if e["th"] == th and e["t"] > st["sent"].get(th, 0)]
+        pick = cands[-1] if cands else None
     else:
-        cands = [e for e in st["pending"] if (not th or e["th"] == th) and (not auto or e["t"] > st["sent"])]
+        cands = [e for e in st["pending"] if not th or e["th"] == th]
         pick = cands[-1] if cands else None
     if not pick: return False
     # this message is answered, and earlier ones in its topic were passed over
     st["pending"] = [e for e in st["pending"] if not (e["th"] == pick["th"] and e["t"] <= pick["t"])]
     _maybe_save(chat, st)
-    try:
-        os.makedirs(f"{STATE}/lastmsg", exist_ok=True); open(f"{STATE}/lastmsg/{chat}", "w").write(str(pick["id"]))
-        call("setMessageReaction", chat_id=chat, message_id=int(pick["id"]), reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
+    queue_quote(chat, pick["th"] or None, pick["id"])
+    try: call("setMessageReaction", chat_id=chat, message_id=int(pick["id"]), reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
     except Exception: pass
-    if typing: mark_typing(chat, th or None)
+    if typing: mark_typing(chat, pick["th"] or None)
     return True
 
 def remember_maybe(m):
@@ -393,7 +462,8 @@ def fetch_by_id(fid):
     return _download(fid, "img-" + hashlib.sha256(fid.encode()).hexdigest()[:16])
 
 def set_thread(m):
-    """Remember the forum topic of the latest forwarded message so replies go back to it."""
+    """Remember the forum topic of the latest forwarded message (thread/<chat>): the fallback topic for a reply
+    to a chat given without a thread (see reply_thread)."""
     os.makedirs(f"{STATE}/thread", exist_ok=True); fp = f"{STATE}/thread/{m['chat']['id']}"
     if m.get("is_topic_message") and m.get("message_thread_id"): open(fp, "w").write(str(m["message_thread_id"]))
     elif os.path.exists(fp): os.remove(fp)
@@ -528,6 +598,7 @@ def clear_activity(key):
     key = str(key); chat, th = (key.split(":", 1) + [None])[:2]
     try: os.remove(f"{TYP}/{key}")
     except Exception: pass
+    clear_quotes(key)
     _REFRESHED.pop(key, None)
     if not th: stop_thinking(chat)
 
