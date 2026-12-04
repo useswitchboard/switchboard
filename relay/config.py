@@ -13,14 +13,15 @@ CREDENTIAL_ERROR = ""
 
 
 def _credential_token():
-    """The surrogate token, URL-quoted as it goes in the path, or "" (CREDENTIAL_ERROR says why)."""
+    """The surrogate token, as it goes in the URL path, or "" (CREDENTIAL_ERROR says why)."""
     global CREDENTIAL_ERROR
     import sys, urllib.parse
     if CREDENTIAL_HELPERS not in sys.path: sys.path.insert(0, CREDENTIAL_HELPERS)
     try:
         from dynamic_credentials import url_with_surrogate_path_segment
         url = url_with_surrogate_path_segment(BASE + "/bot{}/", CREDENTIAL, allowed_hosts=[urllib.parse.urlparse(BASE).hostname])
-        return url[len(BASE) + len("/bot"):-1]
+        # The helper URL-quotes it (":" -> "%3A"), but Muse's gateway only swaps the surrogate as written: unquote it.
+        return urllib.parse.unquote(url[len(BASE) + len("/bot"):-1])
     except Exception as e:   # no helper, authd down, or the connection isn't saved yet
         CREDENTIAL_ERROR = f"{type(e).__name__}: {e}"
         return ""
@@ -42,4 +43,4 @@ def redact(s):
     s = str(s)
     if not TOKEN: return s
     import urllib.parse
-    return s.replace(TOKEN, "***").replace(urllib.parse.unquote(TOKEN), "***")
+    return s.replace(TOKEN, "***").replace(urllib.parse.quote(TOKEN, safe=""), "***")

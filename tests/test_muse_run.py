@@ -20,7 +20,8 @@ import os
 def url_with_surrogate_path_segment(url_template, credential_name, *, entry_name="access_token", allowed_hosts):
     open(os.environ["HELPER_LOG"], "a").write(credential_name + " " + ",".join(allowed_hosts) + "\\n")
     if credential_name != "custom.telegram-bot": raise RuntimeError("missing access_token surrogate")
-    return url_template.replace("{}", %r, 1)
+    import urllib.parse
+    return url_template.replace("{}", urllib.parse.quote(%r, safe=""), 1)   # quoted, like Muse's helper
 ''' % FAKE_TOKEN
 
 
