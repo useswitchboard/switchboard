@@ -13,7 +13,8 @@ Where an event goes:
 - /status is answered here, from routes.json.
 - the owner's DM goes to the main queue ("switchboard"): the main chat answers it itself.
 - a chat with a side chat (routes.json) goes to its own queue (sb-<chat>), which wakes that side chat.
-  /new there goes to the main queue instead: the main chat gives the chat a fresh side chat.
+  /new there goes to the main queue instead: the main chat gives the chat a fresh side chat. Until it has, the chat's
+  messages wait in hold-<chat> (see run/spool.py), so the old side chat doesn't answer them.
 - any other chat goes to the main queue as a HANDOFF: the main chat creates its side chat and hook.
 
 Each record is {"event": ..., "route": {"kind": "owner_dm" | "chat" | "handoff" | "new" | "forget", ...}}.
@@ -61,6 +62,10 @@ def route_for(event):
         return spool.MAIN, {"kind": "owner_dm"}
     cur = state.route(chat)
     if cur and cur["id"] not in ("", "none"):
+        if spool.renewing(chat):   # after /new: held until the new side chat exists (route set moves them there)
+            return spool.hold_id(chat), {"kind": "chat", "key": chat}
+        if os.path.exists(spool.base("renewing", chat)):   # a /new the main chat never finished: stop holding
+            spool.move(spool.hold_id(chat), spool.hook_id(chat), chat); spool.clear_renewing(chat)
         if event.get("command") == "new":
             return spool.MAIN, {"kind": "new", "key": chat, "old_chat": cur["id"], "name": cur["name"] or chat_name(event, acc),
                                 "hook": spool.hook_id(chat), "notify": reply_target(event)}
@@ -85,6 +90,7 @@ def handled_here(d):
         chat = str(d["group_removed"]); cur = state.route(chat)
         try: state.forget_chat(chat)
         except Exception as e: _log(f"forgetting {chat} failed: {e}")
+        spool.drop(spool.hold_id(chat)); spool.clear_renewing(chat)
         if cur and cur["id"] not in ("", "none"):
             spool.put(spool.MAIN, {"event": d, "route": {"kind": "forget", "key": chat, "old_chat": cur["id"],
                                                          "name": cur["name"], "hook": spool.hook_id(chat)}})
@@ -112,6 +118,8 @@ def deliver(d, u):
     if not isinstance(d, dict): return
     if handled_here(d): return True   # answered here (relay/events.emit passes it on)
     queue, route = route_for(d)
+    if queue.startswith("hold-") and d.get("command") == "new": return True   # a second /new while the first is under way
+    if route["kind"] == "new": spool.set_renewing(route["key"])
     setup_notice(d, route)
     try: spool.put(queue, {"event": d, "route": route})
     except OSError as e: raise events.DeliveryError(f"spool write failed: {e}")

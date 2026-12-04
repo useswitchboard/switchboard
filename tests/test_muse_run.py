@@ -113,8 +113,20 @@ class TestMuseRun(unittest.TestCase):
 
         self.assertEqual(rec["route"]["kind"], "new"); self.assertEqual(rec["route"]["old_chat"], "chat-uuid-1")
         self.assertEqual(self.data(self.cli("take", "switchboard").stdout), [("NEW", {"chat": str(GROUP), "name": "Telegram: Team"})])
+        # Until the new side chat exists, the chat's messages are held: the old side chat must not answer them.
+        self.tg.push(self.msg(3, G, "@testbot what did I ask before?"))
+        self.assertEqual(len(self.wait_queue("hold-n1009", 1)), 1); self.assertEqual(self.queue("sb-n1009"), [])
+        self.tg.push(self.msg(4, G, "/new@testbot"))   # a second /new meanwhile changes nothing
+        end = time.time() + 20
+        while sum("fresh session" in json.dumps(c, ensure_ascii=False) for c in self.tg.find("sendMessage") + self.tg.find("sendRichMessage")) < 2 and time.time() < end:
+            time.sleep(0.1)
+        time.sleep(0.3)
         r = self.cli("route", "set", str(GROUP), "chat-uuid-2", "Telegram: Team")
         self.assertEqual(json.loads(r.stdout)["previous"], "chat-uuid-1")   # the main chat re-points the hook, archives it
+        self.assertEqual([q["event"]["text"] for q in self.queue("sb-n1009")], ["@testbot what did I ask before?"])
+        self.assertEqual(self.queue("hold-n1009"), []); self.assertEqual(self.queue("switchboard"), [])
+        self.assertTrue(self.hook("sb-n1009").startswith("SILENT"))   # the new side chat's briefing takes it
+        self.cli("take", "sb-n1009")
         self.tg.push({"update_id": 3, "my_chat_member": {"chat": G, "from": ANN, "date": 0,
                                                          "old_chat_member": {"user": {"id": 999}, "status": "member"},
                                                          "new_chat_member": {"user": {"id": 999}, "status": "left"}}})

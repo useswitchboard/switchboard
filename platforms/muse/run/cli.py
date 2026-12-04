@@ -146,6 +146,7 @@ def route_set(chat, side_chat, name):
     state.set_route(chat, side_chat, name)
     queue = spool.hook_id(chat)
     spool.move(spool.MAIN, queue, chat)
+    spool.move(spool.hold_id(chat), queue, chat); spool.clear_renewing(chat)   # messages held since /new
     _mark_woken(queue)   # the briefing has the side chat run take itself: the hook needn't wake it for these too
     previous = old["id"] if old and old["id"] not in ("", "none", side_chat) else None
     return _j({"chat": chat, "side_chat": side_chat, "hook": queue, "script_path": hook_script(queue), "previous": previous})
@@ -177,7 +178,7 @@ def main(argv=None):
     if args[:2] == ["route", "set"] and n >= 5: print(route_set(args[2], args[3], " ".join(args[4:]))); return
     if args[:2] == ["route", "drop"] and n == 3: state.drop_route(args[2]); print("ok"); return
     if c == ["forget"] and n == 2:
-        gone = state.forget_chat(args[1]); spool.drop(spool.hook_id(args[1])); print(f"forgot {args[1]} ({len(gone)} route(s))"); return
+        gone = state.forget_chat(args[1]); spool.drop(spool.hook_id(args[1])); spool.drop(spool.hold_id(args[1])); spool.clear_renewing(args[1]); print(f"forgot {args[1]} ({len(gone)} route(s))"); return
     if not config.TOKEN:
         sys.exit("error: no bot token: " + (config.CREDENTIAL_ERROR or "the Muse connection custom.telegram-bot isn't saved yet"))
     s = _server()
