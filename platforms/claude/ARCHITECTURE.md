@@ -58,12 +58,13 @@ The text between `<<<` and `>>>` is passed exactly. A `then:` call follows a suc
 - **One worker session per conversation.** The route key is `<chat_id>` for DMs and groups, or `<chat_id>:<thread_id>` for a forum topic. `routes.json` maps each key to `{"id", "name"}`; only the relay's tools write it.
 - **New worker:** when a message starts a new worker (a new chat or topic, or the first message after `/new`), `wait.py` posts "⚙️ Starting a new session for this chat… ⏳ It'll take a few moments." there before the router creates it. The worker's first reply replaces it. Smart-mode messages don't get it, since the worker may stay silent.
 - **`/new`:** the planner drops the route and archives that worker (unless another route uses it). The chat's next message starts a fresh one.
-- **`/stop`, or the Stop button on Thinking…:** `interrupt_session` on that worker.
+- **`/stop`, or the Stop button on Thinking…:** `interrupt_session` on that worker. An interrupted worker may still finish the reply it was writing; the relay drops it (and its `PROGRESS`), and `forward_worker_message` returns `dropped: …`, until the next message in that chat or topic.
 - **`/status`:** `wait.py` answers it directly: the owner's DM lists every routed chat, other chats see only their own.
 - **Replies:** the worker's whole message goes to `forward_worker_message`. `REPLY <target>` is sent with the `send` tool, `PROGRESS <target>` with `progress` (in a DM, the Thinking… text; in groups, one ⏳ message, edited in place), `CLAIM <target> <message_id>` with `claim` (smart mode: 👀, typing and a quoted reply, like a mention), and `SKIP` sends nothing. `REPLY <target> claim=<message_id>` claims and answers in one message, so a quick smart-mode answer costs the router one turn, not two. A worker that passes over a smart-mode message sends nothing at all (`SKIP` is still accepted). Only chats with a route can be answered.
 - **Formatting:** `send` repairs the two common slips, a literal `\n` and items joined with ` • `, before Markdown is rendered (`relay/format.py`).
 - **Approvals:** the worker adds an `APPROVAL` line; only the owner's tap comes back as `[approval] …`.
 - **Cleanup:** on `group_removed`, the planner drops that group's routes (topics included) and archives their workers.
+- **Group → supergroup migration:** the group gets a new chat id. The relay moves its routes (topics included) to the new id before any of the new chat's events, so the same worker carries on, and `forward_worker_message` sends a `REPLY <old id>` to the new chat. `group_migrated` doesn't wake the router, except to archive a worker the new id got before the move (`replaced`). See [docs/REFERENCE.md](../../docs/REFERENCE.md#group--supergroup-migration).
 - **Failure:** if a `send_message` to a worker fails (archived or gone), the router calls `worker_lost`, which drops its routes and creates a fresh worker with the same message.
 
 ## Router context
@@ -82,9 +83,9 @@ The worker answers `SUMMARY <its session id>` plus the summary. `forward_worker_
 
 ## Router handoff (fresh router, e.g. on Haiku)
 
-All router state lives in files: `access.json`, `routes.json`, `router.json`, `offset`, `context.json` and `inbox.jsonl`/`done`. To move it to a new environment:
+All router state lives in files: `access.json`, `routes.json`, `router.json`, `migrated.json`, `offset`, `context.json` and `inbox.jsonl`/`done`. To move it to a new environment:
 
-1. In the old router's repo: `python3 -I relay/state.py export` prints one `SWITCHBOARD-STATE …` line (access, routes, router, offset and context; no token, no secrets).
+1. In the old router's repo: `python3 -I relay/state.py export` prints one `SWITCHBOARD-STATE …` line (access, routes, router, migrations, offset and context; no token, no secrets).
 2. Stop the old router: disconnect the `telegram-relay` MCP server or end the session, so its poller stops. Never let both poll: two pollers on one token knock each other out with `409 Conflict`.
 3. Start the new router session **yourself** (not with `create_session`), with this repo, on **Haiku**, in **⚡ Auto** mode. Before pasting the setup prompt, run `python3 -I relay/state.py import '<that line>'` there. It refuses while a poller holds the lock, or when it would overwrite different state (`--force` overwrites).
 4. Paste the setup prompt. Its `router_setup` call sees the router's session id changed and prints a `ROUTER <new id>` message for every worker, so they reply to the new router.

@@ -5,6 +5,7 @@ agent edits a JSON file by hand. Never prints a secret or a webhook URL.
 Replies (text on stdin):
     cli.py send <chat_id>[:<thread_id>]          Markdown, BUTTONS:, APPROVAL, EFFECT:, FILE:
     cli.py progress <chat_id>[:<thread_id>]      one "⏳ …" status message, edited in place
+    A group that became a supergroup (new chat id) is still reached at its old id.
 
 Routes (routes.json: chat -> its chat Bot):
     cli.py route get <chat_id>                   prints the Bot's id and name, or "none"
@@ -27,7 +28,7 @@ Notices:
     cli.py notice approval <chat_id>[:<thread_id>] <bot name> <group> <parent Bot name>
         Posts the "needs your approval" message (platforms/grokbot/prompts/approval_notice.md) in the group.
 """
-import json, os, sys
+import os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 from relay import prompts, state, telegram  # noqa: E402
@@ -69,10 +70,10 @@ def main(argv=None):
     cmd = args[:2]
     if args[:1] == ["send"] and len(args) > 1:
         os.environ["TELEGRAM_BOT_TOKEN"]   # required: fail fast when it's missing
-        telegram.send(args[1], sys.stdin.read()); print("sent")
+        print("sent" if telegram.send(state.resolve(args[1]), sys.stdin.read()) else telegram.STOPPED)
     elif args[:1] == ["progress"] and len(args) > 1:
         os.environ["TELEGRAM_BOT_TOKEN"]
-        telegram.progress(args[1], sys.stdin.read().strip()); print("ok")
+        print("ok" if telegram.progress(state.resolve(args[1]), sys.stdin.read().strip()) else telegram.STOPPED)
     elif args[:1] == ["status"]:
         print(_status())
     elif cmd == ["route", "get"] and len(args) == 3:

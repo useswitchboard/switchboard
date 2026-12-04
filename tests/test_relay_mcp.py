@@ -2,7 +2,7 @@
 
 Run (always without a real token): env -u TELEGRAM_BOT_TOKEN python3 -m unittest discover -s tests -v
 """
-import asyncio, importlib, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
+import asyncio, importlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 from fake_telegram import FAKE_TOKEN, ROOT, FakeTelegram, clean_env
@@ -152,6 +152,15 @@ class TestProtocolAndTools(Base):
         self.assertEqual([r[0]["callback_data"] for r in json.loads(c["reply_markup"])["inline_keyboard"]], ["Yes", "No"])
         self.assertEqual(self.tg.find("sendMessage"), [])
         self.assertIn("message_id=1001", res)
+
+    def test_rich_markdown_keeps_single_newlines(self):
+        p = self.start(poll=False)
+        p.ok("send", chat=GROUP, text="**Poem**\nline one\nline two\n\n```\na\nb\n```\nBUTTONS: Yes | No")
+        self.assertEqual(json.loads(self.tg.find("sendRichMessage")[0]["rich_message"])["markdown"],
+                         "**Poem**  \nline one  \nline two\n\n```\na\nb\n```")
+        self.tg.rich = False   # the classic fallback keeps newlines as they are, so it gets the text unchanged
+        p.ok("send", chat=GROUP, text="line one\nline two")
+        self.assertEqual(self.tg.find("sendMessage")[-1]["text"], "line one\nline two")
 
     def test_rich_fallback_converts_markdown(self):
         self.tg.rich = False; p = self.start(poll=False)
@@ -539,10 +548,266 @@ class TestGroups(Base):
         p = self.start(RELAY_BOT_MIN_INTERVAL="60")
         self.assertEqual(p.channel()["content"], "@testbot a"); p.no_channel()
 
+    def test_plain_group_commands_are_ours(self):
+        # one bot in the group: Telegram clients send "/mode smart", not "/mode@testbot smart"
+        self.tg.push(gm(1, ANN, "/mode smart"), gm(2, ANN, "/new"))
+        p = self.start(); ev = p.channel()
+        self.assertEqual((ev["meta"]["kind"], ev["meta"]["command"]), ("command", "new"))
+        self.assertEqual(self.acc()["groups"][str(GROUP)]["mode"], "smart")
+        self.assertTrue(any("Smart mode" in x for x in self.sent()))
+        self.tg.push(gm(3, EVE, "/help")); self.tg.wait_for("sendRichMessage", 3)
+        self.assertIn("**Commands**", self.sent()[-1])
+        # a command for another bot is never ours, and once another bot is known, a plain /help may be for it
+        n = len(self.sent())
+        self.tg.push(gm(4, EVE, "/help@otherbot"), gm(5, EVE, "/help"),
+                     gm(6, ANN, "/stop", reply_to_message={"message_id": 9, "from": OBOT}),   # a reply to the other bot
+                     gm(7, ANN, "/status@otherbot"), gm(8, ANN, "/status"))
+        self.assertEqual(p.channel()["meta"]["command"], "status"); p.no_channel(1)
+        self.assertEqual(self.acc()["groups"][str(GROUP)]["bots"], ["otherbot"])
+        self.assertEqual(len(self.sent()), n + 1)   # only "Checking sessions…"
+        self.tg.push(gm(9, EVE, "/help@testbot")); self.tg.wait_for("sendRichMessage", n + 2)
+        self.assertIn("**Commands**", self.sent()[-1])
+        # the other bot leaves: a plain /help is ours again
+        self.tg.push(gm(10, ANN, "", left_chat_member=OBOT), gm(11, EVE, "/help")); self.tg.wait_for("sendRichMessage", n + 3)
+        self.assertIn("**Commands**", self.sent()[-1]); self.assertEqual(self.acc()["groups"][str(GROUP)]["bots"], [])
+
+    def test_member_owner_command_addressed_to_us_gets_a_short_no(self):
+        self.tg.push(gm(1, EVE, "/mode@testbot smart"), gm(2, EVE, "/mode smart"), gm(3, EVE, "@testbot hi"))
+        p = self.start(); ev = p.channel()
+        self.assertEqual(ev["content"], "@testbot hi")
+        self.assertIn("/mode smart", ev["meta"]["context"])   # the plain one may be for another bot: context only
+        self.assertEqual(self.sent(), ["🔒 Only my owner can use /mode."])
+        self.assertNotIn("mode", self.acc().get("groups", {}).get(str(GROUP), {}))
+
+    def test_unaddressed_bot_messages_dont_count_toward_the_cap(self):
+        # RELAY_BOT_MAX=2: chatter between bots doesn't use up the exchange, it goes to the context buffer
+        self.tg.push(gm(1, OBOT, "just chatting"), gm(2, OBOT, "still chatting"),
+                     gm(3, OBOT, "@testbot a"), gm(4, OBOT, "/send@testbot b"), gm(5, OBOT, "@testbot c (capped)"))
+        p = self.start(); ev = p.channel()
+        self.assertEqual(ev["content"], "@testbot a")
+        self.assertIn("Other [bot]: just chatting", ev["meta"]["context"]); self.assertIn("still chatting", ev["meta"]["context"])
+        self.assertEqual(p.channel()["content"], "b"); p.no_channel()
+        self.tg.push(gm(6, ANN, "@testbot reset"))
+        ev = p.channel(); self.assertIn("@testbot c (capped)", ev["meta"]["context"])   # a dropped one isn't lost
+
+    def test_unaddressed_bot_message_doesnt_trip_the_min_interval(self):
+        self.tg.push(gm(1, OBOT, "just chatting"), gm(2, OBOT, "@testbot photo please", photo=[{"file_id": "f1", "width": 9, "height": 9}]))
+        p = self.start(RELAY_BOT_MIN_INTERVAL="60")
+        self.assertEqual(p.channel()["content"], "@testbot photo please")
+        self.assertEqual(json.loads(self.tg.find("setMessageReaction")[0]["reaction"])[0]["emoji"], "👀")
+
     def test_bot_loop_guard_timeout(self):
         self.tg.push(gm(1, OBOT, "@testbot a"))
         p = self.start(RELAY_BOT_TIMEOUT="-1")
         p.no_channel(2)
+
+
+class TestReplyQuotesAndTopics(Base):
+    """Each reply quotes the message it answers and lands in its own chat or topic, with several requests waiting."""
+
+    def replies(self):
+        """(thread, quoted message id) of every reply, in order."""
+        return [(c.get("message_thread_id"), json.loads(c.get("reply_parameters", "{}")).get("message_id"))
+                for c in self.tg.find("sendRichMessage")]
+
+    def test_two_pending_messages_each_reply_quotes_its_own(self):
+        self.tg.push(gm(1, EVE, "@testbot what's 2+2?"), gm(2, EVE, "@testbot what's 5+5?"))
+        p = self.start(); p.channel(); p.channel()
+        self.assertEqual(open(f"{self.dir}/quote/{GROUP}").read().split(), ["1", "2"])
+        p.ok("send", chat=GROUP, text="Four")
+        self.assertTrue(os.path.exists(f"{self.dir}/typing/{GROUP}"))   # one request is still waiting
+        p.ok("send", chat=GROUP, text="Ten")
+        self.assertEqual(self.replies(), [(None, 1), (None, 2)])
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}"))
+        p.ok("send", chat=GROUP, text="anything else?")   # nothing left waiting: no quote
+        self.assertEqual(self.replies()[-1], (None, None))
+
+    def test_reply_to_takes_that_message_off_the_queue(self):
+        self.tg.push(gm(1, EVE, "@testbot first"), gm(2, EVE, "@testbot second"))
+        p = self.start(); p.channel(); p.channel()
+        p.ok("send", chat=GROUP, text="to the second", reply_to_message_id=2)
+        p.ok("send", chat=GROUP, text="to the first")
+        self.assertEqual(self.replies(), [(None, 2), (None, 1)])
+
+    def test_two_topics_each_reply_quotes_and_lands_in_its_own_topic(self):
+        self.tg.push(gm(1, EVE, "@testbot a poem please", is_topic_message=True, message_thread_id=77),
+                     gm(2, ANN, "@testbot a haiku please", is_topic_message=True, message_thread_id=88))
+        p = self.start(); p.channel(); p.channel()
+        p.ok("send", chat=f"{GROUP}:77", text="poem")    # as the Claude router and GrokBot target them
+        p.ok("send", chat=f"{GROUP}:88", text="haiku")
+        self.assertEqual(self.replies(), [("77", 1), ("88", 2)])
+        # without a thread, replies take the oldest waiting request in the chat, and go to its topic
+        self.tg.calls.clear()
+        self.tg.push(gm(3, EVE, "@testbot again", is_topic_message=True, message_thread_id=77),
+                     gm(4, ANN, "@testbot again too", is_topic_message=True, message_thread_id=88))
+        p.channel(); p.channel()
+        p.ok("send", chat=GROUP, text="a"); p.ok("send", chat=GROUP, text="b")
+        self.assertEqual(self.replies(), [("77", 3), ("88", 4)])
+        self.assertFalse(any(f.startswith(str(GROUP)) for f in os.listdir(f"{self.dir}/typing")))
+
+    def test_general_topic_reply_stays_out_of_other_topics(self):
+        """A plain chat target means the General topic when a request there is waiting, even after a later topic message."""
+        self.tg.push(gm(1, EVE, "@testbot in general"),
+                     gm(2, ANN, "@testbot in a topic", is_topic_message=True, message_thread_id=77))
+        p = self.start(); p.channel(); p.channel()
+        p.ok("send", chat=GROUP, text="general answer")
+        p.ok("send", chat=f"{GROUP}:77", text="topic answer")
+        self.assertEqual(self.replies(), [(None, 1), ("77", 2)])
+
+    def test_relay_notices_never_take_a_quote(self):
+        self.tg.push(gm(1, EVE, "@testbot summarize the logs"), gm(2, ANN, "/help@testbot"))
+        p = self.start(); p.channel()
+        self.tg.wait_for("sendRichMessage")
+        self.assertEqual(self.replies(), [(None, None)])   # /help: no quote
+        p.ok("send", chat=GROUP, text="summary")
+        self.assertEqual(self.replies()[-1], (None, 1))
+
+    def test_send_file_answers_its_own_request(self):
+        self.tg.push(gm(1, EVE, "@testbot send me the chart", is_topic_message=True, message_thread_id=77))
+        p = self.start(); p.channel()
+        img = os.path.join(tempfile.mkdtemp(), "chart.png"); open(img, "wb").write(b"\x89PNGfake")
+        p.ok("send_file", chat=GROUP, path=img)
+        body = self.tg.find("sendPhoto")[0]["_multipart"]
+        self.assertIn(b'name="message_thread_id"\r\n\r\n77', body)
+        self.assertIn(b'"message_id": 1', body)
+        self.assertFalse(os.path.exists(f"{self.dir}/quote/{GROUP}:77"))
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}:77"))
+
+    def test_smart_mode_claims_per_topic(self):
+        """A smart-mode message in one topic is claimed by a reply in that topic only."""
+        json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
+        self.tg.push(gm(1, EVE, "does anyone know the deploy status", is_topic_message=True, message_thread_id=77),
+                     gm(2, EVE, "what is the build status right now", is_topic_message=True, message_thread_id=88))
+        p = self.start(); p.channel(); p.channel()
+        p.ok("send", chat=f"{GROUP}:88", text="build is green")
+        p.ok("send", chat=f"{GROUP}:77", text="deploy is done")   # topic 88's reply didn't block topic 77's claim
+        self.assertEqual(self.replies(), [("88", 2), ("77", 1)])
+        self.assertEqual(sorted(int(x["message_id"]) for x in self.tg.find("setMessageReaction")), [1, 2])
+
+
+OLD, NEW = -4001, -1004001   # a basic group and the supergroup Telegram migrates it to (fake ids)
+OLDG = {"id": OLD, "type": "group", "title": "Team"}
+NEWG = {"id": NEW, "type": "supergroup", "title": "Team"}
+
+
+def migrate_to(uid):
+    """The service message Telegram sends in the old basic group."""
+    return {"update_id": uid, "message": {"message_id": 30, "date": 0, "chat": OLDG, "from": ANN, "migrate_to_chat_id": NEW}}
+
+
+def migrate_from(uid):
+    """The service message Telegram sends in the new supergroup."""
+    return {"update_id": uid, "message": {"message_id": 1, "date": 0, "chat": NEWG, "from": ANN, "migrate_from_chat_id": OLD}}
+
+
+def joined(uid, chat, by=ANN, old="left", new="administrator"):
+    return {"update_id": uid, "my_chat_member": {"chat": chat, "from": by, "old_chat_member": {"status": old},
+                                                 "new_chat_member": {"status": new}}}
+
+
+def handler_join_wait():
+    """relay/handler.py's JOIN_WAIT: how long a supergroup join's welcome waits for a migration."""
+    return int(re.search(r"^JOIN_WAIT = (\d+)", open(os.path.join(ROOT, "relay", "handler.py")).read(), re.M).group(1))
+
+
+class TestSupergroupMigration(Base):
+    """A basic group that becomes a supergroup (bot made admin, or Topics on) gets a new chat id: it stays the same group."""
+    access = dict(Base.access, allowAllBots=False, groups={str(OLD): {"title": "Team", "added_by": str(OWNER), "mode": "smart"}},
+                  botAllow={str(OLD): ["helperbot"]})
+
+    def setUp(self):
+        super().setUp()
+        json.dump({str(OLD): {"id": "session_G", "name": "Team"}, str(OWNER): {"id": "session_A", "name": "Ann"}},
+                  open(f"{self.dir}/routes.json", "w"))
+        json.dump({str(OLD): [["Eve: lunch at noon?", None]]}, open(f"{self.dir}/context.json", "w"))
+        for d in ("quote", "maybemsg", "progress", "typing"):
+            os.makedirs(f"{self.dir}/{d}"); open(f"{self.dir}/{d}/{OLD}", "w").write("7" if d != "maybemsg" else "{}")
+
+    def welcomes(self):
+        return [t for t in self.sent() if t.startswith("👋 Hi!") or t.startswith("✅ You added me")]
+
+    def test_settings_routes_and_state_survive_with_no_second_welcome(self):
+        # the worst order: the new chat's join first, then both service messages, in one batch
+        self.tg.push(joined(1, NEWG, by=EVE), migrate_to(2), migrate_from(3))   # a member made the change: the bot stays
+        p = self.start(); ev = p.channel()
+        self.assertEqual((ev["meta"]["kind"], ev["meta"]["group_migrated"], ev["meta"]["old_chat_id"], ev["meta"]["group"]),
+                         ("group_migrated", str(NEW), str(OLD), "Team"))
+        p.no_channel()   # once, though both service messages arrived; and no group_added
+        self.assertEqual(self.welcomes(), [])
+        self.assertEqual(self.tg.find("leaveChat"), [])
+        a = self.acc()
+        self.assertEqual(a["groups"], {str(NEW): {"title": "Team", "added_by": str(OWNER), "mode": "smart"}})
+        self.assertEqual(a["botAllow"], {str(NEW): ["helperbot"]})
+        self.assertEqual(json.load(open(f"{self.dir}/routes.json")),
+                         {str(NEW): {"id": "session_G", "name": "Team"}, str(OWNER): {"id": "session_A", "name": "Ann"}})
+        self.assertEqual(json.load(open(f"{self.dir}/migrated.json")), {str(OLD): {"to": str(NEW), "announced": True, "replaced": []}})
+        self.assertEqual(sorted(os.listdir(f"{self.dir}/typing")), [str(NEW)])                    # moved
+        for d in ("quote", "maybemsg", "progress"): self.assertEqual(os.listdir(f"{self.dir}/{d}"), [])   # old chat's message ids
+        # smart mode survived, and the buffered context comes along with the next mention
+        self.tg.push(gm(4, EVE, "could someone check the build", chat=NEWG), gm(5, EVE, "@testbot hi", chat=NEWG))
+        self.assertEqual(p.channel()["meta"]["maybe_for_you"], "true")
+        m = p.channel()["meta"]; self.assertEqual((m["chat_id"], m["context"]), (str(NEW), str(["Eve: lunch at noon?"])))
+        # the worker still knows the old id: its reply reaches the new chat, and an old claim id is ignored
+        p.ok("forward_worker_message", text=f"REPLY {OLD} claim=4\nOn it")
+        sent = self.tg.find("sendRichMessage")[-1]
+        self.assertEqual((sent["chat_id"], json.loads(sent["rich_message"])["markdown"]), (str(NEW), "On it"))
+        self.assertEqual(json.loads(sent["reply_parameters"])["message_id"], 5)   # the mention's quote, not message 4
+        self.assertIn("sent", p.ok("send", chat=f"{OLD}", text="tool send"))
+        self.assertEqual(self.tg.find("sendRichMessage")[-1]["chat_id"], str(NEW))
+        # the old chat's member update, if Telegram sends one, removes nothing
+        self.tg.push(joined(6, OLDG, old="member", new="left"), gm(7, ANN, "@testbot still here", chat=NEWG))
+        self.assertEqual(p.channel()["content"], "@testbot still here")
+        self.assertIn(str(NEW), self.acc()["groups"]); self.assertIn(str(NEW), json.load(open(f"{self.dir}/routes.json")))
+
+    def test_join_delivered_before_the_migration_is_taken_back(self):
+        p = self.start()
+        self.tg.push(joined(1, NEWG))
+        self.assertEqual(p.channel()["meta"]["kind"], "group_added")   # nothing says it's a migration yet
+        self.assertEqual(len(self.welcomes()), 2)
+        welcome_ids = sorted(str(m) for m in range(1001, 1003))
+        self.tg.push(migrate_from(2))
+        ev = p.channel(); self.assertEqual(ev["meta"]["kind"], "group_migrated")
+        self.assertEqual(sorted(x["message_id"] for x in self.tg.wait_for("deleteMessage", 2)), welcome_ids)
+        self.assertEqual(self.acc()["groups"][str(NEW)]["mode"], "smart")
+        self.assertNotIn(str(OLD), self.acc()["groups"])
+        self.tg.push(migrate_to(3)); p.no_channel()   # the other service message changes nothing
+        self.assertEqual(json.load(open(f"{self.dir}/routes.json"))[str(NEW)]["id"], "session_G")
+
+    def test_migration_soon_after_the_join_sends_no_welcome(self):
+        """The order seen live: the new supergroup's join in one batch, the migration ~2s later in the next."""
+        p = self.start()
+        self.tg.push(joined(1, NEWG))
+        time.sleep(2)
+        self.tg.push(migrate_to(2), migrate_from(3))
+        ev = p.channel(); self.assertEqual(ev["meta"]["kind"], "group_migrated")
+        time.sleep(handler_join_wait() + 1)
+        p.no_channel()   # no group_added, ever
+        self.assertEqual(self.welcomes(), []); self.assertEqual(self.tg.find("deleteMessage"), [])
+        self.assertEqual(self.acc()["groups"][str(NEW)]["mode"], "smart")
+
+    def test_a_new_supergroup_is_welcomed_after_the_wait(self):
+        json.dump(dict(self.access, groups={}, botAllow={}), open(f"{self.dir}/access.json", "w"))
+        p = self.start()
+        t = time.time(); self.tg.push(joined(1, NEWG))
+        self.assertEqual(p.channel()["meta"]["kind"], "group_added")
+        self.assertGreaterEqual(time.time() - t, handler_join_wait() - 1)
+        self.assertEqual(len(self.welcomes()), 2)
+
+    def test_unknown_group_migration_is_ignored(self):
+        json.dump(dict(self.access, groups={}, botAllow={}), open(f"{self.dir}/access.json", "w"))
+        os.remove(f"{self.dir}/routes.json")
+        self.tg.push(migrate_to(1)); p = self.start(); p.no_channel()
+        self.assertFalse(os.path.exists(f"{self.dir}/migrated.json"))
+
+    def test_removed_then_added_again_is_a_new_group(self):
+        self.tg.push(migrate_to(1), joined(2, NEWG))
+        p = self.start(); self.assertEqual(p.channel()["meta"]["kind"], "group_migrated")
+        self.tg.push(joined(3, NEWG, old="administrator", new="left"))
+        self.assertEqual(p.channel()["meta"]["kind"], "group_removed")
+        self.assertEqual(json.load(open(f"{self.dir}/migrated.json")), {})
+        self.tg.push(joined(4, NEWG))
+        self.assertEqual(p.channel()["meta"]["kind"], "group_added")
+        self.assertEqual(len(self.welcomes()), 2)
 
 
 class TestButtons(Base):
@@ -570,6 +835,27 @@ class TestButtons(Base):
         self.assertEqual((ans["cb1"]["text"], ans["cb1"]["show_alert"]), ("Only the owner can choose this.", "True"))
         edits = [c["text"] for c in self.tg.find("editMessageText")]
         self.assertIn("Pick one\n\n🔐 Approved: ✅ Approve (by Ann)", edits)
+
+    def test_tap_keeps_the_message_formatting(self):
+        dmchat = {"id": OWNER, "type": "private"}
+        ents = [{"type": "bold", "offset": 0, "length": 5}, {"type": "pre", "offset": 6, "length": 9, "language": "csv"}]
+        blocks = [{"type": "paragraph", "text": [{"type": "bold", "text": "Pick"}, " one"]}]
+        self.tg.push(tap(1, ANN, "Yes", dmchat, mid=50, text="Title\na,b\n1,2,3", entities=ents),
+                     tap(2, ANN, "!✅ Approve", dmchat, mid=51, text=None, rich_message={"blocks": blocks}))
+        p = self.start(); p.channel(); p.channel()
+        e = {c["message_id"]: c for c in self.tg.wait_for("editMessageText", 2)}
+        self.assertEqual((e["50"]["text"], json.loads(e["50"]["entities"])), ("Title\na,b\n1,2,3\n\n✅ Selected: Yes", ents))
+        self.assertNotIn("text", e["51"])   # a rich message is rebuilt from its own blocks, plus the label
+        self.assertEqual(json.loads(e["51"]["rich_message"]),
+                         {"blocks": blocks + [{"type": "paragraph", "text": "🔐 Approved: ✅ Approve"}]})
+        self.assertEqual(self.tg.find("editMessageReplyMarkup"), [])
+
+    def test_tap_falls_back_to_removing_the_buttons(self):
+        self.tg.fail["editMessageText"] = (400, "Bad Request: can't edit")
+        self.tg.push(tap(1, ANN, "Yes", {"id": OWNER, "type": "private"}, text=None,
+                         rich_message={"blocks": [{"type": "photo", "photo": [{"file_id": "x"}]}]}))
+        p = self.start(); p.channel()
+        self.assertEqual(self.tg.wait_for("editMessageReplyMarkup")[0]["message_id"], "50")
 
 
 class TestThinkingStreamingCommands(Base):
@@ -675,7 +961,7 @@ print(json.dumps(out))
         self.assertIn("**Commands**", texts[0]); self.assertIn("limit 7/hour", texts[1]); self.assertIn("Starting a fresh session", texts[2])
         self.tg.push({"update_id": 4, **dm(OWNER, "/status", mid=4)}, {"update_id": 5, **dm(OWNER, "/stop", mid=5)})
         self.assertEqual([p.channel()["meta"]["command"] for _ in range(2)], ["status", "stop"])
-        # owner commands in a forum topic carry thread_id (group commands must name this bot: /cmd@testbot)
+        # owner commands in a forum topic carry thread_id
         self.tg.push(gm(6, ANN, "/new@testbot", is_topic_message=True, message_thread_id=77))
         ev = p.channel(); self.assertEqual((ev["meta"]["command"], ev["meta"]["thread_id"], ev["meta"]["chat_id"]), ("new", "77", str(GROUP)))
         # /newavatar regenerates and shows the picture
@@ -686,6 +972,93 @@ print(json.dumps(out))
         # non-owners can't run them
         self.tg.push(gm(8, EVE, "/new @testbot"))
         ev = p.channel(); self.assertEqual(ev["meta"]["kind"], "message")
+
+
+class TestStop(Base):
+    """/stop and the Stop button: the agent's late output for the stopped work is dropped, until the next request."""
+    DROPPED = "dropped: the user stopped this task"
+
+    def replies(self):
+        return [json.loads(c["rich_message"])["markdown"] for c in self.tg.find("sendRichMessage")]
+
+    def test_stop_drops_late_worker_output_until_the_next_message(self):
+        p = self.start(); p.ok("route_set", key=str(OWNER), session_id="session_A", title="Ann")
+        self.tg.push({"update_id": 1, **dm(OWNER, "research the history of tea, in depth")}); p.channel()
+        self.tg.push({"update_id": 2, **dm(OWNER, "/stop", mid=2)})
+        self.assertEqual(p.channel()["meta"]["command"], "stop")
+        edit = self.tg.wait_for("editMessageText")[0]
+        notice = [c for c in self.tg.find("sendMessage") if c["text"] == "⏹ Stopping the current task…"]
+        self.assertEqual(len(notice), 1)
+        self.assertEqual(edit["text"], "⏹ Stopped.")   # the notice is resolved, in place
+        self.assertTrue(os.path.exists(f"{self.dir}/stopped/{OWNER}"))
+        before = len(self.tg.calls)
+        # the interrupted worker's late answer, progress and file: dropped, and the calls still succeed
+        self.assertTrue(p.ok("forward_worker_message", text=f"PROGRESS {OWNER}\n📚 reading sources").startswith(self.DROPPED))
+        self.assertTrue(p.ok("forward_worker_message", text=f"REPLY {OWNER}\n**Tea**: a 10-item history").startswith(self.DROPPED))
+        self.assertTrue(p.ok("send", chat=OWNER, text="late via send").startswith(self.DROPPED))
+        f = os.path.join(tempfile.mkdtemp(), "notes.txt"); open(f, "w").write("x")
+        self.assertTrue(p.ok("send_file", chat=OWNER, path=f).startswith(self.DROPPED))
+        self.assertEqual(self.tg.calls[before:], [])   # nothing reached Telegram
+        # the relay's own notices still go out
+        self.tg.push({"update_id": 3, **dm(OWNER, "/settings", mid=3)})
+        self.tg.wait_for("sendRichMessage", 2)
+        self.assertTrue(self.replies()[-1].startswith("**Settings**"))
+        # a new message is answered normally
+        self.tg.push({"update_id": 4, **dm(OWNER, "just the short version?", mid=4)}); p.channel()
+        self.assertFalse(os.path.exists(f"{self.dir}/stopped/{OWNER}"))
+        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {OWNER}\nTea came from China."))
+        self.assertEqual(self.replies()[-1], "Tea came from China.")
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{OWNER}"))   # it answered the new request
+
+    def test_stop_button_drops_late_reply_and_a_tap_lifts_it(self):
+        p = self.start()
+        self.tg.push({"update_id": 1, **dm(OWNER, "write a long essay")}); p.channel()
+        self.tg.push({"update_id": 2, "stopped_message_generation": {"chat": {"id": OWNER, "type": "private"}}})
+        self.assertEqual(p.channel()["meta"]["from"], "Stop button")
+        self.assertTrue(p.ok("send", chat=OWNER, text="the essay, too late").startswith(self.DROPPED))
+        self.assertTrue(p.ok("progress", chat=OWNER, text="still writing").startswith(self.DROPPED))
+        self.assertEqual(self.replies(), [])   # no notice for the button, and nothing from the agent
+        self.tg.push(tap(3, ANN, "Shorter", {"id": OWNER, "type": "private"})); p.channel()   # a tap is a new request
+        self.assertIn("sent 1", p.ok("send", chat=OWNER, text="A short essay."))
+        self.assertEqual(self.replies(), ["A short essay."])
+
+    def test_stop_is_per_forum_topic(self):
+        p = self.start(); p.ok("route_set", key=f"{GROUP}:77", session_id="session_77"); p.ok("route_set", key=f"{GROUP}:88", session_id="session_88")
+        self.tg.push(gm(1, ANN, "@testbot long task", is_topic_message=True, message_thread_id=77),
+                     gm(2, ANN, "@testbot other task", is_topic_message=True, message_thread_id=88))
+        p.channel(); p.channel()
+        self.tg.push(gm(3, ANN, "/stop@testbot", is_topic_message=True, message_thread_id=77))
+        ev = p.channel(); self.assertEqual((ev["meta"]["command"], ev["meta"]["thread_id"]), ("stop", "77"))
+        self.assertTrue(os.path.exists(f"{self.dir}/stopped/{GROUP}:77"))
+        self.assertFalse(os.path.exists(f"{self.dir}/stopped/{GROUP}"))
+        self.assertTrue(p.ok("forward_worker_message", text=f"REPLY {GROUP}:77\nlate").startswith(self.DROPPED))
+        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {GROUP}:88\ntopic 88 answer"))
+        self.assertEqual(self.replies()[-1], "topic 88 answer")
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}:88"))
+        self.tg.push(gm(4, ANN, "@testbot try again", is_topic_message=True, message_thread_id=77)); p.channel()
+        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {GROUP}:77\nhere it is"))
+        rm = self.tg.find("sendRichMessage")[-1]
+        self.assertEqual((json.loads(rm["rich_message"])["markdown"], rm["message_thread_id"]), ("here it is", "77"))
+
+    def test_smart_mode_message_after_stop_is_answered(self):
+        json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
+        p = self.start(); p.ok("route_set", key=str(GROUP), session_id="session_G")
+        self.tg.push(gm(1, EVE, "bot, summarize the whole thread please")); p.channel()
+        self.tg.push(gm(2, ANN, "/stop@testbot")); p.channel()
+        self.assertEqual(p.ok("forward_worker_message", text=f"CLAIM {GROUP} 1"), "nothing pending")   # the stopped request
+        self.assertTrue(p.ok("forward_worker_message", text=f"REPLY {GROUP} claim=1\nthe summary").startswith(self.DROPPED))
+        self.assertEqual(self.tg.find("setMessageReaction"), [])
+        self.tg.push(gm(3, EVE, "bot, what time is the standup?")); p.channel()
+        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {GROUP} claim=3\n10:00"))
+        sent = self.tg.find("sendRichMessage")[-1]
+        self.assertEqual((json.loads(sent["rich_message"])["markdown"], json.loads(sent["reply_parameters"])["message_id"]), ("10:00", 3))
+        self.assertFalse(os.path.exists(f"{self.dir}/stopped/{GROUP}"))
+
+    def test_stale_stop_expires(self):
+        p = self.start(RELAY_STOP_TTL="0")
+        self.tg.push({"update_id": 1, **dm(OWNER, "/stop")}); p.channel()
+        self.assertIn("sent 1", p.ok("send", chat=OWNER, text="a later message"))
+        self.assertFalse(os.path.exists(f"{self.dir}/stopped/{OWNER}"))
 
 
 # ---------------------------------------------------------------- poller safety
@@ -899,6 +1272,14 @@ class TestInboxAndStartPolling(Base):
             '{"group_added": -5, "group": "New", "added_by": "Ann"}',
             '{"group_removed": -5, "group": "New"}',
             '{"pairing_request": "%s", "from": "Zed"}' % code])
+
+    def test_group_migrated_in_the_inbox_unchanged(self):
+        json.dump(dict(self.access, groups={str(OLD): {"title": "Team"}}), open(f"{self.dir}/access.json", "w"))
+        p = self.start(poll=False); p.ok("start_polling")
+        self.tg.push(migrate_from(1), migrate_to(2), gm(3, ANN, "@testbot hi", chat=NEWG))
+        evs = self.until(lambda: (lambda e: e if len(e) >= 2 else None)(self.inbox()))
+        self.assertEqual(json.dumps(evs[0]), '{"group_migrated": -1004001, "old_chat_id": -4001, "group": "Team"}')
+        self.assertEqual([e.get("text") for e in evs[1:]], ["@testbot hi"])   # one group_migrated for both service messages
 
     def test_dev_flag_reaches_inbox(self):
         p = self.start(poll=False, RELAY_DEV_MODE="1"); p.ok("start_polling")

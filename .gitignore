@@ -1,5 +1,6 @@
 access.json
 routes.json
+migrated.json
 direct_routes.json
 direct_names.json
 direct_setup.json
@@ -15,8 +16,11 @@ thread/
 poll.lock
 __pycache__/
 lastmsg/
+quote/
+maybemsg/
 progress/
 thinking/
+stopped/
 context.json
 sizecheck
 .pytest_cache/

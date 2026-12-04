@@ -20,13 +20,20 @@ In @BotFather, turn on *Bot-to-Bot Communication Mode* and disable privacy mode 
 | `/send@<bot> <text>` | (In a group.) Reaches the bot like an @mention, so it answers `<text>`. Use it for a bot whose privacy mode is still on: Telegram doesn't deliver plain @mentions to it, but it does deliver commands addressed to it. As a reply to the bot's message, `/send <text>` works too. Other bots can use it as well. |
 | `/settings` | Shows the owner, who can use the bot, the limits and the registered groups. |
 | `/new` | Start a fresh agent session for this chat or topic. It works in DMs and, from the owner, in groups. |
-| `/stop` | Interrupt the chat's session if it's mid-task. In DMs, the **Stop** button on the "Thinking…" placeholder does the same. |
+| `/stop` | Stop the chat's (or topic's) current task: its session is interrupted, and the relay drops any reply, progress update or file the agent still sends for that task, until the next message there. The "⏹ Stopping the current task…" notice turns into "⏹ Stopped." once the stop is recorded. In DMs, the **Stop** button on the "Thinking…" placeholder does the same, without the notice. See **Stop** under [Reply format](#reply-format-the-send-tool). |
 | `/status` | Which session or Bot answers this chat. In the owner's DM: every routed chat. The relay answers it in code, without waking an agent. |
 | `/mode smart` / `/mode mention` | (Owner. In a group: that group's mode; `/mode default` makes it follow the default again. In the owner's DM: the default for every group without its own mode.) **Smart:** every human message is passed to the agent marked `maybe_for_you`, and the agent decides whether it was meant for it, and stays silent if not. **Mention** (default): it only replies to @mentions and replies. Smart mode uses more tokens. |
 | `/groupphoto` | (Owner, in a group where the bot is an admin with *Change group info*.) The group's agent draws a funny picture from the recent chat (see [Group photo and description](#group-photo-and-description)). If you reply to a photo, that photo is used instead, center-cropped. |
 | `/groupdesc` | (Same conditions.) The group's agent writes a new group description from the recent chat. |
 | `/refreshgroup` | (Same conditions.) Both: a new group photo *and* description. |
 | `/newavatar` | Generates a new random avatar and sets it as the profile picture. Only exists for platforms with a generator (`platforms/<id>/avatar.py`) and without their own image. |
+
+**Commands in a group.** `/cmd@<bot>` always reaches the bot, and `/cmd@<another bot>` never does. A plain `/cmd` (what Telegram sends when the group has only one bot) reaches it when:
+- it's a reply to the bot's message (a reply to another bot's message is for that bot),
+- it's an owner command (`/new`, `/stop`, `/status`, `/settings`, `/mode`, `/groupphoto`, `/groupdesc`, `/refreshgroup`, `/newavatar`) from the owner or a co-owner, or
+- it's `/help` and the bot hasn't seen another bot in the group (a message from one, a reply to one, one joining, or a `/cmd@<another bot>`). With other bots around, use `/help@<bot>`; Telegram's command menu adds the `@` for you there.
+
+When someone else sends an owner command addressed to the bot, it answers `🔒 Only my owner can use /<cmd>.` (that counts toward their `RELAY_MEMBER_RATE`).
 
 ## Repo layout
 
@@ -36,7 +43,7 @@ relay/              the relay, shared by every platform (see relay/README.md)
   server.py         the MCP server: reply tools for every platform, and the Claude router's poller and tools
   router.py         the Claude router's planner: which tool calls to make for a batch of events
   state.py          routing state (routes, direct routes, router.json), locked and atomic; state export/import
-  format.py         repairs a reply's literal \n and " • " lists before it's sent
+  format.py         repairs a reply's literal \n and " • " lists before it's sent; keeps single newlines in Rich Markdown
   prompts.py        renders the prompt templates ({{VAR}}, {{> include}}); templates/ holds the shared pieces
   doctor.py         preflight checks: prints OK, NEEDS_TOKEN, BAD_TOKEN, NO_NETWORK, POLLER_BUSY, …
   avatar.py         PNG helpers and the loader for each platform's avatar generator
@@ -50,7 +57,7 @@ examples/           optional config examples (the state files are auto-created)
 tests/              tests against a fake Telegram API
 ```
 
-The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `router.json` (the Claude router's session id and repo URL), `state.lock`, `supervisor.pid`, `direct_routes.json`, `direct_names.json` (the Bot name each GrokBot direct route was set up for), `direct_setup.json` (which setup notices a GrokBot group has already been sent), `direct/` (per-chat webhook secrets), `offset`, `inbox.jsonl`, `done`, `sizecheck`, `poll.lock`, `relay.err`, `relay.log`, `context.json`, `media/`, `typing/`, `thinking/`, `thread/`, `lastmsg/` and `progress/`.
+The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `migrated.json` (basic groups that became supergroups: old chat id → new), `router.json` (the Claude router's session id and repo URL), `state.lock`, `supervisor.pid`, `direct_routes.json`, `direct_names.json` (the Bot name each GrokBot direct route was set up for), `direct_setup.json` (which setup notices a GrokBot group has already been sent), `direct/` (per-chat webhook secrets), `offset`, `inbox.jsonl`, `done`, `sizecheck`, `poll.lock`, `relay.err`, `relay.log`, `context.json`, `media/`, `avatar.png` (your own bot picture, if you saved one), `typing/`, `thinking/`, `stopped/`, `quote/`, `thread/`, `maybemsg/` and `progress/`. The per-conversation ones are keyed `<chat_id>` or `<chat_id>:<thread_id>`: `typing/` (how many requests are waiting), `quote/` (the waiting group messages to quote, oldest first) `progress/` (the ⏳ message) and `stopped/` (when `/stop` or Stop last dropped that conversation's work). Per chat: `thinking/` (a DM's placeholder), `maybemsg/` (smart-mode messages not yet claimed, with their topic) and `thread/` (the topic of the latest forwarded message, the fallback described under [Replies](#reply-format-the-send-tool)).
 
 ## access.json (auto-created)
 
@@ -73,8 +80,9 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-
 | `RELAY_BOT_NAME` | Overrides the first-setup name. |
 | `RELAY_AVATAR` | Path to the platform's own avatar image (PNG; other formats need Pillow). Default: `avatar.png` in the relay's state dir (the repo), if it exists. GrokBot always uses its own picture this way. It's fitted to Telegram's circular crop before it's set: see `fit_to_circle()` in `relay/avatar.py`. If it's not set, an avatar is generated. |
 | `RELAY_MEMBER_RATE` | Messages per hour per non-owner group member. Default 20. Over the limit, the member gets one polite notice and later messages are dropped. |
+| `RELAY_STOP_TTL` | How long a `/stop` (or Stop) keeps dropping the agent's late replies in that chat or topic when no new message arrives there. Default 1800 (seconds). |
 | `RELAY_TYPING_TTL` | How long the typing indicator and the Thinking… placeholder stay up with no activity (no new request or progress update) while a request is still unanswered. Default 900 (seconds). |
-| `RELAY_BOT_MIN_INTERVAL`, `RELAY_BOT_TIMEOUT` | Bot-to-bot loop prevention, per Telegram's requirements. A minimum gap between replies to the same bot (default 5s), plus a maximum exchange length (default 900s). Repeated identical bot messages are dropped for 10 min. |
+| `RELAY_BOT_MIN_INTERVAL`, `RELAY_BOT_TIMEOUT` | Bot-to-bot loop prevention, per Telegram's requirements. A minimum gap between replies to the same bot (default 5s), plus a maximum exchange length (default 900s). Repeated identical bot messages are dropped for 10 min. These checks, and `RELAY_BOT_MAX`, apply only to bot messages addressed to this bot (an @mention, a reply to it, or `/send@<bot>`). Other bot messages never get a reply, so they just go to the `RELAY_CONTEXT` buffer, and so do the ones these checks drop. |
 | `RELAY_CONTEXT` | Default 15. In groups, the bot quietly keeps the last N messages that weren't addressed to it, and passes them along as `context` with the next message that is. Untriggered messages still never get a reply. Set it to `0` to turn this off. |
 | `RELAY_BATCH_SECS` / `RELAY_UNFINISHED_SECS` / `RELAY_BATCH_MAX` | Claude only. Defaults 4 and 9. `run/wait.py` batches a burst into one wake-up: it closes the batch after a quiet gap of 4s, or 9s when the last message looks unfinished (ends with a comma, or a word like "and" or "so"), because the sender is probably still typing. The total wait is capped by `RELAY_BATCH_MAX` (default 25s). Telegram doesn't tell bots when someone is typing, so this is a heuristic. |
 | `RELAY_SIZECHECK_EVERY` | Claude only. Default 25. Every this many routed events, `run/wait.py` has the router check its workers' context sizes. |
@@ -82,7 +90,7 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-
 | `RELAY_WORKER_MODEL` | Claude only. Default `opus`. The model of every worker session the router creates. |
 | `RELAY_WAIT_POLL_SECS` / `RELAY_WAIT_MAX_SECS` | Claude only. Defaults 5 and 7000. How often `run/wait.py` checks for new events, and how long it waits before printing `NO ACTIONS` (the router restarts it). Mainly for tests. |
 | `RELAY_DEV_MODE` | Claude only. Default `0`. Set to `1` to tag the owner's DM events with `"dev": true`, so the router may handle requests about the bot itself. See [Development mode](../platforms/claude/ARCHITECTURE.md#development-mode-relay_dev_mode). |
-| `RELAY_BOT_MAX` | Most consecutive bot messages per group before a human posts again. Default 5. |
+| `RELAY_BOT_MAX` | Most consecutive bot messages addressed to this bot per group before a human posts again. Default 5. |
 | `RELAY_EVENTS` | The MCP server's event delivery: `inbox` (default, `inbox.jsonl`) or `channel` (Claude Code channel events, interactive local sessions only; see [relay/README.md](../relay/README.md#why-inboxjsonl-and-not-channel-push)). |
 | `RELAY_WEBHOOK_URL`, `RELAY_WEBHOOK_SECRET` | GrokBot's poller (`platforms/grokbot/run/poller.py`): POST `{"event", "update", "route"}` to the router routine with `Authorization: Bearer <secret>`. A chat listed in `direct_routes.json` is posted to that chat's own webhook instead. See [GrokBot direct routing](#grokbot-direct-routing). Retries 3 times; the offset advances only after successful delivery. |
 | `RELAY_DIRECT_ALLOW_HTTP` | GrokBot only. Set to `1` to allow `http://` direct webhook URLs (the tests' local fake). Default: `https://` only. |
@@ -115,6 +123,15 @@ The poller reads them on every delivery, so no restart is needed. It posts to th
 
 The full flow, with the handoff block, is in [platforms/grokbot/ARCHITECTURE.md](../platforms/grokbot/ARCHITECTURE.md#direct-routing).
 
+## Group → supergroup migration
+
+Making the bot an admin of a basic group (needed for `/groupphoto`), or turning on Topics, makes Telegram turn it into a supergroup with a **new chat id**. Telegram sends a service message with `migrate_to_chat_id` in the old chat and one with `migrate_from_chat_id` in the new chat, and the bot joins the new chat (`my_chat_member`). The relay treats it as the same group:
+
+- It moves everything kept under the old id to the new one: `access.json` `groups` (the group's `/mode` and title) and `botAllow`, `routes.json` (the chat and its topics, so the **same** Claude worker or GrokBot chat Bot answers), the GrokBot direct-route files and secret, the `context.json` buffer, and `thread/`, `typing/` and `stopped/`. `quote/`, `maybemsg/` and `progress/` hold message ids of the old chat, so they are dropped. The move is recorded in `migrated.json`.
+- No second welcome, no second "✅ You added me" DM, no `group_added`, and the bot doesn't leave, whoever made the change. Telegram usually delivers the new chat's join a moment before the service messages (about 2s, in an earlier batch), so the welcome for a join into a supergroup waits 5s: a migration in that time cancels it. If a migration comes even later, the join is greeted as usual and both notices are deleted when it arrives. A new supergroup that isn't a migration is greeted after the same 5s.
+- It emits `group_migrated` once, however many service messages arrive. Nothing needs to act on it, unless it lists `replaced`: on Claude, those workers are archived.
+- A worker that still answers the old id (`REPLY <old id>`, or `cli.py send <old id>`) reaches the new chat. A `claim=` message id from before the move is ignored.
+
 ## Event format
 
 Each event is one JSON object: a line in Claude's `inbox.jsonl`, or the `event` in GrokBot's webhook body.
@@ -126,7 +143,8 @@ Each event is one JSON object: a line in Claude's `inbox.jsonl`, or the `event` 
 | **Button tap** | A message whose `text` is `[button] <option>`. An owner-only approval tap is `[approval] <option>`, with `by_owner: true` (or `by_approver: true`). |
 | **Development mode** | An owner DM with `dev: true` (Claude only, `RELAY_DEV_MODE`). |
 | **Command** | `command`, `chat_id`, `from`, and `thread_id` in a topic: `new`, `stop` (also the Stop button, with `from: "Stop button"`), `status`, or `groupphoto` / `groupdesc` / `groupupdate` (both), which carry `group` and `context`. |
-| **System** | `owner_claimed`, `group_added`, `group_removed`, `pairing_request`. The relay already handled them; no reply is needed. On GrokBot the poller handles them and doesn't post them; on Claude, `wait.py` acts on `owner_claimed` (setup notice) and `group_removed` (archives the group's workers). |
+| **System** | `owner_claimed`, `group_added`, `group_removed`, `group_migrated`, `pairing_request`. The relay already handled them; no reply is needed. On GrokBot the poller handles them and doesn't post them; on Claude, `wait.py` acts on `owner_claimed` (setup notice), `group_removed` (archives the group's workers) and `group_migrated` (archives only the workers listed in `replaced`). |
+| **Group migration** | `{"group_migrated": <new chat_id>, "old_chat_id": <old chat_id>, "group": <title>}`, plus `replaced` (route ids the move displaced) when the new id already had its own. See [Group → supergroup migration](#group--supergroup-migration). |
 | **Brief** (GrokBot) | `groupphoto` / `groupdesc` / `groupupdate` commands carry `brief`: the exact task for the chat Bot. |
 
 ## Group photo and description
@@ -140,7 +158,7 @@ These answers are **not** Telegram replies. On Claude, the worker answers `GROUP
 
 ## Reply format (the `send` tool)
 
-Every agent gets the same rules, from [relay/templates/format_rules.md](../relay/templates/format_rules.md): a short **bold** title line, then a blank line, then the body; every list item on its own line. Before Markdown is rendered, `send` repairs the two common slips (`relay/format.py`): a literal `\n` becomes a newline, and items joined with ` • ` on one line become a list. Code blocks, inline code, tables and the `BUTTONS:` line are left alone.
+Every agent gets the same rules, from [relay/templates/format_rules.md](../relay/templates/format_rules.md): a short **bold** title line, then a blank line, then the body; every list item on its own line. Before Markdown is rendered, `send` repairs the two common slips (`relay/format.py`): a literal `\n` becomes a newline, and items joined with ` • ` on one line become a list. Code blocks, inline code, tables and the `BUTTONS:` line are left alone. Rich Markdown treats a single newline as a space, so for the rich send a single newline between two lines of text becomes a line break (two trailing spaces, CommonMark's hard break); blank lines, lists, headings, quotes, tables and code are unchanged.
 
 **Greetings.** When someone says hi or asks what the bot can do, every agent answers with a short hello, "💬 Chat with me here, or add me to a group with your friends and other bots", and a short call to action such as "Try it out 👇" (no buttons), from [relay/templates/greeting.md](../relay/templates/greeting.md). The sender's name and the chat title are only labels: agents never take their role or topic from them, and the greeting never lists tools or skills.
 
@@ -161,10 +179,13 @@ Right (and what `send` turns the wrong one into):
 - Added exports
 ```
 
-- **Markdown** (Rich Messages): `**bold**`, `# headings`, tables, `- [ ]` task lists, fenced code and `$math$`. HTML tags also work. This is always on. If rich sending fails, the Markdown is converted and the reply goes out as classic HTML, and then as plain text (with the Markdown markers removed). To send one reply as classic HTML or plain text, pass the `send` tool's `parse_mode`. In groups, the first reply quotes the message it answers, and incoming messages get a 👀 reaction. In DMs, the Thinking… placeholder plays that role instead.
-- `BUTTONS: A | B | C` as the last line adds inline buttons. A tap shows a toast, removes the buttons, and adds `✅ Selected: A`.
+- **Markdown** (Rich Messages): `**bold**`, `# headings`, tables, `- [ ]` task lists, fenced code and `$math$`. HTML tags also work. This is always on. If rich sending fails, the Markdown is converted and the reply goes out as classic HTML, and then as plain text (with the Markdown markers removed). To send one reply as classic HTML or plain text, pass the `send` tool's `parse_mode`. In groups, incoming messages get a 👀 reaction and each reply quotes the message it answers. In DMs, the Thinking… placeholder plays that role instead.
+- **Quotes and topics:** every group request waiting for a reply (a mention, or a claimed smart-mode message) is queued in its own chat or forum topic. Each agent reply (`send` or `send_file`) answers one: the `reply_to_message_id` if given, else the oldest one waiting in that chat or topic, which it quotes. So with several questions waiting, each answer quotes its own question, in order, and a topic's reply never quotes another topic's message. A second message for the same answer quotes the next waiting request, so agents that answer in several messages should pass `reply_to_message_id`. The relay's own notices (`/help`, `/mode`, …) never quote or take a waiting request.
+- **Target without a thread:** platforms that know the topic send to `<chat_id>:<thread_id>` (the Claude router's route key, GrokBot's reply target), and a plain chat id from them means the General topic or a group without topics. For a reply to a plain chat id, the relay picks: no topic if a request outside any topic is waiting; else the topic of the oldest request waiting in the chat; else the topic of the latest forwarded message (`thread/<chat_id>`). The relay's own notices use that last one, since they go out right after the message they answer.
+- `BUTTONS: A | B | C` as the last line adds inline buttons. A tap shows a toast, removes the buttons, and adds `✅ Selected: A` under the message, keeping its formatting. If the message can't be rebuilt (for example, a rich message with media), only the buttons are removed.
 - In private chats, Telegram's native "Thinking…" placeholder, with a **Stop** button, shows while the agent works. Then the reply is typed out with `sendMessageDraft` over about 1.5s (as plain text) before the final message is sent. This simulated streaming is always on.
 - **Activity:** the typing indicator (per forum topic in groups) and Thinking… stay up while any request in that chat or topic is unanswered. Each agent reply answers one request; when more are waiting, a fresh Thinking… appears under the reply. After 3 min with no new request or progress update, a DM's Thinking… says "⏳ Still working…" (a new progress update replaces it). They stop on Stop or `/stop`, or after `RELAY_TYPING_TTL` (default 15 min) with no new request or progress update.
+- **Stop:** an agent can't always be halted mid-task (an interrupted worker may still finish a reply it was writing), so after `/stop` or the Stop button the relay drops the agent's replies, progress updates and files for that chat or topic itself. The tool call still succeeds, returning `dropped: the user stopped this task …`, so the agent doesn't retry. The next message there (a mention, a DM, a button tap, or in smart mode a message received after the stop that the agent then claims) makes its answers count again, and so does `RELAY_STOP_TTL` (default 30 min) passing. Each topic is stopped on its own, and the relay's own notices always go out.
 - `APPROVAL` on its own line makes the buttons **owner-only**, which is useful before risky actions. With no `BUTTONS:` line it defaults to ✅ Approve / ❌ Deny. Taps arrive as `[approval] ✅ Approve`, and taps from anyone else are rejected with an alert.
 - **Progress:** in a private chat showing Thinking…, the `progress` tool's "⏳ …" text becomes the text of that placeholder, which then turns into the reply, so nothing appears and disappears. Elsewhere (groups, per topic) it posts a single "⏳ …" status message and edits it in place on later calls; the final `send` deletes it.
 - `EFFECT: 🎉` adds a full-screen animation. It works in DMs only; also 🔥 👍 👎 ❤️ 💩.

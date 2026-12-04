@@ -6,6 +6,8 @@
   as its own line). A line that starts with "• " becomes a "- " list item.
 
 Code (fenced blocks and `inline code`), table rows, and the BUTTONS: line are never changed.
+
+hard_breaks() is separate, for the Rich Markdown send only: it keeps single newlines as line breaks there.
 """
 import re
 
@@ -66,6 +68,41 @@ def _lists(text):
             out.append("")   # a list needs a blank line after a paragraph or title line
         out.extend(new if new else [line])
     return "\n".join(out)
+
+
+_BLOCK = re.compile(r"\s*([-*+]\s|\d+[.)]\s|#{1,6}(\s|$)|>|\||<|(\*{3,}|_{3,}|=+|-+)\s*$|```|~~~|\$\$|\[\^)")
+_TABLE_DELIM = re.compile(r"\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$")   # a table's |---|:--:| row, with or without outer pipes
+
+
+def hard_breaks(text):
+    """Rich Markdown (sendRichMessage) follows CommonMark, where a single newline inside a paragraph is a soft
+    break and renders as a space: "line one\\nline two" shows as "line one line two". This ends such lines with
+    two spaces, CommonMark's hard line break, so each line shows on its own.
+
+    Two trailing spaces, rather than a trailing backslash: Telegram's docs only say Rich Markdown follows GitHub
+    Flavored Markdown "where possible" (both forms are GFM), and if a client ever ignored the spaces the text
+    would look as it did before, where an ignored backslash would show up as a stray "\\".
+
+    Only a newline between two lines of the same paragraph changes. Blank lines (paragraph breaks), fenced code,
+    and lines that are, or are followed by, a list item, heading, block quote, table row, HTML block, rule or
+    setext underline are left alone (Telegram's own quote syntax uses a single newline to continue a line).
+    Lines that already end in a hard break are left alone too."""
+    if not text or "\n" not in text:
+        return text
+    lines, out, fenced = text.split("\n"), [], False
+    for k, line in enumerate(lines):
+        if _FENCE.match(line):
+            fenced = not fenced; out.append(line); continue
+        nxt = lines[k + 1] if k + 1 < len(lines) else ""
+        if not fenced and _plain(line) and _plain(nxt) and not line.endswith(("  ", "\\")):
+            line = line.rstrip() + "  "
+        out.append(line)
+    return "\n".join(out)
+
+
+def _plain(line):
+    """A line of paragraph text: not blank, and not the start of another kind of block."""
+    return bool(line.strip()) and not _BLOCK.match(line) and not _TABLE_DELIM.match(line)
 
 
 def normalize(text, markdown=True):

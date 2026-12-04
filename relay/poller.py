@@ -139,7 +139,9 @@ def run(status=_log):
     while True:
         try:
             # allowed_updates=[] = Telegram's default set (incl. my_chat_member); it also resets any narrower stored list.
-            res = telegram.call("getUpdates", offset=off, timeout=50, allowed_updates="[]").get("result", [])
+            wait = handler.flush_joins()   # a held supergroup welcome is due within `wait` seconds
+            res = telegram.call("getUpdates", offset=off, timeout=50 if wait is None else max(1, int(wait) + 1),
+                                allowed_updates="[]").get("result", [])
         except Exception as e:
             if isinstance(e, urllib.error.HTTPError) and e.code == 409:
                 conflicts += 1
@@ -153,6 +155,7 @@ def run(status=_log):
             time.sleep(10); continue
         if reported: status("relay recovered: receiving messages now")
         err_since, reported, conflicts = None, False, 0
+        handler.migrations_first(res)   # a group -> supergroup migration applies before the batch's other updates
         for u in res:
             try: handler.handle(u)
             except DeliveryError as e:   # keep the offset: the same update is retried

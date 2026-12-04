@@ -2,7 +2,7 @@
 the Claude router's planner, the state files, wait.py, the doctor, and the docs' tables against the code.
 Never uses a real token.
 """
-import glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
+import ast, glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 from fake_telegram import ROOT, FakeTelegram, clean_env
@@ -63,6 +63,21 @@ class TestFormat(unittest.TestCase):
 
     def test_plain_mode_keeps_markdown_markers(self):
         self.assertEqual(fmt.normalize("a\\nb", markdown=False), "a\nb")
+
+    def test_single_newlines_become_hard_breaks(self):
+        self.assertEqual(fmt.hard_breaks("line one\nline two\nline three"), "line one  \nline two  \nline three")
+        self.assertEqual(fmt.hard_breaks("**Poem**\nRoses are red\n\nThe end"), "**Poem**  \nRoses are red\n\nThe end")
+        self.assertEqual(fmt.hard_breaks("already  \nbroken\\\nhere"), "already  \nbroken\\\nhere")
+        self.assertEqual(fmt.hard_breaks("trailing \nspace"), "trailing  \nspace")
+
+    def test_hard_breaks_leave_other_blocks_alone(self):
+        for text in ("one line", "", "a\n\nb", "```\nx = 1\ny = 2\n```", "~~~\nx\ny\n~~~", "- a\n- b\n* c\n1. d\n2) e",
+                     "# Title\nbody", "Title\n=====", "Title\n---", "> quote\n> more", "| a | b |\n|---|---|\n| 1 | 2 |",
+                     "a | b\n--- | :---:\n1 | 2", "<details>\n<summary>x</summary>\n</details>", "***", "$$\nE = mc^2\n$$",
+                     "text[^1]\n[^1]: note"):
+            self.assertEqual(fmt.hard_breaks(text), text, text)
+        self.assertEqual(fmt.hard_breaks("Intro\n```\ncode\nmore\n```\nafter\nend"), "Intro\n```\ncode\nmore\n```\nafter  \nend")
+        self.assertEqual(fmt.hard_breaks("Steps:\n- a\n- b"), "Steps:\n- a\n- b")
 
 
 # ---------------------------------------------------------------- prompt templates
@@ -166,6 +181,76 @@ class TestDocsMatchCode(unittest.TestCase):
             self.assertRegex(handler, rf'["/]{cmd}\b', f"/{cmd} is documented but the handler doesn't know it")
 
 
+class TestStateFiles(unittest.TestCase):
+    """Every path the relay keeps in its state dir (the repo by default) is git-ignored and documented, so a new
+    one never shows up as an uncommitted change (cloud sessions re-prompt the agent for those) or goes unmentioned."""
+    PATTERNS = (   # group 1: the name; group 2: "/" when it's a folder
+        r"\{(?:config\.)?STATE\}/([\w.\-]+)(/?)",                              # f"{STATE}/typing/{chat}", f"{STATE}/offset"
+        r"os\.path\.join\((?:config\.)?(?:STATE|D),\s*[\"']([\w.\-]+)()[\"']",  # os.path.join(STATE, "avatar.png")
+        r"\"\$D\"?/([\w.\-]+)(/?)",                                            # shell: "$D/relay.log", "$D"/direct/*
+    )
+
+    def code_paths(self):
+        """{name or dir/} for every state path written or read in relay/ and platforms/*/run/, found in the code."""
+        found, sources = {}, []
+        files = glob.glob(os.path.join(ROOT, "relay", "*.py")) + glob.glob(os.path.join(ROOT, "platforms", "*", "run", "*.*"))
+        for p in files:
+            src = open(p, encoding="utf-8").read()
+            hits = [m.groups() for pat in self.PATTERNS for m in re.finditer(pat, src)]
+            # wait.py: (os.path.join(D, n) for n in ("inbox.jsonl", "done", "sizecheck"))
+            for m in re.finditer(r"os\.path\.join\((?:config\.)?(?:STATE|D), (\w+)\) for \1 in \(([^)]*)\)", src):
+                hits += [(n, "") for n in re.findall(r"\"([^\"]+)\"", m.group(2))]
+            for name, slash in hits:
+                found[name] = found.get(name, "") or slash
+            sources.append(src)
+        # an alias such as config.TYP = f"{STATE}/typing" is a folder when the code uses f"{TYP}/..." or makedirs(TYP)
+        for alias, name in (a for s in sources for a in re.findall(r"^(\w+) = f\"\{STATE\}/([\w.\-]+)\"$", s, re.M)):
+            if any(re.search(rf"\{{{alias}\}}/|makedirs\({alias}\b", s) for s in sources): found[name] = "/"
+        # relay.state's helpers: path() / read_json() / write_json() / editing() take a name (a literal or one of
+        # state's constants); path(os.path.join(NAME, ...)) is a folder of files
+        def value(node):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str): return node.value
+            name = node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", None)
+            return getattr(state, name, None) if name else None
+        for p in files:
+            if not p.endswith(".py"): continue
+            for node in ast.walk(ast.parse(open(p, encoding="utf-8").read())):
+                if not isinstance(node, ast.Call) or not node.args: continue
+                fn = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+                if fn not in ("path", "read_json", "write_json", "editing"): continue
+                arg = node.args[0]
+                if fn == "path" and isinstance(arg, ast.Call) and getattr(arg.func, "attr", "") == "join" and arg.args:
+                    if isinstance(value(arg.args[0]), str): found[value(arg.args[0])] = "/"
+                elif isinstance(value(arg), str):
+                    found.setdefault(value(arg), "")
+        return {n + s for n, s in found.items()}
+
+    def test_the_scan_finds_the_known_paths(self):
+        paths = self.code_paths()
+        for p in ("access.json", "routes.json", "router.json", "state.lock", "direct/", "offset", "inbox.jsonl", "done",
+                  "poll.lock", "supervisor.pid", "relay.log", "typing/", "quote/", "stopped/", "maybemsg/", "media/"):
+            self.assertIn(p, paths)
+
+    def test_every_state_path_is_git_ignored(self):
+        if not shutil.which("git") or not os.path.exists(os.path.join(ROOT, ".git")):
+            self.skipTest("git isn't available")
+        paths = sorted(self.code_paths())
+        probes = [p + "1" if p.endswith("/") else p for p in paths]   # a file inside each folder
+        r = subprocess.run(["git", "-c", f"core.excludesFile={os.devnull}", "check-ignore", "--no-index", *probes],
+                           cwd=ROOT, capture_output=True, text=True, timeout=20)
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        ignored = set(r.stdout.split())
+        self.assertEqual([p for p, probe in zip(paths, probes) if probe not in ignored], [], "add these to .gitignore")
+
+    def test_every_state_path_is_documented(self):
+        ref = read("docs", "REFERENCE.md")
+        line = next(l for l in ref.splitlines() if l.startswith("The runtime state lives in the repo folder"))
+        documented = set(re.findall(r"`([\w.\-]+/?)`", line)) - {"RELAY_STATE_DIR"}
+        code = {p for p in self.code_paths() if not p.endswith(".tmp")}   # temp files of atomic writes (*.tmp)
+        self.assertEqual(sorted(code - documented), [], "add these to the state-file sentence in docs/REFERENCE.md")
+        self.assertEqual(sorted(documented - code), [], "documented, but the code doesn't use them")
+
+
 # ---------------------------------------------------------------- the Claude router's planner
 
 class TestRouterPlan(TempState):
@@ -234,6 +319,12 @@ class TestRouterPlan(TempState):
         acts = router.plan([ev(group_removed=GROUP, group="Team")])
         self.assertEqual([(a["tool"], a["args"]) for a in acts], [("archive_session", {"session_id": "session_G"})])
         self.assertEqual(list(state.routes()), ["111"])
+
+    def test_group_migrated_needs_nothing_unless_it_replaced_a_worker(self):
+        self.setup_router(); state.set_route("-1004001", "session_G", "Team"); state.set_route("111", "session_A", "Ann")
+        self.assertEqual(router.plan([ev(group_migrated=-1004001, old_chat_id=-4001, group="Team")]), [])
+        acts = router.plan([ev(group_migrated=-1004001, old_chat_id=-4001, group="Team", replaced=["session_N", "session_A"])])
+        self.assertEqual([(a["tool"], a["args"]) for a in acts], [("archive_session", {"session_id": "session_N"})])   # session_A still has a route
 
     def test_owner_claimed_tells_the_setup_session_once(self):
         with mock.patch.object(router, "_repo_url", return_value=""): router.setup("session_R", notify_session_id="session_S")
@@ -338,6 +429,27 @@ class TestState(TempState):
         self.assertEqual(oct(os.stat(state.secret_path("-5")).st_mode & 0o777), "0o600")
         state.set_route("-5", "bot-1", "Bot"); state.forget_chat("-5")
         self.assertEqual((state.direct_route("-5"), state.routes(), os.path.exists(state.secret_path("-5"))), ((None, None), {}, False))
+
+    def test_migrate_chat_moves_routes_and_direct_files_once(self):
+        state.set_route("-4001", "session_G", "Team"); state.set_route("-4001:3", "session_T", "Team / t")
+        state.set_route("-1004001", "session_N", "Team"); state.set_route("111", "session_A", "Ann")
+        state.write_secret("-4001", "s3cret"); state.direct_set("-4001", "https://h/x", "Bot"); state.set_setup_notice("-4001", "announced")
+        rec = state.migrate_chat(-4001, -1004001)
+        self.assertEqual(rec, {"to": "-1004001", "announced": False, "replaced": ["session_N"]})   # the old group's worker wins
+        self.assertEqual(state.routes(), {"-1004001": {"id": "session_G", "name": "Team"}, "-1004001:3": {"id": "session_T", "name": "Team / t"},
+                                          "111": {"id": "session_A", "name": "Ann"}})
+        self.assertEqual((state.direct_route("-1004001"), state.direct_name("-1004001"), state.setup_notice("-1004001")),
+                         (("https://h/x", "s3cret"), "Bot", "announced"))
+        self.assertEqual((state.direct_route("-4001"), os.path.exists(state.secret_path("-4001"))), ((None, None), False))
+        before = open(state.path("routes.json")).read()
+        self.assertEqual(state.migrate_chat("-4001", "-1004001"), rec)   # the second service message: nothing changes
+        self.assertEqual(open(state.path("routes.json")).read(), before)
+        self.assertEqual((state.migrated_to("-4001"), state.migrated_from("-1004001")), ("-1004001", "-4001"))
+        self.assertEqual((state.resolve("-4001"), state.resolve("-4001:3"), state.resolve("111")), ("-1004001", "-1004001:3", "111"))
+        self.assertEqual(router.check_target("-4001"), "-1004001")
+        state.mark_migration_announced("-4001"); self.assertTrue(json.load(open(state.path("migrated.json")))["-4001"]["announced"])
+        state.forget_chat("-1004001")
+        self.assertEqual((state.migrated_to("-4001"), state.resolve("-4001")), (None, "-4001"))
 
     def test_export_import_cli(self):
         state.set_route("111", "session_A", "Ann"); open(state.path("offset"), "w").write("42")

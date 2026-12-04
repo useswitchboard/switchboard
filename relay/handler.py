@@ -1,6 +1,6 @@
 """One Telegram update in, events out: access rules, the owner claim, group membership, owner commands,
 smart mode, rate limits, bot loop guards, and the event fields every platform receives."""
-import json, os, random, string, sys, time
+import json, os, random, re, string, sys, time
 
 from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter, load, rate_ok,
                      remember_context, save, take_context)
@@ -8,8 +8,8 @@ from .config import DEV_MODE, STATE
 from .events import emit
 from .identity import generates_avatars, set_avatar, setup_identity
 from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, image_file_id, mark_typing, msg_text, my_title,
-                       set_group_photo, set_thread, square_image, clear_activity, upload)
-from . import telegram
+                       set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
+from . import state, telegram
 
 
 def send(chat, text, **kw):
@@ -18,6 +18,33 @@ def send(chat, text, **kw):
 
 BOT = os.environ.get("TELEGRAM_BOT_USERNAME", "").lower().lstrip("@")
 BOT_MAX = int(os.environ.get("RELAY_BOT_MAX", "5"))
+# owner commands the relay runs in a group (owner and co-owners only)
+OWNER_GROUP_CMDS = ("/new", "/stop", "/status", "/settings", "/mode", "/groupphoto", "/groupdesc", "/refreshgroup", "/newavatar")
+
+
+def mark_chosen(cm, label):
+    """After a button tap: remove the buttons and append label ("✅ Selected: …") to the message, keeping its formatting.
+
+    * A text message is re-sent with its own entities. The label goes after the text, so their UTF-16 offsets
+      still hold.
+    * A rich message (sendRichMessage, the default reply) comes back as rich_message blocks, with no Markdown
+      source. Its blocks are sent back as they are, plus a paragraph with the label. Text blocks have the same
+      shape going in and out; if Telegram refuses the rebuild (media blocks, for example), the fallback runs.
+    * Fallback, and for any other message: only the buttons are removed (editMessageReplyMarkup). The message
+      keeps its formatting, and the tapper already saw the choice in the answerCallbackQuery toast."""
+    ids = dict(chat_id=cm["chat"]["id"], message_id=cm["message_id"])
+    try:
+        if cm.get("text"):
+            ent = {"entities": json.dumps(cm["entities"])} if cm.get("entities") else {}
+            call("editMessageText", text=cm["text"] + "\n\n" + label, **ids, **ent); return
+        rm = cm.get("rich_message")
+        if isinstance(rm, dict) and isinstance(rm.get("blocks"), list):
+            new = {"blocks": rm["blocks"] + [{"type": "paragraph", "text": label}]}
+            if rm.get("is_rtl"): new["is_rtl"] = True
+            call("editMessageText", rich_message=json.dumps(new), **ids); return
+    except Exception: pass
+    try: call("editMessageReplyMarkup", **ids)
+    except Exception: pass
 
 
 def _put_image(d, *msgs):
@@ -124,9 +151,17 @@ def owner_command(m, text):
     if cmd in ("/new", "/stop", "/status"):
         ev = {"command": cmd[1:], "chat_id": m["chat"]["id"], "from": m["from"].get("first_name", "")}
         if m.get("is_topic_message") and m.get("message_thread_id"): ev["thread_id"] = m["message_thread_id"]
-        if cmd in ("/new", "/stop"): clear_activity(f"{m['chat']['id']}:{ev['thread_id']}" if ev.get("thread_id") else m["chat"]["id"])
+        key = f"{m['chat']['id']}:{ev['thread_id']}" if ev.get("thread_id") else str(m["chat"]["id"])
+        if cmd in ("/new", "/stop"): clear_activity(key)
+        if cmd == "/stop": mark_stopped(key)   # from now on the agent's late output for this conversation is dropped
         emit(ev, {})
-        send(m["chat"]["id"], {"/new": "🆕 Starting a fresh session for this chat…", "/stop": "⏹ Stopping the current task…", "/status": "📊 Checking sessions…"}[cmd])
+        if cmd != "/stop":
+            send(m["chat"]["id"], {"/new": "🆕 Starting a fresh session for this chat…", "/status": "📊 Checking sessions…"}[cmd]); return True
+        ids = send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly
+        # Nothing reports back when the agent has halted, but nothing it still sends for this task reaches the chat
+        # (see telegram.late), so for the user it has stopped once the stop is recorded and passed on.
+        try: telegram.edit_message(m["chat"]["id"], ids[-1], "⏹ Stopped.", parse_mode=None)
+        except Exception: pass
         return True
     if cmd == "/newavatar":
         if not generates_avatars():
@@ -140,6 +175,118 @@ def owner_command(m, text):
         return True
     return False
 
+# ---------------------------------------------------------------- group -> supergroup migration
+#
+# Making the bot an admin of a basic group, or turning on Topics, makes Telegram migrate the group to a supergroup
+# with a new chat id. Telegram sends a service message with migrate_to_chat_id in the old chat and one with
+# migrate_from_chat_id in the new chat, and the bot "joins" the new chat (my_chat_member, left -> member/admin).
+# The group keeps everything: its settings, its routes (so the same agent session), its buffered context.
+
+WELCOMED = {}   # chat id -> [(chat, message_id)] of the join notices sent this run (removed if the join was a migration)
+# A join into a supergroup may be a migration whose service messages Telegram delivers a moment later (seen live:
+# about 2s, in the next batch). Its welcome, owner notice and group_added wait JOIN_WAIT seconds; a migration in
+# that time cancels them, so nothing is posted and deleted again. chat id -> (due time, welcome args)
+JOIN_WAIT = 5
+PENDING_JOINS = {}
+MOVE_DIRS = ("thread", "typing", "stopped")       # per-chat state that stays valid in the new chat
+DROP_DIRS = ("quote", "maybemsg", "progress")     # message ids of the old chat: they mean nothing in the new one
+
+
+def migration_of(m):
+    """(old_chat_id, new_chat_id) when m is a migration service message (either one), else None."""
+    if not m or not m.get("chat"): return None
+    if m.get("migrate_to_chat_id"): return m["chat"]["id"], m["migrate_to_chat_id"]
+    if m.get("migrate_from_chat_id"): return m["migrate_from_chat_id"], m["chat"]["id"]
+    return None
+
+
+def migrate(old, new, title=""):
+    """Move what the relay keeps for group `old` to supergroup `new`: access.json (groups, botAllow), routes and
+    GrokBot's direct-route files (state.migrate_chat), the context buffer and the per-chat files. Idempotent.
+    Returns the state record, or None when `old` isn't a group the bot knows."""
+    o, n = str(old), str(new)
+    a = load(); groups = a.setdefault("groups", {})
+    if not (o in groups or state.migrated_to(o) == n or any(state.chat_of(k) == o for k in state.routes())): return None
+    rec = state.migrate_chat(o, n)
+    changed, joined_first = False, False
+    if o in groups:
+        prev = groups.get(n)
+        joined_first = prev is not None   # Telegram delivered the new chat's join before this message
+        entry = dict(prev or {}, **groups.pop(o))   # the old group's settings (mode, …) win
+        if title: entry["title"] = title
+        groups[n] = entry; changed = True
+    allow = a.get("botAllow") or {}
+    if o in allow:
+        allow[n] = list(dict.fromkeys(allow.get(n, []) + allow.pop(o))); changed = True
+    if changed: save(a); set_commands()
+    PENDING_JOINS.pop(n, None)   # a join still waiting for its welcome was this migration: no welcome at all
+    if joined_first:   # that join already sent a welcome and an owner notice: take the duplicates back
+        for chat, mid in WELCOMED.pop(n, []):
+            try: call("deleteMessage", chat_id=chat, message_id=mid)
+            except Exception: pass
+    keep = int(os.environ.get("RELAY_CONTEXT", "15"))
+    ctx = [k for k in CONTEXT if k == o or k.startswith(o + ":")]
+    for k in ctx:
+        nk = n + k[len(o):]
+        CONTEXT[nk] = (CONTEXT.pop(k) + CONTEXT.get(nk, []))[-keep:] if keep > 0 else []
+    if ctx: _save_context()
+    for d in MOVE_DIRS + DROP_DIRS:
+        folder = f"{STATE}/{d}"
+        for f in (os.listdir(folder) if os.path.isdir(folder) else []):
+            if f != o and not f.startswith(o + ":"): continue
+            src, dst = f"{folder}/{f}", f"{folder}/{n}{f[len(o):]}"
+            try:
+                if d in MOVE_DIRS and not os.path.exists(dst): os.replace(src, dst)
+                else: os.remove(src)
+            except OSError: pass
+    return rec
+
+
+def on_migrate(m, u):
+    """A migration service message (either chat's): move the group once, and emit group_migrated once."""
+    old, new = migration_of(m)
+    title = m["chat"].get("title") or ""
+    rec = migrate(old, new, title)
+    if not rec or rec.get("announced"): return
+    ev = {"group_migrated": new, "old_chat_id": old, "group": title}
+    if rec.get("replaced"): ev["replaced"] = rec["replaced"]
+    emit(ev, u)
+    state.mark_migration_announced(old)
+
+
+def migrations_first(updates):
+    """Before a batch of updates is handled: apply its migrations, so the new supergroup's join (which Telegram may
+    list first) is recognised as the same group, and the new chat's messages find its moved routes."""
+    for u in updates:
+        mig = migration_of(u.get("message"))
+        if not mig: continue
+        try: migrate(*mig, title=u["message"]["chat"].get("title") or "")
+        except Exception as e: print(f"migration {mig} failed: {e}", file=sys.stderr, flush=True)
+
+
+def _welcome(chat, title, wname, owner, u):
+    """Greet a group the owner added, tell the owner, and emit group_added."""
+    sent = []
+    try: sent.append((chat, call("sendMessage", chat_id=chat, text=f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")["result"]["message_id"]))
+    except Exception: pass
+    if owner:
+        try: sent.append((owner, call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")["result"]["message_id"]))
+        except Exception: pass
+    WELCOMED[str(chat)] = sent
+    emit({"group_added": chat, "group": title, "added_by": wname}, u)
+
+
+def flush_joins(now=None):
+    """Welcome the supergroup joins that waited JOIN_WAIT with no migration. Returns the seconds until the next one
+    is due (the poller polls no longer than that), or None when none is waiting."""
+    now = time.time() if now is None else now
+    for k, (due, args) in list(PENDING_JOINS.items()):
+        if due <= now:
+            PENDING_JOINS.pop(k, None)
+            if k in load().get("groups", {}): _welcome(*args)   # still a group of ours (not removed meanwhile)
+    return max(0.0, min(d for d, _ in PENDING_JOINS.values()) - now) if PENDING_JOINS else None
+
+
 def on_membership(mcm, u):
     """Bot added to or removed from a group. Owner-added: greet the group and notify the owner. Anyone else: leave."""
     ch = mcm["chat"]; who = mcm.get("from", {}); uid = str(who.get("id"))
@@ -148,14 +295,17 @@ def on_membership(mcm, u):
     a = load(); owner = a.get("owner") or (a["allowFrom"][0] if a.get("allowFrom") else None)
     title = ch.get("title", str(ch["id"])); wname = who.get("first_name", "someone")
     if old in ("left", "kicked") and new in ("member", "administrator", "restricted"):
+        if state.migrated_from(ch["id"]):
+            # the supergroup a known group just became (migrate() moved it here): no second welcome, owner notice
+            # or group_added, and no leaving, whoever made the change
+            if str(ch["id"]) not in a.setdefault("groups", {}):
+                a["groups"][str(ch["id"])] = {"title": title, "added_by": uid}; save(a); set_commands()
+            return
         if uid in a.get("allowFrom", []):
             a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid}; save(a); set_commands()
-            try: call("sendMessage", chat_id=ch["id"], text=f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")
-            except Exception: pass
-            if owner:
-                try: call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")
-                except Exception: pass
-            emit({"group_added": ch["id"], "group": title, "added_by": wname}, u)
+            if ch["type"] == "supergroup":   # maybe a migration: welcome once JOIN_WAIT passes with none (flush_joins)
+                PENDING_JOINS[str(ch["id"])] = (time.time() + JOIN_WAIT, (ch["id"], title, wname, owner, u)); return
+            _welcome(ch["id"], title, wname, owner, u)
         else:
             try: call("leaveChat", chat_id=ch["id"])
             except Exception: pass
@@ -163,6 +313,9 @@ def on_membership(mcm, u):
                 try: call("sendMessage", chat_id=owner, text=f"🚫 {wname} (id {uid}) tried to add me to “{title}”. I left, since only you can add me to groups.")
                 except Exception: pass
     elif new in ("left", "kicked"):
+        if state.migrated_to(ch["id"]): return   # the old basic group after its migration: everything moved already
+        state.drop_migrations(ch["id"])          # a later re-add is a new group
+        PENDING_JOINS.pop(str(ch["id"]), None)
         a.get("groups", {}).pop(str(ch["id"]), None); save(a)
         if owner and uid not in a.get("allowFrom", []) + [str(_ME.get("id"))]:
             try: call("sendMessage", chat_id=owner, text=f"ℹ️ I was removed from “{title}” by {wname}.")
@@ -170,17 +323,33 @@ def on_membership(mcm, u):
         # forget this group's buffered context and per-chat state
         for k in [k for k in CONTEXT if k == str(ch["id"]) or k.startswith(str(ch["id"]) + ":")]: CONTEXT.pop(k, None)
         _save_context()
-        for d in ("thread", "lastmsg", "maybemsg", "progress", "thinking", "typing"):
+        for d in ("thread", "quote", "maybemsg", "progress", "thinking", "typing"):
             for f in (os.listdir(f"{STATE}/{d}") if os.path.isdir(f"{STATE}/{d}") else []):
                 if f == str(ch["id"]) or f.startswith(f"{ch['id']}:"):
                     try: os.remove(f"{STATE}/{d}/{f}")
                     except Exception: pass
         emit({"group_removed": ch["id"], "group": title}, u)
 
+def _note_other_bots(m, acc, cid, cmd_target):
+    """Keep groups[cid]["bots"]: the other bots we've seen in this group (their messages, replies to them, bots
+    joining or leaving, "/cmd@otherbot"). With another bot around, a plain /help may be meant for it.
+    Telegram has no cheap "list the bots in this group" call (getChatAdministrators only lists admins)."""
+    us = {"", BOT}
+    seen = {(x.get("username") or "").lower() for x in [m.get("from") or {}, (m.get("reply_to_message") or {}).get("from") or {}]
+            + list(m.get("new_chat_members") or []) if x.get("is_bot")}
+    if cmd_target.endswith("bot"): seen.add(cmd_target)   # every bot username ends in "bot"; skips typos like /help@foo
+    left = m.get("left_chat_member") or {}
+    gone = {(left.get("username") or "").lower()} if left.get("is_bot") else set()
+    g = acc.get("groups", {}).get(cid) or {}
+    known = set(g.get("bots", []))
+    new = (known | seen) - us - gone
+    if new != known:
+        acc.setdefault("groups", {}).setdefault(cid, {"title": m["chat"].get("title", "")})["bots"] = sorted(new); save(acc)
+
 def handle(u):
     smg = u.get("stopped_message_generation")
     if smg:
-        cid = smg["chat"]["id"]; clear_activity(cid)
+        cid = smg["chat"]["id"]; clear_activity(cid); mark_stopped(str(cid))
         emit({"command": "stop", "chat_id": cid, "from": "Stop button"}, u); return
     mcm = u.get("my_chat_member")
     if mcm:
@@ -202,10 +371,7 @@ def handle(u):
         except Exception: pass
         if cm.get("message_id"):
             label = ("🔐 " if approval else "✅ ") + ("Approved" if approval and data.startswith("✅") else "Denied" if approval else "Selected") + ": " + data + ("" if not in_group else f" (by {cq['from'].get('first_name','')})")
-            try: call("editMessageText", chat_id=cm["chat"]["id"], message_id=cm["message_id"], text=msg_text(cm) + "\n\n" + label)
-            except Exception:
-                try: call("editMessageReplyMarkup", chat_id=cm["chat"]["id"], message_id=cm["message_id"])
-                except Exception: pass
+            mark_chosen(cm, label)
         if cm:
             ch = cm["chat"]; mark_typing(ch["id"], cm.get("message_thread_id") if cm.get("is_topic_message") else None)
             if ch["type"] != "private": set_thread(cm)
@@ -218,39 +384,50 @@ def handle(u):
                 d["reply_to"] = msg_text(cm, "[non-text]")[:500]   # the tapped message, so the router can tell if it asked
             emit(d, u)
         return
+    if migration_of(u.get("message")):
+        on_migrate(u["message"], u); return
     m = u.get("message") or u.get("edited_message")
     if not m or "from" not in m: return
     uid = str(m["from"]["id"])
     if m["chat"]["type"] != "private":
         t = msg_text(m)
         rf = (m.get("reply_to_message") or {}).get("from", {})
-        to_bot = bool(BOT and "@" + BOT in t.lower()) or (rf.get("is_bot") and (rf.get("username") or "").lower() == BOT)
+        replied_to_me = bool(rf.get("is_bot") and (rf.get("username") or "").lower() == BOT)
+        first = (t.split() or [""])[0]
+        cmd = first.split("@")[0].lower() if first.startswith("/") else ""
+        cmd_target = first.split("@", 1)[1].lower() if cmd and "@" in first else ""
         acc = load(); cid = str(m["chat"]["id"])
+        _note_other_bots(m, acc, cid, cmd_target)
         is_bot = m["from"].get("is_bot"); uname = (m["from"].get("username") or "").lower()
         bot_ok = is_bot and (acc.get("allowAllBots", True) or uname in [b.lower() for b in acc.get("botAllow", {}).get(cid, [])])
         is_admin = uid in acc["allowFrom"] or uid in [str(x) for x in acc.get("coowners", [])]   # co-owners: owner powers in groups, no DM access
-        if is_admin: BOTRUN[cid] = 0
         human_ok = not is_bot and (is_admin or acc.get("allowGroupMembers", True))
-        if human_ok: BOTRUN[cid] = 0
-        elif bot_ok:
-            if BOTRUN.get(cid, 0) >= BOT_MAX: return
-            if not bot_guard(cid, uid, t): return
+        # Is a command for *this* bot? "/cmd@thisbot" yes, "/cmd@otherbot" never. A plain "/cmd" sent as a reply to a bot
+        # is for that bot. Any other plain "/cmd" (what Telegram clients send when the group has one bot): an owner
+        # command from the owner or a co-owner is ours (only they can run it), and /help is ours unless we've seen
+        # another bot in this group (then it could be meant for that one, and the menu sends "/help@<bot>" there).
+        if not cmd: for_me = False
+        elif cmd_target: for_me = cmd_target == BOT
+        elif rf.get("is_bot"): for_me = replied_to_me
+        else: for_me = not is_bot and ((is_admin and cmd in OWNER_GROUP_CMDS) or (cmd == "/help" and not acc.get("groups", {}).get(cid, {}).get("bots")))
+        to_bot = bool(BOT and re.search("@" + re.escape(BOT) + r"(?!\w)", t, re.I)) or replied_to_me or for_me
+        if is_admin or human_ok: BOTRUN[cid] = 0
+        elif bot_ok and to_bot:
+            # Telegram's bot-to-bot loop prevention, only for bot messages addressed to us: unaddressed ones never
+            # reach the agent, so they don't count toward RELAY_BOT_MAX and just go to the context buffer below.
+            if BOTRUN.get(cid, 0) >= BOT_MAX or not bot_guard(cid, uid, t):
+                print(f"bot loop guard: dropped bot msg chat={cid} from={uid} run={BOTRUN.get(cid, 0)}", file=sys.stderr, flush=True)
+                remember_context(m, t); return
             BOTRUN[cid] = BOTRUN.get(cid, 0) + 1
-        # group commands must be for *this* bot: "/cmd@thisbot", or a plain "/cmd" sent as a reply to this bot
-        first = (t.split() or [""])[0]
-        cmd_target = first.split("@", 1)[1].lower() if "@" in first else ""
-        for_me = (cmd_target == BOT) if cmd_target else bool(rf.get("is_bot") and (rf.get("username") or "").lower() == BOT)
-        if for_me and human_ok and first.split("@")[0].lower() == "/help":
-            set_thread(m); send(m["chat"]["id"], HELP_TEXT); return
         # /send@thisbot <text>: reaches the bot like an @mention. Telegram delivers commands addressed to a bot
         # even when its privacy mode is on, while plain @mentions aren't delivered then.
-        if for_me and first.split("@")[0].lower() == "/send" and (human_ok or bot_ok):
+        if for_me and cmd == "/send" and (human_ok or bot_ok):
             rest = t[len(first):].strip()
             if not rest:
                 if human_ok: set_thread(m); send(m["chat"]["id"], f"Usage: `/send@{BOT} your message`")
                 return
-            t = rest; to_bot = True
-        if is_admin and for_me and t.startswith(("/new", "/stop", "/status", "/settings", "/groupphoto", "/groupdesc", "/refreshgroup", "/mode")):
+            t = rest; cmd = ""
+        if is_admin and for_me and cmd in OWNER_GROUP_CMDS:
             set_thread(m)
             if owner_command(m, t): return
         if to_bot and human_ok and not is_admin:
@@ -265,6 +442,10 @@ def handle(u):
                         try: call("sendMessage", chat_id=m["chat"]["id"], text=f"{m['from'].get('first_name','')}: " + note, reply_parameters=json.dumps({"message_id": m["message_id"], "allow_sending_without_reply": True}), **th)
                         except Exception: pass
                 return
+        if for_me and human_ok and cmd == "/help":
+            set_thread(m); send(m["chat"]["id"], HELP_TEXT); return
+        if for_me and human_ok and cmd in OWNER_GROUP_CMDS:   # a member's owner command, addressed to us: say why nothing happens
+            set_thread(m); send(m["chat"]["id"], f"🔒 Only my owner can use {cmd}."); return
         smart = acc.get("groups", {}).get(cid, {}).get("mode", acc.get("mode", "mention")) == "smart"   # group's own mode, else the DM-set default
         has_img = bool(m.get("photo") or (m.get("document") or {}).get("mime_type", "").startswith("image/"))
         if smart and not to_bot and human_ok and (has_img or t) and not (t and (t.startswith("/") or is_chatter(t))):
