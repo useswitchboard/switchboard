@@ -136,6 +136,7 @@ def t_send(chat, text, buttons=None, thread_id=None, reply_to_message_id=None, p
     if approval and not any(ln.strip() == "APPROVAL" for ln in text.split("\n")): text = text.rstrip("\n") + "\nAPPROVAL"
     if buttons: text = text.rstrip("\n") + "\nBUTTONS: " + " | ".join(str(b).replace("|", "/") for b in buttons)
     ids = telegram.send(f"{c}:{th}" if th else c, text, reply_to=reply_to_message_id, parse_mode=parse_mode)
+    if not ids: return telegram.STOPPED   # a late reply to work the user stopped: dropped, and that's not an error
     return f"sent {len(ids)} message(s), message_id={','.join(str(i) for i in ids)}"
 
 
@@ -155,8 +156,7 @@ def t_react(chat, message_id, emoji):
 
 def t_progress(chat, text):
     _need_token()
-    telegram.progress(str(chat), (text or "").strip())
-    return "ok"
+    return "ok" if telegram.progress(str(chat), (text or "").strip()) else telegram.STOPPED
 
 
 def t_claim(chat, message_id=None):
@@ -171,6 +171,7 @@ def t_send_file(chat, path, caption=None, thread_id=None):
     if os.path.getsize(rp) > 50 * 1024 * 1024: raise ValueError("file larger than 50MB")
     if not th: th = telegram.reply_thread(c) or None
     key = f"{c}:{th}" if th else c
+    if telegram.late(key): return telegram.STOPPED
     photo = os.path.splitext(rp)[1].lower() in (".jpg", ".jpeg", ".png", ".webp") and os.path.getsize(rp) <= 10 * 1024 * 1024
     method, field = ("sendPhoto", "photo") if photo else ("sendDocument", "document")
     p = {"chat_id": c}

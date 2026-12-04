@@ -849,6 +849,93 @@ print(json.dumps(out))
         ev = p.channel(); self.assertEqual(ev["meta"]["kind"], "message")
 
 
+class TestStop(Base):
+    """/stop and the Stop button: the agent's late output for the stopped work is dropped, until the next request."""
+    DROPPED = "dropped: the user stopped this task"
+
+    def replies(self):
+        return [json.loads(c["rich_message"])["markdown"] for c in self.tg.find("sendRichMessage")]
+
+    def test_stop_drops_late_worker_output_until_the_next_message(self):
+        p = self.start(); p.ok("route_set", key=str(OWNER), session_id="session_A", title="Ann")
+        self.tg.push({"update_id": 1, **dm(OWNER, "research the history of tea, in depth")}); p.channel()
+        self.tg.push({"update_id": 2, **dm(OWNER, "/stop", mid=2)})
+        self.assertEqual(p.channel()["meta"]["command"], "stop")
+        edit = self.tg.wait_for("editMessageText")[0]
+        notice = [c for c in self.tg.find("sendMessage") if c["text"] == "⏹ Stopping the current task…"]
+        self.assertEqual(len(notice), 1)
+        self.assertEqual(edit["text"], "⏹ Stopped.")   # the notice is resolved, in place
+        self.assertTrue(os.path.exists(f"{self.dir}/stopped/{OWNER}"))
+        before = len(self.tg.calls)
+        # the interrupted worker's late answer, progress and file: dropped, and the calls still succeed
+        self.assertTrue(p.ok("forward_worker_message", text=f"PROGRESS {OWNER}\n📚 reading sources").startswith(self.DROPPED))
+        self.assertTrue(p.ok("forward_worker_message", text=f"REPLY {OWNER}\n**Tea**: a 10-item history").startswith(self.DROPPED))
+        self.assertTrue(p.ok("send", chat=OWNER, text="late via send").startswith(self.DROPPED))
+        f = os.path.join(tempfile.mkdtemp(), "notes.txt"); open(f, "w").write("x")
+        self.assertTrue(p.ok("send_file", chat=OWNER, path=f).startswith(self.DROPPED))
+        self.assertEqual(self.tg.calls[before:], [])   # nothing reached Telegram
+        # the relay's own notices still go out
+        self.tg.push({"update_id": 3, **dm(OWNER, "/settings", mid=3)})
+        self.tg.wait_for("sendRichMessage", 2)
+        self.assertTrue(self.replies()[-1].startswith("**Settings**"))
+        # a new message is answered normally
+        self.tg.push({"update_id": 4, **dm(OWNER, "just the short version?", mid=4)}); p.channel()
+        self.assertFalse(os.path.exists(f"{self.dir}/stopped/{OWNER}"))
+        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {OWNER}\nTea came from China."))
+        self.assertEqual(self.replies()[-1], "Tea came from China.")
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{OWNER}"))   # it answered the new request
+
+    def test_stop_button_drops_late_reply_and_a_tap_lifts_it(self):
+        p = self.start()
+        self.tg.push({"update_id": 1, **dm(OWNER, "write a long essay")}); p.channel()
+        self.tg.push({"update_id": 2, "stopped_message_generation": {"chat": {"id": OWNER, "type": "private"}}})
+        self.assertEqual(p.channel()["meta"]["from"], "Stop button")
+        self.assertTrue(p.ok("send", chat=OWNER, text="the essay, too late").startswith(self.DROPPED))
+        self.assertTrue(p.ok("progress", chat=OWNER, text="still writing").startswith(self.DROPPED))
+        self.assertEqual(self.replies(), [])   # no notice for the button, and nothing from the agent
+        self.tg.push(tap(3, ANN, "Shorter", {"id": OWNER, "type": "private"})); p.channel()   # a tap is a new request
+        self.assertIn("sent 1", p.ok("send", chat=OWNER, text="A short essay."))
+        self.assertEqual(self.replies(), ["A short essay."])
+
+    def test_stop_is_per_forum_topic(self):
+        p = self.start(); p.ok("route_set", key=f"{GROUP}:77", session_id="session_77"); p.ok("route_set", key=f"{GROUP}:88", session_id="session_88")
+        self.tg.push(gm(1, ANN, "@testbot long task", is_topic_message=True, message_thread_id=77),
+                     gm(2, ANN, "@testbot other task", is_topic_message=True, message_thread_id=88))
+        p.channel(); p.channel()
+        self.tg.push(gm(3, ANN, "/stop@testbot", is_topic_message=True, message_thread_id=77))
+        ev = p.channel(); self.assertEqual((ev["meta"]["command"], ev["meta"]["thread_id"]), ("stop", "77"))
+        self.assertTrue(os.path.exists(f"{self.dir}/stopped/{GROUP}:77"))
+        self.assertFalse(os.path.exists(f"{self.dir}/stopped/{GROUP}"))
+        self.assertTrue(p.ok("forward_worker_message", text=f"REPLY {GROUP}:77\nlate").startswith(self.DROPPED))
+        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {GROUP}:88\ntopic 88 answer"))
+        self.assertEqual(self.replies()[-1], "topic 88 answer")
+        self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}:88"))
+        self.tg.push(gm(4, ANN, "@testbot try again", is_topic_message=True, message_thread_id=77)); p.channel()
+        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {GROUP}:77\nhere it is"))
+        rm = self.tg.find("sendRichMessage")[-1]
+        self.assertEqual((json.loads(rm["rich_message"])["markdown"], rm["message_thread_id"]), ("here it is", "77"))
+
+    def test_smart_mode_message_after_stop_is_answered(self):
+        json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
+        p = self.start(); p.ok("route_set", key=str(GROUP), session_id="session_G")
+        self.tg.push(gm(1, EVE, "bot, summarize the whole thread please")); p.channel()
+        self.tg.push(gm(2, ANN, "/stop@testbot")); p.channel()
+        self.assertEqual(p.ok("forward_worker_message", text=f"CLAIM {GROUP} 1"), "nothing pending")   # the stopped request
+        self.assertTrue(p.ok("forward_worker_message", text=f"REPLY {GROUP} claim=1\nthe summary").startswith(self.DROPPED))
+        self.assertEqual(self.tg.find("setMessageReaction"), [])
+        self.tg.push(gm(3, EVE, "bot, what time is the standup?")); p.channel()
+        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {GROUP} claim=3\n10:00"))
+        sent = self.tg.find("sendRichMessage")[-1]
+        self.assertEqual((json.loads(sent["rich_message"])["markdown"], json.loads(sent["reply_parameters"])["message_id"]), ("10:00", 3))
+        self.assertFalse(os.path.exists(f"{self.dir}/stopped/{GROUP}"))
+
+    def test_stale_stop_expires(self):
+        p = self.start(RELAY_STOP_TTL="0")
+        self.tg.push({"update_id": 1, **dm(OWNER, "/stop")}); p.channel()
+        self.assertIn("sent 1", p.ok("send", chat=OWNER, text="a later message"))
+        self.assertFalse(os.path.exists(f"{self.dir}/stopped/{OWNER}"))
+
+
 # ---------------------------------------------------------------- poller safety
 
 class TestGroupPhotoAndDescription(Base):

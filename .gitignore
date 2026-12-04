@@ -18,6 +18,7 @@ lastmsg/
 maybemsg/
 progress/
 thinking/
+stopped/
 context.json
 sizecheck
 .pytest_cache/

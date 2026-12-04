@@ -69,10 +69,10 @@ def main(argv=None):
     cmd = args[:2]
     if args[:1] == ["send"] and len(args) > 1:
         os.environ["TELEGRAM_BOT_TOKEN"]   # required: fail fast when it's missing
-        telegram.send(args[1], sys.stdin.read()); print("sent")
+        print("sent" if telegram.send(args[1], sys.stdin.read()) else telegram.STOPPED)
     elif args[:1] == ["progress"] and len(args) > 1:
         os.environ["TELEGRAM_BOT_TOKEN"]
-        telegram.progress(args[1], sys.stdin.read().strip()); print("ok")
+        print("ok" if telegram.progress(args[1], sys.stdin.read().strip()) else telegram.STOPPED)
     elif args[:1] == ["status"]:
         print(_status())
     elif cmd == ["route", "get"] and len(args) == 3:

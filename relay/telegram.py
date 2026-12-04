@@ -56,25 +56,28 @@ def stream_draft(chat, text, markdown=True):
 def progress(chat, text, prefix="⏳ "):
     """A status update for a chat or topic. In a private chat that's showing Thinking…, it becomes the text of
     that placeholder (which then turns into the reply), so nothing appears and disappears. Otherwise it's one
-    status message per chat or topic, edited in place and removed when the final reply is sent."""
+    status message per chat or topic, edited in place and removed when the final reply is sent.
+    Returns False, sending nothing, when the user stopped this work (see late)."""
     key = str(chat); chat, th = (key.split(":", 1) + [None])[:2]
     if not th:
         th = reply_thread(chat) or None; key = _key(chat, th)
+    if late(key): return False
     claim(key, auto=True)
     _touch(key)
     if not th and thinking_id(chat):
         _set_draft_text(chat, prefix + text)
         try: call("sendMessageDraft", chat_id=chat, draft_id=thinking_id(chat), text=prefix + text, can_stop="true")
         except Exception: pass
-        return
+        return True
     os.makedirs(f"{STATE}/progress", exist_ok=True); fp = f"{STATE}/progress/{key}"
     mid = open(fp).read().strip() if os.path.exists(fp) else ""
     if mid:
-        try: call("editMessageText", chat_id=chat, message_id=mid, text=prefix + text); return
+        try: call("editMessageText", chat_id=chat, message_id=mid, text=prefix + text); return True
         except Exception: pass
     extra = {"message_thread_id": th} if th else {}
     r = call("sendMessage", chat_id=chat, text=prefix + text, disable_notification="true", **extra)
     open(fp, "w").write(str(r["result"]["message_id"]))
+    return True
 
 def clear_progress(key):
     key = str(key); fp = f"{STATE}/progress/{key}"
@@ -197,7 +200,8 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     "HTML"/"MarkdownV2" = classic only; "none" = plain text.
     claim_pending: an agent's reply may answer a pending smart-mode message (see claim), and it answers one
     pending request (see mark_typing). The relay's own replies (owner commands, /help) pass False so they
-    never quote or 👀 a member's message, and leave the typing indicator and Thinking… as they are."""
+    never quote or 👀 a member's message, and leave the typing indicator and Thinking… as they are.
+    An agent reply to work the user stopped (see late) is dropped: nothing is sent and the result is []."""
     chat = str(chat); th_override = None
     if ":" in chat: chat, th_override = chat.split(":", 1)
     text, files = extract_files(text)
@@ -217,6 +221,7 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
         text = "\n".join(lines[:-1]) or "Choose:"
     th = th_override or reply_thread(chat, agent=claim_pending)
     key = _key(chat, th)
+    if claim_pending and late(key, reply_to): return []
     claimed = False   # this reply answers a smart-mode message it claims itself (never counted as pending)
     quote = None
     if claim_pending:
@@ -381,6 +386,10 @@ def claim(chat, message_id=None, typing=True, auto=False):
     # this message is answered, and earlier ones in its topic were passed over
     st["pending"] = [e for e in st["pending"] if not (e["th"] == pick["th"] and e["t"] <= pick["t"])]
     _maybe_save(chat, st)
+    key = _key(chat, pick["th"]); t = stopped_at(key)
+    if t is not None:
+        if pick["t"] <= t: return False   # stopped work: no 👀, typing or quote for it
+        clear_stopped(key)                # a message received after the stop: a new request
     queue_quote(chat, pick["th"] or None, pick["id"])
     try: call("setMessageReaction", chat_id=chat, message_id=int(pick["id"]), reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
     except Exception: pass
@@ -574,6 +583,7 @@ def stop_thinking(chat):
 def mark_typing(chat, thread=None):
     """A request arrived that the agent will answer: one more pending request for this chat or topic."""
     key = _key(chat, thread); os.makedirs(TYP, exist_ok=True)
+    clear_stopped(key)   # a new request: the agent's answers count again
     n = _pending(key) + 1
     open(f"{TYP}/{key}", "w").write(str(n))
     if not thread: start_thinking(chat)
@@ -601,6 +611,46 @@ def clear_activity(key):
     clear_quotes(key)
     _REFRESHED.pop(key, None)
     if not th: stop_thinking(chat)
+
+# Stop: /stop or the Stop button ends the work in a chat or topic. An agent can't always be halted mid-task
+# (an interrupted Claude worker may still finish a reply already under way), so the relay drops the agent's
+# late replies, progress and files for that conversation itself:
+#   stopped/<key>   when the work was stopped (a Unix time)
+# The next request there (mark_typing, or a smart-mode message received after the stop and then claimed)
+# lifts it, and so does RELAY_STOP_TTL (default 1800 s), so a stale flag can't swallow replies for long.
+# The relay's own notices (claim_pending=False) always go out.
+STOPPED = "dropped: the user stopped this task (/stop or Stop), so nothing was sent. Send nothing more for it."
+
+def _stop_ttl():
+    try: return float(os.environ.get("RELAY_STOP_TTL", "1800"))
+    except ValueError: return 1800.0
+
+def mark_stopped(key):
+    """/stop or the Stop button: drop the agent's late output for this chat or topic until its next request."""
+    try:
+        os.makedirs(f"{STATE}/stopped", exist_ok=True)
+        open(f"{STATE}/stopped/{key}", "w").write(str(time.time()))
+    except Exception: pass
+
+def clear_stopped(key):
+    try: os.remove(f"{STATE}/stopped/{key}")
+    except Exception: pass
+
+def stopped_at(key):
+    """When the work in this chat or topic was stopped, or None (never, lifted, or older than RELAY_STOP_TTL)."""
+    try: t = float(open(f"{STATE}/stopped/{key}").read().strip())
+    except Exception: return None
+    if time.time() - t > _stop_ttl(): clear_stopped(key); return None
+    return t
+
+def late(key, reply_to=None):
+    """True if agent output for this chat or topic belongs to work the user stopped. A smart-mode message received
+    after the stop (reply_to, if given, else any in that topic) is a new request, so output for it goes out."""
+    key = str(key); t = stopped_at(key)
+    if t is None: return False
+    chat, th = (key.split(":", 1) + [""])[:2]
+    newer = [e for e in _maybe_load(chat)["pending"] if e["t"] > t and (str(e["id"]) == str(reply_to) if reply_to is not None else e["th"] == th)]
+    return not newer
 
 def can_change_info(chat):
     """True if the bot is an admin allowed to change the group's photo and description."""

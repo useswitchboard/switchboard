@@ -51,7 +51,7 @@ The bookkeeping is code, not prompt: the poller handles system events, group cle
 | Reply out | worker → `REPLY` → router → `forward_worker_message` | the chat Bot calls `send` itself |
 | Which one | the worker for the key | the Bot named by the bot's **tag/title** in that group (existing or created), else "Telegram: <group>" |
 | `/new` | archive the worker; the next message starts a fresh one | on the direct path, the chat Bot's routine starts that chat over. On the fallback path: a fresh chat Bot for a "Telegram: <group>" Bot (`route.new_bot`; delete the old one in the app); a titled Bot gets `NEW <key>` |
-| `/stop`, or the Stop button | `interrupt_session` | on the direct path, the chat Bot's routine stops. On the fallback path, the parent Bot messages the chat Bot `STOP` |
+| `/stop`, or the Stop button | `interrupt_session` | on the direct path, the chat Bot's routine stops. On the fallback path, the parent Bot messages the chat Bot `STOP`. Either way, until the next message there the relay drops what the chat Bot still sends for it (`send`/`progress`/`send_file` return `dropped: …`) |
 | `/status` | `wait.py` answers from `routes.json` | the poller answers from `routes.json` |
 | Progress | `PROGRESS <target>` → the `progress` tool | the chat Bot calls `progress` itself |
 | Approval | an `APPROVAL` line; the owner's tap returns `[approval] …` | the same, through `send` |
