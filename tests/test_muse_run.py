@@ -84,6 +84,9 @@ class TestMuseRun(unittest.TestCase):
         self.assertTrue(os.path.isfile(add["script_path"]) and add["script_path"].startswith(self.home))
         self.assertIn("take sb-n1009", add["prompt"])
         self.assertIn('"chat_id": "chat-uuid-1"', r.stdout)   # the briefing for the new side chat
+        brief = r.stdout.split("chat.send_message ", 1)[1].split("\n", 1)[0]
+        self.assertIn("take sb-n1009", json.loads(brief)["message"])   # it takes the waiting events itself…
+        self.assertTrue(self.hook("sb-n1009").startswith("SILENT"))    # …so the hook doesn't wake it for them again
         self.assertEqual(self.queue("switchboard"), [])
         out = self.cli("take", "sb-n1009").stdout
         self.assertIn('EVENT {"chat_id": -1009', out); self.assertIn("HOW TO ANSWER", out)

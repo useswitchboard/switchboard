@@ -74,6 +74,15 @@ def hook_script(queue):
     return path
 
 
+def _mark_woken(queue):
+    """Tell run/hook.sh the queue's current events were already handed to the chat (its .woke file). If that chat
+    never takes them, the hook still wakes it once they've waited 5 minutes."""
+    names = [n for n, _ in spool.pending(queue)]
+    if not names: return
+    st = os.path.join(os.path.dirname(HOOKS), "state", "switchboard"); os.makedirs(st, exist_ok=True)
+    with open(os.path.join(st, f"{queue}.woke"), "w") as f: f.write(names[-1] + "\n")
+
+
 def hook_args(queue, delivery):
     return {"id": queue, "script_path": hook_script(queue), "poll_interval_secs": POLL_SECS, "script_timeout_secs": 30,
             "prompt": prompts.render("muse/hook_worker", TAKE=f"{RUN} take {queue}"), "delivery": delivery}
@@ -150,6 +159,7 @@ def route_set(chat, side_chat, name):
     state.set_route(chat, side_chat, name)
     queue = spool.hook_id(chat)
     moved = spool.move(spool.MAIN, queue, chat)
+    _mark_woken(queue)   # the briefing below runs take itself: the hook needn't wake the chat for these too
     args = hook_args(queue, [{"surface": "side_chat", "to": side_chat}])
     brief = prompts.render("muse/chat", NAME=name, KEY=chat, CLI=RUN, TAKE=f"{RUN} take {queue}")
     lines = [f"ok: {chat} -> side chat {side_chat} ({name}); {moved} waiting event(s) moved to queue {queue}. Now, in order:",
