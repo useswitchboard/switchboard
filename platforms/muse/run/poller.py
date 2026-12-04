@@ -27,12 +27,9 @@ os.environ.setdefault("RELAY_PLATFORM", "muse")
 if not os.environ.get("TELEGRAM_BOT_TOKEN"): os.environ.setdefault("RELAY_TOKEN_CREDENTIAL", "custom.telegram-bot")
 sys.path.insert(0, ROOT); sys.path.insert(0, HERE)
 import spool  # noqa: E402
-from relay import config, events, poller, prompts, state, telegram  # noqa: E402
+from relay import config, events, poller, state, telegram  # noqa: E402
 
-CLI = f"python3 -I {os.path.join(HERE, 'cli.py')}"
 SYSTEM = ("owner_claimed", "group_added", "group_removed", "group_migrated", "pairing_request")
-TASKS = {"groupphoto": ["muse/group_photo_task"], "groupdesc": ["muse/group_desc_task"],
-         "groupupdate": ["muse/group_photo_task", "muse/group_desc_task"]}
 
 
 def _log(*a):
@@ -114,8 +111,6 @@ def setup_notice(event, route):
 def deliver(d, u):
     if not isinstance(d, dict): return
     if handled_here(d): return True   # answered here (relay/events.emit passes it on)
-    if d.get("command") in TASKS:
-        d = dict(d, brief="\n\n".join(prompts.render(n, CHAT_ID=str(d["chat_id"]), CLI=CLI) for n in TASKS[d["command"]]))
     queue, route = route_for(d)
     setup_notice(d, route)
     try: spool.put(queue, {"event": d, "route": route})

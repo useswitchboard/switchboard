@@ -54,6 +54,15 @@ class TestMuseRun(unittest.TestCase):
         while len(self.queue(name)) < n and time.time() < end: time.sleep(0.1)
         return self.queue(name)
 
+    def data(self, out):
+        """take's output as [(kind, value)]: every line is a keyword and one JSON value, no prose."""
+        items = []
+        for line in out.strip().splitlines():
+            kind, _, rest = line.partition(" ")
+            self.assertIn(kind, ("EVENT", "HANDOFF", "NEW", "FORGET", "STOP", "START_OVER", "WAITING"), line)
+            items.append((kind, json.loads(rest)))
+        return items
+
     def msg(self, uid, chat, text, **extra):
         return {"update_id": uid, "message": dict({"message_id": uid, "chat": chat, "from": ANN, "text": text}, **extra)}
 
@@ -73,24 +82,20 @@ class TestMuseRun(unittest.TestCase):
         self.assertEqual(rec["route"], {"kind": "handoff", "key": str(GROUP), "name": "Telegram: Team", "hook": "sb-n1009", "notify": str(GROUP)})
         self.assertTrue(any("Setting up a chat" in c.get("text", "") for c in self.tg.wait_for("sendMessage")), self.tg.find("sendMessage"))
         # The main chat sees the HANDOFF once; the event stays queued until route set moves it.
-        out = self.cli("take", "switchboard").stdout
-        self.assertIn(f"HANDOFF {GROUP}", out); self.assertIn('chat.create {"name": "Telegram: Team"', out)
-        self.assertIn("WAITING", self.cli("take", "switchboard").stdout)
+        # take prints data only (Muse stops before acting on an exec result that reads like instructions).
+        self.assertEqual(self.data(self.cli("take", "switchboard").stdout), [("HANDOFF", {"chat": str(GROUP), "name": "Telegram: Team"})])
+        self.assertEqual(self.data(self.cli("take", "switchboard").stdout), [("WAITING", {"chat": str(GROUP)})])
         r = self.cli("route", "set", str(GROUP), "chat-uuid-1", "Telegram: Team")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("1 waiting event(s) moved to queue sb-n1009", r.stdout)
-        add = json.loads(r.stdout.split("hooks.add ", 1)[1].split("\n", 1)[0])
-        self.assertEqual((add["id"], add["poll_interval_secs"], add["delivery"]), ("sb-n1009", 5, [{"surface": "side_chat", "to": "chat-uuid-1"}]))
-        self.assertTrue(os.path.isfile(add["script_path"]) and add["script_path"].startswith(self.home))
-        self.assertIn("take sb-n1009", add["prompt"])
-        self.assertIn('"chat_id": "chat-uuid-1"', r.stdout)   # the briefing for the new side chat
-        brief = r.stdout.split("chat.send_message ", 1)[1].split("\n", 1)[0]
-        self.assertIn("take sb-n1009", json.loads(brief)["message"])   # it takes the waiting events itself…
-        self.assertTrue(self.hook("sb-n1009").startswith("SILENT"))    # …so the hook doesn't wake it for them again
+        out = json.loads(r.stdout)
+        self.assertEqual({k: out[k] for k in ("chat", "side_chat", "hook", "previous")},
+                         {"chat": str(GROUP), "side_chat": "chat-uuid-1", "hook": "sb-n1009", "previous": None})
+        self.assertTrue(os.path.isfile(out["script_path"]) and out["script_path"].startswith(self.home))
+        self.assertTrue(self.hook("sb-n1009").startswith("SILENT"))    # the briefing takes the moved event, not the hook
         self.assertEqual(self.queue("switchboard"), [])
-        out = self.cli("take", "sb-n1009").stdout
-        self.assertIn('EVENT {"chat_id": -1009', out); self.assertIn("HOW TO ANSWER", out)
-        self.assertEqual(self.cli("take", "sb-n1009").stdout.strip(), "NOTHING: no events are waiting. Do nothing.")
+        items = self.data(self.cli("take", "sb-n1009").stdout)
+        self.assertEqual([(k, v["chat_id"], v["text"]) for k, v in items], [("EVENT", GROUP, "@testbot hi")])
+        self.assertEqual(self.cli("take", "sb-n1009").stdout.strip(), "NOTHING")
         # The next message goes straight to the side chat's queue.
         self.tg.push(self.msg(2, G, "@testbot again"))
         self.assertEqual(self.wait_queue("sb-n1009", 1)[0]["route"], {"kind": "chat", "key": str(GROUP)})
@@ -107,16 +112,31 @@ class TestMuseRun(unittest.TestCase):
                              for c in self.tg.find("sendMessage") + self.tg.find("sendRichMessage")))   # the status alone
 
         self.assertEqual(rec["route"]["kind"], "new"); self.assertEqual(rec["route"]["old_chat"], "chat-uuid-1")
-        out = self.cli("take", "switchboard").stdout
-        self.assertIn(f"NEW {GROUP}", out); self.assertIn("archives the old side chat (chat-uuid-1)", out)
+        self.assertEqual(self.data(self.cli("take", "switchboard").stdout), [("NEW", {"chat": str(GROUP), "name": "Telegram: Team"})])
         r = self.cli("route", "set", str(GROUP), "chat-uuid-2", "Telegram: Team")
-        self.assertIn("hooks.update", r.stdout); self.assertIn('chat.archive {"chat_id": "chat-uuid-1"}', r.stdout)
+        self.assertEqual(json.loads(r.stdout)["previous"], "chat-uuid-1")   # the main chat re-points the hook, archives it
         self.tg.push({"update_id": 3, "my_chat_member": {"chat": G, "from": ANN, "date": 0,
                                                          "old_chat_member": {"user": {"id": 999}, "status": "member"},
                                                          "new_chat_member": {"user": {"id": 999}, "status": "left"}}})
         rec = self.wait_queue("switchboard", 1)[0]
         self.assertEqual((rec["route"]["kind"], rec["route"]["old_chat"], rec["route"]["hook"]), ("forget", "chat-uuid-2", "sb-n1009"))
-        self.assertIn('hooks.remove {"id": "sb-n1009"}', self.cli("take", "switchboard").stdout)
+        self.assertEqual(self.data(self.cli("take", "switchboard").stdout),
+                         [("FORGET", {"chat": str(GROUP), "hook": "sb-n1009", "side_chat": "chat-uuid-2"})])
+
+    def test_main_chat_output_is_data(self):
+        r = subprocess.run([os.path.join(os.path.dirname(CLI), "sb"), "hook-main"], env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["hook"], "switchboard"); self.assertTrue(os.path.isfile(out["script_path"]))
+        self.start_poller()
+        self.tg.push(self.msg(1, DM, "hello"))
+        self.wait_queue("switchboard", 1)
+        self.tg.push(self.msg(2, DM, "/stop"))
+        self.tg.push(self.msg(3, DM, "/new"))
+        self.wait_queue("switchboard", 3)
+        items = self.data(self.cli("take", "switchboard").stdout)
+        self.assertEqual([k for k, _ in items], ["EVENT", "STOP", "START_OVER"])
+        self.assertEqual(items[1][1], {"target": str(OWNER)})
 
     def test_poller_down_is_reported_to_the_main_chat(self):
         self.assertIn("POLLER DOWN", self.cli("take", "switchboard").stdout)
