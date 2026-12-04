@@ -204,7 +204,7 @@ class TestStateFiles(unittest.TestCase):
                 found[name] = found.get(name, "") or slash
             sources.append(src)
         # an alias such as config.TYP = f"{STATE}/typing" is a folder when the code uses f"{TYP}/..." or makedirs(TYP)
-        for alias, name in re.findall(r"^(\w+) = f\"\{STATE\}/([\w.\-]+)\"$", read("relay", "config.py"), re.M):
+        for alias, name in (a for s in sources for a in re.findall(r"^(\w+) = f\"\{STATE\}/([\w.\-]+)\"$", s, re.M)):
             if any(re.search(rf"\{{{alias}\}}/|makedirs\({alias}\b", s) for s in sources): found[name] = "/"
         # relay.state's helpers: path() / read_json() / write_json() / editing() take a name (a literal or one of
         # state's constants); path(os.path.join(NAME, ...)) is a folder of files
@@ -228,7 +228,7 @@ class TestStateFiles(unittest.TestCase):
     def test_the_scan_finds_the_known_paths(self):
         paths = self.code_paths()
         for p in ("access.json", "routes.json", "router.json", "state.lock", "direct/", "offset", "inbox.jsonl", "done",
-                  "poll.lock", "supervisor.pid", "relay.log", "typing/", "lastmsg/", "maybemsg/", "media/"):
+                  "poll.lock", "supervisor.pid", "relay.log", "typing/", "quote/", "stopped/", "maybemsg/", "media/"):
             self.assertIn(p, paths)
 
     def test_every_state_path_is_git_ignored(self):

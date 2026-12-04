@@ -16,6 +16,7 @@ thread/
 poll.lock
 __pycache__/
 lastmsg/
+quote/
 maybemsg/
 progress/
 thinking/
