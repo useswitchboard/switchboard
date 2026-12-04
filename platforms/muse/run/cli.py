@@ -110,7 +110,7 @@ def take(lane):
             if past: out.append("HISTORY " + _j({"messages": past}))
             for ev in evs:
                 out.append("EVENT " + _j(ev))
-                spool.remember(chat, ev.get("from") or "?", ev.get("text") or "", thread_id=ev.get("thread_id"),
+                spool.remember(chat, ev.get("from") or "?", ev.get("text") or f"/{ev.get('command', '')}", thread_id=ev.get("thread_id"),
                                edited=ev.get("edited"))
         spool.done(lane, [n for n, _ in items])
         if chats: spool.set_busy(lane, chats)

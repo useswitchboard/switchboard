@@ -120,9 +120,18 @@ class TestMuseRun(unittest.TestCase):
         end = time.time() + 20
         while self.queue("switchboard-1") and time.time() < end: time.sleep(0.1)
         self.assertEqual(self.queue("switchboard-1"), [])   # /stop drops what was waiting
+        stopped = os.path.join(self.dir, "stopped", str(GROUP))
+        self.assertTrue(os.path.exists(stopped))
+        self.tg.push(self.msg(31, G, "/groupdesc@testbot"))   # a new request: its result must not be dropped as late
+        self.assertEqual(self.wait_queue("switchboard-1", 1)[0]["event"]["command"], "groupdesc")
+        self.assertFalse(os.path.exists(stopped))
+        self.take()
+        self.assertIn('"text": "/groupdesc"', open(os.path.join(self.dir, "muse", "history", "n1009.jsonl")).read())
         self.tg.push(self.msg(4, G, "/status@testbot"))
-        self.assertTrue(any("My Muse answers this chat" in json.dumps(c, ensure_ascii=False)
-                            for c in self.tg.wait_for("sendRichMessage") + self.tg.find("sendMessage")))
+        said = lambda: any("My Muse answers this chat" in json.dumps(c, ensure_ascii=False) for c in self.tg.find("sendRichMessage") + self.tg.find("sendMessage"))
+        end = time.time() + 20
+        while not said() and time.time() < end: time.sleep(0.1)
+        self.assertTrue(said())
         self.assertFalse(any("Checking sessions" in json.dumps(c, ensure_ascii=False) for c in self.tg.find("sendMessage") + self.tg.find("sendRichMessage")))
         hist = os.path.join(self.dir, "muse", "history", "n1009.jsonl")
         self.assertTrue(os.path.exists(hist))

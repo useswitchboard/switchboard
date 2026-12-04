@@ -118,6 +118,8 @@ def owner_command(m, text):
             send(chat, "Use this inside a group where I'm an admin."); return True
         if not can_change_info(chat):
             send(chat, "I need to be a group **admin** with the *Change group info* permission for that."); return True
+        th = m.get("message_thread_id") if m.get("is_topic_message") else None
+        telegram.clear_stopped(f"{chat}:{th}" if th else str(chat))   # a new request: an earlier /stop no longer drops the result
         if cmd == "/groupphoto":
             r = m.get("reply_to_message") or {}
             src = fetch_image(r) if r.get("photo") else None      # reply to a photo -> use it (square-cropped)
@@ -152,7 +154,7 @@ def owner_command(m, text):
         ev = {"command": cmd[1:], "chat_id": m["chat"]["id"], "from": m["from"].get("first_name", "")}
         if m.get("is_topic_message") and m.get("message_thread_id"): ev["thread_id"] = m["message_thread_id"]
         key = f"{m['chat']['id']}:{ev['thread_id']}" if ev.get("thread_id") else str(m["chat"]["id"])
-        if cmd in ("/new", "/stop"): clear_activity(key)
+        if cmd in ("/new", "/stop"): clear_activity(key); telegram.clear_progress(key)   # no "⏳ …" left behind
         if cmd == "/stop": mark_stopped(key)   # from now on the agent's late output for this conversation is dropped
         answered = emit(ev, {}) is True
         if cmd == "/status" and answered: return True   # the poller already sent the status: no "Checking…" after it
