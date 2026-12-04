@@ -169,16 +169,17 @@ def t_send_file(chat, path, caption=None, thread_id=None):
     c, th = _target(chat, thread_id)
     rp = _local_file(path)
     if os.path.getsize(rp) > 50 * 1024 * 1024: raise ValueError("file larger than 50MB")
-    if not th:
-        try: th = open(f"{STATE}/thread/{c}").read().strip()
-        except Exception: th = None
+    if not th: th = telegram.reply_thread(c) or None
+    key = f"{c}:{th}" if th else c
     photo = os.path.splitext(rp)[1].lower() in (".jpg", ".jpeg", ".png", ".webp") and os.path.getsize(rp) <= 10 * 1024 * 1024
     method, field = ("sendPhoto", "photo") if photo else ("sendDocument", "document")
     p = {"chat_id": c}
     if caption: p["caption"] = caption[:1024]
     if th: p["message_thread_id"] = th
+    quote = telegram.take_quote(key)   # like send: the file answers the oldest request waiting in its chat or topic
+    if quote: p["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
     r = telegram.upload(method, field, os.path.basename(rp).replace('"', "_"), open(rp, "rb").read(), **p)
-    telegram.answered(f"{c}:{th}" if th else c)
+    telegram.answered(key)
     return f"sent file, message_id={r['result']['message_id']}"
 
 
@@ -246,16 +247,16 @@ def t_forward_worker_message(text):
             path = f"{STATE}/media/groupphoto-{chat}{os.path.splitext(pic[0])[1].lower()}"
             open(path, "wb").write(pic[1])
             t_set_group_photo(chat, path)
-            telegram.send(chat, "🖼️ New group photo set.", claim_pending=False)
+            telegram.send(target, "🖼️ New group photo set.", claim_pending=False)
             return "group photo set"
         desc = body.strip()
         if not desc: raise ValueError("no description text")
         t_set_group_description(chat, desc)
-        telegram.send(chat, "📝 New group description set.", claim_pending=False)
+        telegram.send(target, "📝 New group description set.", claim_pending=False)
         return "group description set"
     except Exception as e:
         what = "group photo" if kind == "GROUPPHOTO" else "group description"
-        telegram.send(chat, f"Couldn't set the {what}: {describe(e)[:150]}", claim_pending=False)
+        telegram.send(target, f"Couldn't set the {what}: {describe(e)[:150]}", claim_pending=False)
         return f"failed, and the group was told: {describe(e)}"
 
 
@@ -304,7 +305,9 @@ TOOLS = [
          "chat": S_CHAT, "text": {"type": "string"},
          "buttons": {"type": "array", "items": {"type": "string"}, "description": "inline button options, one per row; taps come back as [button] <option>"},
          "approval": {"type": "boolean", "description": "owner-only buttons (default ✅ Approve / ❌ Deny); taps come back as [approval] <option>"},
-         "thread_id": {"type": ["string", "integer"]}, "reply_to_message_id": {"type": ["string", "integer"]},
+         "thread_id": {"type": ["string", "integer"]},
+         "reply_to_message_id": {"type": ["string", "integer"], "description": "the message this reply answers (quoted); "
+                                 "default: the oldest request waiting for a reply in this chat or topic"},
          "parse_mode": {"type": "string", "description": "omit for Rich Markdown (default); HTML or MarkdownV2 for classic; none for plain text"}}}},
     {"name": "edit", "description": "Edit a message the bot sent earlier.",
      "inputSchema": {"type": "object", "required": ["chat", "message_id", "text"], "properties": {

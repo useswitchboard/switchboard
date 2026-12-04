@@ -197,7 +197,7 @@ def on_membership(mcm, u):
         # forget this group's buffered context and per-chat state
         for k in [k for k in CONTEXT if k == str(ch["id"]) or k.startswith(str(ch["id"]) + ":")]: CONTEXT.pop(k, None)
         _save_context()
-        for d in ("thread", "lastmsg", "maybemsg", "progress", "thinking", "typing"):
+        for d in ("thread", "quote", "maybemsg", "progress", "thinking", "typing"):
             for f in (os.listdir(f"{STATE}/{d}") if os.path.isdir(f"{STATE}/{d}") else []):
                 if f == str(ch["id"]) or f.startswith(f"{ch['id']}:"):
                     try: os.remove(f"{STATE}/{d}/{f}")
