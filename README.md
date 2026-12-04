@@ -106,6 +106,7 @@ Yes. Muse checks with you before it follows a web page or goes online, so a firs
 - **Go ahead with the setup?** The setup page has Muse download and run code. Say yes.
 - **Share info with github.com** and **Web access for this task**: Muse downloads Switchboard from GitHub. Allow them.
 - **Connect** (Telegram Bot): paste your bot's token there, never in the chat.
+- **Share info with telegram.org**: the bot talks to Telegram. Allow it, always, so replies never wait for you.
 - **Run the setup from the downloaded files anyway?** Muse checks the files once more before running them ("failed an execution-risk check"). Say yes.
 
 That's Muse protecting you, as it should: only approve these for a link you trust, like this repo's own `SETUP.md`.
