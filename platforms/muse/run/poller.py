@@ -112,7 +112,8 @@ def setup_notice(event, route):
 
 
 def deliver(d, u):
-    if not isinstance(d, dict) or handled_here(d): return
+    if not isinstance(d, dict): return
+    if handled_here(d): return True   # answered here (relay/events.emit passes it on)
     if d.get("command") in TASKS:
         d = dict(d, brief="\n\n".join(prompts.render(n, CHAT_ID=str(d["chat_id"]), CLI=CLI) for n in TASKS[d["command"]]))
     queue, route = route_for(d)

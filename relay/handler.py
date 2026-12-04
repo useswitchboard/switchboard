@@ -154,7 +154,8 @@ def owner_command(m, text):
         key = f"{m['chat']['id']}:{ev['thread_id']}" if ev.get("thread_id") else str(m["chat"]["id"])
         if cmd in ("/new", "/stop"): clear_activity(key)
         if cmd == "/stop": mark_stopped(key)   # from now on the agent's late output for this conversation is dropped
-        emit(ev, {})
+        answered = emit(ev, {}) is True
+        if cmd == "/status" and answered: return True   # the poller already sent the status: no "Checking…" after it
         if cmd != "/stop":
             send(m["chat"]["id"], {"/new": "🆕 Starting a fresh session for this chat…", "/status": "📊 Checking sessions…"}[cmd]); return True
         ids = send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly

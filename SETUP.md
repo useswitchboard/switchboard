@@ -170,7 +170,7 @@ The poller runs on the Muse's own computer, and Muse hooks wake this chat and on
 
    > ⚙️ The poller runs in the background on my computer. If my computer restarts, I start it again on my own
    > 💬 Your DM with the bot is this chat. Each other chat or group gets its own side chat here, named "Telegram: <chat>"
-   > ⏱️ The first reply in a new chat takes about a minute while I set up its side chat. After that, about 15 seconds
+   > ⏱️ Replies take a minute or two: I'm woken for each message. The first one in a new chat takes a little longer while I set up its side chat
    > 👥 Groups: just add the bot. Privacy mode is off, so it sees @mentions
    > ⌨️ `/help` `/new` `/stop` and more: [commands](https://github.com/useswitchboard/switchboard/blob/main/docs/REFERENCE.md)
 

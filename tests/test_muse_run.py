@@ -103,6 +103,9 @@ class TestMuseRun(unittest.TestCase):
                             for c in self.tg.wait_for("sendRichMessage") + self.tg.find("sendMessage")))
         self.tg.push(self.msg(2, G, "/new@testbot"))
         rec = self.wait_queue("switchboard", 1)[0]
+        self.assertFalse(any("Checking sessions" in json.dumps(c, ensure_ascii=False)
+                             for c in self.tg.find("sendMessage") + self.tg.find("sendRichMessage")))   # the status alone
+
         self.assertEqual(rec["route"]["kind"], "new"); self.assertEqual(rec["route"]["old_chat"], "chat-uuid-1")
         out = self.cli("take", "switchboard").stdout
         self.assertIn(f"NEW {GROUP}", out); self.assertIn("archives the old side chat (chat-uuid-1)", out)

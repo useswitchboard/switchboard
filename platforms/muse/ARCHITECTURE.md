@@ -55,10 +55,10 @@ The token never enters the environment. It is saved in a Muse connection (`custo
 | Reply out | worker → router → `forward_worker_message` | the MCP `send` tool | `cli.py send` (Muse has no stdio MCP) |
 | `/new` | archive the worker | a fresh chat Bot | `NEW`: a fresh side chat, the hook re-pointed (`hooks.update`), the old one archived. In the owner's DM: the main chat starts the topic over |
 | `/stop` | `interrupt_session` | the chat Bot stops | `STOP` in the chat's events; the relay drops anything sent late for it either way |
-| `/status` | `wait.py` answers | the poller answers | the poller answers |
+| `/status` | `wait.py` answers | the poller answers | the poller answers (no "Checking sessions…" first) |
 | Removed from a group | archive its workers | the poller forgets it | the poller forgets it and queues `FORGET`: the main chat removes the hook and archives the side chat |
 
-Latency: about 5 s to the hook, a few seconds to the worker, then the side chat's turn (measured 16 s end to end when warm, up to about 45 s cold). The relay's typing indicator and Thinking… cover the wait.
+Latency: about 5 s to the hook, a few seconds to the worker, then the chat's own turn. Measured on Dec 4 2026: the owner's DM about 30 s; a group's follow-up about 2 minutes (about 1 minute from the message to `take`, 1 minute to the reply). A new group's first reply needs its side chat set up first: the side chat's briefing turn runs `take` itself, so it's one turn, not two. The relay's 👀, typing indicator, setup notice and Thinking… cover the wait.
 
 ## After the computer is replaced
 
