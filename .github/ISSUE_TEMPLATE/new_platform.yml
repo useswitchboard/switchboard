@@ -10,7 +10,7 @@ body:
     id: agent
     attributes:
       label: Which agent?
-      placeholder: e.g. Codex, Instinct, Muse, my own agent
+      placeholder: e.g. Codex, Instinct, my own agent
     validations:
       required: true
   - type: dropdown

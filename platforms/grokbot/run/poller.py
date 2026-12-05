@@ -243,7 +243,7 @@ def _to_router(d, u):
 
 
 def deliver(d, u):
-    if isinstance(d, dict) and handled_here(d): return
+    if isinstance(d, dict) and handled_here(d): return True   # answered here (relay/events.emit passes it on)
     if isinstance(d, dict) and d.get("command") in TASKS:
         d = dict(d, brief="\n\n".join(prompts.render(n, CHAT_ID=str(d["chat_id"])) for n in TASKS[d["command"]]))
     url, secret = target(d)

@@ -5,6 +5,7 @@ direct_routes.json
 direct_names.json
 direct_setup.json
 direct/
+/muse/
 offset
 done
 inbox.jsonl
@@ -26,6 +27,7 @@ sizecheck
 .pytest_cache/
 relay.log
 /avatar.png
+/name.txt
 router.json
 state.lock
 supervisor.pid
