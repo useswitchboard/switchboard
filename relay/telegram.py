@@ -437,13 +437,30 @@ def image_file_id(m):
     if d.get("mime_type", "").startswith("image/") and d.get("file_size", 0) <= GETFILE_MAX: return d["file_id"]
     return None
 
-def _download(fid, stem):
+FILE_KINDS = ("document", "audio", "voice", "video", "video_note", "animation")
+
+def file_info(m):
+    """A message's non-image attachment (a PDF, text, audio, voice note, video …) as event fields: file_id (workers
+    download it with the fetch_file tool), file_name, file_type (MIME) and file_size. None when there's none, or it's
+    an image (image_file_id covers those). A file over 20 MB, which the Bot API won't download, comes without file_id."""
+    if not m or image_file_id(m): return None
+    for kind in FILE_KINDS:
+        f = m.get(kind)
+        if not isinstance(f, dict) or not f.get("file_id"): continue
+        d = {"file_name": str(f.get("file_name") or kind.replace("_", " ")), "file_type": str(f.get("mime_type") or "")}
+        if f.get("file_size"): d["file_size"] = str(f["file_size"])
+        if f.get("file_size", 0) <= GETFILE_MAX: d["file_id"] = f["file_id"]
+        else: d["file_note"] = "over 20 MB: Telegram doesn't let bots download it"
+        return {k: v for k, v in d.items() if v}
+    return None
+
+def _download(fid, stem, default_ext=".jpg"):
     """Download a file by file_id into the state dir's media/ folder. Returns the local path."""
     r = call("getFile", file_id=fid)
     if not r.get("ok"): raise RuntimeError(f"Telegram refused the file: {r.get('description')}")
     fp = r["result"]["file_path"]
     os.makedirs(f"{STATE}/media", exist_ok=True)
-    out = f"{STATE}/media/{stem}{os.path.splitext(fp)[1] or '.jpg'}"
+    out = f"{STATE}/media/{stem}{os.path.splitext(fp)[1] or default_ext}"
     with urllib.request.urlopen(f"{BASE}/file/bot{TOKEN}/{fp}", timeout=60, context=CTX) as r:
         open(out, "wb").write(r.read())
     return out
@@ -463,12 +480,12 @@ def fetch_image(m):
     except Exception:
         return None
 
-def fetch_by_id(fid):
-    """Download the photo behind an event's image_file_id, full size (the worker sessions' fetch_image tool)."""
+def fetch_by_id(fid, prefix="img", default_ext=".jpg"):
+    """Download the file behind an event's image_file_id or file_id, full size (the fetch_image and fetch_file tools)."""
     fid = str(fid).strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{8,256}", fid): raise ValueError("that isn't a Telegram file_id")
     import hashlib
-    return _download(fid, "img-" + hashlib.sha256(fid.encode()).hexdigest()[:16])
+    return _download(fid, f"{prefix}-" + hashlib.sha256(fid.encode()).hexdigest()[:16], default_ext)
 
 def set_thread(m):
     """Remember the forum topic of the latest forwarded message (thread/<chat>): the fallback topic for a reply

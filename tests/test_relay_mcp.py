@@ -133,7 +133,7 @@ class TestProtocolAndTools(Base):
         self.assertEqual(r["capabilities"]["experimental"], {"claude/channel": {}})
         self.assertIn("tools", r["capabilities"]); self.assertEqual(r["protocolVersion"], "2025-06-18")
         tools = p.request("tools/list")["result"]["tools"]; names = {t["name"] for t in tools}
-        self.assertEqual(names, {"send", "edit", "react", "send_file", "progress", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image",
+        self.assertEqual(names, {"send", "edit", "react", "send_file", "progress", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image", "fetch_file",
                                  "forward_worker_message", "route_set", "route_replace", "worker_lost", "router_setup", "size_check"})
         self.assertEqual(p.request("ping")["result"], {})
 
@@ -492,6 +492,29 @@ class TestGroups(Base):
         p = self.start(); m = p.channel()["meta"]
         self.assertEqual(m["image_file_id"], "full")
         self.assertTrue(os.path.exists(m["image"]))
+
+    def test_file_in_dm(self):
+        self.tg.push({"update_id": 1, **dm(OWNER, None, mid=9, document={
+            "file_id": "pdfdoc", "file_name": "report.pdf", "mime_type": "application/pdf", "file_size": 12345})})
+        p = self.start(); ev = p.channel(); m = ev["meta"]
+        self.assertEqual(ev["content"], "[file: report.pdf]")
+        self.assertEqual((m["file_id"], m["file_name"], m["file_type"], m["file_size"]), ("pdfdoc", "report.pdf", "application/pdf", "12345"))
+        self.assertNotIn("image_file_id", m)
+        self.assertEqual(self.tg.find("getFile"), [])   # workers fetch it themselves
+
+    def test_big_file_and_captioned_voice(self):
+        self.tg.push({"update_id": 1, **dm(OWNER, None, mid=9, document={"file_id": "huge", "file_name": "a.zip", "file_size": 30 * 1024 * 1024})},
+                     {"update_id": 2, **dm(OWNER, None, mid=10, caption="what does it say?", voice={"file_id": "vox", "mime_type": "audio/ogg", "file_size": 800})})
+        p = self.start(); a, b = p.channel(), p.channel()
+        self.assertNotIn("file_id", a["meta"]); self.assertIn("20 MB", a["meta"]["file_note"])
+        self.assertEqual((b["content"], b["meta"]["file_id"], b["meta"]["file_name"]), ("what does it say?", "vox", "voice"))
+
+    def test_fetch_file_tool(self):
+        p = self.start(poll=False)
+        path = p.ok("fetch_file", file_id="BQACAgQAAxkBAAIC")
+        self.assertTrue(path.startswith(self.dir + "/media/file-"))
+        self.assertEqual(self.tg.find("getFile")[-1]["file_id"], "BQACAgQAAxkBAAIC")
+        self.assertTrue(p.tool("fetch_file", file_id="../x").get("isError"))
 
     def test_fetch_image_tool(self):
         p = self.start(poll=False)   # a worker's server: never polls
@@ -1433,7 +1456,7 @@ class TestOfficialClient(Base):
 
         init, tools, res = asyncio.run(run())
         self.assertIn("claude/channel", init.capabilities.experimental)
-        self.assertEqual({t.name for t in tools.tools}, {"send", "edit", "react", "send_file", "progress", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image",
+        self.assertEqual({t.name for t in tools.tools}, {"send", "edit", "react", "send_file", "progress", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image", "fetch_file",
                                  "forward_worker_message", "route_set", "route_replace", "worker_lost", "router_setup", "size_check"})
         self.assertFalse(getattr(res, "isError", None) or getattr(res, "is_error", None)); self.assertEqual(json.loads(self.tg.find("sendRichMessage")[0]["rich_message"])["markdown"], "via sdk")
         self.assertTrue(any("from sdk test" in repr(m) for m in seen), seen)

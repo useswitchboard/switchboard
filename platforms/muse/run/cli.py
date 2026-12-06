@@ -20,6 +20,7 @@ Replies (text on stdin):
     cli.py edit <chat> <message_id>         new text on stdin
     cli.py send-file <chat>[:<thread>] <path> [caption]
     cli.py fetch-image <image_file_id>      prints the local path of the full-size photo
+    cli.py fetch-file <file_id>             prints the local path of a file someone sent (PDF, text, audio …)
     cli.py group-photo <chat> <svg|png path>
     cli.py group-desc <chat>                description on stdin
 Service:
@@ -165,6 +166,7 @@ def main(argv=None):
         if r.startswith("sent"): _remember_reply(args[1], f"[file {os.path.basename(args[2])}] {args[3] if n == 4 else ''}".strip())
         print(r); return
     if c == ["fetch-image"] and n == 2: print(s.t_fetch_image(args[1])); return
+    if c == ["fetch-file"] and n == 2: print(s.t_fetch_file(args[1])); return
     if c == ["group-photo"] and n == 3: print(s.t_set_group_photo(args[1], args[2])); return
     if c == ["group-desc"] and n == 2: print(s.t_set_group_description(args[1], sys.stdin.read().strip())); return
     sys.exit(__doc__)
