@@ -1,6 +1,7 @@
 """Who may use the bot (access.json), member rate limits, bot-to-bot loop guards, and the group context buffer."""
 import json, os, re, time
 
+from . import state
 from .config import ACC, STATE
 from .telegram import fetch_image, image_file_id
 
@@ -10,7 +11,9 @@ def load():
     except Exception: return {"dmPolicy": "pairing", "allowFrom": [], "pending": {}}
 
 def save(a):
-    json.dump(a, open(ACC, "w"), indent=2); os.chmod(ACC, 0o600)
+    # atomic: a reader (the CLI, doctor, another process) never sees a half-written file, which load() would
+    # take for an empty access list
+    state.write_json("access.json", a)
 
 BOTRUN = {}; BOT_MAX = int(os.environ.get("RELAY_BOT_MAX", "5"))
 
