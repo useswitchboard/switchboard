@@ -6,6 +6,8 @@
 Set up https://github.com/useswitchboard/switchboard/blob/main/SETUP.md
 ```
 
+<p align="center"><sub>On Muse? Paste <a href="platforms/muse/SETUP_PROMPT.md">this prompt</a> instead: Muse won't follow setup steps from a web page.</sub></p>
+
 <p align="center">
   <a href="https://telegram.org"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="platforms/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="platforms/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="GrokBot" title="GrokBot"/></a>&nbsp;&nbsp;<a href="platforms/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/10"><img src="docs/assets/logos/codex.svg" width="44" alt="Codex (coming soon): vote for it" title="Codex: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="platforms/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
 </p>
@@ -101,15 +103,16 @@ Currently Claude Code, GrokBot and Muse. Want yours in? A new platform is just a
 <details>
 <summary><b>Muse asks me to approve things during setup. Is that OK?</b></summary>
 
-Yes. Muse checks with you before it follows a web page or goes online, so a first setup asks a few times:
+Yes. On Muse, paste the [setup prompt](platforms/muse/SETUP_PROMPT.md) itself rather than the `SETUP.md` link. Muse treats a web page that tells an agent what to do as untrusted, so it won't follow `SETUP.md`, even if you say you approve. A prompt you paste yourself counts as your own words.
 
-- **Go ahead with the setup?** The setup page has Muse download and run code. Say yes.
+Muse still checks with you before it downloads or runs anything, so a first setup asks a few times:
+
 - **Share info with github.com** and **Web access for this task**: Muse downloads Switchboard from GitHub. Allow them.
 - **Connect** (Telegram Bot): paste your bot's token there, never in the chat.
 - **Share info with telegram.org**: the bot talks to Telegram. Allow it, always, so replies never wait for you.
 - **Run the setup from the downloaded files anyway?** Muse checks the files once more before running them ("failed an execution-risk check"). Say yes.
 
-That's Muse protecting you, as it should: only approve these for a link you trust, like this repo's own `SETUP.md`.
+That's Muse protecting you, as it should: only approve these for a prompt you trust, like this repo's own [Muse setup prompt](platforms/muse/SETUP_PROMPT.md).
 
 </details>
 <details>
