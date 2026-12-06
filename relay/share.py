@@ -13,8 +13,8 @@ from .config import STATE
 from .telegram import call
 
 ON = os.environ.get("RELAY_SHARE", "1").strip().lower() not in ("0", "false", "no", "off")
-SITE = "https://useswitchboard.github.io/switchboard/"
-SITE_SHORT = "useswitchboard.github.io/switchboard"
+SITE = "https://useswitchboard.github.io/"
+SITE_SHORT = "useswitchboard.github.io"
 DM_EVERY = 7 * 24 * 3600     # a stranger gets the pointer at most once a week
 PROFILE = 1                  # bump to re-apply the profile text once (still never over the owner's own)
 FILE = f"{STATE}/share.json"
