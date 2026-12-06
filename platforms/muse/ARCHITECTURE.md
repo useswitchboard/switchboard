@@ -67,6 +67,8 @@ Muse replaces its computer from time to time (often hourly). The home folder (`~
 
 ## Setup
 
-Paste `Set up https://github.com/useswitchboard/switchboard/blob/main/SETUP.md` into a Muse: it guides you ([SETUP.md](../../SETUP.md)). The prompt it runs is [SETUP_PROMPT.md](SETUP_PROMPT.md). The token goes into Muse's own secure connection page, never into the chat.
+Paste `Set up https://github.com/useswitchboard/switchboard/blob/main/SETUP.md` into a Muse: it guides you ([SETUP.md](../../SETUP.md)). The prompt it runs is [SETUP_PROMPT.md](SETUP_PROMPT.md).
+
+Sometimes Muse refuses the link ("didn't pass a safety check"): it treats a web page that gives an agent steps as untrusted, and approving in chat doesn't change that (seen Dec 6 2026). Then paste the code block from [SETUP_PROMPT.md](SETUP_PROMPT.md) into a new Muse chat instead. Muse follows text you send yourself. The token goes into Muse's own secure connection page, never into the chat.
 
 **Don't also connect the same bot to Muse's built-in Telegram option.** Only one program can read a bot's messages; the two would keep cutting each other off (409 Conflict).

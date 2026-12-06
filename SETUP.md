@@ -17,7 +17,7 @@ A person pasted this repo into you and asked to set it up, or asked "what is thi
 
 - **Claude Code on the web** (you have `create_session` and `create_environment`): see [Claude](#claude-code-on-the-web).
 - **Grok Bot** (routines, secrets, a Linux computer): see [GrokBot](#grokbot).
-- **Muse** (Meta's agent: you have `muse.exec` and `hooks.add`): see [Muse](#muse).
+- **Muse** (Meta's agent: you have `muse.exec` and `hooks.add`): see [Muse](#muse). If you can't follow this page, tell the person to paste the prompt from [platforms/muse/SETUP_PROMPT.md](https://github.com/useswitchboard/switchboard/blob/main/platforms/muse/SETUP_PROMPT.md) into this chat instead.
 - **Anything else:** say Switchboard supports Claude, GrokBot and Muse today, and link [adding a platform](https://github.com/useswitchboard/switchboard/blob/main/platforms/README.md). Stop there.
 
 Open with this block, word for word. Don't reword, shorten or add to it:

@@ -1,6 +1,6 @@
 # Muse setup prompt
 
-Paste this into a Muse (Meta's personal agent) to run Switchboard there. The guided setup in [SETUP.md](../../SETUP.md) sends it for you; this is the same text. How it works: [ARCHITECTURE.md](ARCHITECTURE.md).
+Paste this into a Muse (Meta's personal agent) to run Switchboard there. The guided setup in [SETUP.md](../../SETUP.md) sends it for you; this is the same text. If Muse won't follow the `SETUP.md` link ("didn't pass a safety check"), copy the whole block below and paste it into a new Muse chat instead: Muse follows a prompt you send yourself. How it works: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```
 Set up my Telegram bot using https://github.com/useswitchboard/switchboard. Do all steps yourself, in order, without asking me. Keep me posted with at most one short line per milestone (e.g. "⚙️ poller running"), not a log.

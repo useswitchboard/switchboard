@@ -6,6 +6,8 @@
 Set up https://github.com/useswitchboard/switchboard/blob/main/SETUP.md
 ```
 
+<p align="center"><sub>Stuck? See <a href="#troubleshooting-">Troubleshooting</a></sub></p>
+
 <p align="center">
   <a href="https://telegram.org"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="platforms/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="platforms/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="GrokBot" title="GrokBot"/></a>&nbsp;&nbsp;<a href="platforms/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/10"><img src="docs/assets/logos/codex.svg" width="44" alt="Codex (coming soon): vote for it" title="Codex: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="platforms/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
 </p>
@@ -137,6 +139,17 @@ Only you can DM your agent, it only joins groups you add it to, risky actions wa
 
 It's where people and bots already hang out together, and it's already on your phone.
 It's also free, open-source, and has great support for the Bot API.
+
+</details>
+
+## Troubleshooting 🛠️
+
+<details>
+<summary><b>Muse says the setup page "didn't pass a safety check"</b></summary>
+
+Sometimes Muse won't follow `SETUP.md`, because it's a web page that tells an agent what to do. Saying you approve doesn't change that.
+
+Paste the [Muse setup prompt](platforms/muse/SETUP_PROMPT.md) into a new Muse chat instead: copy the whole code block. It runs the same steps, and Muse follows it because you sent it yourself.
 
 </details>
 
