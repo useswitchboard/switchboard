@@ -22,7 +22,7 @@ The prompt is [prompts/router_setup.md](prompts/router_setup.md); `python3 -I re
 You are the ROUTER for my Telegram bot, running Switchboard from this repo. Set it up, then run the router loop forever. Don't explore the repo beyond the files named here.
 
 1. Run: python3 -I relay/doctor.py router
-   It never prints the token. Act on its last line:
+   It never prints the token. If it prints a line starting with warn:, tell me it in one line. Act on its last line:
    - OK: go on.
    - NEEDS_TOKEN: call read_documentation with topic "environment.secrets" and situation "blocked" (this shows me an "Edit cloud environment" button; its "needs a secret" wording is generic). Tell me in a few lines to set TELEGRAM_BOT_TOKEN to the token from @BotFather under Environment variables (replacing the REPLACE_WITH_BOT_TOKEN placeholder if it's there; not Network secrets), never in a chat. A fresh router session is needed once it's saved, because variables only load when a session starts. Then say ROUTER NEEDS TOKEN and stop.
    - NO_NETWORK: tell me in one line to allow the host api.telegram.org in this environment's network settings, then say ROUTER FAILED: NO_NETWORK and stop.

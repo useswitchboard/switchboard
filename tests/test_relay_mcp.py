@@ -344,6 +344,28 @@ class TestShare(Base):
         self.assertEqual(welcome["parse_mode"], "HTML"); self.assertIn("utm_medium=welcome", welcome["text"])
         self.assertIn("utm_medium=group", self.sent()[-1])
 
+    def joined(self, status="member"):
+        self.tg.push({"update_id": 1, "my_chat_member": {"chat": {"id": -2003, "type": "group", "title": "Fam"}, "from": ANN,
+                                                         "old_chat_member": {"status": "left"}, "new_chat_member": {"status": status}}})
+        self.start(); self.tg.wait_for("sendMessage"); time.sleep(0.5)
+        return [p["text"] for m, p in self.tg.calls if m == "sendMessage"]
+
+    def test_privacy_mode_on_warns_the_group_and_the_owner(self):
+        self.tg.me = {"can_read_all_group_messages": False}
+        texts = self.joined()
+        hi = next(t for t in texts if t.startswith("👋 Hi! Ann added me"))
+        self.assertIn("privacy mode is on", hi); self.assertIn("/send@testbot", hi)
+        owner = next(t for t in texts if t.startswith("⚠️ My privacy mode is on"))
+        self.assertIn("“Fam”", owner); self.assertIn("/setprivacy → @testbot → Disable", owner)
+
+    def test_privacy_mode_off_or_admin_gets_the_plain_welcome(self):
+        for me, status in (({"can_read_all_group_messages": True}, "member"), ({"can_read_all_group_messages": False}, "administrator")):
+            with self.subTest(status=status, me=me):
+                self.tearDown(); self.setUp(); self.tg.me = me
+                texts = self.joined(status)
+                self.assertTrue(any(t.startswith("👋 Hi! Ann added me. Mention me") for t in texts))
+                self.assertFalse(any("privacy mode" in t for t in texts))
+
     def test_relay_share_off(self):
         self.tg.push({"update_id": 1, **dm(STRANGER, "hi", frm={"id": STRANGER, "first_name": "Bo"})},
                      gm(2, EVE, "/help@testbot"), {"update_id": 3, **dm(OWNER, "me", mid=3)})

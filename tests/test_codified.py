@@ -529,6 +529,11 @@ class TestWaitAndDoctor(unittest.TestCase):
 
     def test_doctor(self):
         self.assertEqual(self.doctor()[:2], (0, "OK"))
+        self.assertNotIn("warn:", self.doctor()[2])
+        self.tg.me = {"can_read_all_group_messages": False}   # privacy mode on: a warning, not a failure
+        code, word, out = self.doctor()
+        self.assertEqual((code, word), (0, "OK")); self.assertIn("warn: privacy mode is on", out); self.assertIn("/setprivacy → @testbot", out)
+        self.tg.me = {}
         self.assertEqual(self.doctor(TELEGRAM_BOT_TOKEN="REPLACE_WITH_BOT_TOKEN")[:2], (1, "NEEDS_TOKEN"))
         self.assertEqual(self.doctor("grokbot")[:2], (1, "NEEDS_WEBHOOK"))
         self.assertEqual(self.doctor("grokbot", RELAY_WEBHOOK_URL="https://h/x", RELAY_WEBHOOK_SECRET="k")[:2], (1, "NEEDS_AVATAR"))

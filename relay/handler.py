@@ -267,10 +267,28 @@ def migrations_first(updates):
         except Exception as e: print(f"migration {mig} failed: {e}", file=sys.stderr, flush=True)
 
 
-def _welcome(chat, title, wname, owner, u):
-    """Greet a group the owner added, tell the owner, and emit group_added."""
+def privacy_on():
+    """True when the bot's privacy mode is on (BotFather /setprivacy): then Telegram doesn't deliver @mentions in groups,
+    only commands like /send@bot and replies to the bot. False when it's off, None when getMe can't tell."""
+    try: r = call("getMe")["result"]
+    except Exception: return None
+    v = r.get("can_read_all_group_messages")
+    return None if v is None else not v
+
+
+def privacy_notice_owner(title):
+    return (f"⚠️ My privacy mode is on, so I can't see @mentions in “{title}”, only /send@{BOT} and replies to me.\n"
+            f"To fix it: open @BotFather → /setprivacy → @{BOT} → Disable, then remove me from the group and add me back.")
+
+
+def _welcome(chat, title, wname, owner, u, admin=False):
+    """Greet a group the owner added, tell the owner, and emit group_added. With privacy mode on (and not an admin, who
+    gets every message anyway), @mentions never arrive: say so in the group, and tell the owner how to fix it."""
     sent = []
-    hi = f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me."
+    hidden = not admin and privacy_on()
+    hi = (f"👋 Hi! {wname} added me. My privacy mode is on, so I can't see @mentions yet: send /send@{BOT} with your message, "
+          f"or reply to one of mine." if hidden else
+          f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")
     try: sent.append((chat, call("sendMessage", chat_id=chat, text=html.escape(hi, quote=False) + share.welcome_line(), parse_mode="HTML",
                                  link_preview_options=json.dumps({"is_disabled": True}))["result"]["message_id"]))
     except Exception:
@@ -279,6 +297,9 @@ def _welcome(chat, title, wname, owner, u):
     if owner:
         try: sent.append((owner, call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")["result"]["message_id"]))
         except Exception: pass
+        if hidden:
+            try: sent.append((owner, call("sendMessage", chat_id=owner, text=privacy_notice_owner(title))["result"]["message_id"]))
+            except Exception: pass
     WELCOMED[str(chat)] = sent
     emit({"group_added": chat, "group": title, "added_by": wname}, u)
 
@@ -310,9 +331,10 @@ def on_membership(mcm, u):
             return
         if uid in a.get("allowFrom", []):
             a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid}; save(a); set_commands()
+            admin = new == "administrator"
             if ch["type"] == "supergroup":   # maybe a migration: welcome once JOIN_WAIT passes with none (flush_joins)
-                PENDING_JOINS[str(ch["id"])] = (time.time() + JOIN_WAIT, (ch["id"], title, wname, owner, u)); return
-            _welcome(ch["id"], title, wname, owner, u)
+                PENDING_JOINS[str(ch["id"])] = (time.time() + JOIN_WAIT, (ch["id"], title, wname, owner, u, admin)); return
+            _welcome(ch["id"], title, wname, owner, u, admin)
         else:
             try: call("leaveChat", chat_id=ch["id"])
             except Exception: pass
@@ -523,6 +545,9 @@ def init_bot():
     except Exception as e:
         print(f"getMe failed, group @mentions won't be detected: {e}", file=sys.stderr, flush=True); return
     if not BOT: BOT = me["username"].lower()   # no TELEGRAM_BOT_USERNAME set: ask Telegram who we are
+    if me.get("can_read_all_group_messages") is False:
+        print(f"warning: privacy mode is on, so @mentions in groups won't reach me (only /send@{BOT} and replies). "
+              f"Turn it off: @BotFather → /setprivacy → @{BOT} → Disable, then re-add me to each group.", file=sys.stderr, flush=True)
     try: track_bot(me["id"])   # a different bot than this state's: it gets the platform's name and avatar
     except Exception as e: print(f"bot identity check failed: {e}", file=sys.stderr, flush=True)
 

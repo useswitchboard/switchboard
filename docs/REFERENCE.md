@@ -9,6 +9,8 @@ The change only applies to groups the bot joins afterwards. If it's already in a
 
 **Can't change it right now?** Use `/send@<bot> <text>` instead of an @mention: commands addressed to a bot are delivered even with privacy mode on (see [Commands](#commands)).
 
+**How you'll know.** The setup check warns when privacy mode is still on (`warn: privacy mode is on…`), and so does the relay's log when it starts. When the owner adds the bot to a group while privacy mode is on and it isn't an admin, its welcome says so and points to `/send@<bot>`, and the owner gets a DM with the fix.
+
 ### Optional: bot-to-bot in groups
 In @BotFather, turn on *Bot-to-Bot Communication Mode* and disable privacy mode (`/setprivacy` → Disable). Then remove the bot from the group and add it back, or make it a group admin.
 
