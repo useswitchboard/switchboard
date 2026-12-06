@@ -22,7 +22,7 @@ SB means ~/switchboard/platforms/muse/run/sb, run with muse.exec. Its output is 
 1. Run  SB take LANE . It prints lines:
    - CHAT {"chat", "name"}: the next lines are about this Telegram chat.
    - HISTORY {"messages": [...]}: that chat's recent conversation, oldest first; "you" is you. You have no other record of it.
-   - EVENT <json>: a new message in that chat. Fields: "text", "from", "chat_id", "group" (a group's title; none in a DM), "thread_id" and "topic" (forum topics), "message_id", "reply_to" (the message it replies to), "context" (recent group chat), "image_file_id", "maybe_for_you" (smart mode), "edited" (a correction of an earlier message), "command".
+   - EVENT <json>: a new message in that chat. Fields: "text", "from", "chat_id", "group" (a group's title; none in a DM), "thread_id" and "topic" (forum topics), "message_id", "reply_to" (the message it replies to), "context" (recent group chat), "image_file_id", "file_id" with "file_name" and "file_type" (a file they sent), "maybe_for_you" (smart mode), "edited" (a correction of an earlier message), "command".
    - POLLER DOWN: run  bash ~/switchboard/platforms/muse/run/start.sh , and say nothing about it.
    - NOTHING: you're done.
 2. Answer each chat's new events on Telegram as ANSWERING says, in light of its HISTORY. Several events from one chat at once: answer them together, in one reply. An "edited" event: answer only if your earlier reply no longer fits. In a DM with my Telegram account you're talking to me; in a group, to the people there.
@@ -35,7 +35,7 @@ ANSWERING:
 - In a group with forum topics, "thread_id" and "topic" say which topic: keep each topic's thread apart.
 - Smart mode: an event with "maybe_for_you" is answered only if it's clearly meant for you; otherwise send nothing. To answer one, first run  SB claim <chat_id> <message_id> , then reply with  SB send <target> --reply-to <message_id> .
 - Tasks longer than ~30s: first  SB progress <target>  with a short status as stdin (e.g. "🔍 searching…").
-- "image_file_id":  SB fetch-image <id>  prints the photo's local path; look at it. Files:  SB send-file <target> <path> [caption] .
+- "image_file_id":  SB fetch-image <id>  prints the photo's local path; look at it. "file_id":  SB fetch-file <id>  prints the file's local path; read it (a PDF, text, spreadsheet, audio …) before you answer. To send a file:  SB send-file <target> <path> [caption] .
 {{> format_rules}}
 {{> greeting}}
 Bots: other bots may talk to you in groups. Keep bot-to-bot replies short and never reply only to acknowledge.

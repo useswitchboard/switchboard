@@ -264,7 +264,7 @@ class TestRouterPlan(TempState):
         self.assertEqual(len(acts), 1); a = acts[0]
         self.assertEqual(a["tool"], "create_session")
         self.assertEqual(a["args"], {"title": "Telegram: Team", "model": "opus", "tags": ["telegram"],
-                                     "extra_allowed_tools": ["mcp__claude-code-remote__send_message", "mcp__telegram-relay__fetch_image"], "source_url": "https://github.com/o/r"})
+                                     "extra_allowed_tools": ["mcp__claude-code-remote__send_message", "mcp__telegram-relay__fetch_image", "mcp__telegram-relay__fetch_file"], "source_url": "https://github.com/o/r"})
         prompt = a["text"][1]
         self.assertIn("REPLY -1009", prompt); self.assertIn("session_R", prompt)
         self.assertTrue(prompt.endswith('EVENT {"chat_id": -1009, "group": "Team", "text": "a"}\nEVENT {"chat_id": -1009, "group": "Team", "text": "b"}'))

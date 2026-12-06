@@ -18,6 +18,7 @@ WORKER_MODEL = os.environ.get("RELAY_WORKER_MODEL", "opus").strip() or "opus"
 TAG = "telegram"
 REPLY_TOOL = "mcp__claude-code-remote__send_message"
 IMAGE_TOOL = "mcp__telegram-relay__fetch_image"
+FILE_TOOL = "mcp__telegram-relay__fetch_file"
 QUIET = ("owner_claimed", "group_added", "pairing_request")   # the relay already handled these
 MARKERS = ("RELAY_DOWN", "SIZECHECK_DUE", "IDLE_2H")
 NEW_ID = "<new session id>"
@@ -119,7 +120,7 @@ def worker_prompt(key, title):
 def create(key, title, first_message):
     """create_session for a new worker whose first message carries its brief and the first event(s)."""
     cfg = config_()
-    args = {"title": f"Telegram: {title}"[:200], "model": WORKER_MODEL, "tags": [TAG], "extra_allowed_tools": [REPLY_TOOL, IMAGE_TOOL]}
+    args = {"title": f"Telegram: {title}"[:200], "model": WORKER_MODEL, "tags": [TAG], "extra_allowed_tools": [REPLY_TOOL, IMAGE_TOOL, FILE_TOOL]}
     if cfg.get("source_url"): args["source_url"] = cfg["source_url"]
     then = ["telegram-relay route_set " + json.dumps({"key": key, "session_id": NEW_ID, "title": title}, ensure_ascii=False)]
     return action("create_session", args, ("prompt", worker_prompt(key, title) + "\n\n" + first_message), then=then, key=key)

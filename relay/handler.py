@@ -7,7 +7,7 @@ from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter
 from .config import DEV_MODE, STATE
 from .events import emit
 from .identity import generates_avatars, set_avatar, setup_identity, track_bot
-from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, image_file_id, mark_typing, msg_text, my_title,
+from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, file_info, image_file_id, mark_typing, msg_text, my_title,
                        set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
 from . import share, state, telegram
 
@@ -56,6 +56,12 @@ def _put_image(d, *msgs):
             d["image_file_id"] = fid
             img = fetch_image(x)
             if img: d["image"] = img
+            return
+    for x in msgs:   # no image: the first other file (a PDF, text, audio …), which workers download with fetch_file
+        f = file_info(x)
+        if f:
+            d.update(f)
+            if d.get("text") in ("", "[non-text message]", "[image]"): d["text"] = f"[file: {f['file_name']}]"
             return
 
 
@@ -476,8 +482,8 @@ def handle(u):
         if for_me and human_ok and cmd in OWNER_GROUP_CMDS:   # a member's owner command, addressed to us: say why nothing happens
             set_thread(m); send(m["chat"]["id"], f"🔒 Only my owner can use {cmd}."); return
         smart = acc.get("groups", {}).get(cid, {}).get("mode", acc.get("mode", "mention")) == "smart"   # group's own mode, else the DM-set default
-        has_img = bool(m.get("photo") or (m.get("document") or {}).get("mime_type", "").startswith("image/"))
-        if smart and not to_bot and human_ok and (has_img or t) and not (t and (t.startswith("/") or is_chatter(t))):
+        has_media = bool(m.get("photo") or (m.get("document") or {}).get("mime_type", "").startswith("image/") or file_info(m))
+        if smart and not to_bot and human_ok and (has_media or t) and not (t and (t.startswith("/") or is_chatter(t))):
             d = {"chat_id": m["chat"]["id"], "group": m["chat"].get("title"), "user_id": m["from"]["id"], "message_id": m["message_id"],
                  "text": t or "[image]", "maybe_for_you": True,
                  "from": m["from"].get("first_name", "") + (" @" + m["from"]["username"] if m["from"].get("username") else "")}
