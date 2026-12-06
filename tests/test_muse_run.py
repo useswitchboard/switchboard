@@ -159,6 +159,8 @@ class TestMuseRun(unittest.TestCase):
         json.dump(dict(a, bot_id=12345), open(f"{self.dir}/access.json", "w"))   # this state was another bot's
         self.start_poller()
         self.assertEqual(self.tg.wait_for("setMyName")[0]["name"], "Muse")
+        end = time.time() + 20   # the poller saves access.json after setMyName (and the avatar) returns
+        while not json.load(open(f"{self.dir}/access.json")).get("identity_set") and time.time() < end: time.sleep(0.1)
         acc = json.load(open(f"{self.dir}/access.json"))
         self.assertEqual((acc["bot_id"], acc["owner"], acc["identity_set"]), (999, str(OWNER), True))
         # The Muse's own name, when setup saved it: the owner called this one Mica.
