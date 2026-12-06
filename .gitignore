@@ -23,6 +23,7 @@ progress/
 thinking/
 stopped/
 context.json
+share.json
 sizecheck
 .pytest_cache/
 relay.log

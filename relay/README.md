@@ -9,6 +9,7 @@ Switchboard's Telegram relay, shared by every platform: all the Telegram logic, 
 | `access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
 | `identity.py` | The bot's name and avatar on first setup. The generator is `platforms/<id>/avatar.py`, loaded through `avatar.py`. |
 | `events.py` | Where events go: a sink the platform's poller or the MCP server sets. |
+| `share.py` | Get your own: says how to get a Switchboard agent where people meet one that isn't theirs (profile text, group welcome and `/help`, a stranger's DM). `RELAY_SHARE=0` turns it off. |
 | `handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |
 | `poller.py` | The single `getUpdates` loop, with the poll lock and the 409 backoff. |
 | `server.py` | The MCP server: the reply tools for every platform, and the Claude router's poller and tools. |

@@ -1,6 +1,6 @@
 """One Telegram update in, events out: access rules, the owner claim, group membership, owner commands,
 smart mode, rate limits, bot loop guards, and the event fields every platform receives."""
-import json, os, random, re, string, sys, time
+import html, json, os, random, re, string, sys, time
 
 from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter, load, rate_ok,
                      remember_context, save, take_context)
@@ -9,7 +9,7 @@ from .events import emit
 from .identity import generates_avatars, set_avatar, setup_identity, track_bot
 from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, image_file_id, mark_typing, msg_text, my_title,
                        set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
-from . import state, telegram
+from . import share, state, telegram
 
 
 def send(chat, text, **kw):
@@ -270,8 +270,12 @@ def migrations_first(updates):
 def _welcome(chat, title, wname, owner, u):
     """Greet a group the owner added, tell the owner, and emit group_added."""
     sent = []
-    try: sent.append((chat, call("sendMessage", chat_id=chat, text=f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")["result"]["message_id"]))
-    except Exception: pass
+    hi = f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me."
+    try: sent.append((chat, call("sendMessage", chat_id=chat, text=html.escape(hi, quote=False) + share.welcome_line(), parse_mode="HTML",
+                                 link_preview_options=json.dumps({"is_disabled": True}))["result"]["message_id"]))
+    except Exception:
+        try: sent.append((chat, call("sendMessage", chat_id=chat, text=hi)["result"]["message_id"]))
+        except Exception: pass
     if owner:
         try: sent.append((owner, call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")["result"]["message_id"]))
         except Exception: pass
@@ -446,7 +450,7 @@ def handle(u):
                         except Exception: pass
                 return
         if for_me and human_ok and cmd == "/help":
-            set_thread(m); send(m["chat"]["id"], HELP_TEXT); return
+            set_thread(m); send(m["chat"]["id"], HELP_TEXT + share.group_line()); return
         if for_me and human_ok and cmd in OWNER_GROUP_CMDS:   # a member's owner command, addressed to us: say why nothing happens
             set_thread(m); send(m["chat"]["id"], f"🔒 Only my owner can use {cmd}."); return
         smart = acc.get("groups", {}).get(cid, {}).get("mode", acc.get("mode", "mention")) == "smart"   # group's own mode, else the DM-set default
@@ -506,6 +510,10 @@ def handle(u):
             a["pending"][code] = {"id": uid, "chat_id": m["chat"]["id"], "name": name}; save(a)
             send(m["chat"]["id"], f"Pairing code: {code}\nGive this code to the bot owner in Claude to get approved.")
         emit({"pairing_request": code, "from": name}, u)
+    elif m["chat"]["type"] == "private":
+        # A stranger, most often a friend who met the bot in a group: say whose it is and how to get one of their own
+        note = share.stranger_reply(uid)
+        if note: send(m["chat"]["id"], note)
 
 def init_bot():
     """Learn who we are: our @username (for group mention detection) if TELEGRAM_BOT_USERNAME isn't set, and our id

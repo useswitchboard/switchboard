@@ -6,7 +6,7 @@ polls; Claude's wait.py reads that lock to tell whether the relay is up. After 3
 """
 import fcntl, os, sys, threading, time, traceback, urllib.error
 
-from . import handler, telegram
+from . import handler, share, telegram
 from .config import STATE, TOKEN, TYP, redact
 from .events import DeliveryError
 
@@ -132,6 +132,7 @@ def run(status=_log):
     threading.Thread(target=telegram.typing_loop, daemon=True).start()
     handler.init_bot()
     handler.set_commands()
+    share.ensure_profile()   # the bot's empty profile text says how to get one (RELAY_SHARE=0: off)
     off_f = f"{STATE}/offset"
     try: off = int(open(off_f).read())
     except Exception: off = 0
