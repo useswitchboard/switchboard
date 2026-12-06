@@ -79,7 +79,7 @@ For **Customize**, ask follow-ups with `AskUserQuestion` (environment: new or ex
 
    First check for the card tool, right now: run ToolSearch `select:mcp__ccd_session__start_session`. Only the Claude desktop app adds it, and only while the person has this session open there: on the web you don't have it, and the same session can gain or lose it when the person switches apps (tested). Don't decide from memory or from an earlier turn.
 
-   - **If ToolSearch returned `mcp__ccd_session__start_session`** **and this repo is checked out in your session** (the card copies your session's repo, and the router needs it), the router must start in the bot's environment, and the card starts in your session's cloud environment (its environment picker may offer only **Default**, tested). If `get_environment` (no `environment_id`) shows **Switchboard <username>** is already your environment, skip the move. Otherwise move **this** session onto it: call `get_environment` with the new `environment_id`, then `switch_environment` with that `environment_id`, mode `"network_only"`, and its `switch_statement` copied exactly. Before the call, say one line: "Moving this session to **Switchboard <username>** so the router starts there, approve it in the prompt 👇". Then propose the router as a card: title `Switchboard router <username>`, `initiation` `"user_asked"`, that prompt. Then send:
+   - **If ToolSearch returned `mcp__ccd_session__start_session`** **and this repo is attached to your session** (the card copies your session's attached repo, and the router needs it for `telegram-relay`; a copy you cloned yourself doesn't count), the router must start in the bot's environment, and the card starts in your session's cloud environment (its environment picker may offer only **Default**, tested). If `get_environment` (no `environment_id`) shows **Switchboard <username>** is already your environment, skip the move. Otherwise move **this** session onto it: call `get_environment` with the new `environment_id`, then `switch_environment` with that `environment_id`, mode `"network_only"`, and its `switch_statement` copied exactly. Before the call, say one line: "Moving this session to **Switchboard <username>** so the router starts there, approve it in the prompt 👇". Then propose the router as a card: title `Switchboard router <username>`, `initiation` `"user_asked"`, that prompt. Then send:
 
      > 🚀 Next, open **Options** on the **Suggested task** card below 👇
      > - 🧠 Model: **Haiku** (**CHANGE THIS ONE**, to use fewer tokens)
@@ -90,7 +90,13 @@ For **Customize**, ask follow-ups with `AskUserQuestion` (environment: new or ex
 
      If the switch is refused or declined, use the **Otherwise** path below instead of the card.
 
-   - **Otherwise** (on the web, or no repo here), send:
+   - **If ToolSearch returned it but no repo is attached** (you had to clone it yourself), send:
+
+     > 📁 One thing first: tap **Add repository…** in this session's side panel → pick **switchboard**. Then tell me **card** 👇
+
+     When they say **card**, check that the repo is attached now and take the card path. If it still isn't, use **Otherwise**.
+
+   - **Otherwise** (on the web), send:
 
      > 🚀 Open [claude.ai/code](https://claude.ai/code) → new session, with:
      > - 🧠 Model: **Haiku** (**CHANGE THIS ONE**, to use fewer tokens)
