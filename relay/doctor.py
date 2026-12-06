@@ -5,7 +5,7 @@
     python3 -I relay/doctor.py grokbot    GrokBot's box, before the poller starts
     python3 -I relay/doctor.py muse       a Muse's computer, before the poller starts
 
-Prints one "ok: ..." or "fail: ..." line per check, then one last word:
+Prints one "ok: ..." or "fail: ..." line per check, and "warn: ..." for a problem that doesn't stop setup, then one last word:
     OK            ready
     NEEDS_TOKEN   TELEGRAM_BOT_TOKEN is missing, or still the REPLACE_WITH_BOT_TOKEN placeholder
                   (Muse: the custom.telegram-bot connection isn't saved yet)
@@ -38,6 +38,10 @@ def check(mode):
     try:
         me = telegram.call("getMe").get("result") or {}
         say(True, f"Telegram knows the bot: @{me.get('username', '?')}")
+        if me.get("can_read_all_group_messages") is False:   # privacy mode on: @mentions in groups never arrive
+            u = me.get("username", "?")
+            lines.append(f"warn: privacy mode is on, so Telegram won't deliver @mentions in groups to @{u} until it's "
+                         f"disabled in @BotFather (/setprivacy → @{u} → Disable). Groups it's already in need it removed and added again.")
     except urllib.error.HTTPError as e:
         if e.code in (401, 404):
             say(False, f"Telegram refused the token ({e.code})"); return lines, "BAD_TOKEN"
