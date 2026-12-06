@@ -57,7 +57,7 @@ examples/           optional config examples (the state files are auto-created)
 tests/              tests against a fake Telegram API
 ```
 
-The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `migrated.json` (basic groups that became supergroups: old chat id → new), `router.json` (the Claude router's session id and repo URL), `state.lock`, `supervisor.pid`, `direct_routes.json`, `direct_names.json` (the Bot name each GrokBot direct route was set up for), `direct_setup.json` (which setup notices a GrokBot group has already been sent), `direct/` (per-chat webhook secrets), `offset`, `inbox.jsonl`, `done`, `sizecheck`, `poll.lock`, `relay.err`, `relay.log`, `context.json`, `share.json` (whether the profile text was set, and which strangers were told how to get their own bot this week), `media/`, `avatar.png` (your own bot picture, if you saved one), `typing/`, `thinking/`, `stopped/`, `quote/`, `thread/`, `maybemsg/` and `progress/`. The per-conversation ones are keyed `<chat_id>` or `<chat_id>:<thread_id>`: `typing/` (how many requests are waiting), `quote/` (the waiting group messages to quote, oldest first) `progress/` (the ⏳ message) and `stopped/` (when `/stop` or Stop last dropped that conversation's work). Per chat: `thinking/` (a DM's placeholder), `maybemsg/` (smart-mode messages not yet claimed, with their topic) and `thread/` (the topic of the latest forwarded message, the fallback described under [Replies](#reply-format-the-send-tool)).
+The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `migrated.json` (basic groups that became supergroups: old chat id → new), `router.json` (the Claude router's session id and repo URL), `state.lock`, `supervisor.pid`, `direct_routes.json`, `direct_names.json` (the Bot name each GrokBot direct route was set up for), `direct_setup.json` (which setup notices a GrokBot group has already been sent), `direct/` (per-chat webhook secrets), `muse/` (Muse's event spool: the lanes, the waiting events per lane, the last ones taken, each chat's recent history, and its on/off marker; see [platforms/muse/ARCHITECTURE.md](../platforms/muse/ARCHITECTURE.md)), `offset`, `inbox.jsonl`, `done`, `sizecheck`, `poll.lock`, `relay.err`, `relay.log`, `context.json`, `share.json` (whether the profile text was set, and which strangers were told how to get their own bot this week), `media/`, `avatar.png` (your own bot picture, if you saved one), `name.txt` (your own bot name, if you saved one: Muse saves its own), `typing/`, `thinking/`, `stopped/`, `quote/`, `thread/`, `maybemsg/` and `progress/`. The per-conversation ones are keyed `<chat_id>` or `<chat_id>:<thread_id>`: `typing/` (how many requests are waiting), `quote/` (the waiting group messages to quote, oldest first) `progress/` (the ⏳ message) and `stopped/` (when `/stop` or Stop last dropped that conversation's work). Per chat: `thinking/` (a DM's placeholder), `maybemsg/` (smart-mode messages not yet claimed, with their topic) and `thread/` (the topic of the latest forwarded message, the fallback described under [Replies](#reply-format-the-send-tool)).
 
 ## access.json (auto-created)
 
@@ -69,15 +69,19 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-
 | `allowGroupMembers` | `true` | Anyone in an owner-added group can use the bot by mention or reply. |
 | `allowAllBots` | `true` | Any bot in a group can talk to yours, capped by `RELAY_BOT_MAX`. Set it to `false` to use `botAllow` (`{"<chat_id>": ["bot_username"]}`) instead. |
 | `groups` | auto | Groups the owner added the bot to. |
+| `bot_id`, `identity_set` | auto | Which bot this state belongs to, and whether its name and avatar were set (on the first DM). If the token later belongs to a different bot, the poller gives that bot the name and avatar too, keeping the owner. |
 
 ## Environment variables
 
 | variable | meaning |
 |---|---|
-| `TELEGRAM_BOT_TOKEN` | Required. Never print or commit it. |
+| `TELEGRAM_BOT_TOKEN` | Required, except on Muse (see `RELAY_TOKEN_CREDENTIAL`). Never print or commit it. |
+| `RELAY_TOKEN_CREDENTIAL` | Muse only (`platforms/muse/run` sets it to `custom.telegram-bot`). The Muse connection that holds the token. The relay asks Muse for a surrogate (`hsurr:…`) and uses it in place of the token; Muse's gateway swaps in the real token on requests to `api.telegram.org`, so the real token is never in the relay's memory, environment or files. Used only when `TELEGRAM_BOT_TOKEN` is not set. |
+| `RELAY_CREDENTIAL_HELPERS` | Muse only. The folder of Muse's `dynamic_credentials.py`. Default `/opt/muse/skills/custom-connector-setup/bin`. |
+| `RELAY_MUSE_HOOKS`, `RELAY_MUSE_LANES` | Muse only. Where `cli.py` writes the hook scripts (default `~/hooks/scripts`, where Muse requires them) and how many hooks (lanes) answer Telegram at once (default 3). |
 | `TELEGRAM_BOT_USERNAME` | Optional. The bot's username without `@`; if it's not set, it is looked up with `getMe`. |
-| `RELAY_PLATFORM` | `claude` (default) or `grokbot` (`grok` also works). Sets the first-setup name ("Claude" or "GrokBot") and which `platforms/<id>/avatar.py` generates the avatar. |
-| `RELAY_BOT_NAME` | Overrides the first-setup name. |
+| `RELAY_PLATFORM` | `claude` (default), `grokbot` (`grok` also works) or `muse`. Sets the first-setup name ("Claude", "GrokBot" or "Muse") and which `platforms/<id>/avatar.py` generates the avatar. |
+| `RELAY_BOT_NAME` | Overrides the first-setup name. Without it, `name.txt` in the state dir (Muse writes its own name there), else the platform's name. |
 | `RELAY_SHARE` | Default `1`. Says how to get a Switchboard agent where people meet one that isn't theirs: the bot's profile text (only while the owner hasn't written their own), one line under the group welcome and the group `/help`, and one reply, at most once a week, to someone who DMs a bot that only talks to its owner. Set it to `0` to turn all of these off. See `relay/share.py`. |
 | `RELAY_AVATAR` | Path to the platform's own avatar image (PNG; other formats need Pillow). Default: `avatar.png` in the relay's state dir (the repo), if it exists. GrokBot always uses its own picture this way. It's fitted to Telegram's circular crop before it's set: see `fit_to_circle()` in `relay/avatar.py`. If it's not set, an avatar is generated. |
 | `RELAY_MEMBER_RATE` | Messages per hour per non-owner group member. Default 20. Over the limit, the member gets one polite notice and later messages are dropped. |
@@ -95,7 +99,7 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR`, and is git-
 | `RELAY_EVENTS` | The MCP server's event delivery: `inbox` (default, `inbox.jsonl`) or `channel` (Claude Code channel events, interactive local sessions only; see [relay/README.md](../relay/README.md#why-inboxjsonl-and-not-channel-push)). |
 | `RELAY_WEBHOOK_URL`, `RELAY_WEBHOOK_SECRET` | GrokBot's poller (`platforms/grokbot/run/poller.py`): POST `{"event", "update", "route"}` to the router routine with `Authorization: Bearer <secret>`. A chat listed in `direct_routes.json` is posted to that chat's own webhook instead. See [GrokBot direct routing](#grokbot-direct-routing). Retries 3 times; the offset advances only after successful delivery. |
 | `RELAY_DIRECT_ALLOW_HTTP` | GrokBot only. Set to `1` to allow `http://` direct webhook URLs (the tests' local fake). Default: `https://` only. |
-| `RELAY_INSTALL_WAIT` | GrokBot only. Default 6. Seconds `run/install.sh` watches the new poller before it says `INSTALLED`. |
+| `RELAY_INSTALL_WAIT` | GrokBot and Muse. Default 6. Seconds `run/install.sh` watches the new poller before it says `INSTALLED`. |
 | `RELAY_STATE_DIR` | Where state files live. Default: the repo folder. |
 | `RELAY_CA_BUNDLE` | CA file for proxied environments. Default: `/root/.ccr/ca-bundle.crt` if it exists. |
 | `TELEGRAM_API_BASE` | Bot API base URL. Default `https://api.telegram.org`. Only the tests change it, to point at a fake API. |

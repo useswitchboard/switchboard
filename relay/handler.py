@@ -6,7 +6,7 @@ from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter
                      remember_context, save, take_context)
 from .config import DEV_MODE, STATE
 from .events import emit
-from .identity import generates_avatars, set_avatar, setup_identity
+from .identity import generates_avatars, set_avatar, setup_identity, track_bot
 from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, image_file_id, mark_typing, msg_text, my_title,
                        set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
 from . import share, state, telegram
@@ -118,6 +118,8 @@ def owner_command(m, text):
             send(chat, "Use this inside a group where I'm an admin."); return True
         if not can_change_info(chat):
             send(chat, "I need to be a group **admin** with the *Change group info* permission for that."); return True
+        th = m.get("message_thread_id") if m.get("is_topic_message") else None
+        telegram.clear_stopped(f"{chat}:{th}" if th else str(chat))   # a new request: an earlier /stop no longer drops the result
         if cmd == "/groupphoto":
             r = m.get("reply_to_message") or {}
             src = fetch_image(r) if r.get("photo") else None      # reply to a photo -> use it (square-cropped)
@@ -152,9 +154,10 @@ def owner_command(m, text):
         ev = {"command": cmd[1:], "chat_id": m["chat"]["id"], "from": m["from"].get("first_name", "")}
         if m.get("is_topic_message") and m.get("message_thread_id"): ev["thread_id"] = m["message_thread_id"]
         key = f"{m['chat']['id']}:{ev['thread_id']}" if ev.get("thread_id") else str(m["chat"]["id"])
-        if cmd in ("/new", "/stop"): clear_activity(key)
+        if cmd in ("/new", "/stop"): clear_activity(key); telegram.clear_progress(key)   # no "⏳ …" left behind
         if cmd == "/stop": mark_stopped(key)   # from now on the agent's late output for this conversation is dropped
-        emit(ev, {})
+        answered = emit(ev, {}) is True
+        if cmd == "/status" and answered: return True   # the poller already sent the status: no "Checking…" after it
         if cmd != "/stop":
             send(m["chat"]["id"], {"/new": "🆕 Starting a fresh session for this chat…", "/status": "📊 Checking sessions…"}[cmd]); return True
         ids = send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly
@@ -513,11 +516,15 @@ def handle(u):
         if note: send(m["chat"]["id"], note)
 
 def init_bot():
-    """Learn our own @username (for group mention detection) if TELEGRAM_BOT_USERNAME isn't set."""
+    """Learn who we are: our @username (for group mention detection) if TELEGRAM_BOT_USERNAME isn't set, and our id
+    (a new bot behind the same state gets the platform's name and avatar, see identity.track_bot)."""
     global BOT
-    if not BOT:   # no TELEGRAM_BOT_USERNAME set: ask Telegram who we are
-        try: BOT = call("getMe")["result"]["username"].lower()
-        except Exception as e: print(f"getMe failed, group @mentions won't be detected: {e}", file=sys.stderr, flush=True)
+    try: me = call("getMe")["result"]
+    except Exception as e:
+        print(f"getMe failed, group @mentions won't be detected: {e}", file=sys.stderr, flush=True); return
+    if not BOT: BOT = me["username"].lower()   # no TELEGRAM_BOT_USERNAME set: ask Telegram who we are
+    try: track_bot(me["id"])   # a different bot than this state's: it gets the platform's name and avatar
+    except Exception as e: print(f"bot identity check failed: {e}", file=sys.stderr, flush=True)
 
 def set_commands():
     """Register command menus (Telegram's / autocomplete):

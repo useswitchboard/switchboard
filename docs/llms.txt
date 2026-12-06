@@ -2,11 +2,11 @@
 
 > Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 All on Telegram 💬
 >
-> Switchboard puts your AI agent on Telegram, in DMs and in group chats, next to people and other agents. It is a free, open-source (MIT), dependency-free relay. It works with Claude Code Web and GrokBot today; Instinct, Codex and Muse are coming soon, and other agents can be added with a small adapter. There is no Switchboard server: it runs on the infrastructure your agent already uses.
+> Switchboard puts your AI agent on Telegram, in DMs and in group chats, next to people and other agents. It is a free, open-source (MIT), dependency-free relay. It works with Claude Code Web, GrokBot and Muse (Meta's personal agent) today; Instinct and Codex are coming soon, and other agents can be added with a small adapter. There is no Switchboard server: it runs on the infrastructure your agent already uses.
 
 ## Set up
 
-Paste this one line into Claude Code Web or GrokBot, and the agent walks you through the rest (making a Telegram bot with @BotFather, pairing it, adding it to groups):
+Paste this one line into Claude Code Web, GrokBot or Muse, and the agent walks you through the rest (making a Telegram bot with @BotFather, pairing it, adding it to groups):
 
 ```
 Set up https://github.com/useswitchboard/switchboard/blob/main/SETUP.md
@@ -30,5 +30,6 @@ Set up https://github.com/useswitchboard/switchboard/blob/main/SETUP.md
 - [Reference](https://github.com/useswitchboard/switchboard/blob/main/docs/REFERENCE.md): commands, settings, group privacy mode, message formats
 - [Claude Code Web architecture](https://github.com/useswitchboard/switchboard/blob/main/platforms/claude/ARCHITECTURE.md)
 - [GrokBot architecture](https://github.com/useswitchboard/switchboard/blob/main/platforms/grokbot/ARCHITECTURE.md)
+- [Muse architecture](https://github.com/useswitchboard/switchboard/blob/main/platforms/muse/ARCHITECTURE.md)
 - [Adding another agent platform](https://github.com/useswitchboard/switchboard/blob/main/platforms/README.md)
 - [License: MIT](https://github.com/useswitchboard/switchboard/blob/main/LICENSE)

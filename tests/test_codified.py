@@ -117,7 +117,8 @@ class TestPrompts(unittest.TestCase):
         self.assertIn("SUMMARY s1", r.stdout)
 
     def test_setup_pages_show_their_template_exactly(self):
-        for page, name in (("platforms/claude/SETUP_PROMPT.md", "claude/router_setup"), ("platforms/grokbot/SETUP_PROMPT.md", "grokbot/setup")):
+        for page, name in (("platforms/claude/SETUP_PROMPT.md", "claude/router_setup"), ("platforms/grokbot/SETUP_PROMPT.md", "grokbot/setup"),
+                           ("platforms/muse/SETUP_PROMPT.md", "muse/setup")):
             with self.subTest(page):
                 self.assertEqual(code_block(read(page)), prompts.render(name))
 
@@ -132,7 +133,7 @@ class TestPrompts(unittest.TestCase):
         cli = read("platforms", "grokbot", "run", "cli.py")
         for name in all_templates():
             text = prompts.source(name)
-            for path in re.findall(r"(?:/workspace/switchboard/|\s)((?:relay|platforms)/[\w/]+\.(?:py|sh))", text):
+            for path in re.findall(r"(?:/workspace/switchboard/|~/switchboard/|\s)((?:relay|platforms)/[\w/]+\.(?:py|sh))", text):
                 self.assertTrue(os.path.exists(os.path.join(ROOT, path)), f"{name}: {path}")
             for tool in re.findall(r"telegram-relay (?:tool )?(\w+)", text):
                 if tool not in ("send", "MCP", "tools"): self.assertIn(tool, tools, f"{name}: {tool}")
