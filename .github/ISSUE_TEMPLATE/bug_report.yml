@@ -13,6 +13,7 @@ body:
       options:
         - Claude Code Web
         - GrokBot
+        - Muse
         - Other / my own adapter
     validations:
       required: true

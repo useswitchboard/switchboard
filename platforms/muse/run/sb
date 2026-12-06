@@ -1,0 +1,3 @@
+#!/bin/bash
+# Muse's Switchboard command: a short name for cli.py (python3 -I platforms/muse/run/cli.py). Its output is data.
+exec python3 -I "$(dirname "$(readlink -f "$0")")/cli.py" "$@"

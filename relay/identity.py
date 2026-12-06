@@ -7,7 +7,7 @@ from .config import API, CTX, STATE
 from .telegram import call
 
 
-PLATFORM_NAMES = {"claude": "Claude", "grokbot": "GrokBot"}
+PLATFORM_NAMES = {"claude": "Claude", "grokbot": "GrokBot", "muse": "Muse"}
 
 def platform():
     return os.environ.get("RELAY_PLATFORM", "claude").lower().replace("grok", "grokbot").replace("grokbotbot", "grokbot")
@@ -16,6 +16,17 @@ def own_avatar():
     """The platform's own picture: RELAY_AVATAR, else avatar.png in the relay's state dir (the repo, by default)."""
     av = os.environ.get("RELAY_AVATAR", "") or os.path.join(STATE, "avatar.png")
     return av if os.path.isfile(av) else ""
+
+def own_name():
+    """The bot's name: RELAY_BOT_NAME, else name.txt in the relay's state dir (an agent's own name, such as the one its
+    owner gave a Muse), else the platform's name ("Claude", "GrokBot", "Muse")."""
+    name = os.environ.get("RELAY_BOT_NAME", "").strip()
+    if not name:
+        try:
+            with open(os.path.join(STATE, "name.txt"), encoding="utf-8") as f: name = f.readline().strip()
+        except OSError: pass
+    plat = platform()
+    return (name or PLATFORM_NAMES.get(plat, plat.title()))[:64]   # Telegram's limit for a bot's name
 
 def set_avatar(force_generate=False):
     """Set the bot's profile photo: the platform image (RELAY_AVATAR, fitted to the circular crop) or a freshly generated one.
@@ -43,12 +54,24 @@ def generates_avatars():
     # platforms that supply their own image don't regenerate, nor do platforms without a generator
     return not own_avatar() and avatar.has_avatar(platform())
 
-def setup_identity(a):
-    """One-time bot identity on first setup: platform name + avatar (platform image if given, else generated)."""
-    if a.get("identity_set"): return
-    plat = platform()
-    name = os.environ.get("RELAY_BOT_NAME") or PLATFORM_NAMES.get(plat, plat.title())
-    try: call("setMyName", name=name)
+def setup_identity(a, force=False):
+    """One-time bot identity on first setup: its name (see own_name) + avatar (platform image if given, else generated)."""
+    if a.get("identity_set") and not force: return
+    try: call("setMyName", name=own_name())
     except Exception as e: print(f"setMyName failed: {e}", file=sys.stderr, flush=True)
     set_avatar()
     a["identity_set"] = True; save(a)
+
+
+def track_bot(bot_id):
+    """Remember which bot this state belongs to. When the token is now a different bot's (the owner switched bots,
+    keeping the state), that bot gets the platform's name and avatar too: an owner who claimed the old bot never
+    sends the new one the /start that would set them. State from before bot_id was kept just records it."""
+    from .access import load
+    a = load(); prev = a.get("bot_id")
+    if prev == bot_id: return False
+    a["bot_id"] = bot_id
+    if prev is not None and a.get("owner"):
+        print(f"the token is a different bot now ({prev} -> {bot_id}): setting its name and avatar", file=sys.stderr, flush=True)
+        a["identity_set"] = False; save(a); setup_identity(a); return True
+    save(a); return False

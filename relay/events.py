@@ -15,6 +15,7 @@ def set_emit(fn):
 
 
 def emit(d, u):
+    """Returns the sink's result: True when the sink answered the event itself (e.g. a poller's /status)."""
     if EMIT_SINK is None:
-        print("no event sink set; dropped event: " + json.dumps(d)[:200], file=sys.stderr, flush=True); return
-    EMIT_SINK(d, u)
+        print("no event sink set; dropped event: " + json.dumps(d)[:200], file=sys.stderr, flush=True); return None
+    return EMIT_SINK(d, u)

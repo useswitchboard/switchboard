@@ -3,15 +3,17 @@
 
     python3 -I relay/doctor.py router     the Claude router, before start_polling
     python3 -I relay/doctor.py grokbot    GrokBot's box, before the poller starts
+    python3 -I relay/doctor.py muse       a Muse's computer, before the poller starts
 
 Prints one "ok: ..." or "fail: ..." line per check, then one last word:
     OK            ready
     NEEDS_TOKEN   TELEGRAM_BOT_TOKEN is missing, or still the REPLACE_WITH_BOT_TOKEN placeholder
+                  (Muse: the custom.telegram-bot connection isn't saved yet)
     BAD_TOKEN     Telegram refused the token (revoked or mistyped)
     NO_NETWORK    api.telegram.org can't be reached (allow it in the environment's network settings)
     POLLER_BUSY   another poller already polls in this state dir (only one per token)
     NEEDS_WEBHOOK GrokBot only: RELAY_WEBHOOK_URL or RELAY_WEBHOOK_SECRET is not set
-    NEEDS_AVATAR  GrokBot only: no avatar.png in the repo (and no RELAY_AVATAR)
+    NEEDS_AVATAR  GrokBot and Muse: no avatar.png in the repo (and no RELAY_AVATAR)
 The token is never printed. Exit status: 0 for OK, 1 otherwise.
 """
 import os, subprocess, sys, urllib.error
@@ -27,9 +29,12 @@ def check(mode):
     lines = []
     def say(ok, text): lines.append(("ok: " if ok else "fail: ") + text)
     if not config.TOKEN or config.TOKEN == PLACEHOLDER:
-        say(False, "TELEGRAM_BOT_TOKEN is " + ("still the placeholder" if config.TOKEN else "not set"))
+        if config.CREDENTIAL and not config.TOKEN:
+            say(False, f"no surrogate for the Muse connection {config.CREDENTIAL} ({config.CREDENTIAL_ERROR})")
+        else:
+            say(False, "TELEGRAM_BOT_TOKEN is " + ("still the placeholder" if config.TOKEN else "not set"))
         return lines, "NEEDS_TOKEN"
-    say(True, "TELEGRAM_BOT_TOKEN is set")
+    say(True, f"the token comes from the Muse connection {config.CREDENTIAL}" if config.CREDENTIAL and not os.environ.get("TELEGRAM_BOT_TOKEN") else "TELEGRAM_BOT_TOKEN is set")
     try:
         me = telegram.call("getMe").get("result") or {}
         say(True, f"Telegram knows the bot: @{me.get('username', '?')}")
@@ -51,6 +56,7 @@ def check(mode):
         if missing:
             say(False, " and ".join(missing) + " not set"); return lines, "NEEDS_WEBHOOK"
         say(True, "router webhook configured")
+    if mode in ("grokbot", "muse"):
         if not identity.own_avatar():
             say(False, f"no avatar picture: save your own picture as {os.path.join(config.STATE, 'avatar.png')}"); return lines, "NEEDS_AVATAR"
         say(True, "avatar picture found")
@@ -59,7 +65,7 @@ def check(mode):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv not in (["router"], ["grokbot"]): sys.exit(__doc__)
+    if argv not in (["router"], ["grokbot"], ["muse"]): sys.exit(__doc__)
     lines, word = check(argv[0])
     print("\n".join(config.redact(l) for l in lines)); print(word)
     return 0 if word == "OK" else 1
