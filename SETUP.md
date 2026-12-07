@@ -33,7 +33,7 @@ A **router** session runs the bot: it stays up and wakes only when a message arr
 Why the person starts it, not you (tested): a session that another session created is always asked before it creates sessions, whatever its mode, and when it runs on Haiku its messages are held for approval too. A router the person starts in Auto mode creates its Opus workers, and messages them, with no prompts.
 
 **First, check this environment.** Call `get_environment` (no `environment_id`). If its variable names include `TELEGRAM_BOT_TOKEN`, it's already set up for a bot:
-- Don't suggest a new environment, and skip steps 1–3.
+- Don't suggest a new environment. Skip steps 1–3, except step 2's repo part: do that first.
 - Ask (`AskUserQuestion`) whether this token's bot is already running somewhere else. Only one poller per token is allowed, so if a router already runs for it, stop and say so. Ask for the bot's username in plain text.
 - If `api.telegram.org` isn't reachable (limited network access, and the host isn't allowed), propose adding it with `update_environment`.
 - Go to step 4, with **this** environment as the router's environment.
@@ -55,10 +55,23 @@ For **Customize**, ask follow-ups with `AskUserQuestion` (environment: new or ex
 
    For an existing bot, send only step 4, and add: "If it's already in a group, remove it and add it back: the change only applies to groups it joins afterwards."
 
-2. **🆕 Environment.** Call `get_environment`, then `create_environment` with:
+2. **📁 Repo, then 🆕 environment.** First the repo. The router needs a switchboard repo **attached** to its session: the repo's `.mcp.json` starts the relay's MCP server (`telegram-relay`). The desktop card copies your session's attached repo, and offers **Cloud** only if there is one (tested). A copy you cloned yourself doesn't count, and someone new can't pick `useswitchboard/switchboard` in the repo picker, which only lists repos their Claude GitHub App reaches (tested). So attach one to **this** session now.
+
+   Call `get_session` (no `session_id`). If its `session_context.sources` already has a `github.com/<owner>/switchboard` repo, use that. Otherwise use `add_repo` with `access` `"push"` (a read-only add attaches nothing, tested):
+   1. Try `owner` `"useswitchboard"`, `repo` `"switchboard"`. It works only for people with access to it. If it's refused, don't retry it.
+   2. Otherwise they need their own copy. Send:
+
+      > 📁 One click, so the bot gets its own copy of Switchboard: open [Fork switchboard](https://github.com/useswitchboard/switchboard/fork) → **Create fork**. Then tell me your **GitHub username**.
+
+      Then call `add_repo` with `owner` their username, `repo` `"switchboard"`, `access` `"push"`. A new fork shows up for Claude right away when their Claude GitHub App covers all their repos (tested).
+   3. If that's refused too, send the tool's reason in one line (usually: give the Claude GitHub App access to the fork), ask them to tell you when it's fixed, and try step 2's call once more. Don't go on without a repo: the router can't run without it.
+
+   Don't clone it or call `register_repo_root`: it only needs to be attached. Check that `get_session` lists it. Below, `<repo>` is that repo's `owner/switchboard`.
+
+   Then the environment. Call `get_environment`, then `create_environment` with:
    - name: `Switchboard <username>`, without the `@` (an `@` in the name causes problems); scope `personal`
    - `allowed_hosts`: `["api.telegram.org"]`, with package managers allowed
-   - `repositories`: this repo, if it's attached to your session
+   - `repositories`: `<repo>`, so new sessions there start with it
    - `switch_session`: `"none"`
    - `set_environment_variables`: `{"TELEGRAM_BOT_TOKEN": "REPLACE_WITH_BOT_TOKEN"}`. This is a placeholder, not a secret, so the person only replaces the value.
    - No `RELAY_DEV_MODE`, and don't ask about it. They can add it later ([Development mode](https://github.com/useswitchboard/switchboard/blob/main/platforms/claude/ARCHITECTURE.md#development-mode-relay_dev_mode)).
@@ -77,7 +90,9 @@ For **Customize**, ask follow-ups with `AskUserQuestion` (environment: new or ex
 
 4. **🚀 Router.** Don't create it with `create_session`: a router you create is asked before every new chat. Call `get_session` (no `session_id`) for your own ID, then print its prompt with `python3 -I relay/prompts.py claude/router_setup_notify SETUP_SESSION_ID=<your session ID>` (run it in this repo). Use that output exactly: it's the [router setup prompt](https://github.com/useswitchboard/switchboard/blob/main/platforms/claude/SETUP_PROMPT.md) plus the lines that report back to you (ROUTER RUNNING, ROUTER NEEDS TOKEN or ROUTER FAILED, and OWNER CLAIMED once the owner claims the bot). If the repo isn't checked out here, use the code block from that page and add: `In step 3, pass notify_session_id "<your session ID>" to router_setup as well. When it's running, or if setup stops, send_message session_id "<your session ID>" one line: ROUTER RUNNING, ROUTER NEEDS TOKEN, or ROUTER FAILED: <reason>.`
 
-   - **If you have `mcp__ccd_session__start_session`** (the desktop app) **and this repo is checked out in your session** (the card copies your session's repo, and the router needs it), first move **this** session onto the bot's environment, because the card starts in your session's cloud environment and its environment picker may offer only **Default** (tested). Call `get_environment` with the new `environment_id`, then `switch_environment` with that `environment_id`, mode `"network_only"`, and its `switch_statement` copied exactly. Before the call, say one line: "Moving this session to **Switchboard <username>** so the router starts there, approve it in the prompt 👇". Then propose the router as a card: title `Switchboard router <username>`, `initiation` `"user_asked"`, that prompt. Then send:
+   First check for the card tool, right now: run ToolSearch `select:mcp__ccd_session__start_session`. Only the Claude desktop app adds it, and only while the person has this session open there: on the web you don't have it, and the same session can gain or lose it when the person switches apps (tested). Don't decide from memory or from an earlier turn.
+
+   - **If ToolSearch returned `mcp__ccd_session__start_session`**, the router must start in the bot's environment, and the card starts in your session's cloud environment (its environment picker may offer only **Default**, tested). If `get_environment` (no `environment_id`) shows **Switchboard <username>** is already your environment, skip the move. Otherwise move **this** session onto it: call `get_environment` with the new `environment_id`, then `switch_environment` with that `environment_id`, mode `"network_only"`, and its `switch_statement` copied exactly. Before the call, say one line: "Moving this session to **Switchboard <username>** so the router starts there, approve it in the prompt 👇". Then propose the router as a card: title `Switchboard router <username>`, `initiation` `"user_asked"`, that prompt. Then send:
 
      > 🚀 Next, open **Options** on the **Suggested task** card below 👇
      > - 🧠 Model: **Haiku** (**CHANGE THIS ONE**, to use fewer tokens)
@@ -88,17 +103,23 @@ For **Customize**, ask follow-ups with `AskUserQuestion` (environment: new or ex
 
      If the switch is refused or declined, use the **Otherwise** path below instead of the card.
 
-   - **Otherwise**, send:
+   - **Otherwise** (on the web), send:
 
      > 🚀 Open [claude.ai/code](https://claude.ai/code) → new session, with:
      > - 🧠 Model: **Haiku** (**CHANGE THIS ONE**, to use fewer tokens)
      > - 📦 Environment: **Switchboard <username>**
-     > - 📁 Repo: **switchboard**
+     > - 📁 Repo: **<repo>** (check)
      > - ⚡ Permissions: **Auto**
      >
      > Then paste the prompt below.
 
-     Then give the prompt in a code block.
+     Then give the prompt in a code block, and after it this line:
+
+     > 💡 Have the Claude desktop app? Open this session there and tell me **card**: I'll give you a one-click **Start session** button instead.
+
+     If they say **card** (or ask for the button), run the ToolSearch again and take the card path if the tool is there now. If it still isn't, say in one line that the button only appears while this session is open in the desktop app.
+
+   If the person asks you to start the router yourself, don't use `create_session` straight away. Say in one line that a router you start asks them to approve every new chat, and offer the desktop-app card or starting it themselves. Use `create_session` only if they still want it, with the router prompt and model they chose.
 
    Add one line: "⚡ Auto mode lets it open a chat session per conversation without asking you each time. 👀 If it asks to approve `telegram-relay`, approve it once."
 
