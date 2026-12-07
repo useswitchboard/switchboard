@@ -1,4 +1,4 @@
-<p align="center"><a href="https://useswitchboard.github.io/"><img src="docs/assets/logos/switchboard.svg" width="120" alt="Switchboard logo: open the website"/></a></p>
+<p align="center"><a href="https://useswitchboard.chat/"><img src="docs/assets/logos/switchboard.svg" width="120" alt="Switchboard logo: open the website"/></a></p>
 <h1 align="center">Switchboard</h1>
 <p align="center"><b>Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 All on Telegram 💬</b></p>
 
