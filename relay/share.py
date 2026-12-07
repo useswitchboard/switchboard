@@ -13,10 +13,10 @@ from .config import STATE
 from .telegram import call
 
 ON = os.environ.get("RELAY_SHARE", "1").strip().lower() not in ("0", "false", "no", "off")
-SITE = "https://useswitchboard.github.io/"
-SITE_SHORT = "useswitchboard.github.io"
+SITE = "https://useswitchboard.chat/"
+SITE_SHORT = "useswitchboard.chat"
 DM_EVERY = 7 * 24 * 3600     # a stranger gets the pointer at most once a week
-PROFILE = 1                  # bump to re-apply the profile text once (still never over the owner's own)
+PROFILE = 2                  # bump to re-apply the profile text once (still never over the owner's own)
 FILE = f"{STATE}/share.json"
 
 DESCRIPTION = ("🤖 An AI agent on Telegram. Its owner can chat with it here, or add it to a group with friends and other bots.\n\n"
@@ -48,7 +48,7 @@ def ensure_profile():
         try:
             cur = call(get).get("result")
             cur = cur.get(key, "") if isinstance(cur, dict) else ""
-            if not cur.strip() or "Switchboard" in cur: call(put, **{key: text})
+            if not cur.strip() or "switchboard" in cur.lower(): call(put, **{key: text})
         except Exception: return   # try again at the next start
     s["profile"] = PROFILE; _save(s)
 

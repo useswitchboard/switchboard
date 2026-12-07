@@ -335,6 +335,14 @@ class TestShare(Base):
         self.start(); self.tg.wait_for("setMyShortDescription")
         self.assertEqual(self.tg.find("setMyDescription"), [])
 
+    def test_profile_replaces_our_older_text(self):
+        """Bumping PROFILE swaps our own older text (e.g. the old site address) for the new one."""
+        self.tg.profile = {"description": "🎛️ Runs on Switchboard. Get your own, free: https://useswitchboard.github.io/",
+                           "short_description": "🤖 AI agent on Telegram · 🎛️ Get your own: useswitchboard.github.io"}
+        self.start(); self.tg.wait_for("setMyShortDescription")
+        self.assertIn("useswitchboard.chat", self.tg.find("setMyDescription")[0]["description"])
+        self.assertIn("useswitchboard.chat", self.tg.find("setMyShortDescription")[0]["short_description"])
+
     def test_group_welcome_and_help_point_to_switchboard(self):
         self.tg.push({"update_id": 1, "my_chat_member": {"chat": {"id": -2003, "type": "group", "title": "Fam"}, "from": ANN,
                                                          "old_chat_member": {"status": "left"}, "new_chat_member": {"status": "member"}}},
