@@ -33,7 +33,7 @@ A **router** session runs the bot: it stays up and wakes only when a message arr
 Why the person starts it, not you (tested): a session that another session created is always asked before it creates sessions, whatever its mode, and when it runs on Haiku its messages are held for approval too. A router the person starts in Auto mode creates its Opus workers, and messages them, with no prompts.
 
 **First, check this environment.** Call `get_environment` (no `environment_id`). If its variable names include `TELEGRAM_BOT_TOKEN`, it's already set up for a bot:
-- Don't suggest a new environment, and skip steps 1–3.
+- Don't suggest a new environment. Skip steps 1–3, except step 2's repo part: do that first.
 - Ask (`AskUserQuestion`) whether this token's bot is already running somewhere else. Only one poller per token is allowed, so if a router already runs for it, stop and say so. Ask for the bot's username in plain text.
 - If `api.telegram.org` isn't reachable (limited network access, and the host isn't allowed), propose adding it with `update_environment`.
 - Go to step 4, with **this** environment as the router's environment.
@@ -55,19 +55,23 @@ For **Customize**, ask follow-ups with `AskUserQuestion` (environment: new or ex
 
    For an existing bot, send only step 4, and add: "If it's already in a group, remove it and add it back: the change only applies to groups it joins afterwards."
 
-2. **🆕 Environment.** Call `get_environment`, then `create_environment` with:
+2. **📁 Repo, then 🆕 environment.** First the repo. The router needs a switchboard repo **attached** to its session: the repo's `.mcp.json` starts the relay's MCP server (`telegram-relay`). The desktop card copies your session's attached repo, and offers **Cloud** only if there is one (tested). A copy you cloned yourself doesn't count, and someone new can't pick `useswitchboard/switchboard` in the repo picker, which only lists repos their Claude GitHub App reaches (tested). So attach one to **this** session now.
+
+   Call `get_session` (no `session_id`). If its `session_context.sources` already has a `github.com/<owner>/switchboard` repo, use that. Otherwise use `add_repo` with `access` `"push"` (a read-only add attaches nothing, tested):
+   1. Try `owner` `"useswitchboard"`, `repo` `"switchboard"`. It works only for people with access to it. If it's refused, don't retry it.
+   2. Otherwise they need their own copy. Send:
+
+      > 📁 One click, so the bot gets its own copy of Switchboard: open [Fork switchboard](https://github.com/useswitchboard/switchboard/fork) → **Create fork**. Then tell me your **GitHub username**.
+
+      Then call `add_repo` with `owner` their username, `repo` `"switchboard"`, `access` `"push"`. A new fork shows up for Claude right away when their Claude GitHub App covers all their repos (tested).
+   3. If that's refused too, send the tool's reason in one line (usually: give the Claude GitHub App access to the fork), ask them to tell you when it's fixed, and try step 2's call once more. Don't go on without a repo: the router can't run without it.
+
+   Don't clone it or call `register_repo_root`: it only needs to be attached. Check that `get_session` lists it. Below, `<repo>` is that repo's `owner/switchboard`.
+
+   Then the environment. Call `get_environment`, then `create_environment` with:
    - name: `Switchboard <username>`, without the `@` (an `@` in the name causes problems); scope `personal`
    - `allowed_hosts`: `["api.telegram.org"]`, with package managers allowed
-   - `repositories`: this repo, if it's attached to your session
-   - `setup_script`: the script below, exactly. It puts this repo in the folder a session there starts in (`/home/user`), so Claude Code loads its `.mcp.json` (`telegram-relay`) even when the session has no repo attached. Someone new can't attach this repo, because the repo picker only lists repos their Claude GitHub App can reach (tested). If the setup link names a branch other than `main` (`…/blob/<branch>/SETUP.md`), add `-b <branch>` after `--depth 1`.
-
-     ```bash
-     #!/bin/bash
-     set -e
-     # Switchboard: clone the repo where sessions start, so Claude Code loads its .mcp.json
-     cd /home/user
-     [ -f .mcp.json ] || { git clone --depth 1 https://github.com/useswitchboard/switchboard /tmp/switchboard && cp -a /tmp/switchboard/. . ; }
-     ```
+   - `repositories`: `<repo>`, so new sessions there start with it
    - `switch_session`: `"none"`
    - `set_environment_variables`: `{"TELEGRAM_BOT_TOKEN": "REPLACE_WITH_BOT_TOKEN"}`. This is a placeholder, not a secret, so the person only replaces the value.
    - No `RELAY_DEV_MODE`, and don't ask about it. They can add it later ([Development mode](https://github.com/useswitchboard/switchboard/blob/main/platforms/claude/ARCHITECTURE.md#development-mode-relay_dev_mode)).
@@ -88,17 +92,7 @@ For **Customize**, ask follow-ups with `AskUserQuestion` (environment: new or ex
 
    First check for the card tool, right now: run ToolSearch `select:mcp__ccd_session__start_session`. Only the Claude desktop app adds it, and only while the person has this session open there: on the web you don't have it, and the same session can gain or lose it when the person switches apps (tested). Don't decide from memory or from an earlier turn.
 
-   - **If ToolSearch returned `mcp__ccd_session__start_session`**, first make sure a switchboard repo is attached to **this** session: the card offers **Cloud** only when the proposing session has an attached repo, otherwise only **This computer** (tested; a copy you cloned yourself doesn't count). Call `get_session` (no `session_id`): if its `session_context.sources` already has a `github.com/<owner>/switchboard` repo, go on. Otherwise attach one yourself with `add_repo`, `access` `"push"` (a read-only add attaches nothing, tested):
-     1. Try `owner` `"useswitchboard"`, `repo` `"switchboard"`. It works only for people with access to it. If it's refused, don't retry it.
-     2. Otherwise they need their own copy. Send:
-
-        > 📁 One click, so I can give you a start button: open [Fork switchboard](https://github.com/useswitchboard/switchboard/fork) → **Create fork**. Then tell me your **GitHub username**.
-
-        Then call `add_repo` with `owner` their username, `repo` `"switchboard"`, `access` `"push"`. The fork shows up for Claude right away when their Claude GitHub App covers all their repos (tested). If it's refused, tell them the tool's reason in one line and use the **Otherwise** path below.
-
-     Don't clone it or call `register_repo_root`: the card only needs the repo attached. Check `get_session` lists it, then go on.
-
-     The router must start in the bot's environment, and the card starts in your session's cloud environment (its environment picker may offer only **Default**, tested). If `get_environment` (no `environment_id`) shows **Switchboard <username>** is already your environment, skip the move. Otherwise move **this** session onto it: call `get_environment` with the new `environment_id`, then `switch_environment` with that `environment_id`, mode `"network_only"`, and its `switch_statement` copied exactly. Before the call, say one line: "Moving this session to **Switchboard <username>** so the router starts there, approve it in the prompt 👇". Then propose the router as a card: title `Switchboard router <username>`, `initiation` `"user_asked"`, that prompt. Then send:
+   - **If ToolSearch returned `mcp__ccd_session__start_session`**, the router must start in the bot's environment, and the card starts in your session's cloud environment (its environment picker may offer only **Default**, tested). If `get_environment` (no `environment_id`) shows **Switchboard <username>** is already your environment, skip the move. Otherwise move **this** session onto it: call `get_environment` with the new `environment_id`, then `switch_environment` with that `environment_id`, mode `"network_only"`, and its `switch_statement` copied exactly. Before the call, say one line: "Moving this session to **Switchboard <username>** so the router starts there, approve it in the prompt 👇". Then propose the router as a card: title `Switchboard router <username>`, `initiation` `"user_asked"`, that prompt. Then send:
 
      > 🚀 Next, open **Options** on the **Suggested task** card below 👇
      > - 🧠 Model: **Haiku** (**CHANGE THIS ONE**, to use fewer tokens)
@@ -114,7 +108,7 @@ For **Customize**, ask follow-ups with `AskUserQuestion` (environment: new or ex
      > 🚀 Open [claude.ai/code](https://claude.ai/code) → new session, with:
      > - 🧠 Model: **Haiku** (**CHANGE THIS ONE**, to use fewer tokens)
      > - 📦 Environment: **Switchboard <username>**
-     > - 📁 Repo: none needed (the environment brings it)
+     > - 📁 Repo: **<repo>** (check)
      > - ⚡ Permissions: **Auto**
      >
      > Then paste the prompt below.
