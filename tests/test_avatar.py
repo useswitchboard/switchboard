@@ -63,6 +63,27 @@ class TestFitToCircle(unittest.TestCase):
         rows = avatar._decode_png(avatar.circle_preview(out))[2]
         self.assertEqual(rows[0][0][:3], (128, 128, 128))
 
+    def test_oversized_pictures_are_not_decoded(self):
+        # a small file can claim a huge picture (every pixel becomes a Python tuple), or unpack to far more data than it
+        # needs: either took the server's memory. Such a picture is uploaded as it is, unfitted.
+        import struct, time, tracemalloc, zlib
+        def png(w, h, extra=0):
+            ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+            co = zlib.compressobj(9); body = b"".join(co.compress(b"\x00" * (w * 4 + 1)) for _ in range(h))
+            body += b"".join(co.compress(bytes(1 << 20)) for _ in range(extra >> 20)) + co.flush()
+            return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + ch(b"IDAT", body) + ch(b"IEND", b"")
+        huge, over, padded = png(16000, 16000), png(1025, 1024), png(4, 4, extra=500 << 20)
+        tracemalloc.start(); t = time.time()
+        try:
+            self.assertIsNone(avatar.fit_to_circle(huge))                    # a small file claiming 256M pixels
+            self.assertIsNone(avatar._decode_png(over))                      # just over the limit
+            img = avatar._decode_png(padded)                                 # 4x4, with 500 MB of zeros after it
+            self.assertEqual(img[:2], (4, 4))
+            self.assertLess(tracemalloc.get_traced_memory()[1], 50_000_000)   # peak under 50 MB (each of these needed GBs)
+        finally: tracemalloc.stop()
+        self.assertLess(time.time() - t, 60)
+        self.assertIsNotNone(avatar._decode_png(png(64, 64)))               # a normal picture still decodes
+
 
 if __name__ == "__main__":
     unittest.main()

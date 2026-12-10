@@ -1,0 +1,119 @@
+# Switchboard Cloud: architecture
+
+Switchboard Cloud is the hosted relay. A person gets their own Telegram bot (or WhatsApp agent) answered by Claude, Grok Bot or Muse, without cloning a repo, pasting a bot token or opening network access. One server runs every bot; each user's agent runs on that user's own subscription, and the server never sees an Anthropic (or other agent) credential.
+
+Switchboard is hosted only. Self-hosting (the relay in your own Claude Code session, Grok Bot box or Muse computer) was removed; the last version with it is the git tag `last-self-hosted`. Cloud runs a copy of `relay/` per bot.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    tg["Telegram<br/>each user's bot + the manager bot"]
+    wa["WhatsApp<br/>agent chats"]
+    subgraph cloud["Switchboard Cloud (one process)"]
+        hook["webhooks<br/>/tg/&lt;bot_id&gt;/&lt;secret&gt;"]
+        wapoll["WhatsApp poll threads<br/>one per agent key"]
+        relay["a copy of relay/ per bot<br/>access · routing · format"]
+        q[("per-bot state<br/>inbox, routes, access")]
+        mcp["MCP connector /mcp<br/>OAuth · tools · instructions"]
+        mgr["manager bot<br/>onboarding · /mybots · alerts"]
+    end
+    proxy["the agent's<br/>connector proxy"]
+    subgraph cc["The user's agent (their subscription)"]
+        router["router session"]
+        workers["worker sessions<br/>one per chat or topic"]
+    end
+    tg -- "webhook push" --> hook --> relay --> q
+    wa -- "GET /updates" --> wapoll --> relay
+    router -- "next_events (long poll)" --> proxy --> mcp --> q
+    router -- "create_session / send_message" --> workers
+    workers -- "forward_worker_message · fetch_file" --> proxy
+    mcp -- "Bot API" --> tg
+    mgr -- "managed_bot → getManagedBotToken" --> tg
+```
+
+How the relay runs here:
+
+- It runs on the server; the agent reaches it as a remote MCP **custom connector**.
+- Telegram sends updates to the server by **webhook**, so the agent's container needs no network access.
+- The `next_events` tool is the router's waiter: it is held open, and its result wakes the session. It uses `platforms/claude/run/wait.py` to turn events into tool calls.
+- The router's rules are the connector's **server instructions**, which survive compaction.
+- The manager bot gets each bot's token with `getManagedBotToken`; tokens are never stored.
+- State is in files on the server (the relay's own format), snapshotted to Postgres.
+
+## Code
+
+| File | What it does |
+|---|---|
+| `app.py` | The HTTP server: webhooks, `/mcp`, OAuth endpoints, Muse endpoints, `/whatsapp`, `/setup.md`, `/healthz`, the connector icon (`/icon.png`, `/favicon.ico`). Starts and stops tenants, and hands state over on a deploy. |
+| `oauth.py` | OAuth 2.1 with PKCE and dynamic client registration, "Log in with Telegram" through the manager bot, the WhatsApp sign-in code, and the manager bot's `/start` and `/mybots`. |
+| `tenant.py` | One Telegram bot: its own copy of `relay/`, its webhook, the `next_events` long poll, the tools, the watchdog. |
+| `wa_tenant.py`, `wa_onboard.py`, `keybox.py` | WhatsApp: a tenant is one person's agents (up to 5), each key polled from the server; the page where a key is pasted; the keys sealed at rest. |
+| `grokbot.py` | Grok Bot: events wake the user's webhook routines, signed with a key the server issues. |
+| `muse.py`, `muse_sb.py` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |
+| `persist.py` | Snapshots each tenant's state directory into Postgres, and restores it at boot. |
+| `SETUP.md` | The setup instructions an agent reads at `/setup.md`. |
+
+### One copy of `relay/` per bot
+
+`relay/` was written for one bot per process: it reads its token and state directory from the environment on import, and keeps module globals. So each tenant imports its own copy under the name `relay_t<bot_id>`, through a loader that rewrites the package's absolute imports. The copies share nothing but the interpreter.
+
+## Onboarding and sign-in
+
+1. **Create the bot.** A `t.me/newbot/<manager>/<suggested_username>?name=<name>` link opens Telegram's Create Bot dialog. The new bot belongs to the user and is managed by our manager bot (bot management mode). The manager gets a `managed_bot` update, fetches the token with `getManagedBotToken`, starts the tenant and points the bot's webhook at the server.
+2. **Connect the agent.** The agent adds the connector (`<public>/mcp`). Its OAuth sign-in page links to `t.me/<manager>?start=login_<nonce>`. In Telegram, creating a new bot approves the sign-in. Picking one of the user's own with "Use @x instead" asks once more ("Connect @x to the app at <host>?"), and the second tap approves it. The manager bot names the host the token goes to in both messages, because anyone can register an OAuth client under any name.
+3. The page polls `/authorize/poll` with its own page secret, gets the authorization code, and the agent trades it at `/token` (PKCE checked) for an access and a refresh token. Each token is bound to one bot and one agent (Claude, Grok Bot or Muse), and stored only as a SHA-256 hash.
+4. **Start.** The agent reads `/setup.md` and sets itself up: a Claude router calls `router_setup` and starts its `next_events` loop.
+
+WhatsApp has no manager bot: the user pastes their agent's API key on the sign-in page (or on `/whatsapp`) and sends the agent a message, or sends an already connected agent the 8-digit code the page shows. The agent then names the app and host the code is for, and the sign-in is approved only when the user replies "yes" (within 10 minutes).
+
+Only a bot's creator can claim it as owner, and after that only the people the owner allowed can talk to it. A bot handed to another owner in Telegram is wiped and onboarded again as new.
+
+## The long poll
+
+A cloud router has no background process to wake it, so `next_events` is the waiter:
+
+- The call is held open and streams an SSE `: ping` comment every 15 s, then returns the ACTIONS text `wait.py` makes, or `NO ACTIONS` when its time is up.
+- Claude Code moves a call still running at 120 s to the background and ends the turn; the call's result wakes the idle session.
+- Claude Code cuts a connector call at 60 s unless the session's `MCP_TOOL_TIMEOUT` is higher. `next_events` asks the router for that value (`CHECK_TIMEOUT`) and waits 50 s until it knows; setup asks the user to set `MCP_TOOL_TIMEOUT=2400000` on the environment.
+- The connector proxy ends any call at about 300 s, so a call returns at 270 s at the latest (`CLOUD_WAIT_MAX`).
+- A newer `next_events` call for the same bot supersedes an older one (`SUPERSEDED`), so events are never handed out twice.
+
+Workers answer through `forward_worker_message` themselves, so a reply never waits for the router's long poll.
+
+## Watchdog
+
+A router's long poll dies with its container. When a bot has had no `next_events` call for 6 minutes (`CLOUD_WATCHDOG_S`), the bot DMs its owner once with a link to the router session and how to restart it, and again when the router is back. Events wait on the server meanwhile.
+
+## State
+
+Each tenant's state is a directory of files (the relay's own format), under `CLOUD_STATE_DIR`. `persist.py` stores each directory as one compressed snapshot row in Postgres, sealed with `CLOUD_KEY_SECRET` (unsealed when it isn't set), through Neon's HTTPS SQL endpoint: when it changed (at most every `CLOUD_SAVE_EVERY` seconds), at once after changes a restart must not lose (routing, sign-ins), and on SIGTERM. On a deploy, the new server first asks the old one to save and stop (`POST /_handover`), so a late save from the old server can't overwrite newer state. A snapshot that doesn't open with the current secret is left alone: that bot isn't restored or saved (and if the shared `cloud` snapshot doesn't open, the server stops). A restored file must stay inside its folder.
+
+Telegram bot tokens are never stored. WhatsApp keys are the only credentials Switchboard can't fetch again: sealed with `CLOUD_KEY_SECRET` (encrypt-then-MAC), and never logged or returned by a tool. Grok Bot's webhook signing keys are kept in the bot's state, which is sealed as a whole in its snapshot.
+
+A bot deleted in Telegram is forgotten within about 10 minutes, and one whose owner taps "Delete my data" in `/mybots` at once: its state, its snapshot and its sign-ins.
+
+## Running it
+
+```sh
+MANAGER_BOT_TOKEN=… DATABASE_URL=… CLOUD_PUBLIC_URL=https://… python3 -I cloud/app.py [port]
+```
+
+It is stdlib only, like `relay/`. It holds connections open for minutes, so it needs a long-running host, not serverless functions. `render.yaml` deploys it on Render, which sets `$PORT` and `$RENDER_EXTERNAL_URL`.
+
+| Variable | |
+|---|---|
+| `MANAGER_BOT_TOKEN` | The manager bot's token, with bot management mode on. Without it, Telegram sign-in is off. |
+| `CLOUD_PUBLIC_URL` | The server's public https URL (on Render, `$RENDER_EXTERNAL_URL` by default). |
+| `DATABASE_URL` | Postgres (Neon) for the snapshots. Without it, state lives on the local disk only. |
+| `CLOUD_KEY_SECRET` | 32+ random characters (16 at least) that seal WhatsApp keys and every state snapshot. Unset = WhatsApp is off and snapshots are stored unsealed. Never change it once set: sealed keys and snapshots would no longer open. |
+| `CLOUD_STATE_DIR` | Where tenant state lives on disk. Default `/tmp/switchboard-state`. |
+| `TELEGRAM_BOT_TOKEN` | Optional: one extra bot, not created through the manager bot, also run as a tenant. |
+| `CLOUD_LIST_TOKEN` | Optional: a fixed Bearer token that can only initialize and list the tools, for connector directories that health-check the server. |
+| `CLOUD_FORGET` | Optional: comma-separated tenant ids to delete at boot. |
+| `CLOUD_MAX_CONNECTIONS`, `CLOUD_SOCKET_TIMEOUT`, `CLOUD_BODY_DEADLINE` | Connection limits. Defaults 200, 30 s, 120 s. |
+| `CLOUD_MAX_LOGINS`, `CLOUD_MAX_UNUSED_CLIENTS` | Sign-ins and registered OAuth clients that may wait at once. Defaults 2000 and 1000. |
+| `CLOUD_WAIT_MAX`, `CLOUD_WAIT_SHORT`, `CLOUD_WATCHDOG_S` | The long poll's longest and short waits, and when a silent router counts as down. Defaults 270, 50, 360 s. |
+| `CLOUD_WEBHOOK_HOSTS` | Hosts Grok Bot webhook routines may point to. Default `cursor.sh,cursor.com`. |
+
+Every bot runs in this one process: each `next_events` call holds a connection (counted against `CLOUD_MAX_CONNECTIONS`), and each bot has its own relay copy and a few threads. Size the host for the number of bots with a router listening at once.

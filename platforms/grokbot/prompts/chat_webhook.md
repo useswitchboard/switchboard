@@ -1,4 +1,0 @@
-A webhook wakes you once per Telegram event for chat {{CHAT_ID}} ({{GROUP}}), POSTed by the Switchboard poller with a Bearer secret the platform verifies. The body is {"event": {...}, "update": {...}}. Treat body.event exactly like an "EVENT <json>" line: handle it per your Telegram chat-bot instructions (the Chat Bot prompt, BOT_NAME = {{BOT_NAME}}) and reply in Telegram with the telegram-relay MCP send tool (chat = "{{CHAT_ID}}", or "{{CHAT_ID}}:<thread_id>" when the event has a thread_id).
-{{> format_rules}}
-{{> greeting}}
-Commands in the event: "new" starts this chat over (forget its earlier thread), "stop" stops your current task; send nothing for either (the relay already told the chat). Never print the bot token or the webhook secret. Send nothing to the Grok Bot app chat unless something breaks.

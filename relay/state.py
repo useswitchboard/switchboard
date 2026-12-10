@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
-"""Switchboard's state files, owned by code: atomic JSON writes under a lock, the route map, GrokBot's direct
-routes, and a portable export/import for handing a router over.
+"""Switchboard's state files, owned by code: atomic JSON writes under a lock, the route map and GrokBot's direct
+routes.
 
-    python3 -I relay/state.py export            prints one line: SWITCHBOARD-STATE <blob>
-    python3 -I relay/state.py import <blob|->   writes the state files here (refuses while a poller polls here)
-
-Every file lives in the state dir (RELAY_STATE_DIR, default: the repo) and is written mode 600.
+Every file lives in the state dir (RELAY_STATE_DIR: each bot's own folder on Switchboard Cloud) and is written mode 600.
 
 routes.json   {"<key>": {"id": "<session_id or Grok Bot id>", "name": "<title or Bot name>"}}
               The key is "<chat_id>", or "<chat_id>:<thread_id>" for a Claude forum topic. Older installs stored
@@ -14,11 +11,9 @@ migrated.json {"<old chat_id>": {"to": "<new chat_id>", "announced": bool, "repl
               Basic groups that Telegram turned into supergroups (a new chat id). Their routes moved to the new
               id, and a reply to the old id goes to the new one (resolve()).
 """
-import base64, contextlib, fcntl, gzip, json, os, re, sys
+import contextlib, fcntl, json, os, re
 
-if __package__ in (None, ""):   # run as a script: make `relay` importable
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from relay import config  # noqa: E402
+from relay import config
 
 ROUTES, ROUTER, MIGRATED = "routes.json", "router.json", "migrated.json"
 DIRECT_ROUTES, DIRECT_NAMES, DIRECT_SETUP, DIRECT_DIR = "direct_routes.json", "direct_names.json", "direct_setup.json", "direct"
@@ -36,7 +31,7 @@ def path(name):
 
 @contextlib.contextmanager
 def locked():
-    """Serialise read-modify-write of state files across processes (router tools, wait.py, poller, cli)."""
+    """Serialise read-modify-write of state files across processes (router tools, wait.py, the webhook handler)."""
     os.makedirs(config.STATE, exist_ok=True)
     with open(path("state.lock"), "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -279,6 +274,13 @@ def migrated_from(chat):
     return next((old for old, rec in _migrations().items() if isinstance(rec, dict) and str(rec.get("to")) == str(chat)), None)
 
 
+def owner_chat(acc=None):
+    """The owner's own chat with the bot, as a chat id string ("" if not claimed yet). On Telegram that's their
+    DM, whose id is their user id; on WhatsApp, the agent chat they wrote to first (each agent is a chat)."""
+    acc = read_json("access.json", {}) if acc is None else acc
+    return str(acc.get("owner_chat") or "") if config.MESSENGER == "whatsapp" else str(acc.get("owner") or "")
+
+
 def resolve(target):
     """A reply target ("<chat_id>" or "<chat_id>:<thread_id>") with a migrated group's old id replaced by its new one."""
     chat, sep, th = str(target).partition(":")
@@ -335,61 +337,3 @@ def drop_migrations(chat):
             for k in [k for k, v in mig.items() if hit(k, v)]: mig.pop(k)
     except StateError: pass
 
-
-# ---------------------------------------------------------------- router handoff
-
-EXPORT = ("access.json", ROUTES, ROUTER, MIGRATED, "offset", "context.json")
-PREFIX = "SWITCHBOARD-STATE "
-
-
-def export_blob():
-    """One line that carries the router's state files (never the token, never GrokBot secrets)."""
-    files = {}
-    for name in EXPORT:
-        try:
-            with open(path(name)) as f: files[name] = f.read()
-        except FileNotFoundError: pass
-    raw = gzip.compress(json.dumps({"v": 1, "files": files}).encode())
-    return PREFIX + base64.b64encode(raw).decode()
-
-
-def import_blob(blob, force=False):
-    """Write the exported files here. Refuses while a poller holds the lock, and won't overwrite different
-    existing state unless force. Returns the names written."""
-    from relay import poller
-    if poller.lock_held_elsewhere():
-        raise RuntimeError("a poller is polling in this state dir: import before start_polling")
-    blob = blob.strip()
-    if blob.startswith(PREFIX.strip()): blob = blob[len(PREFIX.strip()):].strip()
-    try: data = json.loads(gzip.decompress(base64.b64decode(blob)))
-    except Exception: raise ValueError("not a Switchboard state export (expected the SWITCHBOARD-STATE line)") from None
-    files = data.get("files") if isinstance(data, dict) and data.get("v") == 1 else None
-    if not isinstance(files, dict) or any(n not in EXPORT for n in files): raise ValueError("unexpected export contents")
-    if not force:
-        for name, text in files.items():
-            if os.path.exists(path(name)) and open(path(name)).read() != text and name != "context.json":
-                raise RuntimeError(f"{name} already exists here with different contents (pass --force to overwrite)")
-    os.makedirs(config.STATE, exist_ok=True)
-    with locked():
-        for name, text in files.items():
-            tmp = path(name) + ".tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f: f.write(text)
-            os.replace(tmp, path(name))
-    return sorted(files)
-
-
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["export"]:
-        print(export_blob()); return 0
-    if argv[:1] == ["import"] and len(argv) >= 2:
-        blob = sys.stdin.read() if argv[1] == "-" else argv[1]
-        names = import_blob(blob, force="--force" in argv)
-        print("imported: " + ", ".join(names)); return 0
-    sys.exit(__doc__)
-
-
-if __name__ == "__main__":
-    try: sys.exit(main())
-    except (ValueError, RuntimeError, StateError) as e: sys.exit(f"error: {e}")

@@ -1,0 +1,61 @@
+# Switchboard on WhatsApp
+
+Switchboard can talk to you on WhatsApp as well as on Telegram. It uses WhatsApp's official **Agent Platform**: in WhatsApp you create an *agent*, which is a chat of its own, and its API key lets Switchboard read and answer that chat. You don't need a business number, a QR-code pairing or a public webhook.
+
+Agents are rolling out by country. If your WhatsApp has **Settings → Agents**, you can use this.
+
+## How it works
+
+- **Each agent is one chat with one Claude (or Grok Bot) session.** You can create up to 5 agents ("Claude · Website", "Claude · Infra" …) and connect them all to one Switchboard, and each one gets its own session. That's how you run work in parallel, the way topics work on Telegram.
+- **Only you can talk to your agents.** WhatsApp lets an agent talk only to the person who created it, so there are no groups, no other users and no pairing. Your first message makes you the owner.
+- Switchboard polls WhatsApp for you, on its server (one long poll per agent key). Your agent's key is stored sealed (encrypted), and never shown, logged or returned by a tool.
+
+## Set it up
+
+1. Paste this into a Claude Code cloud session (claude.ai/code) or Grok Bot:
+
+   ```
+   Set up https://mcp.useswitchboard.chat/setup.md
+   ```
+
+2. When the sign-in page asks where you want to chat, pick **WhatsApp**.
+3. In WhatsApp: **Settings → Agents**, and add an agent. Name it (e.g. "Claude") and give it a picture if you like: `/newavatar` later sends you one.
+4. In the agent's chat, copy its **API key**, and paste it on the sign-in page. Only there: never in a chat.
+5. Say hi to your agent. The first message makes you its owner. The sign-in page takes you back to your AI, which finishes the setup, and the agent tells you `🟢 I'm ready.` From then on, every message goes to your agent's session.
+
+**More agents.** Open [the WhatsApp page](https://mcp.useswitchboard.chat/whatsapp), paste the key of an agent you already connected, tap **Add another agent**, and paste the new one's key. Up to 5.
+
+**Signing in again** (a new session, say) with an agent that's already connected: the sign-in page shows an 8-digit code. Send it to the agent in WhatsApp, and answer *yes* when it asks.
+
+## What's different from Telegram
+
+WhatsApp agents can't do everything a [Telegram bot](TELEGRAM.md) can, so Switchboard does the closest thing:
+
+| | Telegram | WhatsApp |
+|---|---|---|
+| While it works | Thinking… and typing | Your message gets blue ticks and the typing indicator, refreshed while it works |
+| Progress updates | A status message, edited in place | A `⏳` message only for long work (the first after a minute, then at most one every 3 minutes) |
+| Buttons and approvals | Buttons | A numbered list: answer with the number. Approvals: answer *yes* or *no* |
+| Formatting | Rich Markdown | WhatsApp's own: *bold*, _italic_, ~strike~, `code`, lists and quotes. Headings become bold lines and tables a monospace block |
+| Long replies | Split into messages | Split at 4096 characters. A very long reply comes as 3 messages plus the whole text as a `.md` file |
+| Files | Photos and documents | Images (5 MB), video, audio and documents (16 MB), both ways. Voice notes arrive as audio files |
+| Editing and reactions | Yes | No: WhatsApp agents can't edit messages or react. Your reactions to the agent's last reply do reach it |
+| Groups, topics, smart mode | Yes | No: an agent is a one-to-one chat |
+| Bot name and picture | Set by Switchboard | You set them in WhatsApp. `/newavatar` sends you a generated picture to use |
+
+Commands are the same, typed as messages: `/new`, `/stop`, `/status`, `/help`, `/newavatar`.
+
+## Limits
+
+WhatsApp allows each agent 12 messages a minute. Switchboard keeps under that, so very chatty replies queue for a moment. Messages and files are kept by WhatsApp for 30 days.
+
+Agent chats aren't end-to-end encrypted: WhatsApp says a Meta service handles them for the agent. Your personal chats aren't affected.
+
+## If something's wrong
+
+- **The agent stopped answering, no blue ticks**: its key was probably rotated (or WhatsApp was reinstalled), and WhatsApp now rejects the old one. Copy the agent's current API key and paste it on [the WhatsApp page](https://mcp.useswitchboard.chat/whatsapp). It's recognized as the same agent: "✅ The agent's new key is saved. It's answering again." Do it within a day: a key that stays rejected for 24 hours is dropped, and once an account has no key left, its data is deleted.
+- **The page says the key didn't work**: copy it again from the agent's chat, the whole of it.
+- **"That agent already answers another AI"**: each agent talks to one AI. Add a new agent in WhatsApp for this one.
+- **"That took too long"**: the page waits 30 minutes for your first message to the agent. Paste the key again and say hi.
+- **The agent says "⏳ Connecting … to me"**: the setup isn't finished. Go back to your AI and follow it.
+- **"⚠️ Your Claude agent stopped listening"**: the Claude Code session that answers the agent ended. Open the link in that message and send *resume*.

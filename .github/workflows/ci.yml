@@ -34,13 +34,3 @@ jobs:
       - name: Run tests
         # Tests talk to a fake Telegram API; never give them a real token.
         run: env -u TELEGRAM_BOT_TOKEN python -m unittest discover -s tests -v
-
-  shell:
-    name: Shell scripts
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check shell syntax
-        run: |
-          git ls-files '*.sh' | xargs -n1 bash -n

@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting! **Never paste your bot token, `access.json`, `routes.json` or chat IDs here.** For a security problem, use [Report a vulnerability](https://github.com/useswitchboard/switchboard/security/advisories/new) instead.
+        Thanks for reporting! **Never paste a WhatsApp agent key, a bot token or chat IDs here.** For a security problem, use [Report a vulnerability](https://github.com/useswitchboard/switchboard/security/advisories/new) instead.
   - type: dropdown
     id: platform
     attributes:
@@ -14,7 +14,7 @@ body:
         - Claude Code Web
         - GrokBot
         - Muse
-        - Other / my own adapter
+        - Other
     validations:
       required: true
   - type: dropdown

@@ -1,4 +1,4 @@
-"""Muse's event spool: where the poller leaves Telegram events for the Muse hooks to pick up, and each chat's recent
+"""Muse's event spool: where the sink leaves Telegram events for the Muse hooks to pick up, and each chat's recent
 conversation.
 
 Muse has no inbound webhook. A hook (a bash script Muse polls every 5 s) starts a worker agent when its queue has new
@@ -14,8 +14,8 @@ The hooks are a fixed set of lanes, made once at setup, so a new Telegram chat n
     <state dir>/muse/history/<chat>.jsonl          the chat's recent messages and the bot's replies: the workers have no
                                                    chat history of their own, so `take` hands them this
 
-The poller writes events; `cli.py take <lane>` reads and moves them; `run/hook.sh` only looks. Nothing here talks to
-Telegram.
+The sink writes events; `take` (run/cli.py) reads and moves them; the hooks' bell (cloud/muse.py) only looks.
+Nothing here talks to Telegram.
 """
 import json, os, re, time
 

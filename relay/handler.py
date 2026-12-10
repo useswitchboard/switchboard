@@ -4,7 +4,7 @@ import html, json, os, random, re, string, sys, time
 
 from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter, load, rate_ok,
                      remember_context, save, take_context)
-from .config import DEV_MODE, STATE
+from .config import STATE, TIME_SCALE
 from .events import emit
 from .identity import generates_avatars, set_avatar, setup_identity, track_bot
 from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, file_info, image_file_id, mark_typing, msg_text, my_title,
@@ -155,7 +155,7 @@ def owner_command(m, text):
             f"Group members can use me: {'yes' if a.get('allowGroupMembers', True) else 'no'} (limit {os.environ.get('RELAY_MEMBER_RATE','20')}/hour)",
             f"Other bots can talk to me: {'yes' if a.get('allowAllBots', True) else 'allowlist only'} (max {os.environ.get('RELAY_BOT_MAX','5')} in a row)",
             f"Groups: {', '.join(g.get('title','?') for g in a.get('groups', {}).values()) or 'none registered'}",
-            ]) + "\n\nChange these in `access.json`."); return True
+            ])); return True
     if cmd in ("/new", "/stop", "/status"):
         ev = {"command": cmd[1:], "chat_id": m["chat"]["id"], "from": m["from"].get("first_name", "")}
         if m.get("is_topic_message") and m.get("message_thread_id"): ev["thread_id"] = m["message_thread_id"]
@@ -163,7 +163,7 @@ def owner_command(m, text):
         if cmd in ("/new", "/stop"): clear_activity(key); telegram.clear_progress(key)   # no "⏳ …" left behind
         if cmd == "/stop": mark_stopped(key)   # from now on the agent's late output for this conversation is dropped
         answered = emit(ev, {}) is True
-        if cmd == "/status" and answered: return True   # the poller already sent the status: no "Checking…" after it
+        if cmd == "/status" and answered: return True   # the platform's sink already sent the status: no "Checking…" after it
         if cmd != "/stop":
             send(m["chat"]["id"], {"/new": "🆕 Starting a fresh session for this chat…", "/status": "📊 Checking sessions…"}[cmd]); return True
         ids = send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly
@@ -195,7 +195,18 @@ WELCOMED = {}   # chat id -> [(chat, message_id)] of the join notices sent this 
 # A join into a supergroup may be a migration whose service messages Telegram delivers a moment later (seen live:
 # about 2s, in the next batch). Its welcome, owner notice and group_added wait JOIN_WAIT seconds; a migration in
 # that time cancels them, so nothing is posted and deleted again. chat id -> (due time, welcome args)
-JOIN_WAIT = 5
+JOIN_WAIT = 5 * TIME_SCALE
+CLAIMER = lambda: None   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
+
+
+def make_owner(uid, commands=True):
+    """uid owns the bot: only they can DM it. The owner claim does this on the first DM; Switchboard Cloud does it as
+    soon as it starts a bot whose creator it knows, so the creator's first message already reaches the agent.
+    commands=False leaves the command menu to the caller (the cloud sets it later in start, after the webhook)."""
+    a = load()
+    a["allowFrom"] = [str(uid)]; a["owner"] = str(uid); a["dmPolicy"] = "allowlist"; a.setdefault("pending", {}); save(a)
+    if commands: set_commands()   # swap the /start-only menu for the full one
+    return a
 PENDING_JOINS = {}
 MOVE_DIRS = ("thread", "typing", "stopped")       # per-chat state that stays valid in the new chat
 DROP_DIRS = ("quote", "maybemsg", "progress")     # message ids of the old chat: they mean nothing in the new one
@@ -312,7 +323,7 @@ def _welcome(chat, title, wname, owner, u, admin=False):
 
 def flush_joins(now=None):
     """Welcome the supergroup joins that waited JOIN_WAIT with no migration. Returns the seconds until the next one
-    is due (the poller polls no longer than that), or None when none is waiting."""
+    is due, or None when none is waiting."""
     now = time.time() if now is None else now
     for k, (due, args) in list(PENDING_JOINS.items()):
         if due <= now:
@@ -414,9 +425,6 @@ def handle(u):
                  "text": ("[approval] " if approval else "[button] ") + data}
             if approval: d["by_owner" if is_owner else "by_approver"] = True
             if ch["type"] != "private": d["group"] = ch.get("title")
-            if DEV_MODE and ch["type"] == "private" and tapper == str(acc.get("owner") or ""):
-                d["dev"] = True   # development mode: the router may handle a tap on its own question
-                d["reply_to"] = msg_text(cm, "[non-text]")[:500]   # the tapped message, so the router can tell if it asked
             emit(d, u)
         return
     if migration_of(u.get("message")):
@@ -516,10 +524,13 @@ def handle(u):
     text = msg_text(m, "[non-text message]")
     a = load()
     if not a.get("allowFrom") and m["chat"]["type"] == "private":
-        # Owner claim: the first person to DM a fresh bot becomes its owner. No config needed.
-        a["allowFrom"] = [uid]; a["owner"] = uid; a["dmPolicy"] = "allowlist"; a.setdefault("pending", {}); save(a)
-        setup_identity(a); set_commands()   # swap the /start-only menu for the full one
-        send(m["chat"]["id"], f"👋 Hi {m['from'].get('first_name','')}! You're now this bot's owner. Only you can talk to me here. Send me anything to get started.")
+        # Owner claim: the first person to DM a fresh bot becomes its owner. No config needed. Where the bot's creator
+        # is known (CLAIMER), only they can: anyone else who finds the bot first gets no answer.
+        claimer = CLAIMER()
+        if claimer is not None and str(uid) != str(claimer): return
+        a = make_owner(uid)
+        setup_identity(a)
+        send(m["chat"]["id"], f"👋 Hi {m['from'].get('first_name','')}! You're now this bot's owner. Only you can talk to me here. You can also add me to a group chat so I can chat with other people or agents. Send me anything to get started.")
         emit({"owner_claimed": uid, "chat_id": m["chat"]["id"], "from": name}, u)
         return
     if uid in a["allowFrom"] and owner_command(m, text): return
@@ -529,7 +540,6 @@ def handle(u):
         _put_image(d, m, m.get("reply_to_message"))
         r = m.get("reply_to_message")
         if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
-        if DEV_MODE and uid == str(a.get("owner") or ""): d["dev"] = True   # development mode: the router may handle this owner DM itself
         emit(d, u)
     elif a["dmPolicy"] == "pairing":
         code = next((c for c, v in a["pending"].items() if v["id"] == uid), None)

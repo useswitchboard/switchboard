@@ -2,7 +2,7 @@
 images, forum topics, and the typing indicator / Thinking… placeholder."""
 import json, os, random, re, sys, threading, time, urllib.parse, urllib.request
 
-from .config import API, BASE, CTX, EFFECTS, STATE, TOKEN, TYP
+from .config import API, BASE, CTX, EFFECTS, STATE, TIME_SCALE, TOKEN, TYP
 from .format import hard_breaks, normalize
 
 
@@ -222,6 +222,8 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     th = th_override or reply_thread(chat, agent=claim_pending)
     key = _key(chat, th)
     if claim_pending and late(key, reply_to): return []
+    if claim_pending:   # no "typing" while the reply goes out: one sent after it would show under the reply for ~5 s
+        _REFRESHED.setdefault(key, [0, 0])[0] = time.time() + SEND_HOLD
     claimed = False   # this reply answers a smart-mode message it claims itself (never counted as pending)
     quote = None
     if claim_pending:
@@ -251,7 +253,26 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     for name, data in files:
         ids.append(_mid(upload("sendDocument", "document", name, data, chat_id=chat, **base)))
     if claim_pending and not claimed: answered(key)
+    if claim_pending and key in _REFRESHED: _REFRESHED[key][0] = time.time()   # still pending: typing resumes in TYPING_EVERY
     return ids
+
+def send_file(chat, path, caption=None, thread_id=None):
+    """The send_file tool: images up to 10 MB as photos, anything else as a document. Returns a status line."""
+    chat = str(chat); th = str(thread_id) if thread_id else None
+    if ":" in chat: chat, th = chat.split(":", 1)
+    if not th: th = reply_thread(chat) or None
+    key = _key(chat, th)
+    if late(key): return STOPPED
+    photo = os.path.splitext(path)[1].lower() in (".jpg", ".jpeg", ".png", ".webp") and os.path.getsize(path) <= 10 * 1024 * 1024
+    method, field = ("sendPhoto", "photo") if photo else ("sendDocument", "document")
+    p = {"chat_id": chat}
+    if caption: p["caption"] = caption[:1024]
+    if th: p["message_thread_id"] = th
+    quote = take_quote(key)   # like send: the file answers the oldest request waiting in its chat or topic
+    if quote: p["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
+    r = upload(method, field, os.path.basename(path).replace('"', "_"), open(path, "rb").read(), **p)
+    answered(key)
+    return f"sent file, message_id={r['result']['message_id']}"
 
 def edit_message(chat, message_id, text, buttons=None, approval=False, parse_mode="HTML"):
     """Edit a message the bot sent (classic HTML with plain-text fallback); buttons replace the keyboard."""
@@ -528,7 +549,8 @@ def my_title(chat):
 # Each agent reply answers one request; the indicators stop when none is left, on Stop or /stop, or after
 # RELAY_TYPING_TTL seconds (default 900) with no activity. After STILL_WORKING_AFTER seconds with no activity,
 # a private chat's placeholder says "Still working…", so a long task (or a stuck one) is visible as such.
-TYPING_EVERY, DRAFT_EVERY, STILL_WORKING_AFTER = 4, 10, 180
+TYPING_EVERY, DRAFT_EVERY, STILL_WORKING_AFTER = 4 * TIME_SCALE, 10 * TIME_SCALE, 180
+SEND_HOLD = 30   # longest a reply may take to go out before typing resumes anyway
 STILL_WORKING = "⏳ Still working…"
 _REFRESHED = {}
 
@@ -554,7 +576,7 @@ def typing_loop():
         for f in sorted(os.listdir(TYP)) if os.path.isdir(TYP) else []:
             try: activity_tick(f)
             except Exception: pass   # one chat failing (left, blocked…) never stops the others
-        time.sleep(1)
+        time.sleep(TIME_SCALE)
 
 def activity_tick(key, now=None):
     """Refresh one conversation's indicators: typing every 4 s, the Thinking… draft every 10 s."""
@@ -603,6 +625,11 @@ def mark_typing(chat, thread=None):
     clear_stopped(key)   # a new request: the agent's answers count again
     n = _pending(key) + 1
     open(f"{TYP}/{key}", "w").write(str(n))
+    last = _REFRESHED.setdefault(key, [0, 0])
+    if time.time() - last[0] >= TYPING_EVERY:   # show typing at once, with the Thinking… bubble, not on the loop's next tick
+        last[0] = time.time()
+        try: call("sendChatAction", chat_id=chat, action="typing", **({"message_thread_id": thread} if thread else {}))
+        except Exception: pass
     if not thread: start_thinking(chat)
 
 def answered(key):

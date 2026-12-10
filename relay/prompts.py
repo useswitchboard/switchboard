@@ -8,8 +8,14 @@ Names: "claude/worker" is platforms/claude/prompts/worker.md, and a bare name su
 relay/templates/format_rules.md (shared by every platform).
 In a template, {{VAR}} is a variable (capitals, digits and _), and {{> name}} includes another template.
 Rendering fails if a variable is missing, so a half-filled prompt never goes out.
+One template serves Telegram and WhatsApp: {{MESSENGER}} needs no value, it is the messenger this relay speaks
+("Telegram" or "WhatsApp"), and the shared format rules say what WhatsApp can't show.
 """
 import os, re, sys
+
+if __package__ in (None, ""):   # run as a script: make `relay` importable
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from relay import config  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VAR = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
@@ -20,8 +26,10 @@ def template_path(name):
     if not re.fullmatch(r"[a-z0-9_]+(/[a-z0-9_]+)?", name): raise ValueError(f"bad template name {name!r}")
     if "/" in name:
         platform, base = name.split("/")
-        return os.path.join(ROOT, "platforms", platform, "prompts", base + ".md")
-    return os.path.join(ROOT, "relay", "templates", name + ".md")
+        path = os.path.join(ROOT, "platforms", platform, "prompts", base + ".md")
+    else:
+        path = os.path.join(ROOT, "relay", "templates", name + ".md")
+    return path
 
 
 def source(name, _seen=()):
@@ -33,11 +41,12 @@ def source(name, _seen=()):
 
 
 def variables(name):
-    """The variables a template needs, in order of first use."""
-    return list(dict.fromkeys(VAR.findall(source(name))))
+    """The variables a template needs, in order of first use (MESSENGER is filled in by itself)."""
+    return [v for v in dict.fromkeys(VAR.findall(source(name))) if v != "MESSENGER"]
 
 
 def render(name, **values):
+    values.setdefault("MESSENGER", "WhatsApp" if config.MESSENGER == "whatsapp" else "Telegram")
     text = source(name)
     missing = [v for v in variables(name) if v not in values]
     if missing: raise KeyError(f"{name} needs {', '.join(missing)}")

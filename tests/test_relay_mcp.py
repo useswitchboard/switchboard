@@ -2,12 +2,12 @@
 
 Run (always without a real token): env -u TELEGRAM_BOT_TOKEN python3 -m unittest discover -s tests -v
 """
-import asyncio, importlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest
+import asyncio, base64, importlib, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
-from fake_telegram import FAKE_TOKEN, ROOT, FakeTelegram, clean_env
+from fake_telegram import FAKE_TOKEN, ROOT, TIME_SCALE, FakeTelegram, clean_env
 
-SERVER = os.path.join(ROOT, "relay", "server.py")
+SERVER = os.path.join(ROOT, "tests", "harness", "server.py")
 OWNER, STRANGER, GROUP, MEMBER = 111, 222, -1009, 333
 G = {"id": GROUP, "type": "supergroup", "title": "Team"}
 ANN = {"id": OWNER, "first_name": "Ann", "username": "ann"}
@@ -22,6 +22,7 @@ class Proc:
         self.p = subprocess.Popen([sys.executable, "-I", SERVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, env=env, text=True)
         self.msgs = []; self.cv = threading.Condition(); self.err = []; self.raw = []
+        self.state_dir = env.get("RELAY_STATE_DIR", "")
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=lambda: self.err.extend(self.p.stderr), daemon=True).start()
         self.n = 0
@@ -65,6 +66,17 @@ class Proc:
         return self.wait(lambda m: m.get("method") == "notifications/claude/channel", timeout)["params"]
 
     def no_channel(self, timeout=1.5):
+        """No channel event comes from the updates pushed so far. The relay saves its offset only after it has handled
+        an update (and written its event), so once the offset passes the last pushed update, a short grace for the
+        output pipe is enough; without that signal, wait the whole timeout."""
+        tg, off_f, end = getattr(self, "tg", None), os.path.join(self.state_dir, "offset"), time.time() + timeout
+        if tg and tg.last_pushed:
+            while time.time() < end:
+                try:
+                    if int(open(off_f).read() or 0) > tg.last_pushed: timeout = 0.2; break
+                except (OSError, ValueError): pass
+                time.sleep(0.02)
+            else: timeout = 0.05
         try: ev = self.channel(timeout)
         except AssertionError: return
         raise AssertionError(f"unexpected channel event {ev}")
@@ -108,7 +120,7 @@ class Base(unittest.TestCase):
     def start(self, poll=True, expect="polling", **env):
         """A server after the MCP handshake; with poll, also after start_polling, as the router does at setup.
         expect: start_polling's answer (None: don't check it; the test does). It's kept as p.polling."""
-        p = Proc(dict(self.env, **env)); self.procs.append(p); p.handshake()
+        p = Proc(dict(self.env, **env)); self.procs.append(p); p.handshake(); p.tg = self.tg
         if poll:
             r = p.tool("start_polling"); p.polling = r["content"][0]["text"]
             if expect: assert not r.get("isError") and p.polling == expect, r
@@ -135,6 +147,11 @@ class TestProtocolAndTools(Base):
         tools = p.request("tools/list")["result"]["tools"]; names = {t["name"] for t in tools}
         self.assertEqual(names, {"send", "edit", "react", "send_file", "progress", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image", "fetch_file",
                                  "forward_worker_message", "route_set", "route_replace", "worker_lost", "router_setup", "size_check"})
+        for t in tools:   # every tool has a title and says whether it only reads or can overwrite (Claude's directory requires it)
+            a = t["annotations"]; self.assertEqual(t["title"], a["title"]); self.assertIn("readOnlyHint", a)
+            self.assertTrue(a["readOnlyHint"] or "destructiveHint" in a, t["name"])
+        self.assertTrue(next(t for t in tools if t["name"] == "fetch_file")["annotations"]["readOnlyHint"])
+        self.assertTrue(next(t for t in tools if t["name"] == "edit")["annotations"]["destructiveHint"])
         self.assertEqual(p.request("ping")["result"], {})
 
     def test_outbound_only_never_polls(self):
@@ -222,6 +239,20 @@ class TestProtocolAndTools(Base):
         self.assertEqual(self.tg.find("deleteMessage")[0]["message_id"], "1001")
         self.assertFalse(os.path.exists(f"{self.dir}/progress/{OWNER}"))
 
+    def test_a_chat_that_isnt_a_chat_id_is_refused(self):
+        # the chat names files in the state dir: "../access.json" used to delete it, so the next DM claimed the bot
+        p = self.start(poll=False)
+        os.makedirs(f"{self.dir}/progress", exist_ok=True); os.makedirs(f"{self.dir}/stopped", exist_ok=True)
+        for tool, args in (("send", {"text": "hi"}), ("progress", {"text": "x"}), ("claim", {}), ("react", {"message_id": 1, "emoji": "👍"}),
+                           ("edit", {"message_id": 1, "text": "x"}), ("set_group_description", {"text": "x"})):
+            for chat in ("../access.json", "../../other-bot/access.json", f"{OWNER}/../../x", "", "abc"):
+                r = p.tool(tool, chat=chat, **args)
+                self.assertTrue(r.get("isError"), (tool, chat, r)); self.assertIn("not a valid chat", r["content"][0]["text"])
+        r = p.tool("send", chat=OWNER, text="hi", thread_id="../x"); self.assertTrue(r.get("isError"))
+        self.assertTrue(os.path.exists(f"{self.dir}/access.json"))
+        self.assertEqual(self.tg.find("sendMessage"), [])
+        p.ok("send", chat=OWNER, text="hi"); p.ok("send", chat=f"{GROUP}:9", text="hi")   # real chats still work
+
     def test_file_blocks_and_effect(self):
         p = self.start(poll=False)
         p.ok("send", chat=OWNER, text="here you go\nEFFECT: 🎉\nFILE: report.csv\n<<<\na,b\n1,2\n>>>")
@@ -280,11 +311,12 @@ class TestInbound(Base):
         self.assertEqual(self.tg.find("getFile")[0]["file_id"], "small")
         self.assertEqual(m["image_file_id"], "big")   # the full-size photo, for workers in other containers
         deadline = time.time() + 3
-        while open(f"{self.dir}/offset").read() != "11" and time.time() < deadline: time.sleep(0.05)
+        offset = lambda: open(f"{self.dir}/offset").read() if os.path.exists(f"{self.dir}/offset") else None
+        while offset() != "11" and time.time() < deadline: time.sleep(0.05)   # the poller writes it after the event
         self.assertEqual(open(f"{self.dir}/offset").read(), "11")
         self.assertEqual(self.tg.find("setMessageReaction"), [])  # no 👀 in DMs
         self.assertTrue(self.tg.wait_for("sendChatAction", timeout=6))  # typing until we reply
-        p.ok("send", chat=OWNER, text="ok"); n = len(self.tg.find("sendChatAction")); time.sleep(5)
+        p.ok("send", chat=OWNER, text="ok"); n = len(self.tg.find("sendChatAction")); time.sleep(5 * TIME_SCALE)   # longer than the typing refresh
         self.assertEqual(len(self.tg.find("sendChatAction")), n)
         self.assertNotIn("reply_parameters", self.tg.find("sendRichMessage")[0])  # no quote in DMs
 
@@ -805,8 +837,8 @@ def joined(uid, chat, by=ANN, old="left", new="administrator"):
 
 
 def handler_join_wait():
-    """relay/handler.py's JOIN_WAIT: how long a supergroup join's welcome waits for a migration."""
-    return int(re.search(r"^JOIN_WAIT = (\d+)", open(os.path.join(ROOT, "relay", "handler.py")).read(), re.M).group(1))
+    """relay/handler.py's JOIN_WAIT under test: how long a supergroup join's welcome waits for a migration."""
+    return int(re.search(r"^JOIN_WAIT = (\d+)", open(os.path.join(ROOT, "relay", "handler.py")).read(), re.M).group(1)) * TIME_SCALE
 
 
 class TestSupergroupMigration(Base):
@@ -876,10 +908,10 @@ class TestSupergroupMigration(Base):
         """The order seen live: the new supergroup's join in one batch, the migration ~2s later in the next."""
         p = self.start()
         self.tg.push(joined(1, NEWG))
-        time.sleep(2)
+        time.sleep(handler_join_wait() * 0.4)   # live: ~2s of a 5s wait
         self.tg.push(migrate_to(2), migrate_from(3))
         ev = p.channel(); self.assertEqual(ev["meta"]["kind"], "group_migrated")
-        time.sleep(handler_join_wait() + 1)
+        time.sleep(handler_join_wait() * 2)
         p.no_channel()   # no group_added, ever
         self.assertEqual(self.welcomes(), []); self.assertEqual(self.tg.find("deleteMessage"), [])
         self.assertEqual(self.acc()["groups"][str(NEW)]["mode"], "smart")
@@ -889,7 +921,7 @@ class TestSupergroupMigration(Base):
         p = self.start()
         t = time.time(); self.tg.push(joined(1, NEWG))
         self.assertEqual(p.channel()["meta"]["kind"], "group_added")
-        self.assertGreaterEqual(time.time() - t, handler_join_wait() - 1)
+        self.assertGreaterEqual(time.time() - t, handler_join_wait() * 0.9)
         self.assertEqual(len(self.welcomes()), 2)
 
     def test_unknown_group_migration_is_ignored(self):
@@ -1099,8 +1131,9 @@ class TestStop(Base):
         self.assertTrue(p.ok("send_file", chat=OWNER, path=f).startswith(self.DROPPED))
         self.assertEqual(self.tg.calls[before:], [])   # nothing reached Telegram
         # the relay's own notices still go out
+        n = len(self.tg.find("sendRichMessage"))
         self.tg.push({"update_id": 3, **dm(OWNER, "/settings", mid=3)})
-        self.tg.wait_for("sendRichMessage", 2)
+        self.tg.wait_for("sendRichMessage", n + 1)
         self.assertTrue(self.replies()[-1].startswith("**Settings**"))
         # a new message is answered normally
         self.tg.push({"update_id": 4, **dm(OWNER, "just the short version?", mid=4)}); p.channel()
@@ -1172,19 +1205,25 @@ class TestGroupPhotoAndDescription(Base):
         self.tg.wait_for("sendRichMessage"); self.assertIn("funny", self.sent()[-1])
         self.assertEqual(self.tg.find("setChatPhoto"), [])   # no generated grid any more
 
-    def test_set_group_photo_renders_svg(self):
-        if not shutil.which("node"): self.skipTest("node not installed")
-        # relay/render_svg.js needs Playwright and its Chromium; resolve them from relay/, as the script does.
-        if subprocess.run(["node", "-e", "process.exit(+!require('fs').existsSync(require('playwright').chromium.executablePath()))"],
-                          cwd=os.path.join(ROOT, "relay"), capture_output=True).returncode:
-            self.skipTest("playwright or its chromium not installed for node")
-        svg = os.path.join(tempfile.mkdtemp(), "photo.svg")
-        open(svg, "w").write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#fc6"/></svg>')
+    def test_group_photo_is_a_png_or_jpeg_never_an_svg(self):
+        # an SVG used to be rendered by a headless browser on the server: it's refused now, with a clear message
+        d = tempfile.mkdtemp(); svg, png = os.path.join(d, "photo.svg"), os.path.join(d, "photo.png")
+        open(svg, "w").write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512"/></svg>')
+        open(png, "wb").write(b"\x89PNGfake")
         p = self.start(poll=False)
-        res = p.ok("set_group_photo", chat=GROUP, path=svg)
-        self.assertIn("rendered PNG", res)
-        body = self.tg.find("setChatPhoto")[0]["_multipart"]
-        self.assertIn(b"\x89PNG", body); self.assertIn(str(GROUP).encode(), body)
+        r = p.tool("set_group_photo", chat=GROUP, path=svg)
+        self.assertTrue(r["isError"]); self.assertIn("must be a PNG or JPEG", r["content"][0]["text"])
+        self.assertEqual(self.tg.find("setChatPhoto"), [])
+        self.assertEqual(p.ok("set_group_photo", chat=GROUP, path=png), "group photo set")
+        self.assertIn(b"\x89PNGfake", self.tg.find("setChatPhoto")[0]["_multipart"])
+        # a Claude worker's GROUPPHOTO: a base64 PNG is set; an SVG block is refused and the group is told
+        p.ok("route_set", key=str(GROUP), session_id="session_G", title="Team")
+        b64 = base64.b64encode(b"\x89PNGworker").decode()
+        self.assertEqual(p.ok("forward_worker_message", text=f"GROUPPHOTO {GROUP}\nFILE: photo.png base64\n<<<\n{b64}\n>>>"),
+                         "group photo set")
+        self.assertIn(b"\x89PNGworker", self.tg.find("setChatPhoto")[1]["_multipart"])
+        out = p.ok("forward_worker_message", text=f"GROUPPHOTO {GROUP}\nFILE: photo.svg\n<<<\n<svg/>\n>>>")
+        self.assertIn("failed, and the group was told", out); self.assertEqual(len(self.tg.find("setChatPhoto")), 2)
 
     def test_set_group_photo_refuses_state_files_and_sets_description(self):
         p = self.start(poll=False)
@@ -1231,10 +1270,11 @@ class TestPollerSafety(Base):
         sys.path.insert(0, ROOT)
         try:
             with mock.patch.dict(os.environ, env, clear=True):
-                drop(); rm = importlib.import_module("relay.server")
+                drop(); spec = importlib.util.spec_from_file_location("harness_server", SERVER)
+                rm = importlib.util.module_from_spec(spec); spec.loader.exec_module(rm)
                 out = []
                 with mock.patch.object(rm, "write", out.append), mock.patch.object(rm.poller.time, "sleep", lambda s: None), \
-                        mock.patch.object(rm.telegram, "typing_loop", lambda: None):
+                        mock.patch.object(rm.poller.telegram, "typing_loop", lambda: None):
                     self.assertTrue(rm.poller.acquire_lock())
                     t = threading.Thread(target=rm.poller.run, kwargs={"status": rm.status}, daemon=True); t.start(); t.join(10)
                 self.assertFalse(t.is_alive())
@@ -1245,7 +1285,7 @@ class TestPollerSafety(Base):
                 # the token is redacted from anything the server writes
                 self.assertEqual(rm.red(f"x {FAKE_TOKEN} y"), "x *** y")
         finally:
-            sys.path.remove(ROOT); drop()
+            sys.path.remove(ROOT); drop(); sys.modules.pop("poller", None)
 
 
 class TestRouterTools(Base):
@@ -1334,10 +1374,6 @@ class TestInboxAndStartPolling(Base):
             time.sleep(0.1)
         raise AssertionError("timeout")
 
-    def wait_sh(self, timeout=30):
-        env = dict(self.env, RELAY_BATCH_SECS="0.2", RELAY_UNFINISHED_SECS="0.2")
-        return subprocess.run(["bash", os.path.join(ROOT, "platforms", "claude", "run", "wait.sh"), "--raw"], env=env, capture_output=True, text=True, timeout=timeout).stdout
-
     def test_no_polling_until_start_polling(self):
         p = self.start(poll=False); time.sleep(1)
         self.assertEqual(self.tg.find("getUpdates"), [])
@@ -1345,14 +1381,12 @@ class TestInboxAndStartPolling(Base):
         self.assertTrue(self.tg.wait_for("getUpdates"))
         self.assertEqual(p.ok("start_polling"), "already polling")
 
-    def test_events_go_to_inbox_unchanged_and_wait_sh_prints_them(self):
-        self.assertIn("RELAY_DOWN", self.wait_sh())   # nobody polls yet
+    def test_events_go_to_inbox_unchanged(self):
         p = self.start(poll=False); p.ok("start_polling")
         self.tg.push({"update_id": 1, **dm(OWNER, "hello")})
         evs = self.until(self.inbox)
         self.assertEqual(evs, [{"chat_id": OWNER, "from": "Ann @ann", "text": "hello"}])
         p.no_channel(1)   # nothing pushed as a channel event in inbox mode
-        self.assertEqual([json.loads(l) for l in self.wait_sh().splitlines()], evs)
 
     def test_system_events_in_the_inbox_unchanged(self):
         """The exact JSON of the system events: the contract with every platform's router."""
@@ -1380,18 +1414,6 @@ class TestInboxAndStartPolling(Base):
         self.assertEqual(json.dumps(evs[0]), '{"group_migrated": -1004001, "old_chat_id": -4001, "group": "Team"}')
         self.assertEqual([e.get("text") for e in evs[1:]], ["@testbot hi"])   # one group_migrated for both service messages
 
-    def test_dev_flag_reaches_inbox(self):
-        p = self.start(poll=False, RELAY_DEV_MODE="1"); p.ok("start_polling")
-        self.tg.push({"update_id": 1, **dm(OWNER, "resync")})
-        self.assertEqual(self.until(self.inbox)[0].get("dev"), True)
-
-    def test_dev_flag_on_owner_dm_taps_reaches_inbox(self):
-        p = self.start(poll=False, RELAY_DEV_MODE="1"); p.ok("start_polling")
-        ann = {"id": OWNER, "first_name": "Ann"}
-        self.tg.push(tap(1, ann, "Yes", {"id": OWNER, "type": "private"}, text="🛠️ Router: go?"), tap(2, ann, "Yes", G))
-        evs = self.until(lambda: (lambda e: e if len(e) >= 2 else None)(self.inbox()))
-        self.assertEqual([(e["chat_id"], e.get("dev"), e.get("reply_to")) for e in evs], [(OWNER, True, "🛠️ Router: go?"), (GROUP, None, None)])
-
     def test_status_notices_go_to_inbox(self):
         twin = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)", "relay.py"], env=self.env)
         try:
@@ -1415,13 +1437,6 @@ class TestInboxAndStartPolling(Base):
             self.assertEqual(self.tg.find("getUpdates"), [])
         finally:
             holder.kill(); holder.wait()
-
-    def test_grokbot_poller_holds_the_same_lock(self):
-        p = self.start(poll=False); p.ok("start_polling"); self.tg.wait_for("getUpdates")
-        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "platforms", "grokbot", "run", "poller.py")],
-                           env=dict(self.env, TELEGRAM_BOT_TOKEN="999:other", RELAY_WEBHOOK_URL="http://127.0.0.1:1/"),
-                           capture_output=True, text=True, timeout=20)
-        self.assertNotEqual(r.returncode, 0); self.assertIn("poll.lock", r.stderr)
 
 
 class TestOfficialClient(Base):

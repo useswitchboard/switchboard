@@ -27,8 +27,12 @@ def _hsv(h, s, v):
 
 # ---- Fitting a platform's own image (RELAY_AVATAR) to Telegram's circular crop ----
 
+MAX_PIXELS = 1024 * 1024   # every pixel becomes a Python tuple (~80 bytes): a larger picture is uploaded as it is
+
+
 def _decode_png(data):
-    """8-bit, non-interlaced PNG -> (w, h, rows of (r, g, b, a)), or None if the format isn't supported."""
+    """8-bit, non-interlaced PNG -> (w, h, rows of (r, g, b, a)), or None if the format isn't supported or the picture
+    is larger than MAX_PIXELS (a small file can claim a huge size, or unpack to far more data than its size needs)."""
     if data[:8] != b"\x89PNG\r\n\x1a\n": return None
     i, idat, plte, trns = 8, b"", None, None
     while i < len(data):
@@ -39,8 +43,11 @@ def _decode_png(data):
         elif t == b"IDAT": idat += c
         elif t == b"IEND": break
     if depth != 8 or interlace or ctype not in (0, 2, 3, 4, 6) or (ctype == 3 and not plte): return None
+    if not 0 < w * h <= MAX_PIXELS: return None
     bpp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[ctype]; stride = w * bpp
-    raw = zlib.decompress(idat); prev = bytearray(stride); rows = []; pos = 0
+    raw = zlib.decompressobj().decompress(idat, h * (1 + stride))   # never more than the image needs
+    if len(raw) < h * (1 + stride): return None
+    prev = bytearray(stride); rows = []; pos = 0
     for _ in range(h):
         f = raw[pos]; cur = bytearray(raw[pos + 1:pos + 1 + stride]); pos += 1 + stride
         for x in range(stride):
@@ -69,7 +76,9 @@ def _decode(data):
     try:   # other formats (JPEG, 16-bit PNG, ...) when Pillow happens to be installed
         import io
         from PIL import Image
-        im = Image.open(io.BytesIO(data)).convert("RGBA"); w, h = im.size; b = im.tobytes()
+        im = Image.open(io.BytesIO(data))   # reads only the header: the size is known before any pixel is decoded
+        if im.size[0] * im.size[1] > MAX_PIXELS: return None
+        im = im.convert("RGBA"); w, h = im.size; b = im.tobytes()
         return w, h, [[tuple(b[(y * w + x) * 4:(y * w + x) * 4 + 4]) for x in range(w)] for y in range(h)]
     except Exception:
         return None

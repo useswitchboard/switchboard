@@ -1,0 +1,618 @@
+"""One bot ("tenant") inside the shared Switchboard Cloud process.
+
+relay/ was written for one bot per process: relay.config reads the token and state dir from the environment when it is
+imported, and every module keeps its own globals. So each tenant gets its own copy of the relay package, loaded under
+the name relay_t<bot_id> by a loader that rewrites the few absolute `relay` imports to that name. The copies share
+nothing but the interpreter, and relay/ itself is unchanged. A copy costs a few MB, not a process.
+"""
+import base64, importlib.abc, importlib.machinery, importlib.util, json, mimetypes, os, re, secrets, sys, threading, time, traceback
+
+from cloud import persist
+from cloud.grokbot import REPLY_TOOLS, TOOLS as GROK_TOOLS, Grok
+from cloud.muse import Muse
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RELAY_DIR = os.path.join(ROOT, "relay")
+WAIT_PY = os.path.join(ROOT, "platforms", "claude", "run", "wait.py")
+GROK_AVATAR = os.path.join(ROOT, "cloud", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
+AGENT_PLATFORM = {"Claude": "claude", "Grok Bot": "grokbot", "Muse": "muse"}   # Muse: no generated picture (its own comes with SB identity)
+READY_FILE = "cloud_ready.json"
+WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connector proxy ends calls at ~300 s
+# Claude Code cuts a connector call at 60 s unless the session's MCP_TOOL_TIMEOUT says otherwise, and a session sees a
+# changed environment variable only once Claude Code gives it a new machine. So next_events waits WAIT_SHORT until the
+# router reports MCP_TOOL_TIMEOUT (CHECK_TIMEOUT), asks again every RECHECK_S while it's short, and drops back to short
+# when a call is cut. The router works at once, in the same session; the long waits come when the variable does.
+WAIT_SHORT = int(os.environ.get("CLOUD_WAIT_SHORT", "50"))
+RECHECK_S = int(os.environ.get("CLOUD_TIMEOUT_RECHECK", "600"))
+TIMEOUT_FILE = "client_timeout.json"
+# The owner's own chat gets its worker session during setup, so their first message goes straight to it (no
+# "Starting a new session…" right after "I'm ready"). "I'm ready" waits for that worker's route, at most READY_WAIT s.
+READY_WAIT = int(os.environ.get("CLOUD_READY_WAIT", "180"))
+PING = 15
+WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
+# Tools that change how events are routed. Their changes are saved to the database at once instead of with the
+# throttled background save, so a restart or deploy right after setup can't lose them.
+SAVE_NOW = {"router_setup", "route_set", "route_replace", "webhook_key", "set_router_webhook", "set_chat_bot",
+            "set_direct_webhook", "drop_direct", "worker_lost"}
+_import_lock = threading.Lock()   # the environment is per-tenant only while a copy is being imported
+
+
+# ---------------------------------------------------------------- loading a private copy of relay/
+
+class _RewritingLoader(importlib.machinery.SourceFileLoader):
+    def __init__(self, fullname, path, alias, modules=None):
+        super().__init__(fullname, path); self.alias = alias
+        self.modules = modules or {}   # other bare imports to point at a tenant's copy: {"spool": "sb_musespool_t<id>"}
+
+    def get_code(self, fullname):   # no bytecode cache: the cached code would import the shared `relay`
+        src = self.get_data(self.path).decode("utf-8")
+        src = re.sub(r"\bfrom relay(\.|\s+import)", lambda m: f"from {self.alias}{m.group(1)}", src)
+        src = re.sub(r"^(\s*)import relay\b", rf"\1import {self.alias}", src, flags=re.M)
+        for name, copy in self.modules.items():
+            src = re.sub(rf"^(\s*)import {name}\b", rf"\1import {copy} as {name}", src, flags=re.M)
+        return compile(src, self.path, "exec", dont_inherit=True)
+
+
+class _AliasFinder(importlib.abc.MetaPathFinder):
+    def __init__(self, alias): self.alias = alias
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == self.alias:
+            f = os.path.join(RELAY_DIR, "__init__.py")
+            return importlib.util.spec_from_file_location(fullname, f, loader=_RewritingLoader(fullname, f, self.alias),
+                                                          submodule_search_locations=[RELAY_DIR])
+        if fullname.startswith(self.alias + "."):
+            f = os.path.join(RELAY_DIR, fullname[len(self.alias) + 1:].replace(".", os.sep) + ".py")
+            if os.path.exists(f):
+                return importlib.util.spec_from_file_location(fullname, f, loader=_RewritingLoader(fullname, f, self.alias))
+        return None
+
+
+ENV_KEYS = ("TELEGRAM_BOT_TOKEN", "RELAY_STATE_DIR", "TELEGRAM_BOT_USERNAME", "RELAY_MESSENGER", "WHATSAPP_AGENT_KEYS", "WHATSAPP_AGENT_KEY")
+
+
+def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
+    """A namespace of this tenant's relay modules, plus its wait.py. With whatsapp_keys (a list, possibly empty) the
+    copy speaks WhatsApp (RELAY_MESSENGER=whatsapp) and R.telegram is its relay.whatsapp, which offers the same calls."""
+    alias = f"relay_t{bot_id}"
+    with _import_lock:
+        saved = {k: os.environ.get(k) for k in ENV_KEYS}
+        for k in ENV_KEYS: os.environ.pop(k, None)
+        os.environ["RELAY_STATE_DIR"] = state_dir
+        if whatsapp_keys is None: os.environ["TELEGRAM_BOT_TOKEN"] = token
+        else: os.environ.update(RELAY_MESSENGER="whatsapp", WHATSAPP_AGENT_KEYS=",".join(whatsapp_keys))
+        # a fresh copy each time: a bot forgotten and started again (a transfer) must not get the old copy's token or state
+        for m in [m for m in sys.modules if m == alias or m.startswith(alias + ".")]: del sys.modules[m]
+        if not any(isinstance(f, _AliasFinder) and f.alias == alias for f in sys.meta_path):
+            sys.meta_path.insert(0, _AliasFinder(alias))
+        try:
+            names = ("config", "state", "telegram", "events", "access", "identity", "handler", "router", "share", "server")
+            if whatsapp_keys is not None: names += ("whatsapp", "wa_handler")
+            mods = {n: importlib.import_module(f"{alias}.{n}") for n in names}
+            if whatsapp_keys is not None: mods["telegram"] = mods["whatsapp"]
+            wname = f"sb_wait_t{bot_id}"
+            spec = importlib.util.spec_from_file_location(wname, WAIT_PY, loader=_RewritingLoader(wname, WAIT_PY, alias))
+            W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
+        finally:
+            for k, v in saved.items():
+                if v is None: os.environ.pop(k, None)
+                else: os.environ[k] = v
+            # the finder stays: relay code imports some modules lazily, inside functions
+    return type("Relay", (), mods)(), W
+
+
+# ---------------------------------------------------------------- a tenant
+
+_COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
+
+
+def update_line(u, ready, now=None):
+    """One log line per Telegram update: its kind, the chat type, the command if it is one, how long after it was sent
+    it reached us, and whether the agent was set up. Never the text or who sent it. A late update (say a /start that
+    Telegram held until our webhook was set) shows up as its age."""
+    kind = next((k for k in u if k != "update_id"), "?")
+    obj = u.get(kind) if isinstance(u.get(kind), dict) else {}
+    m = obj.get("message") if kind == "callback_query" else obj
+    m = m if isinstance(m, dict) else {}
+    parts = [x for x in ((m.get("chat") or {}).get("type"),) if x]
+    cmd = _COMMAND.match(m.get("text") or "") if kind == "message" else None
+    if cmd: parts.append(cmd.group(0))
+    sent = m.get("edit_date") or m.get("date") if kind != "callback_query" else None
+    age = f", {int((now if now is not None else time.time()) - sent)}s old" if isinstance(sent, (int, float)) else ""
+    return (f"update {u.get('update_id', '?')}: {kind}" + (f" ({', '.join(parts)})" if parts else "") + age
+            + ("" if ready else ", agent not set up yet"))
+
+
+class Tenant:
+    def __init__(self, bot_id, token, state_dir, log):
+        self.id, self.dir = str(bot_id), state_dir
+        os.makedirs(state_dir, exist_ok=True)
+        self.R, self.W = self._load_relay(token, state_dir)
+        self.rs = self.R.server
+        self._log = log
+        self.username = None
+        self.webhook_path = secrets.token_urlsafe(24)
+        self.webhook_secret = secrets.token_urlsafe(24)
+        self.update_lock = threading.Lock()
+        self.gen_lock = threading.Lock(); self.gen = 0
+        self.last_poll = 0.0
+        self.watch = {"since": time.time()}
+        self.stopped = False
+        self.funcs = {k: v for k, v in self.rs.FUNCS.items() if k not in HIDDEN}
+        self.funcs.update(fetch_image=self.t_fetch_image, fetch_file=self.t_fetch_file, router_setup=self.t_router_setup)
+        self.grok = Grok(self, _RewritingLoader)
+        self.grok_funcs = self.grok.funcs()
+        self.agent = None          # "Claude", "Grok Bot" or "Muse" once a sign-in approved this bot; see set_agent
+        self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
+        self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
+        self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
+        self.muse = Muse(self, _RewritingLoader, _import_lock)
+        self.creator_fn = lambda: None   # the app sets it: the Telegram user who created this bot, before they write
+        self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/handler.py)
+        self.ready_after = {}            # owner chat keys whose worker is being created -> since when
+
+    def _load_relay(self, token, state_dir):
+        return load_relay(self.id, token, state_dir)
+
+    def log(self, *a):
+        self._log(f"[{self.id}]", *(self.R.config.redact(str(x)) for x in a))
+
+    def owner(self):
+        return str(self.R.access.load().get("owner") or "") or None
+
+    # ------------------------------------------------------------ startup
+    def start(self, public):
+        R = self.R
+        os.makedirs(R.config.TYP, exist_ok=True)
+        threading.Thread(target=R.telegram.typing_loop, daemon=True).start()
+        # what a webhook update needs first: who we are (group @mentions) and where Grok Bot's or Muse's events go
+        R.handler.init_bot()
+        self._own_by_creator()
+        self.grok.start()
+        self.muse.start()
+        self.username = (R.telegram.call("getMe").get("result") or {}).get("username")
+        # then the webhook, before the slow setup below: a new bot's first /start comes seconds after it's created
+        r = R.telegram.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
+                            allowed_updates="[]")
+        self.log("started @", self.username, "setWebhook:", r.get("ok"), r.get("description", ""))
+        self._privacy_off()
+        R.handler.set_commands(); R.share.ensure_profile()
+        threading.Thread(target=self._joins_loop, daemon=True).start()
+        threading.Thread(target=self._watchdog_loop, daemon=True).start()
+
+    def _own_by_creator(self):
+        """A bot we created for someone is theirs from the start: no claim step, so their first DM (the /start Telegram
+        sends, or a "hi") goes to the agent instead of being spent on "You're now this bot's owner"."""
+        try:
+            creator = self.creator_fn()
+            if creator and not self.owner():
+                self.R.handler.make_owner(creator, commands=False); self.log("owner set to its creator")
+        except Exception as e:
+            self.log("setting the owner failed:", type(e).__name__, str(e)[:200])
+
+    def _privacy_off(self):
+        """Privacy mode off, so @mentions and smart mode work in groups: the bot sets it on itself (setMySettings),
+        no BotFather needed. Only when getMe says it's on. Groups the bot was in before keep the old mode until
+        it's re-added (Telegram's rule)."""
+        try:
+            me = self.R.telegram.call("getMe").get("result") or {}
+            if me.get("can_read_all_group_messages") is False:
+                r = self.R.telegram.call("setMySettings", can_read_all_group_messages="true")
+                self.log("privacy mode off:", r.get("ok"), r.get("description", ""))
+        except Exception as e:
+            self.log("privacy mode check failed:", type(e).__name__, str(e)[:200])
+
+    def stop(self):
+        self.stopped = True
+        try: self.R.telegram.call("deleteWebhook")
+        except Exception: pass
+
+    # ------------------------------------------------------------ the bot's token or owner changed in BotFather
+    def set_token(self, token, public):
+        """The owner made a new token (the old one stops working): use it from now on, and point the webhook here with
+        it. The relay copy keeps its state. True when the token was new."""
+        C = self.R.config
+        old, old_api = C.TOKEN, C.API
+        if not token or token == old: return False
+        new_api = f"{C.BASE}/bot{token}/"
+        # relay modules took the token by value (from .config import TOKEN, API): every copy of this bot's
+        for m in list(sys.modules.values()) + [self.W, self.grok.P]:
+            v = getattr(m, "__dict__", None) or {}
+            if v.get("TOKEN") == old: m.TOKEN = token
+            if v.get("API") == old_api: m.API = new_api
+        r = self.R.telegram.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
+                                 allowed_updates="[]")
+        self.log("new token; setWebhook:", r.get("ok"), r.get("description", ""))
+        return True
+
+    def disconnect(self):
+        """The owner disconnected their agent from the manager bot (/mybots): it's let go, and the
+        owner and the people they allowed stay. Until an agent connects again, the bot says it isn't set up yet."""
+        with self.update_lock: self._let_go()
+        self.log("disconnected by the owner: the agent is let go")
+
+    def _let_go(self):
+        """Forget the connected agent: its router and routes, Grok Bot routines, Muse hooks. Under update_lock."""
+        import shutil
+        from cloud.grokbot import GROK_FILE
+        from cloud.muse import MUSE_FILE
+        R, st = self.R, self.R.state
+        for f in (st.ROUTER, st.ROUTES, st.DIRECT_ROUTES, st.DIRECT_NAMES, st.DIRECT_SETUP, READY_FILE, TIMEOUT_FILE,
+                  GROK_FILE, MUSE_FILE):
+            if os.path.exists(st.path(f)): os.remove(st.path(f))
+        shutil.rmtree(st.path(st.DIRECT_DIR), ignore_errors=True)   # the direct routines' signing keys
+        self.grok.P.WEBHOOK = None
+        self.muse.on, self.muse.bell = False, None
+        R.events.set_emit(R.server.event_sink)   # events wait in the inbox for the next agent
+        self.agent, self.ready_after = None, {}
+        self.waiting.clear()
+        with self.gen_lock: self.gen += 1   # an open next_events call of the old router ends now
+
+    def status(self):
+        """One line for the owner's /mybots: which agent answers, and whether it's listening right now."""
+        if not self.agent: return "no agent connected yet"
+        if self.agent != "Claude": return f"{self.agent} connected"
+        if self.reconnecting(): return "Claude reconnecting…"
+        if not self.R.router.config_().get("session_id"): return "Claude connected, setting up…"
+        down = time.time() - (self.last_poll or self.watch["since"]) > WATCH_AFTER
+        return "Claude connected, ⚠️ not listening" if down else "Claude listening 🟢"
+
+    def _joins_loop(self):
+        while not self.stopped:
+            try:
+                with self.update_lock: self.R.handler.flush_joins()
+            except Exception:
+                self.log("flush_joins failed:", traceback.format_exc(limit=2))
+            time.sleep(5)
+
+    # ------------------------------------------------------------ the agent this bot answers to
+    def set_agent(self, agent):
+        """Give this tenant's relay copy the agent's platform, and the bot that agent's name and picture (once per
+        agent: the relay's own owner-claim setup then leaves them alone). Grok Bot uses its own mark, never a
+        generated picture; Claude gets the relay's generated Claude avatar."""
+        plat = AGENT_PLATFORM.get(agent)
+        if not plat: return
+        self.agent = agent
+        I = self.R.identity
+        I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
+        if plat == "grokbot":
+            I.own_avatar = lambda: GROK_AVATAR
+            I.set_avatar = lambda force_generate=False: self._upload_photo(open(GROK_AVATAR, "rb").read())
+        with self.update_lock:
+            a = self.R.access.load()
+            if a.get("identity_platform") == plat: return
+            I.setup_identity(a, force=True)
+            a = self.R.access.load(); a["identity_platform"] = plat; self.R.access.save(a)
+        self.log("identity set for", agent)
+
+    def _upload_photo(self, data):
+        """setMyProfilePhoto with the picture as it is (relay's set_avatar would fit it to a black circle)."""
+        import urllib.request
+        b = "----sb" + secrets.token_hex(8)
+        body = (f'--{b}\r\nContent-Disposition: form-data; name="photo"\r\n\r\n' + json.dumps({"type": "static", "photo": "attach://pic"}) + "\r\n").encode()
+        body += f'--{b}\r\nContent-Disposition: form-data; name="pic"; filename="avatar.png"\r\nContent-Type: image/png\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
+        try:
+            req = urllib.request.Request(self.R.config.API + "setMyProfilePhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
+            with urllib.request.urlopen(req, timeout=60, context=self.R.config.CTX) as r: r.read()
+            return data
+        except Exception as e:
+            self.log("setMyProfilePhoto failed:", type(e).__name__); return None
+
+    # ------------------------------------------------------------ ready = the agent finished setting up
+    def ready(self):
+        """Claude: router_setup was called. Grok Bot: its router routine's webhook is set. Muse: its hooks are set."""
+        return bool(self.R.router.config_().get("session_id")) or self.grok.active() or self.muse.ready()
+
+    def reconnect(self):
+        """A sign-in picked this bot again while an earlier router is on record (the connector was reconnected, a
+        new session will set up). Until that router_setup: DMs are still taken, and each chat is told once that the
+        agent is reconnecting; the old router isn't watched; and setup ends with "I'm ready" again."""
+        st = self.R.state
+        sid = self.R.router.config_().get("session_id")
+        if not sid: return
+        self.waiting.clear()   # before the flag: a DM right after it must stay noted, or it's told twice
+        with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w.pop("back_pending", None)
+        with st.editing(READY_FILE) as r: r.pop("notified", None); r["reconnecting"] = int(time.time())
+        self.log("reconnecting: waiting for the new router's setup")
+
+    def reconnecting(self):
+        return bool(self.R.state.read_json(READY_FILE, {}).get("reconnecting"))
+
+    def became_ready(self):
+        """The agent just finished its setup: tell the creator, once (also across restarts)."""
+        st = self.R.state
+        with st.editing(READY_FILE) as r:
+            if r.get("notified"): return
+            r["notified"] = int(time.time())
+        self.log("agent set up: bot is ready")
+        told = set()   # said by the bot itself: to who wrote to it while connecting, and to its creator
+        creator = self.creator_fn()
+        for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
+            try:
+                self.R.telegram.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {self.agent or 'Your agent'} is listening: say hi!")
+                told.add(str(chat))
+            except Exception: self.log(f"ready notice to {chat} failed (never started me?)")
+        self.waiting.clear()
+        if self.on_ready:
+            try: self.on_ready(self, told)
+            except Exception: self.log("on_ready failed:", traceback.format_exc(limit=2))
+
+    def _private_dm(self, u):
+        m = u.get("message") or {}
+        if (m.get("chat") or {}).get("type") != "private" or (m.get("from") or {}).get("is_bot"): return None
+        return m
+
+    def _reconnecting_note(self, u):
+        """While reconnecting: the message is taken (the new router gets it); say once per chat what's going on."""
+        m = self._private_dm(u)
+        if not m: return
+        with self.gen_lock:   # webhooks run in parallel: check and note in one step
+            if m["chat"]["id"] in self.waiting: return
+            self.waiting.add(m["chat"]["id"])
+        self.R.telegram.call("sendMessage", chat_id=m["chat"]["id"], text=(
+            f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in your Claude Code session "
+            "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
+
+    def _not_ready_reply(self, u):
+        """Before the agent is set up, nothing would answer: say so in DMs instead of taking the message."""
+        m = self._private_dm(u)
+        if not m: return
+        if self.agent == "Grok Bot":
+            text = "⏳ Connecting Grok Bot to me. I'll message you here when I'm ready."
+        elif self.agent == "Muse":
+            text = ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
+                    "I'll message you here when I'm ready.")
+        elif self.agent:
+            text = (f"⏳ Almost there: go back to your Claude Code session and say: done. "
+                    "I'll message you here when I'm ready.")
+        else:
+            text = ("⏳ I'm not set up yet. Connect me to Claude, Grok Bot or Muse first (the Switchboard manager bot has the steps); "
+                    "I'll message you here when I'm ready.")
+        self.waiting.add(m["chat"]["id"])
+        r = self.R.telegram.call("sendMessage", chat_id=m["chat"]["id"], text=text)
+        self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
+
+    # ------------------------------------------------------------ Telegram webhook
+    def webhook(self, headers, body):
+        if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403
+        try: u = json.loads(body)
+        except ValueError: return 400
+        try: self.log(update_line(u, self.ready()))
+        except Exception: pass   # a log line must never cost an update
+        if not self.ready():
+            try: self._not_ready_reply(u)
+            except Exception: self.log("not-ready reply failed:", traceback.format_exc(limit=2))
+            return 200
+        if self.reconnecting():
+            try: self._reconnecting_note(u)
+            except Exception: self.log("reconnecting note failed:", traceback.format_exc(limit=2))
+        try:
+            with self.update_lock:
+                self.R.handler.migrations_first([u])
+                self.R.handler.handle(u)
+        except self.R.events.DeliveryError as e:
+            self.log("event delivery failed, Telegram will retry:", e); return 500
+        except Exception:
+            self.log("update failed:", traceback.format_exc(limit=3))
+        return 200
+
+    # ------------------------------------------------------------ next_events (wait.py, as a long-poll)
+    # ------------------------------------------------------------ how long a call may wait (the session's MCP_TOOL_TIMEOUT)
+    def _timeout(self):
+        t = self.R.state.read_json(TIMEOUT_FILE, None)
+        if t is None and self.R.router.config_().get("session_id"):
+            # a router set up before this check existed: its setup required MCP_TOOL_TIMEOUT=2400000 (and a cut call
+            # still drops it back to short waits)
+            t = {"ms": 2_400_000, "at": time.time(), "assumed": True}
+            with self.R.state.editing(TIMEOUT_FILE) as x: x.update(t)
+        return t or {}
+
+    def set_client_timeout(self, value):
+        try: ms = int(str(value).strip() or 0)
+        except ValueError: ms = 0
+        with self.R.state.editing(TIMEOUT_FILE) as t: t.update(ms=ms, at=time.time())
+        self.log(f"router's MCP_TOOL_TIMEOUT: {ms} ms -> waits of {self.wait_limit()} s")
+
+    def wait_limit(self):
+        ms = self._timeout().get("ms")
+        if not ms or ms < 70_000: return WAIT_SHORT
+        return max(WAIT_SHORT, min(WAIT_MAX, ms // 1000 - 15))
+
+    def needs_timeout_check(self):
+        t = self._timeout()
+        if "ms" not in t: return True
+        return self.wait_limit() < WAIT_MAX and time.time() - t.get("at", 0) >= RECHECK_S
+
+    def call_was_cut(self, after_s):
+        """Claude Code ended a next_events call before we answered: its limit is lower than we thought."""
+        if after_s >= self.wait_limit(): return
+        with self.R.state.editing(TIMEOUT_FILE) as t: t.clear()
+        self.log(f"next_events was cut after {after_s:.0f}s: back to {WAIT_SHORT} s waits until the router reports MCP_TOOL_TIMEOUT")
+
+    def next_events(self, ping, wait_s=None, mcp_tool_timeout=None):
+        """Block until events need the router, then return wait.py's output. A newer call supersedes an older one."""
+        if mcp_tool_timeout is not None: self.set_client_timeout(mcp_tool_timeout)
+        if self.needs_timeout_check():
+            return ("CHECK_TIMEOUT: run Bash `echo ${MCP_TOOL_TIMEOUT:-0}` and call next_events with "
+                    '{"mcp_tool_timeout": "<the number it printed>"}.')
+        wait_s = min(int(wait_s or WAIT_MAX), self.wait_limit())
+        t0 = time.time()
+        try: return self._next_events(ping, wait_s)
+        except (BrokenPipeError, ConnectionResetError):
+            self.call_was_cut(time.time() - t0); raise
+
+    def _next_events(self, ping, wait_s):
+        W = self.W
+        with self.gen_lock:
+            self.gen += 1; me = self.gen
+        for p in (W.INBOX, W.DONE, W.SIZECHECK):
+            if not os.path.exists(p): open(p, "a").close()
+        end = time.time() + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
+        last_ping = time.time()
+        while time.time() < end:
+            self.last_poll = time.time()
+            if self.gen != me:
+                return "SUPERSEDED: a newer next_events call is open. End your turn."
+            done = W._int_file(W.DONE)
+            if len(W._lines()) > done:
+                new = W.collect(done)
+                n = done + len(new)
+                items = W.items_for(new)
+                due = n - W._int_file(W.SIZECHECK) >= int(W._num("RELAY_SIZECHECK_EVERY", 25))
+                if due: items.append("SIZECHECK_DUE")
+                try:
+                    text = W.output(items)
+                except self.R.router.NotSetUp:
+                    return "ROUTER_NOT_SET_UP"   # events stay unread
+                open(W.DONE, "w").write(str(n))
+                if due: open(W.SIZECHECK, "w").write(str(n))
+                if text: return text
+                continue
+            if time.time() - last_ping >= PING:
+                ping(); last_ping = time.time()
+            time.sleep(1)
+        return "NO ACTIONS"
+
+    # ------------------------------------------------------------ tools
+    def t_fetch_image(self, file_id):
+        path = self.R.telegram.fetch_by_id(file_id)
+        data = open(path, "rb").read()
+        mime = mimetypes.guess_type(path)[0] or "image/jpeg"
+        return [{"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime}]
+
+    def t_fetch_file(self, file_id):
+        path = self.R.telegram.fetch_by_id(file_id, "file", ".bin")
+        data = open(path, "rb").read()
+        name = os.path.basename(path)
+        try:
+            text = data.decode("utf-8")
+            if len(text) <= 400_000: return [{"type": "text", "text": f"{name}:\n{text}"}]
+        except UnicodeDecodeError:
+            pass
+        if len(data) > 8_000_000: return f"{name}: {len(data)} bytes, too large to pass through the connector"
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        return [{"type": "resource", "resource": {"uri": f"file:///{name}", "mimeType": mime, "blob": base64.b64encode(data).decode()}}]
+
+    def owner_chats(self):
+        """[(session key, title)] of the owner's own chats: their DM with the bot (known from the bot's creator before
+        they ever write)."""
+        uid = self.owner() or self.creator_fn()
+        return [(str(uid), "Owner")] if uid else []
+
+    def t_router_setup(self, session_id):
+        R = self.R
+        if R.router.config_().get("session_id") != session_id:
+            # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
+            # the old one's "back" is moot
+            self.last_poll = 0.0; self.watch = {"since": time.time()}
+            with R.state.editing(R.state.ROUTER) as r: r.pop("back_pending", None)
+        with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
+        if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
+            with R.state.editing(TIMEOUT_FILE) as t: t["router_since"] = time.time()
+        acts = R.router.setup(session_id)
+        ahead = [(k, title) for k, title in self.owner_chats() if not R.state.route(k)]
+        acts += [R.router.create(k, title, R.router.AHEAD) for k, title in ahead]
+        if ahead: self.ready_after = {k: time.time() for k, _ in ahead}   # "I'm ready" once their route is set
+        else: self.became_ready()
+        return R.router.render(acts) if acts else "router set up"
+
+    def _routed(self, key):
+        if key in self.ready_after:
+            self.ready_after.pop(key, None)
+            if not self.ready_after: self.became_ready()
+
+    def _ready_fallback(self):
+        if self.ready_after and time.time() - min(self.ready_after.values()) > READY_WAIT:
+            self.log("owner's worker wasn't created in time: ready anyway")
+            self.ready_after = {}; self.became_ready()
+
+    def call_tool(self, name, args, ping, platform="claude"):
+        self.agent_seen = time.time()
+        out = self._call_tool(name, args, ping, platform)
+        if name in SAVE_NOW: persist.save_now(f"bot:{self.id}")   # routing state: saved before the tool returns
+        return out
+
+    def _call_tool(self, name, args, ping, platform):
+        if platform == "grokbot":   # Grok Bot: the reply tools and the routing tools of cloud/grokbot.py
+            if name in self.grok_funcs: return self.grok_funcs[name](**args)
+            if name not in REPLY_TOOLS: raise ValueError(f"unknown tool {name}")
+            return self.funcs[name](**args)
+        if name == "next_events":
+            self._ready_fallback()
+            return ours(self.next_events(ping, **args))
+        if name not in self.funcs: raise ValueError(f"unknown tool {name}")
+        out = ours(self.funcs[name](**args))
+        if name == "route_set": self._routed(str(args.get("key")))
+        return out
+
+    def tools(self, platform="claude"):
+        if platform == "grokbot": return [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS
+        return [t for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL]
+
+    def describe(self, e):
+        return self.rs.describe(e)
+
+    def redact(self, s):
+        return self.R.config.redact(s)
+
+    # ------------------------------------------------------------ watchdog
+    def _owner_alert(self, text):
+        owner = self.owner()
+        if owner: self.R.telegram.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
+
+    def _watchdog_loop(self):
+        """Router silent too long -> DM the bot's owner once per router session, and say when it's back.
+        Both flags live in the router's state file, so a restart or deploy doesn't send the alert again."""
+        while not self.stopped:
+            time.sleep(30)
+            try: self._watchdog_tick()
+            except Exception:
+                self.log("watchdog failed:", traceback.format_exc(limit=2))
+
+    def _watchdog_tick(self):
+        st = self.R.state
+        r = st.read_json(st.ROUTER, {})
+        sid = r.get("session_id")
+        if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch
+        down = time.time() - (self.last_poll or self.watch["since"]) > WATCH_AFTER
+        if down and r.get("down_alerted") != sid:
+            try:
+                self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
+                                  f"To restart it, open https://claude.ai/code/{sid} and send: resume")
+            except Exception as e:   # e.g. a revoked WhatsApp key: marked as sent anyway, or it's retried every 30 s
+                self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
+            with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = True
+            persist.save_now(f"bot:{self.id}"); self.log("watchdog: router down, owner alerted (once)")
+        elif not down and r.get("back_pending") and self.last_poll:   # a real poll, not just a fresh start after a deploy
+            try: self._owner_alert("✅ Your Claude agent is back and listening again.")
+            except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
+            with st.editing(st.ROUTER) as w: w.pop("back_pending", None)
+            persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
+
+HIDDEN = {"send_file", "set_group_photo"}   # need the router's container files
+NEXT_EVENTS_TOOL = {
+    "name": "next_events",
+    "description": "Router only. Waits for Telegram events (up to ~270 s) and returns the exact tool calls to make (ACTIONS), "
+                   "NO ACTIONS, ROUTER_NOT_SET_UP, or CHECK_TIMEOUT (run the echo it shows and call again with mcp_tool_timeout). "
+                   "If Claude Code moves this call to the background, end your turn: its result wakes you.",
+    "inputSchema": {"type": "object", "properties": {
+        "wait_s": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX},
+        "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
+    "title": "Wait for Telegram events",
+    "annotations": {"title": "Wait for Telegram events", "readOnlyHint": False, "destructiveHint": False}}
+
+_TO_ROUTER = re.compile(r"To answer, send_message to the router session (\S+?)\. ")
+
+
+def _direct(m):
+    """Workers post REPLY/PROGRESS/CLAIM through the connector themselves: the router is busy for the first 120 s
+    of every next_events call, so a reply sent to it would wait up to two minutes."""
+    return ("To answer, call the Switchboard connector's forward_worker_message tool (find it with ToolSearch "
+            "\"forward_worker_message\") with `text` = your whole message; it reaches Telegram at once. Use it for every "
+            f"REPLY, PROGRESS and CLAIM message. Only SUMMARY, GROUPPHOTO and GROUPDESC answers go by send_message to the router session {m.group(1)}. ")
+
+
+def ours(out):
+    """ACTIONS name the relay's tools as `telegram-relay <tool>`; here they are this connector's tools."""
+    if not isinstance(out, str): return out
+    return _TO_ROUTER.sub(_direct, out.replace("telegram-relay ", "Switchboard "))

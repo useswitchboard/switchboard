@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        A new platform is a small adapter on the shared relay. [platforms/README.md](https://github.com/useswitchboard/switchboard/blob/main/platforms/README.md) shows how to add one.
+        A new platform is a small adapter in Switchboard Cloud, on the shared relay. [platforms/README.md](https://github.com/useswitchboard/switchboard/blob/main/platforms/README.md) shows how to add one.
   - type: input
     id: agent
     attributes:
@@ -19,8 +19,9 @@ body:
       label: How does the agent run?
       description: This decides how events reach it (see "Adding a new platform").
       options:
-        - It stays running and can load MCP servers (like Claude)
+        - It can use an MCP connector and hold a call open (like Claude)
         - It's woken per event, e.g. by a webhook (like GrokBot)
+        - It can't be woken from outside, but polls something (like Muse)
         - Not sure
   - type: textarea
     id: links
