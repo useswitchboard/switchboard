@@ -7,7 +7,7 @@ nothing but the interpreter, and relay/ itself is unchanged. A copy costs a few 
 """
 import base64, importlib.abc, importlib.machinery, importlib.util, json, mimetypes, os, re, secrets, sys, threading, time, traceback
 
-from cloud import persist
+from cloud import persist, worker_card
 from cloud.grokbot import REPLY_TOOLS, TOOLS as GROK_TOOLS, Grok
 from cloud.muse import Muse
 
@@ -128,6 +128,7 @@ class Tenant:
         self.id, self.dir = str(bot_id), state_dir
         os.makedirs(state_dir, exist_ok=True)
         self.R, self.W = self._load_relay(token, state_dir)
+        worker_card.install(self.R)   # workers get a card of values; their brief is in the connector's instructions
         self.rs = self.R.server
         self._log = log
         self.username = None
@@ -602,18 +603,7 @@ NEXT_EVENTS_TOOL = {
     "title": "Wait for Telegram events",
     "annotations": {"title": "Wait for Telegram events", "readOnlyHint": False, "destructiveHint": False}}
 
-_TO_ROUTER = re.compile(r"To answer, send_message to the router session (\S+?)\. ")
-
-
-def _direct(m):
-    """Workers post REPLY/PROGRESS/CLAIM through the connector themselves: the router is busy for the first 120 s
-    of every next_events call, so a reply sent to it would wait up to two minutes."""
-    return ("To answer, call the Switchboard connector's forward_worker_message tool (find it with ToolSearch "
-            "\"forward_worker_message\") with `text` = your whole message; it reaches Telegram at once. Use it for every "
-            f"REPLY, PROGRESS and CLAIM message. Only SUMMARY, GROUPPHOTO and GROUPDESC answers go by send_message to the router session {m.group(1)}. ")
-
-
 def ours(out):
     """ACTIONS name the relay's tools as `telegram-relay <tool>`; here they are this connector's tools."""
     if not isinstance(out, str): return out
-    return _TO_ROUTER.sub(_direct, out.replace("telegram-relay ", "Switchboard "))
+    return out.replace("telegram-relay ", "Switchboard ")

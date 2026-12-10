@@ -192,7 +192,11 @@ def _run():
     # setup also opens the owner's DM session ahead of time; "ready" comes once its route is set, so their first
     # message goes straight to it (no "Starting a new session…" right after "I'm ready")
     out = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
-    assert "create_session" in out and '"key": "42"' in out and "No message yet" in out, out
+    assert "create_session" in out and '"key": "42"' in out and "NO MESSAGE YET" in out, out
+    # the worker gets a card of values; its brief is fixed text in the connector's instructions
+    assert "SWITCHBOARD WORKER" in out and "chat: 42" in out and "router session: session_A" in out, out
+    assert "To answer" not in out and "REPLY" not in out, out
+    assert "SWITCHBOARD WORKER" in app.INSTRUCTIONS and "REPLY <chat>" in app.INSTRUCTIONS
     assert not n_ready()
     _mcp(base, tok42, "tools/call", {"name": "route_set", "arguments": {"key": "42", "session_id": "session_W42", "title": "Owner"}})
     again = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]

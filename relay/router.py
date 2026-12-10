@@ -234,6 +234,11 @@ def _find(obj, name):
     return None
 
 
+def summary_prompt(session_id):
+    """The note that asks an idle worker over the size limit for its summary."""
+    return prompts.render("claude/summary_request", SESSION_ID=session_id)
+
+
 def size_check(results):
     """get_session results -> SUMMARY requests for idle workers over the context limit."""
     if isinstance(results, str): results = [results]
@@ -250,7 +255,7 @@ def size_check(results):
         busy = bucket in ("working", "blocked") or str(r.get("status", "")).lower() in ("running", "working")
         used = _find(_find(r, "context_usage") or {}, "used_tokens")
         if busy or not isinstance(used, (int, float)) or used <= SIZE_LIMIT: continue
-        out.append(send(sid, prompts.render("claude/summary_request", SESSION_ID=sid)))
+        out.append(send(sid, summary_prompt(sid)))
     return out
 
 
