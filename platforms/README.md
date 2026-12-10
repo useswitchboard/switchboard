@@ -1,36 +1,37 @@
 # Platforms
 
-Every platform folder has the same shape:
+Switchboard is hosted: Switchboard Cloud (`cloud/`) runs every bot, with its own copy of [`relay/`](../relay/README.md), and each agent platform plugs into it. A platform is two things: an adapter in `cloud/`, and its folder here.
 
 ```
 platforms/<id>/
   ARCHITECTURE.md    how it's wired: a diagram, the components, and the session model
-  SETUP_PROMPT.md    a one-paste setup prompt (its code block is prompts/<the setup template>.md)
   prompts/           the platform's prompt templates, rendered by relay/prompts.py
   avatar.py          optional: the bot's generated avatar, avatar(seed=None, size=512) -> PNG bytes
-  run/               the platform's own triggers, pollers and scripts
+  run/               optional: modules the cloud loads, one copy per bot (an event sink, a CLI's commands)
 ```
 
-Everything shared lives in [`relay/`](../relay/README.md): the Telegram logic, the single poller, and the MCP server with the reply tools.
+The relay speaks to Telegram by default, or to WhatsApp agents ([docs/WHATSAPP.md](../docs/WHATSAPP.md)). Platforms don't change: they get the same events and call the same tools through `relay.messenger`, so a new platform works on both.
 
-| Platform | How events reach the agent | Replies | `run/` |
+| Platform | How events reach the agent | Replies | Code |
 |---|---|---|---|
-| **Claude** (Claude Code on the web) | The MCP server (`relay/server.py`) polls inside the router session and writes `inbox.jsonl`. `run/wait.py` wakes the router with the exact tool calls to make, which forward events to one worker session per chat. | worker → router → `forward_worker_message` | `wait.py` |
-| **GrokBot** (Grok Bot agents) | `run/poller.py` polls, handles system events and `/status` itself, and POSTs each event. A chat listed in `direct_routes.json` goes straight to that chat Bot's own webhook routine. Every other chat goes to the router routine, with a `route` that says what to do, until a direct route exists. | the MCP `send` tool (the server only replies), or `run/cli.py` | `install.sh`, `start.sh`, `stop.sh`, `update.sh`, `supervise.sh`, `poller.py`, `cli.py` |
-| **Muse** (Meta's personal agent) | `run/poller.py` polls on the Muse's computer and writes each event to a spool file. Muse hooks (bash detectors Muse runs every 5 s, a fixed set of lanes) start a background worker that reads the events and the chat's recent history with `run/cli.py take` and answers on Telegram itself, posting nothing in the Muse app. The token is a Muse connection: the relay only sees a surrogate. | `run/cli.py send` (no stdio MCP on Muse) | `install.sh`, `start.sh`, `stop.sh`, `update.sh`, `supervise.sh`, `poller.py`, `spool.py`, `hook.sh`, `cli.py` |
+| **Claude** (Claude Code on the web) | The bot's relay copy writes each event to `inbox.jsonl`. The router session's `next_events` connector tool waits for them and returns the exact tool calls to make (`run/wait.py`), which forward events to one worker session per chat. | the connector's `forward_worker_message` | `cloud/tenant.py`, `run/wait.py` |
+| **GrokBot** (Grok Bot agents) | The cloud loads `run/sink.py` as the bot's event sink: it handles system events and `/status` itself, and POSTs each event, signed, to the router routine's webhook, or to a chat Bot's own routine once a direct route exists. | the connector's `send` tool | `cloud/grokbot.py`, `run/sink.py` |
+| **Muse** (Meta's personal agent) | The cloud loads `run/sink.py` as the bot's event sink, which writes each event to its chat's lane (`run/spool.py`). Muse hooks ask the cloud's bell every 5 s, and wake a worker that runs `SB take` and answers on Telegram itself. `SB` is `cloud/muse_sb.py`, which calls `POST /muse/<command>`; the cloud answers with its copy of `run/cli.py` and the relay's tools. | `SB send` (Muse has no MCP) | `cloud/muse.py`, `cloud/muse_sb.py`, `run/sink.py`, `run/spool.py`, `run/cli.py` |
 
 ## Adding a new platform
 
-Every platform plugs into the same relay, so a new agent only needs a small adapter:
+Every platform plugs into the same relay, so a new agent needs a small adapter in the cloud. Look at `cloud/grokbot.py` and `cloud/muse.py`: each is a class the tenant creates per bot (`cloud/tenant.py`).
 
-1. **Receive events.** Pick how events reach your agent, and put that code in `platforms/<id>/run/`:
-   - **The agent stays running and speaks MCP** (like Claude): load `relay/server.py`, call `start_polling`, and wake the agent when `inbox.jsonl` grows (see Claude's `run/wait.py`). Keep the decisions in code, like `relay/router.py`, so the agent only makes the calls it's given.
-   - **The agent is woken per event** (like GrokBot): run your own poller on the relay. Set an event sink with `relay.events.set_emit(fn)`, take the lock with `relay.poller.acquire_lock()`, and call `relay.poller.run()`. GrokBot's `run/poller.py` POSTs each event to a webhook.
+1. **Sign-in.** The agent signs in to the cloud with OAuth, and its token is marked with its platform (`AGENTS` in `cloud/oauth.py`). The token's platform picks the tools and instructions the agent sees (`cloud/app.py`).
+2. **Receive events.** Pick how events reach your agent:
+   - **The agent can hold a connector call open** (like Claude): it uses the `next_events` long poll. Keep the decisions in code, like `relay/router.py`, so the agent only makes the calls it's given.
+   - **The agent is woken from outside** (like GrokBot): set the bot's event sink with `relay.events.set_emit(fn)` and POST each event to the agent.
+   - **The agent can't be woken from outside** (like Muse): spool the events, and give the agent something it polls (Muse's bell).
 
    The event format is in [docs/REFERENCE.md](../docs/REFERENCE.md#event-format).
-2. **Keep sessions per conversation.** Key = `<chat_id>` or `<chat_id>:<thread_id>`. Support the `command` events `new` (fresh context), `stop` (cancel work) and `status` (list sessions).
-3. **Reply** with the MCP server's `send` tool (Markdown, `BUTTONS:`, `APPROVAL`, `EFFECT:` and `FILE:` blocks), and `progress` for long tasks. If your agent can't load MCP servers, add a CLI like GrokBot's `run/cli.py`.
-4. **Identity.** Add your platform's display name to `PLATFORM_NAMES` in `relay/identity.py`. Users then set `RELAY_PLATFORM=<id>`. Add `platforms/<id>/avatar.py` with `avatar(seed=None, size=512)` returning PNG bytes, using the PNG helpers in `relay/avatar.py`, and keep it dependency-free. Without a generator, the bot uses the platform's own image (`RELAY_AVATAR`) and has no `/newavatar`.
-5. **Prompts and docs.** Put each prompt in `prompts/` as a template (`relay/prompts.py` renders it; include `format_rules` for the reply format). Add `ARCHITECTURE.md` (a diagram, a components table, and a session-model table like the others) and `SETUP_PROMPT.md`, whose code block is the setup template exactly (a test checks it). Add a preflight check to `relay/doctor.py` if setup depends on anything.
+3. **Keep sessions per conversation.** Key = `<chat_id>` or `<chat_id>:<thread_id>`. Support the `command` events `new` (fresh context), `stop` (cancel work) and `status` (list sessions).
+4. **Reply** with the relay's `send` tool (Markdown, `BUTTONS:`, `APPROVAL`, `EFFECT:` and `FILE:` blocks), and `progress` for long tasks. List the tools your agent gets in `Tenant.tools()`. If your agent can't use MCP, give it commands over HTTP, like Muse's `POST /muse/<command>`.
+5. **Identity.** Add your platform's display name to `PLATFORM_NAMES` in `relay/identity.py`, and the agent to `AGENT_PLATFORM` in `cloud/tenant.py`. Add `platforms/<id>/avatar.py` with `avatar(seed=None, size=512)` returning PNG bytes, using the PNG helpers in `relay/avatar.py`, and keep it dependency-free. Without a generator, the bot shows a picture the adapter gives it (Grok Bot's mark, a Muse's own picture) and has no `/newavatar`.
+6. **Prompts and docs.** Put each prompt in `prompts/` as a template (`relay/prompts.py` renders it; include `format_rules` for the reply format). Add a section for your agent to `cloud/SETUP.md`, the page agents read at `/setup.md`. Add `ARCHITECTURE.md` (a diagram, a components table, and a session-model table like the others).
 
-Rules that every platform inherits from the relay: one poller per token, owner-only DMs, owner-added groups only, member rate limits, bot loop prevention, and never logging the token.
+Rules that every platform inherits from the relay: owner-only DMs, owner-added groups only, member rate limits, bot loop prevention, and never logging the token.

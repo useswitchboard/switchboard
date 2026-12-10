@@ -1,11 +1,11 @@
-"""Where events go. The platform's poller (or the MCP server) sets the sink; relay code calls emit()."""
+"""Where events go. Each bot's sink is set by the cloud (cloud/tenant.py); relay code calls emit()."""
 import json, sys
 
 EMIT_SINK = None
 
 
 class DeliveryError(Exception):
-    """The sink couldn't deliver an event: the poller retries the same update instead of advancing the offset."""
+    """The sink couldn't deliver an event: the webhook answers an error, so Telegram sends the update again."""
 
 
 def set_emit(fn):
@@ -15,7 +15,9 @@ def set_emit(fn):
 
 
 def emit(d, u):
-    """Returns the sink's result: True when the sink answered the event itself (e.g. a poller's /status)."""
+    """Returns the sink's result: True when the sink answered the event itself (e.g. a platform's /status)."""
     if EMIT_SINK is None:
-        print("no event sink set; dropped event: " + json.dumps(d)[:200], file=sys.stderr, flush=True); return None
+        # what it was, never what it said: message text stays out of the logs
+        print(f"no event sink set; dropped an event (chat {d.get('chat_id')}, fields: {', '.join(sorted(d))[:200]})",
+              file=sys.stderr, flush=True); return None
     return EMIT_SINK(d, u)

@@ -7,10 +7,13 @@ FAKE_TOKEN = "123456:FAKE-test-token"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 
 
+TIME_SCALE = 0.1   # the relay's fixed waits (JOIN_WAIT, typing refresh, retries) run 10x faster under test: RELAY_TIME_SCALE
+
+
 def clean_env(**extra):
     """os.environ without any real Telegram/relay settings, plus a FAKE token and `extra`."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_"))}
-    env.update(TELEGRAM_BOT_TOKEN=FAKE_TOKEN, RELAY_CA_BUNDLE="/nonexistent")
+    env.update(TELEGRAM_BOT_TOKEN=FAKE_TOKEN, RELAY_CA_BUNDLE="/nonexistent", RELAY_TIME_SCALE=str(TIME_SCALE))
     env.update(extra)
     return env
 
@@ -21,11 +24,12 @@ class FakeTelegram(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
         self.calls = []; self.updates = []; self.mid = 1000; self.lock = threading.Lock()
+        self.last_pushed = 0    # the highest update_id pushed so far (see Proc.no_channel)
         self.fail = {}          # method -> (http_code, description): always fail that method
         self.rich = True        # False: sendRichMessage is rejected (exercise the HTML fallback)
         self.profile = {"description": "", "short_description": ""}   # what getMyDescription / getMyShortDescription return
         self.me = {}            # extra getMe fields, e.g. {"can_read_all_group_messages": False} for privacy mode on
-        threading.Thread(target=self.serve_forever, daemon=True).start()
+        threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     @property
     def base(self): return f"http://127.0.0.1:{self.server_address[1]}"
@@ -37,7 +41,9 @@ class FakeTelegram(ThreadingHTTPServer):
     def methods(self): return [m for m, _ in self.calls]
 
     def push(self, *updates):
-        with self.lock: self.updates.extend(updates)
+        with self.lock:
+            self.updates.extend(updates)
+            self.last_pushed = max([self.last_pushed] + [u.get("update_id", 0) for u in updates])
 
     def wait_for(self, method, n=1, timeout=8):
         end = time.time() + timeout

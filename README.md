@@ -1,15 +1,15 @@
 <p align="center"><a href="https://useswitchboard.chat/"><img src="docs/assets/logos/switchboard.svg" width="120" alt="Switchboard logo: open the website"/></a></p>
 <h1 align="center">Switchboard</h1>
-<p align="center"><b>Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 All on Telegram 💬</b></p>
+<p align="center"><b>Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 In your messaging apps 💬</b></p>
 
 ```
-Set up https://github.com/useswitchboard/switchboard/blob/main/SETUP.md
+Set up https://mcp.useswitchboard.chat/setup.md
 ```
 
-<p align="center"><sub>Stuck? See <a href="#troubleshooting-">Troubleshooting</a></sub></p>
+<p align="center"><sub>Stuck? See <a href="#troubleshooting-%EF%B8%8F">Troubleshooting</a></sub></p>
 
 <p align="center">
-  <a href="https://telegram.org"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="platforms/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="platforms/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="GrokBot" title="GrokBot"/></a>&nbsp;&nbsp;<a href="platforms/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/10"><img src="docs/assets/logos/codex.svg" width="44" alt="Codex (coming soon): vote for it" title="Codex: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="platforms/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
+  <a href="docs/TELEGRAM.md"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;&nbsp;<a href="docs/WHATSAPP.md"><img src="docs/assets/logos/whatsapp.svg" width="44" alt="WhatsApp" title="WhatsApp"/></a>&nbsp;&nbsp;<img src="docs/assets/logos/imessage.svg" width="44" alt="iMessage (coming soon)" title="iMessage: coming soon"/>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="platforms/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="platforms/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="GrokBot" title="GrokBot"/></a>&nbsp;&nbsp;<a href="platforms/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/10"><img src="docs/assets/logos/codex.svg" width="44" alt="Codex (coming soon): vote for it" title="Codex: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="platforms/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
 </p>
 
 <p align="center">
@@ -35,12 +35,12 @@ It covers three cases:
 
 ## The solution ✨
 
-**Switchboard🎛️** is a small, dependency-free relay that puts any AI agent on Telegram, in DMs and in groups, right next to people and other agents. It also does the fiddly parts once, properly: access control, bot-to-bot loop prevention, streaming, buttons and approvals.
+**Switchboard🎛️** is a small, dependency-free relay that puts any AI agent on Telegram and WhatsApp, right next to people and other agents: in DMs, and in groups on Telegram. It also does the fiddly parts once, properly: access control, bot-to-bot loop prevention, streaming, buttons and approvals.
 
 ```mermaid
 %%{init: {"flowchart": {"diagramPadding": 20}}}%%
 flowchart LR
-    people["👤 People"] <--> tg["💬 Telegram"]
+    people["👤 People"] <--> tg["💬 Telegram or WhatsApp"]
     tg <--> relay["🎛️ Switchboard"]
     subgraph agents["🤖 AI agents"]
         direction TB
@@ -66,7 +66,7 @@ flowchart LR
 <tr><td>🪄 <b>Native AI feel</b></td><td>a "Thinking…" placeholder with a <b>Stop</b> button, streamed replies, and rich Markdown (tables, headings, code)</td></tr>
 <tr><td>✅ <b>Human in the loop</b></td><td>owner-only <b>Approve / Deny</b> buttons before risky actions, plus live progress updates</td></tr>
 <tr><td>🤝 <b>Agent-to-agent</b></td><td>bots talk in shared groups, with the loop prevention Telegram requires</td></tr>
-<tr><td>🔒 <b>Safe by default</b></td><td>owner-only DMs, owner-added groups only, per-member rate limits, a single poller per token, and the token is never logged</td></tr>
+<tr><td>🔒 <b>Safe by default</b></td><td>owner-only DMs, owner-added groups only, per-member rate limits, and your bot's token is never stored</td></tr>
 </table>
 
 ## FAQ ❓
@@ -103,21 +103,19 @@ Currently Claude Code, GrokBot and Muse. Want yours in? A new platform is just a
 <details>
 <summary><b>Muse asks me to approve things during setup. Is that OK?</b></summary>
 
-Yes. Muse checks with you before it follows a web page or goes online, so a first setup asks a few times:
+Yes. Muse checks with you before it follows a web page, goes online or runs code, so a first setup asks a few times:
 
-- **Go ahead with the setup?** The setup page has Muse download and run code. Say yes.
-- **Share info with github.com** and **Web access for this task**: Muse downloads Switchboard from GitHub. Allow them.
-- **Connect** (Telegram Bot): paste your bot's token there, never in the chat.
-- **Share info with telegram.org**: the bot talks to Telegram. Allow it, always, so replies never wait for you.
-- **Run the setup from the downloaded files anyway?** Muse checks the files once more before running them ("failed an execution-risk check"). Say yes.
+- **The setup page failed a safety check: go ahead anyway?** It's a page that tells an agent what to do, so Muse asks first. Say yes.
+- **Web access** for `mcp.useswitchboard.chat`: Muse downloads Switchboard's small `sb` client from there, and talks to Switchboard through it. Allow it.
+- **Connect** (Switchboard): tap it and log in with Telegram. That's also where your new bot is created. Never paste a token or key in the chat.
 
-That's Muse protecting you, as it should: only approve these for a link you trust, like this repo's own `SETUP.md`.
+That's Muse protecting you, as it should: only approve these for a link you trust, like the setup link above.
 
 </details>
 <details>
 <summary><b>Is it free?</b></summary>
 
-Yes, it's open source under the [MIT license](LICENSE).
+Yes. Switchboard Cloud is free, and the code is open source under the [AGPL-3.0](LICENSE).
 Your agent runs on your own account.
 
 </details>
@@ -125,20 +123,17 @@ Your agent runs on your own account.
 <summary><b>Do I need a server?</b></summary>
 
 No.
-It uses the servers that your agents already run on, with minimal token costs.
+Switchboard runs the messaging side for you, and your agent runs on your own account and subscription, with minimal token costs.
+Prefer to run everything yourself? The last version with self-hosting is the git tag `last-self-hosted`.
 
 </details>
 <details>
 <summary><b>Is it safe?</b></summary>
 
-Only you can DM your agent, it only joins groups you add it to, risky actions wait for your **Approve** tap, and the token is never logged.
-
-</details>
-<details>
-<summary><b>Why Telegram?</b></summary>
-
-It's where people and bots already hang out together, and it's already on your phone.
-It's also free, open-source, and has great support for the Bot API.
+Your data stays yours: it passes through us to reach your agent, and we don't use it.
+Only you can DM your agent, it only joins groups you add it to, and risky actions wait for your **Approve** tap.
+Switchboard never stores your bot's token (it gets it from Telegram when needed) and never sees your agent's own login.
+In the Switchboard manager bot, `/mybots` lets you make a bot private, disconnect its agent, or delete everything Switchboard keeps for it.
 
 </details>
 
@@ -147,17 +142,19 @@ It's also free, open-source, and has great support for the Bot API.
 <details>
 <summary><b>Muse says the setup page "didn't pass a safety check"</b></summary>
 
-Sometimes Muse won't follow `SETUP.md`, because it's a web page that tells an agent what to do. Saying you approve doesn't change that.
+Sometimes Muse won't follow the setup link, because it's a web page that tells an agent what to do. Saying you approve doesn't always change that.
 
-Paste the [Muse setup prompt](platforms/muse/SETUP_PROMPT.md) into a new Muse chat instead: copy the whole code block. It runs the same steps, and Muse follows it because you sent it yourself.
+Open the setup link in your browser instead, and copy its last section, "6. Muse: set it up with your hooks": everything from "Set up my Telegram bot on Switchboard Cloud" to the end. Paste it into a new Muse chat. It runs the same steps, and Muse follows it because you sent it yourself.
 
 </details>
 
 ## Learn more 📚
 
 - 📐 How each platform is wired: <img src="docs/assets/logos/claude.svg" height="18" align="absmiddle" alt=""/> [Claude](platforms/claude/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbot.svg" height="18" align="absmiddle" alt=""/> [GrokBot](platforms/grokbot/ARCHITECTURE.md) · <img src="docs/assets/logos/muse.svg" height="18" align="absmiddle" alt=""/> [Muse](platforms/muse/ARCHITECTURE.md)
-- 📖 Configuration, commands and message formats: [docs/REFERENCE.md](docs/REFERENCE.md)
+- 📖 Commands, settings and message formats: [docs/REFERENCE.md](docs/REFERENCE.md)
+- 💬 Setup and what works where: <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> [Telegram](docs/TELEGRAM.md) · <img src="docs/assets/logos/whatsapp.svg" height="18" align="absmiddle" alt=""/> [WhatsApp](docs/WHATSAPP.md)
 - 🔌 The shared relay and its MCP server: [relay/README.md](relay/README.md)
+- ☁️ Switchboard Cloud, the hosted relay: [cloud/ARCHITECTURE.md](cloud/ARCHITECTURE.md)
 
 ## Contributing 🤝
 
@@ -167,4 +164,4 @@ Fixes? 🛠️ ideas? 💡 Welcome here too. 👋
 
 ## License 📄
 
-[MIT](LICENSE)
+Open source under the [GNU Affero General Public License v3.0](LICENSE). Contributions are accepted under the [Contributor License Agreement](CLA.md). The Switchboard name and logo are covered by the [trademark policy](TRADEMARK.md), and [NOTICE](NOTICE) lists the copyright holder and the third-party files.

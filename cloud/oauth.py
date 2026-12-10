@@ -1,0 +1,651 @@
+"""OAuth 2.1 for the claude.ai connector, with "Log in with Telegram" through the manager bot.
+
+claude.ai's connector flow (MCP authorization spec):
+  1. POST /mcp without a token -> 401 + WWW-Authenticate pointing at /.well-known/oauth-protected-resource.
+  2. It reads /.well-known/oauth-authorization-server, registers itself at /register (dynamic client registration),
+     and opens /authorize in the browser with PKCE (S256).
+  3. Our /authorize page shows "Open Telegram": t.me/<manager>?start=login_<nonce>. The manager bot gets
+     /start login_<nonce> from the user and offers to create a new bot (or reuse one of theirs), naming the app that
+     asked. Creating the bot is the approval; picking an existing one asks again ("Connect @x to the app at <host>?")
+     and that second tap is. A link someone else sends can't quietly connect their app to your bot.
+  4. The page polls /authorize/poll with its own page secret; once approved it goes to redirect_uri?code=…&state=….
+  5. claude.ai trades the code at /token (PKCE checked) for an access token and a refresh token.
+
+Which bot: one server runs many bots. A person may connect a bot they own (the relay's access.json "owner") or,
+before anyone has claimed it, one they created through the manager bot. With several, the manager bot asks which.
+Each token is bound to that bot. Tokens are random, stored as SHA-256 hashes in <cloud state>/oauth.json.
+
+Which agent: Grok Bot's connector registers Cursor's callback. Muse has no MCP, but its connections do OAuth with
+dynamic registration; its setup prompt names the resource <public>/muse, so its tokens are marked "muse" and work on
+the /muse endpoints (cloud/muse.py). A refreshed token keeps its agent.
+
+Log in with WhatsApp (Claude and Grok Bot; Muse is built into WhatsApp): WhatsApp has no manager bot, so the page also
+shows an 8-digit code. Sent to your agent in WhatsApp, the agent names the app and its host, and the owner's "yes" reply
+is the approval (cloud/wa_tenant.py). It binds the token to that agent's tenant.
+Only an agent's creator can write to it, so the code's sender owns the agent. A tenant gets a few wrong codes per
+10 minutes (approve_code); the code works once and for 10 minutes.
+
+Env: MANAGER_BOT_TOKEN (the manager bot, with management mode on).
+"""
+import base64, hashlib, html, json, os, secrets, ssl, threading, time, urllib.parse, urllib.request
+
+ACCESS_TTL = 24 * 3600
+REFRESH_TTL = 90 * 24 * 3600
+LOGIN_TTL = 600
+CLIENT_UNUSED_TTL = 3600   # an app that got no token this long after registering is dropped
+MAX_UNUSED_CLIENTS = int(os.environ.get("CLOUD_MAX_UNUSED_CLIENTS", "1000"))   # apps waiting for their first sign-in
+MAX_REDIRECT_URIS, MAX_URI_LEN = 5, 512
+MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waiting at once (kept in memory for LOGIN_TTL)
+MAX_STATE_LEN = 1024
+AGENTS = {"grokbot": "Grok Bot", "muse": "Muse"}   # a token's platform -> the agent's name ("claude" otherwise)
+CODE_TTL = 120
+WA_TRIES = 5   # wrong sign-in codes a WhatsApp tenant may send per LOGIN_TTL
+CTX = ssl.create_default_context()
+_lock = threading.Lock()
+
+# the manager bot's profile (OAuth._profile): description <= 512, short description <= 120
+MANAGER_DESCRIPTION = ("Switchboard gives you your own Telegram bot, answered by Claude, Grok Bot or Muse.\n\n"
+                       "Tap Start and I'll help you create it. The bot is yours: you own it in Telegram and can delete it "
+                       "any time from @BotFather.")
+MANAGER_SHORT = "Your own Telegram bot, answered by Claude, Grok Bot or Muse."
+MANAGER_COMMANDS = [{"command": "start", "description": "Create your bot, or see the ones you have"},
+                    {"command": "mybots", "description": "Your bots: status, disconnect, privacy, delete data"}]
+
+
+_STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+# a version for the sign-in page's script and styles, so a new deploy is never served a stale copy
+ASSET_V = hashlib.sha256(b"".join(open(os.path.join(_STATIC, f), "rb").read() for f in ("signin.js", "signin.css", "wa-guide.js"))).hexdigest()[:10]
+
+
+class OAuth:
+    def __init__(self, state_dir, public_url, tenants_fn, log, manager_token=None, default_bot=None, on_new_bot=None, on_connected=None,
+                 whatsapp=False, manage=None):
+        self.file = os.path.join(state_dir, "oauth.json")
+        self.public, self.tenants_fn, self.log = public_url, tenants_fn, log
+        self.default_bot = str(default_bot) if default_bot else None   # for tokens issued before tokens named a bot
+        self.on_new_bot = on_new_bot
+        self.on_connected = on_connected
+        self.manage = manage   # the app's side of /mybots: status(bid), allowed(bid), disconnect(bid), forget(bid)
+        self.mtoken = (manager_token or os.environ.get("MANAGER_BOT_TOKEN", "")).strip()
+        self.mhook = secrets.token_urlsafe(24)       # path secret for the manager webhook
+        self.mhook_header = secrets.token_urlsafe(24)
+        self.manager_username = None
+        self.logins = {}   # nonce -> {page, client_id, redirect_uri, challenge, state, exp, user, status}
+        self.codes = {}    # code -> {client_id, redirect_uri, challenge, user, exp}
+        self.whatsapp = whatsapp   # offer "Log in with WhatsApp" (a code sent to the agent)
+        self.wa_tries = {}         # tenant id -> [times of wrong codes]
+
+    # ------------------------------------------------------------ storage
+    def _load(self):
+        try: return json.load(open(self.file))
+        except Exception: return {"clients": {}, "tokens": {}, "creators": {}}
+
+    def _save(self, d):
+        tmp = self.file + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f: json.dump(d, f)
+        os.replace(tmp, self.file)
+
+    @staticmethod
+    def _h(tok): return hashlib.sha256(tok.encode()).hexdigest()
+
+    # ------------------------------------------------------------ manager bot
+    def _tg(self, method, **params):
+        data = urllib.parse.urlencode({k: (json.dumps(v) if isinstance(v, (dict, list, bool)) else v) for k, v in params.items()}).encode()
+        api = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")   # tests point this at a fake API
+        req = urllib.request.Request(f"{api}/bot{self.mtoken}/{method}", data=data)
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=CTX) as r: return json.load(r)
+        except urllib.error.HTTPError as e:
+            try: return json.load(e)
+            except Exception: return {"ok": False, "description": f"HTTP {e.code}"}
+
+    def creator(self, bot_id):
+        return self._load()["creators"].get(str(bot_id))
+
+    def bots_for(self, uid):
+        """(bot_id, username) of the bots this Telegram user may connect."""
+        out = []
+        for bid, t in self.tenants_fn().items():
+            owner = t.owner()
+            if owner == uid or (not owner and self.creator(bid) == uid): out.append((bid, t.username or bid))
+        return out
+
+    def agent_of(self, bot_id):
+        """"Claude", "Grok Bot" or "Muse": the agent a bot was connected to (its tokens say so), or None if never."""
+        bot_id, d = str(bot_id), self._load()
+        if d.get("agents", {}).get(bot_id): return d["agents"][bot_id]
+        for t in d["tokens"].values():
+            if (t.get("bot") or self.default_bot) == bot_id: return AGENTS.get(t.get("platform"), "Claude")
+        return None
+
+    def get_bot_token(self, bot_id):
+        r = self._tg("getManagedBotToken", user_id=bot_id)
+        return r.get("result") if r.get("ok") else None
+
+    def bot_deleted(self, bot_id):
+        """True only when Telegram says the bot no longer exists (its owner deleted it). Other errors are not proof."""
+        r = self._tg("getManagedBotToken", user_id=bot_id)
+        return not r.get("ok") and "deactivated" in str(r.get("description", "")).lower()
+
+    def forget_bot(self, bot_id):
+        """Drop everything kept for a bot we no longer run: its creator, and every token and sign-in bound to it."""
+        self.revoke_bot(bot_id)
+        with _lock:
+            d = self._load(); d["creators"].pop(str(bot_id), None); self._save(d)
+
+    def set_creator(self, bot_id, user_id):
+        with _lock:
+            d = self._load(); d["creators"][str(bot_id)] = str(user_id); self._save(d)
+
+    def revoke_bot(self, bot_id):
+        """Revoke every token, code and sign-in on the way for this bot, and forget which agent it answers to.
+        Returns how many tokens were revoked."""
+        bot_id = str(bot_id)
+        theirs = lambda x: (x.get("bot") or self.default_bot) == bot_id
+        for k, c in list(self.codes.items()):
+            if theirs(c): self.codes.pop(k, None)
+        for k, lg in list(self.logins.items()):
+            if lg.get("bot") and theirs(lg): self.logins.pop(k, None)
+        with _lock:
+            d = self._load(); n = len(d["tokens"])
+            d["tokens"] = {h: t for h, t in d["tokens"].items() if not theirs(t)}
+            d.get("agents", {}).pop(bot_id, None)
+            self._save(d)
+        return n - len(d["tokens"])
+
+    def tell(self, chat_id, text, **kw):
+        return self._tg("sendMessage", chat_id=chat_id, text=text, link_preview_options={"is_disabled": True}, **kw)
+
+    def start(self):
+        if not self.mtoken: self.log("oauth: no MANAGER_BOT_TOKEN, Telegram login is off"); return
+        me = self._tg("getMe").get("result") or {}
+        self.manager_username = me.get("username")
+        r = self._tg("setWebhook", url=f"{self.public}/tg-manager/{self.mhook}", secret_token=self.mhook_header,
+                     allowed_updates=["message", "callback_query", "managed_bot"])
+        self.log("oauth: manager", self.manager_username, "setWebhook:", r.get("ok"), r.get("description", ""))
+        threading.Thread(target=self._profile, args=(me,), daemon=True).start()
+
+    def _profile(self, me):
+        """The manager bot's own profile, from the code: what people see before they tap Start, its menu, and no groups.
+        Set at every start, so a new manager bot (or a changed text) needs no BotFather step; only what differs is sent."""
+        try:
+            for get, put, key, text in (("getMyDescription", "setMyDescription", "description", MANAGER_DESCRIPTION),
+                                        ("getMyShortDescription", "setMyShortDescription", "short_description", MANAGER_SHORT)):
+                cur = self._tg(get).get("result")
+                if (cur.get(key) if isinstance(cur, dict) else None) != text: self._tg(put, **{key: text})
+            if self._tg("getMyCommands").get("result") != MANAGER_COMMANDS: self._tg("setMyCommands", commands=MANAGER_COMMANDS)
+            if me.get("can_join_groups") is not False: self._tg("setMySettings", can_join_groups="false")   # as tenant.py sends its own
+        except Exception as e:
+            self.log("oauth: manager profile failed:", type(e).__name__, str(e)[:200])
+
+    def manager_update(self, headers, u):
+        if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.mhook_header): return 403
+        try: self._manager_update(u)
+        except Exception as e: self.log("oauth: manager update failed:", type(e).__name__, str(e)[:200])
+        return 200
+
+    def _manager_update(self, u):
+        if "managed_bot" in u:   # a bot was created through us, or its token or its owner changed: it doesn't say which
+            mb = u["managed_bot"]; bot, user = mb.get("bot") or {}, mb.get("user") or {}
+            with _lock:   # remember who owns it (for the first login); the app compares with who did before
+                d = self._load(); before = d["creators"].get(str(bot.get("id")))
+                d["creators"][str(bot.get("id"))] = str(user.get("id")); self._save(d)
+            if self.on_new_bot: self.on_new_bot(str(bot.get("id")), str(user.get("id")), bot.get("username"), before)
+            return
+        if "callback_query" in u:
+            cq = u["callback_query"]; data = cq.get("data") or ""; uid = str(cq["from"]["id"])
+            if data.startswith("m:"): return self._manage(cq, uid, data)
+            verb, _, rest = data.partition(":")
+            nonce, _, bid = rest.partition(":")
+            lg = self.logins.get(nonce)
+            msg = cq.get("message") or {}
+            if not lg or lg["exp"] < time.time() or lg["status"] != "waiting_bot" or lg["user"] != uid:
+                self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This sign-in has expired. Start again from " + ((lg or {}).get("agent") or "Claude") + ".")
+                return
+            mine = dict(self.bots_for(uid))
+            if verb not in ("ok", "go") or bid not in mine:
+                self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
+            agent = lg.get("agent") or "Claude"
+            if self.agent_of(bid) not in (None, agent):
+                self._tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"That bot is connected to {self.agent_of(bid)}."); return
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"])
+            if verb == "ok":   # picking an existing bot hands it over at once: first say who gets it, and ask again
+                self._tg("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"),
+                         text=f"Connect @{mine[bid]} to the app at {self.app_host(lg)}? It gets full control of the bot.\n\n"
+                              f"Only if you just started this sign-in from {agent} yourself.",
+                         reply_markup={"inline_keyboard": [[{"text": f"✅ Connect @{mine[bid]}", "callback_data": f"go:{nonce}:{bid}"}]]})
+                return
+            self._connect(nonce, lg, bid, mine[bid], msg)
+            return
+        m = u.get("message") or {}
+        text = (m.get("text") or "").strip()
+        if m.get("chat", {}).get("type") != "private" or "from" not in m or m["from"].get("is_bot"): return
+        if not text: return   # service messages (e.g. managed_bot_created) and media
+        if text.split("@")[0] in ("/mybots", "/disconnect"):
+            text, kw = self._mybots_view(str(m["from"]["id"]))
+            return self.tell(m["chat"]["id"], text, **kw)
+        if not text.startswith("/start login_"):   # someone found the manager bot on its own: offer a bot
+            return self._welcome(m["chat"]["id"], str(m["from"]["id"]))
+        nonce, uid = text[len("/start login_"):], str(m["from"]["id"])
+        lg = self.logins.get(nonce)
+        if not lg or lg["exp"] < time.time() or lg["status"] != "new":
+            self._tg("sendMessage", chat_id=m["chat"]["id"], text="This sign-in link has expired. Start again from Claude, Grok Bot or Muse.")
+            return
+        lg["user"], lg["chat"] = uid, m["chat"]["id"]
+        # every sign-in gets a new bot of its own; the sign-in waits for it. A bot this agent already uses, or one
+        # not connected yet, can be picked instead (reconnecting). Another agent's bot is never offered.
+        agent = lg.get("agent") or "Claude"
+        reuse = [(bid, name) for bid, name in self.bots_for(uid) if self.agent_of(bid) in (None, agent)]
+        lg["status"] = "waiting_bot"
+        rows = [[{"text": "🤖 Create a new bot", "url": self.create_link(agent)}]]
+        rows += [[{"text": f"Use @{name} instead", "callback_data": f"ok:{nonce}:{bid}"}] for bid, name in reuse]
+        self.tell(m["chat"]["id"], f"Let's create a new Telegram bot for {agent}. Tap the button, then Create, "
+                  f"and {agent} is connected to it." +
+                  (f"\n\nReconnecting? Pick your bot below instead." if reuse else "") +
+                  f"\n\nThis sign-in is for the app at {self.app_host(lg)}. Do this only if you just started it from {agent} yourself.",
+                  reply_markup={"inline_keyboard": rows})
+        self.log("oauth: login waiting for a new bot")
+
+    def _connect(self, nonce, lg, bid, name, msg=None, hook=True, notify=True):
+        """Finish a sign-in with this bot: creating it, or picking it, was the approval."""
+        agent = lg.get("agent") or "Claude"
+        lg["status"], lg["bot"] = "approved", str(bid)
+        with _lock:   # one bot answers to one agent: remember which
+            d = self._load(); d.setdefault("agents", {})[str(bid)] = agent; self._save(d)
+        text = f"✅ {agent} is connected to @{name}."
+        if msg:   # an existing bot was picked: Telegram opens nothing, so say where the setup goes on
+            text += "\n\n" + {"Grok Bot": "",   # Grok Bot goes on with the setup by itself
+                                "Muse": "Go back to Muse to finish the setup. "}.get(
+                agent, "Go back to your Claude Code session to finish (if it's waiting, say: done). ") + \
+                f"@{name} will message you when it's ready."
+        if not notify: pass
+        elif msg: self._tg("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"), text=text)
+        else: self.tell(lg["chat"], text)
+        self.log("oauth: login approved")
+        if hook and self.on_connected: self.on_connected(str(bid), agent)
+
+    def app_host(self, lg):
+        """Where this sign-in's token goes: the host of its redirect address (e.g. claude.ai), as people should see it
+        before they approve. Anyone can register an app, under any name, so the name alone proves nothing."""
+        return (urllib.parse.urlsplit(lg.get("redirect_uri") or "").hostname or "an unknown address").lower()
+
+    def resume_login(self, uid, bot_id, username):
+        """A bot was just created by uid: if a sign-in from the connector was waiting for it, connect it now.
+        Returns the agent that sign-in is for ("Claude" or "Grok Bot"), else None."""
+        now = time.time()
+        for nonce, lg in list(self.logins.items()):
+            if lg["status"] == "waiting_bot" and lg["user"] == uid and lg["exp"] > now:
+                # the caller starts the bot with it; the manager stays quiet: Telegram opens the new bot, which says what's next
+                self._connect(nonce, lg, bot_id, username or str(bot_id), hook=False, notify=False)
+                return lg.get("agent") or "Claude"
+        return None
+
+    # Telegram Web K (web.telegram.org/k/) can't open t.me/newbot links (it shows a t.me page instead); Web A and the apps can
+    WEB_K_HINT = "\n\nOn web.telegram.org/k? Switch to version A first (☰ menu → Switch to A version)."
+
+    def create_link(self, agent=None):
+        """t.me link that opens Telegram's Create Bot dialog, managed by our manager bot, with a free-to-edit suggestion
+        named after the agent the bot is for (Switchboard when no sign-in is waiting for it)."""
+        name = {"Grok Bot": "GrokBot", "Claude": "Claude", "Muse": "Muse"}.get(agent, "Switchboard")
+        return f"https://t.me/newbot/{self.manager_username}/{name.lower()}_{secrets.token_hex(3)}_bot?name={name}"
+
+    def _welcome(self, chat, uid):
+        bots = self.bots_for(uid)
+        if bots:
+            names = ", ".join("@" + n for _, n in bots)
+            text = (f"Your Switchboard bot: {names}.\n\nTo connect it to Claude (claude.ai → Settings → Connectors) or Grok Bot, "
+                    f"add a custom connector with this URL:\n{self.public}/mcp\nand log in with Telegram when it asks.\n\n"
+                    f"For Muse, paste {self.public}/setup.md into a new Muse chat." + self.WEB_K_HINT)
+            return self.tell(chat, text, reply_markup={"inline_keyboard": [[{"text": "⚙️ Manage your bots", "callback_data": "m:list:"}],
+                                                                       [{"text": "🤖 Create another bot", "url": self.create_link()}]]})
+        self.tell(chat, "Hi! I set up Switchboard: your own Telegram bot, answered by Claude, Grok Bot or Muse.\n\n"
+                  "Tap the button, then Create. I'll send you the next steps right after." + self.WEB_K_HINT,
+                  reply_markup={"inline_keyboard": [[{"text": "🤖 Create your bot", "url": self.create_link()}]]})
+
+    # ------------------------------------------------------------ /mybots: the owner manages their bots
+    def _my(self, uid):
+        """{bot_id: username} of the Telegram bots this user owns (or created, while unclaimed)."""
+        return {b: n for b, n in self.bots_for(uid) if not str(b).startswith("wa")}
+
+    def _mybots_view(self, uid):
+        bots = self._my(uid)
+        if not bots:
+            return ("You have no Switchboard bots yet. Tap the button, then Create.",
+                    {"reply_markup": {"inline_keyboard": [[{"text": "🤖 Create your bot", "url": self.create_link()}]]}})
+        lines = [f"@{n}: {self._status(b)}" for b, n in bots.items()]
+        rows = [[{"text": f"⚙️ @{n}", "callback_data": f"m:bot:{b}"}] for b, n in bots.items()]
+        rows.append([{"text": "🤖 Create another bot", "url": self.create_link()}])
+        return "Your bots:\n\n" + "\n".join(lines) + "\n\nTap one to manage it.", {"reply_markup": {"inline_keyboard": rows}}
+
+    def _status(self, bid):
+        try: return self.manage.status(bid) if self.manage else ""
+        except Exception: return "status unknown"
+
+    def _private(self, bid):
+        r = self._tg("getManagedBotAccessSettings", user_id=bid).get("result")
+        return isinstance(r, dict) and bool(r.get("is_access_restricted"))
+
+    def _bot_view(self, bid, name, note=""):
+        private, agent = self._private(bid), self.agent_of(bid)
+        text = (note + "\n\n" if note else "") + f"@{name}\n{self._status(bid)}\n" + \
+            ("🔒 Private: only you and the people you allowed can open it." if private else "🔓 Anyone can open it.")
+        rows = []
+        if agent: rows.append([{"text": f"🔌 Disconnect {agent}", "callback_data": f"m:dis:{bid}"}])
+        rows.append([{"text": "🔓 Open to everyone" if private else "🔒 Make private", "callback_data": f"m:{'pub' if private else 'priv'}:{bid}"}])
+        rows.append([{"text": "🗑 Delete my data", "callback_data": f"m:del:{bid}"}])
+        rows.append([{"text": "« All bots", "callback_data": "m:list:"}])
+        return text, {"inline_keyboard": rows}
+
+    def _manage(self, cq, uid, data):
+        _, verb, bid = (data.split(":", 2) + ["", ""])[:3]
+        msg = cq.get("message") or {}
+        def show(text, markup=None):
+            self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"), text=text,
+                     link_preview_options={"is_disabled": True}, **({"reply_markup": markup} if markup else {}))
+        if verb == "list":
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"])
+            text, kw = self._mybots_view(uid); return show(text, kw["reply_markup"])
+        mine = self._my(uid)
+        if bid not in mine:   # only the owner (or, while unclaimed, the creator) manages a bot
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours."); return
+        name, agent = mine[bid], self.agent_of(bid)
+        self._tg("answerCallbackQuery", callback_query_id=cq["id"])
+        if verb == "bot": return show(*self._bot_view(bid, name))
+        if verb == "dis" and agent:
+            return show(f"Disconnect {agent} from @{name}?\n\nIts sign-ins stop working right away, and @{name} stops "
+                        f"answering until you connect an agent again (paste {self.public}/setup.md into it).",
+                        {"inline_keyboard": [[{"text": "🔌 Yes, disconnect", "callback_data": f"m:dis!:{bid}"}],
+                                             [{"text": "Cancel", "callback_data": f"m:bot:{bid}"}]]})
+        if verb == "dis!":
+            n = self.revoke_bot(bid)
+            if self.manage: self.manage.disconnect(bid)
+            self.log(f"oauth: [{bid}] disconnected by its owner, {n} token(s) revoked")
+            return show(*self._bot_view(bid, name, f"🔌 {agent or 'The agent'} is disconnected from @{name}."))
+        if verb in ("priv", "pub"):
+            allowed = [int(u) for u in (self.manage.allowed(bid) if self.manage else []) if str(u).isdigit() and str(u) != uid][:10]
+            params = {"is_access_restricted": verb == "priv"}
+            if verb == "priv" and allowed: params["added_user_ids"] = allowed
+            r = self._tg("setManagedBotAccessSettings", user_id=bid, **params)
+            if not r.get("ok"):
+                return show(*self._bot_view(bid, name, f"Couldn't change that: {r.get('description', 'Telegram said no')}."))
+            note = (f"🔒 @{name} is private: Telegram turns away everyone but you" +
+                    (f" and the {len(allowed)} people you allowed." if allowed else ".")) if verb == "priv" else \
+                   f"🔓 @{name} is open again: anyone can open it, and it answers whoever you've allowed."
+            return show(*self._bot_view(bid, name, note))
+        if verb == "del":
+            return show(f"Delete everything Switchboard keeps for @{name}?\n\nIts settings, messages still waiting, and sign-ins "
+                        "are deleted, and Switchboard stops running it for good. The bot itself stays yours in Telegram: "
+                        "to delete it too, use @BotFather → /deletebot.",
+                        {"inline_keyboard": [[{"text": "🗑 Yes, delete my data", "callback_data": f"m:del!:{bid}"}],
+                                             [{"text": "Cancel", "callback_data": f"m:bot:{bid}"}]]})
+        if verb == "del!":
+            if self.manage: self.manage.forget(bid)
+            else: self.forget_bot(bid)
+            self.log(f"oauth: [{bid}] data deleted by its owner")
+            return show(f"🗑 Done: Switchboard no longer keeps anything for @{name}, and it won't answer here again. "
+                        "The bot is still yours in Telegram: delete it in @BotFather → /deletebot if you like. "
+                        "Want Switchboard again? Create a new bot any time.",
+                        {"inline_keyboard": [[{"text": "« All bots", "callback_data": "m:list:"}]]})
+        return show(*self._bot_view(bid, name))   # e.g. "Disconnect" on an old message, with no agent connected any more
+
+    # ------------------------------------------------------------ metadata
+    def resource_metadata(self, path=""):
+        res = "muse" if path.rstrip("/").endswith("/muse") else "mcp"   # /.well-known/oauth-protected-resource/muse
+        return {"resource": f"{self.public}/{res}", "authorization_servers": [self.public],
+                "bearer_methods_supported": ["header"], "resource_name": "Switchboard"}
+
+    def server_metadata(self):
+        p = self.public
+        return {"issuer": p, "authorization_endpoint": f"{p}/authorize", "token_endpoint": f"{p}/token",
+                "registration_endpoint": f"{p}/register", "response_types_supported": ["code"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"], "token_endpoint_auth_methods_supported": ["none"],
+                "scopes_supported": ["switchboard"]}
+
+    def www_authenticate(self):
+        return f'Bearer resource_metadata="{self.public}/.well-known/oauth-protected-resource"'
+
+    # ------------------------------------------------------------ endpoints
+    def register(self, body):
+        try: req = json.loads(body or b"{}")
+        except ValueError: return 400, {"error": "invalid_client_metadata"}
+        if not isinstance(req, dict): return 400, {"error": "invalid_client_metadata"}
+        raw = req.get("redirect_uris") or []
+        if not isinstance(raw, list) or len(raw) > MAX_REDIRECT_URIS: return 400, {"error": "invalid_redirect_uri"}
+        uris = [u for u in raw if isinstance(u, str) and u.startswith("https://") and len(u) <= MAX_URI_LEN
+                and not any(ord(ch) < 33 or ord(ch) == 127 for ch in u)]   # https, no spaces or CR/LF; others (Grok Bot's localhost one) are dropped
+        if not uris: return 400, {"error": "invalid_redirect_uri"}
+        cid, now = "c_" + secrets.token_urlsafe(16), int(time.time())
+        with _lock:
+            d = self._load()
+            # apps that never finished a sign-in are dropped after an hour, and only so many may wait at once:
+            # anyone can register, and every app is saved, so this keeps the saved state small
+            live = {v.get("client_id") for v in d["tokens"].values() if v["exp"] > now}   # apps saved before "used" existed
+            d["clients"] = {k: c for k, c in d["clients"].items()
+                            if c.get("used") or k in live or c.get("at", 0) > now - CLIENT_UNUSED_TTL}
+            if sum(1 for c in d["clients"].values() if not c.get("used")) >= MAX_UNUSED_CLIENTS:
+                self._save(d); return 429, {"error": "temporarily_unavailable"}
+            d["clients"][cid] = {"redirect_uris": uris, "name": str(req.get("client_name", ""))[:80], "at": now}
+            self._save(d)
+        return 201, {"client_id": cid, "client_id_issued_at": int(time.time()), "redirect_uris": uris,
+                     "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"],
+                     "response_types": ["code"], "client_name": req.get("client_name", "")}
+
+    def authorize(self, query):
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        client = self._load()["clients"].get(q.get("client_id", ""))
+        if not client or q.get("redirect_uri") not in client["redirect_uris"]:
+            return 400, "text/html", self._page("Can't sign in", "<p>This sign-in request isn't valid. Start again from Claude.</p>")
+        if (q.get("response_type") != "code" or q.get("code_challenge_method") != "S256" or not q.get("code_challenge")
+                or not 43 <= len(q["code_challenge"]) <= 128 or len(q.get("state") or "") > MAX_STATE_LEN):
+            return 302, "location", self._redirect(q["redirect_uri"], error="invalid_request", state=q.get("state"))
+        platform = "muse" if q.get("resource", "").rstrip("/") == f"{self.public}/muse" else self._platform_of(q["client_id"])
+        wa = self.whatsapp and platform != "muse"   # Muse is built into WhatsApp: it connects on Telegram only
+        if not self.manager_username and not wa:
+            return 503, "text/html", self._page("Sign-in unavailable", "<p>Sign-in isn't set up on this server.</p>")
+        nonce, page = secrets.token_urlsafe(16), secrets.token_urlsafe(24)
+        self.logins = {k: v for k, v in self.logins.items() if v["exp"] > time.time()}
+        if len(self.logins) >= MAX_LOGINS:   # anyone can open this page: only so many sign-ins wait at once
+            return 503, "text/html", self._page("Sign-in busy", "<p>Too many sign-ins right now. Try again in a few minutes.</p>")
+        self.logins[nonce] = {"page": page, "client_id": q["client_id"], "redirect_uri": q["redirect_uri"],
+                              "challenge": q["code_challenge"], "state": q.get("state"), "exp": time.time() + LOGIN_TTL,
+                              "user": None, "bot": None, "chat": None, "status": "new", "platform": platform,
+                              "agent": AGENTS.get(platform, "Claude"), "wa_code": self._new_wa_code() if wa else None}
+        link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
+        agent = self.logins[nonce]["agent"]
+        mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg"}.get(agent, "claude-mark.svg")
+        SCENE = f"""<svg class="scene" id="scene" viewBox="0 0 380 180" aria-hidden="true">
+  <circle class="avbg" cx="44" cy="56" r="26"/><image href="/assets/{mark}" x="28" y="40" width="32" height="32"/>
+  <g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/telegram.svg" x="309" y="29" width="54" height="54"/></g>
+  <g class="panel"><svg id="kg" x="135" y="4" width="110" height="110" viewBox="0 0 120 120"></svg></g>
+</svg>
+"""
+        body = f"""
+{"" if wa else SCENE}<h1>{"Where do you want to chat?" if wa else "Log in with Telegram"}</h1>
+<p class="lede" id="s">{"" if wa else f"Connect {agent} to your Switchboard bot."}</p>
+{SCENE if wa else ""}{self._choices(link, self.logins[nonce], agent)}
+<script>const n={json.dumps(nonce)}, p={json.dumps(page)}; var SB={{nonce: n, page: p, agent: {json.dumps(agent)}}};</script>
+<script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
+        return 200, "text/html", self._page("Sign in" if wa else "Log in with Telegram", body)
+
+    # ------------------------------------------------------------ WhatsApp
+    def _new_wa_code(self):
+        live = {lg.get("wa_code") for lg in self.logins.values()}
+        while True:
+            c = f"{secrets.randbelow(10**8):08d}"
+            if c not in live: return c
+
+    def _choices(self, link, lg, agent):
+        """Telegram (the manager bot creates a bot) or WhatsApp (paste the agent's key here, or send the code to an
+        agent that's already connected), as two cards. Either one finishes the same sign-in; the page's poll takes them
+        back. WhatsApp opens a step-by-step guide with a phone that acts out each step (static/wa-guide.js)."""
+        c = lg.get("wa_code")
+        if not c:
+            return (f'<a class="btn" data-plug href="{html.escape(link)}" target="_blank" rel="noopener">'
+                    f'<img src="/assets/telegram.svg" alt="">Open Telegram</a>') if self.manager_username else ""
+        a = html.escape(agent)
+        tg_card = f"""
+<a class="card tg" id="tg-pick" href="{html.escape(link)}" target="_blank" rel="noopener">
+  <i class="jack" aria-hidden="true"></i><span class="logo"><img src="/assets/telegram.svg" alt=""></span>
+  <span class="name">Telegram</span>
+</a>""" if self.manager_username else ""
+        tg_wait = f"""
+<div id="tg" class="step-view" hidden>
+  <a class="btn" data-plug href="{html.escape(link)}" target="_blank" rel="noopener"><img src="/assets/telegram.svg" alt="">Open Telegram again</a>
+  <button class="back" type="button" data-back>← Choose again</button>
+</div>""" if self.manager_username else ""
+        return f"""
+<div class="cards{' one' if not self.manager_username else ''}" id="pick">{tg_card}
+<button class="card wa" type="button" id="wa-pick">
+  <i class="jack" aria-hidden="true"></i><span class="logo"><img src="/assets/whatsapp.svg" alt=""></span>
+  <span class="name">WhatsApp</span>
+</button>
+</div>{tg_wait}
+<div id="wa" class="guide" hidden data-agent="{a}">
+  <div class="phone-fit" id="phone-fit"><div class="phone" id="phone" aria-hidden="true"></div></div>
+  <div class="steps">
+    <ol id="wa-steps">
+      <li><button type="button"><b>Add an agent</b></button>
+        <div class="body"><p>In WhatsApp: <b>Settings → Agents → Add agent</b>.</p>
+        <p class="hint">No Agents yet? <a href="https://faq.whatsapp.com/1022679690578731" target="_blank" rel="noopener">Still rolling out</a>{', try <a href="#" id="to-tg">Telegram</a>' if self.manager_username else ''}.</p></div></li>
+      <li><button type="button"><b>Copy its API key</b></button>
+        <div class="body"><p>In the new agent's chat, tap <b>View API key</b>, then <b>Copy</b>.</p></div></li>
+      <li><button type="button"><b>Paste it here</b></button>
+        <div class="body"><p>Only here, never in a chat.</p>
+        <form id="wa-f"><input id="wa-k" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key" aria-label="Agent API key">
+        <button class="btn" type="submit">Connect</button></form>
+        <p class="note" id="wa-s" role="status"></p></div></li>
+      <li><button type="button"><b>Say hi to it</b></button></li>
+    </ol>
+    <div class="nav"><button class="back" type="button" data-back>← Choose again</button></div>
+    <p class="alt">Agent already connected to Switchboard? Send it <b>{c[:4]} {c[4:]}</b> in WhatsApp instead. Do this only if you started this sign-in yourself.</p>
+  </div>
+</div>
+<script src="/assets/wa-guide.js?v={ASSET_V}" defer></script>"""
+
+    def approve_tenant(self, nonce, page, bot_id, user):
+        """The sign-in page's WhatsApp key was pasted and its agent connected: approve that sign-in for this tenant
+        (holding the key is full control of the agent). Returns the agent, or None (expired, or another agent's)."""
+        lg = self.logins.get(nonce or "")
+        if not lg or not secrets.compare_digest(lg["page"], page or "") or lg["exp"] < time.time(): return None
+        if lg["status"] not in ("new", "waiting_bot"): return None
+        agent = lg.get("agent") or "Claude"
+        if self.agent_of(bot_id) not in (None, agent): return None
+        lg["user"], lg["chat"] = str(user), None
+        self._connect(nonce, lg, str(bot_id), str(bot_id), hook=False, notify=False)
+        return agent
+
+    def check_code(self, code, bot_id):
+        """A WhatsApp agent got a sign-in code: (agent, app host) of the sign-in it belongs to, to ask before approving,
+        or None. A wrong code counts toward the tenant's tries."""
+        now, bot_id = time.time(), str(bot_id)
+        tries = [t for t in self.wa_tries.get(bot_id, []) if t > now - LOGIN_TTL]
+        if len(tries) >= WA_TRIES: self.wa_tries[bot_id] = tries; return None
+        for lg in list(self.logins.values()):
+            if lg.get("wa_code") == code and lg["exp"] > now and lg["status"] in ("new", "waiting_bot"):
+                return lg.get("agent") or "Claude", self.app_host(lg)
+        self.wa_tries[bot_id] = tries + [now]
+        return None
+
+    def approve_code(self, code, bot_id, user):
+        """A WhatsApp agent's creator sent a sign-in code to it: approve that sign-in for this tenant. Returns the agent
+        ("Claude", "Grok Bot", "Muse") the sign-in was for, or None (no such code, too many wrong ones, or this tenant
+        already answers another agent)."""
+        now, bot_id = time.time(), str(bot_id)
+        tries = [t for t in self.wa_tries.get(bot_id, []) if t > now - LOGIN_TTL]
+        if len(tries) >= WA_TRIES: self.wa_tries[bot_id] = tries; return None
+        for nonce, lg in list(self.logins.items()):
+            if lg.get("wa_code") == code and lg["exp"] > now and lg["status"] in ("new", "waiting_bot"):
+                agent = lg.get("agent") or "Claude"
+                if self.agent_of(bot_id) not in (None, agent): return None
+                lg["user"], lg["chat"] = str(user), None
+                self._connect(nonce, lg, bot_id, bot_id, notify=False)
+                return agent
+        self.wa_tries[bot_id] = tries + [now]
+        return None
+
+    def poll(self, query):
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        lg = self.logins.get(q.get("nonce", ""))
+        if not lg or not secrets.compare_digest(lg["page"], q.get("page", "")): return {"status": "expired"}
+        if lg["exp"] < time.time(): return {"status": "expired"}
+        if lg["status"] != "approved": return {"status": lg["status"]}
+        code = secrets.token_urlsafe(24)
+        self.codes[code] = {"client_id": lg["client_id"], "redirect_uri": lg["redirect_uri"], "challenge": lg["challenge"],
+                            "user": lg["user"], "bot": lg["bot"], "platform": lg.get("platform"), "exp": time.time() + CODE_TTL}
+        del self.logins[q["nonce"]]
+        return {"status": "approved", "go": self._redirect(lg["redirect_uri"], code=code, state=lg["state"])}
+
+    def token(self, body, ctype):
+        if "json" in (ctype or ""):
+            try: f = json.loads(body or b"{}")
+            except ValueError: f = {}
+        else:
+            f = {k: v[0] for k, v in urllib.parse.parse_qs((body or b"").decode()).items()}
+        gt = f.get("grant_type")
+        if gt == "authorization_code":
+            c = self.codes.pop(f.get("code", ""), None)
+            if not c or c["exp"] < time.time() or c["client_id"] != f.get("client_id") or c["redirect_uri"] != f.get("redirect_uri"):
+                return 400, {"error": "invalid_grant"}
+            verifier = f.get("code_verifier", "")
+            calc = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+            if not verifier or not secrets.compare_digest(calc, c["challenge"]): return 400, {"error": "invalid_grant"}
+            return 200, self._issue(c["client_id"], c["user"], c["bot"], c.get("platform"))
+        if gt == "refresh_token":
+            rt = f.get("refresh_token", "")
+            with _lock:
+                d = self._load(); t = d["tokens"].get(self._h(rt))
+                if not t or t["kind"] != "refresh" or t["exp"] < time.time() or (f.get("client_id") and f["client_id"] != t["client_id"]):
+                    return 400, {"error": "invalid_grant"}
+                del d["tokens"][self._h(rt)]; self._save(d)   # rotate
+            return 200, self._issue(t["client_id"], t["user"], t.get("bot") or self.default_bot, t.get("platform"))
+        return 400, {"error": "unsupported_grant_type"}
+
+    def check(self, auth_header):
+        """(Telegram user id, bot id) behind a valid access token, or None."""
+        if not (auth_header or "").startswith("Bearer "): return None
+        t = self._load()["tokens"].get(self._h(auth_header[7:].strip()))
+        if not t or t["kind"] != "access" or t["exp"] < time.time(): return None
+        return t["user"], t.get("bot") or self.default_bot
+
+    def platform(self, auth_header):
+        """"grokbot" or "muse" when the token went to that agent, else "claude"."""
+        t = self._load()["tokens"].get(self._h((auth_header or "")[7:].strip()))
+        return (t or {}).get("platform") or "claude"
+
+    def _platform_of(self, client_id):
+        """Grok Bot's connector registers Cursor's OAuth callback (https://www.cursor.com/agents/mcp/oauth/callback)."""
+        uris = (self._load()["clients"].get(client_id) or {}).get("redirect_uris") or []
+        hosts = {(urllib.parse.urlsplit(u).hostname or "").lower() for u in uris}
+        return "grokbot" if any(h == "cursor.com" or h.endswith(".cursor.com") for h in hosts) else "claude"
+
+    # ------------------------------------------------------------ helpers
+    def _issue(self, client_id, user, bot, platform=None):
+        at, rt, now = secrets.token_urlsafe(32), secrets.token_urlsafe(32), time.time()
+        platform = platform or self._platform_of(client_id)
+        with _lock:
+            d = self._load()
+            d["tokens"] = {k: v for k, v in d["tokens"].items() if v["exp"] > now}
+            if client_id in d["clients"]: d["clients"][client_id]["used"] = int(now)   # kept: it signed someone in
+            d["tokens"][self._h(at)] = {"kind": "access", "client_id": client_id, "user": user, "bot": bot, "platform": platform, "exp": now + ACCESS_TTL}
+            d["tokens"][self._h(rt)] = {"kind": "refresh", "client_id": client_id, "user": user, "bot": bot, "platform": platform, "exp": now + REFRESH_TTL}
+            self._save(d)
+        self.log(f"oauth: tokens issued ({platform})")
+        return {"access_token": at, "token_type": "Bearer", "expires_in": ACCESS_TTL, "refresh_token": rt, "scope": "switchboard"}
+
+    @staticmethod
+    def _redirect(uri, **params):
+        params = {k: v for k, v in params.items() if v is not None}
+        return uri + ("&" if "?" in uri else "?") + urllib.parse.urlencode(params)
+
+    @staticmethod
+    def _page(title, body):
+        """A page in the look of useswitchboard.chat (static/signin.css)."""
+        if "<h1>" not in body: body = f"<h1>{html.escape(title)}</h1>" + body
+        return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>{html.escape(title)} · Switchboard</title>
+<link rel="icon" href="/assets/switchboard.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/signin.css?v={ASSET_V}">
+</head><body><main>{body}</main>
+<footer><a class="mark" id="mark" href="https://useswitchboard.chat" target="_blank" rel="noopener" aria-label="Switchboard"><span class="word">Switchboard</span><svg class="cords" aria-hidden="true"></svg></a></footer>
+</body></html>""".encode()

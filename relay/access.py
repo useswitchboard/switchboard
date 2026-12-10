@@ -11,7 +11,7 @@ def load():
     except Exception: return {"dmPolicy": "pairing", "allowFrom": [], "pending": {}}
 
 def save(a):
-    # atomic: a reader (the CLI, doctor, another process) never sees a half-written file, which load() would
+    # atomic: a reader (a CLI, another thread or process) never sees a half-written file, which load() would
     # take for an empty access list
     state.write_json("access.json", a)
 

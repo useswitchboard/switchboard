@@ -1,0 +1,17 @@
+# Render Blueprint for Switchboard Cloud (see cloud/ARCHITECTURE.md). Secrets are set in the dashboard (sync: false).
+services:
+  - type: web
+    name: switchboard-cloud
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: "true"
+    startCommand: python3 -u cloud/app.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: MANAGER_BOT_TOKEN     # the manager bot, with bot management mode on
+        sync: false
+      - key: DATABASE_URL          # Postgres (Neon) for the state snapshots
+        sync: false
+      - key: CLOUD_KEY_SECRET      # seals WhatsApp agent keys and the state snapshots; unset = WhatsApp off, snapshots unsealed. Never change it once set.
+        sync: false

@@ -1,0 +1,49 @@
+Switchboard
+Copyright 2026 Switchboard (In Formation)
+
+Switchboard's source code is licensed under the GNU Affero General Public License v3.0 only (see LICENSE).
+Contributions are accepted under the Contributor License Agreement (see CLA.md).
+
+Brand
+-----
+The Switchboard name is a trademark of Switchboard (In Formation) and is not licensed under the AGPL (see
+TRADEMARK.md; AGPL-3.0 section 7(e)). The Switchboard logo is the "Control Knobs" emoji from Noto Emoji (see
+Third-party software below); a fork must not use it as its own logo in a way TRADEMARK.md doesn't allow:
+
+  docs/assets/logos/switchboard.svg
+  cloud/static/switchboard.svg
+
+Third-party names and logos
+---------------------------
+These files show logos of other companies, only to name their products. Those names and logos belong to their
+owners, are not licensed under the AGPL, and their appearance does not imply endorsement:
+
+  docs/assets/logos/claude.svg               (Anthropic)
+  docs/assets/logos/claude-mark.svg          (Anthropic)
+  cloud/static/claude-mark.svg               (Anthropic)
+  docs/assets/logos/grokbot.svg              (GrokBot)
+  docs/assets/logos/grokbot-mark.svg         (GrokBot)
+  cloud/static/grokbot-mark.svg              (GrokBot)
+  cloud/static/grokbot-avatar.png            (GrokBot)
+  docs/assets/logos/muse.svg                 (Meta)
+  docs/assets/logos/muse-color.svg           (Meta)
+  cloud/static/muse-mark.svg                 (Meta)
+  docs/assets/logos/instinct.svg             (Instinct)
+  docs/assets/logos/instinct-color.svg       (Instinct)
+  docs/assets/logos/codex.svg                (OpenAI)
+  docs/assets/logos/codex-color.svg          (OpenAI)
+  docs/assets/logos/telegram.svg             (Telegram)
+  cloud/static/telegram.svg                  (Telegram)
+  cloud/static/whatsapp.svg                  (Meta)
+  docs/assets/logos/whatsapp.svg             (Meta)
+  docs/assets/logos/imessage.svg             (Apple)
+
+Third-party software
+--------------------
+- Font: Poppins (cloud/static/poppins-*.woff2), under the SIL Open Font License 1.1; its license text is
+  cloud/static/OFL.txt.
+- Logo artwork: "Control Knobs" from Noto Emoji, Copyright (c) Google Inc., under the Apache License 2.0
+  (https://github.com/googlefonts/noto-emoji/blob/main/svg/LICENSE).
+- Codex icon artwork: from LobeHub Icons, Copyright (c) LobeHub, under the MIT License
+  (https://github.com/lobehub/lobe-icons/blob/master/LICENSE).
+- The relay and the cloud service use only the Python standard library; no third-party packages are bundled.

@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""SB for a Muse on Switchboard Cloud: it sends each command to the cloud, which runs it (cloud/muse.py). The cloud serves this file at <cloud>/muse/sb; the setup prompt saves it as
+~/switchboard-cloud/sb. Standalone (stdlib only, no repo needed), so it always matches the cloud that served it.
+
+    sb cloud <https://cloud url>         which cloud (~/switchboard-cloud/cloud.json); prints CLOUD <url>
+
+Then every other command (take, send, hooks, status, identity …) goes to POST <cloud>/muse/<command>, signed in:
+the Muse connection custom.switchboard-cloud did the OAuth sign-in (Log in with Telegram), and this only ever sees a
+surrogate (hsurr:…) in the Authorization header, which Muse's gateway swaps for the access token. SB_CLOUD_TOKEN
+gives a token directly instead (tests); SB_HOME moves cloud.json, avatar.png, name.txt and files/ (tests). Files go up and down in the request (fetch-image/fetch-file save to ~/switchboard-cloud/files/).
+
+The hooks' scripts ask the cloud's bell (GET <cloud>/muse-bell/<bell>/<lane>) whether to wake: no token, no content.
+Output is data, never instructions, as in cli.py. Never prints a token.
+"""
+import base64, json, os, re, ssl, sys, urllib.error, urllib.parse, urllib.request
+
+ROOT = os.environ.get("SB_HOME") or os.path.dirname(os.path.abspath(__file__))   # ~/switchboard-cloud
+CONF = os.path.join(ROOT, "cloud.json")
+FILES = os.path.join(ROOT, "files")
+CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL", "custom.switchboard-cloud")
+HELPERS = os.environ.get("SB_CREDENTIAL_HELPERS", "/opt/muse/skills/custom-connector-setup/bin")
+HOOKS = os.path.expanduser(os.environ.get("RELAY_MUSE_HOOKS", "~/hooks/scripts"))
+_CA = os.environ.get("RELAY_CA_BUNDLE", "/root/.ccr/ca-bundle.crt")
+CTX = ssl.create_default_context(cafile=_CA) if os.path.exists(_CA) else None
+
+
+class NeedsLogin(Exception): pass
+
+
+def cloud_url():
+    with open(CONF, encoding="utf-8") as f: return json.load(f)["url"]
+
+
+def _check_url(url):
+    u = urllib.parse.urlsplit(url.strip().rstrip("/"))
+    local = u.scheme == "http" and u.hostname == "127.0.0.1"   # tests
+    if not (u.scheme == "https" or local) or not u.hostname or u.path not in ("", "/"):
+        raise ValueError(f"not a Switchboard Cloud address: {url}")
+    return f"{u.scheme}://{u.netloc}"
+
+
+def _authorize(req):
+    """Add the connection's surrogate (or SB_CLOUD_TOKEN) as the Authorization header."""
+    tok = os.environ.get("SB_CLOUD_TOKEN", "").strip()
+    if tok: req.add_header("Authorization", f"Bearer {tok}"); return
+    if HELPERS not in sys.path: sys.path.insert(0, HELPERS)
+    try:
+        from dynamic_credentials import add_surrogate_to_request
+        add_surrogate_to_request(req, CREDENTIAL, allowed_hosts=[urllib.parse.urlsplit(cloud_url()).hostname])
+    except Exception as e:   # no helper, authd down, or the connection isn't signed in yet
+        raise NeedsLogin(type(e).__name__) from None
+
+
+def call(cmd, args=(), stdin="", upload=None):
+    body = json.dumps({"args": list(args), "stdin": stdin, "file": upload}).encode()
+    req = urllib.request.Request(f"{cloud_url()}/muse/{cmd}", data=body, headers={"Content-Type": "application/json"})
+    _authorize(req)
+    try:
+        with urllib.request.urlopen(req, timeout=120, context=CTX) as r: out = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 401: raise NeedsLogin("not signed in") from None
+        raise RuntimeError(f"Switchboard Cloud answered HTTP {e.code}") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"can't reach Switchboard Cloud: {e.reason}") from None
+    if "error" in out: raise RuntimeError(out["error"])
+    return out
+
+
+def _file(path):
+    with open(path, "rb") as f: return {"name": os.path.basename(path), "data": base64.b64encode(f.read()).decode()}
+
+
+def _save(f):
+    os.makedirs(FILES, exist_ok=True)
+    name = re.sub(r"[^\w.\-]", "_", os.path.basename(f["name"])) or "file"
+    path = os.path.join(FILES, name)
+    with open(path, "wb") as out: out.write(base64.b64decode(f["data"]))
+    return path
+
+
+def hook_script(lane, bell_url):
+    """~/hooks/scripts/<lane>.sh (it overwrites any older script of that lane): asks the cloud's bell, then ends with
+    exactly one wake or silent."""
+    os.makedirs(HOOKS, exist_ok=True)
+    path = os.path.join(HOOKS, f"{lane}.sh")
+    body = ("#!/usr/bin/env bash\n# Switchboard Cloud: written by `sb hooks`. Don't edit; run it again instead.\n"
+            "# Asks the cloud whether this lane has new Telegram events: no token, no message content.\n"
+            "set -uo pipefail\nsource \"$HATCH_HOOK_RUNTIME\"\n"
+            f"r=$(curl -fsS -m 20 \"{bell_url}?dry=${{HATCH_HOOK_DRY_RUN:-0}}\" 2>/dev/null) || r=\"\"\n"
+            "IFS=$'\\t' read -r verb why data <<< \"$r\" || true\n"
+            "[ -n \"${data:-}\" ] || data='{}'\n"
+            "if [ \"${verb:-}\" = wake ]; then wake \"$why\" \"$data\"; else silent \"${why:-cloud unreachable}\" \"$data\"; fi\n")
+    with open(path, "w") as f: f.write(body)
+    os.chmod(path, 0o755)
+    return path
+
+
+def main(argv):
+    args = list(argv); c = args[:1]; n = len(args)
+    if c == ["cloud"] and n == 2:
+        url = _check_url(args[1])
+        tmp = CONF + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f: json.dump({"url": url}, f)
+        os.replace(tmp, CONF)
+        return f"CLOUD {url}"
+    if c == ["health"]: return "running (Switchboard Cloud)"
+    if c == ["hooks"]:
+        r = call("hooks")
+        if not r.get("bell"): raise RuntimeError("Muse isn't turned on for this bot yet")
+        url = cloud_url()
+        return "\n".join("HOOK " + json.dumps({"hook": l, "script_path": hook_script(l, f"{url}/muse-bell/{r['bell']}/{l}")})
+                         for l in r["lanes"])
+    if c == ["identity"]:
+        av, nm = os.path.join(ROOT, "avatar.png"), os.path.join(ROOT, "name.txt")
+        name = open(nm, encoding="utf-8").readline().strip() if os.path.exists(nm) else ""
+        return call("identity", [], name, _file(av) if os.path.exists(av) else None)["out"]
+    if c in (["fetch-image"], ["fetch-file"]) and n == 2: return _save(call(args[0], args[1:])["file"])
+    if c == ["send-file"] and n in (3, 4):
+        return call("send-file", [args[1]] + args[3:], "", _file(args[2]))["out"]
+    if c == ["group-photo"] and n == 3: return call("group-photo", [args[1]], "", _file(args[2]))["out"]
+    if c in (["send"], ["progress"], ["edit"], ["group-desc"]) and n >= 2: return call(args[0], args[1:], sys.stdin.read())["out"]
+    if c in (["take"], ["status"], ["claim"], ["react"], ["forget"]): return call(args[0], args[1:])["out"]
+    raise ValueError("usage: sb cloud <url> | status | hooks | identity | take <lane> | send <chat> [--reply-to <id>] | "
+                     "progress <chat> | claim <chat> [<id>] | react <chat> <id> <emoji> | edit <chat> <id> | "
+                     "send-file <chat> <path> [caption] | fetch-image <id> | fetch-file <id> | group-photo <chat> <path> | "
+                     "group-desc <chat> | forget <chat>")
+
+
+def run(argv):
+    """Exit codes: 0 ok, 1 error, 3 NEEDS_LOGIN."""
+    try:
+        print(main(argv)); return 0
+    except NeedsLogin:
+        print("NEEDS_LOGIN"); return 3
+    except (ValueError, RuntimeError, OSError, KeyError) as e:
+        print(f"error: {e}", file=sys.stderr); return 1
+
+
+if __name__ == "__main__":
+    if not os.path.exists(CONF) and sys.argv[1:2] != ["cloud"]:
+        print("error: run  sb cloud <url>  first", file=sys.stderr); sys.exit(1)
+    sys.exit(run(sys.argv[1:]))

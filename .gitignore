@@ -9,14 +9,12 @@ direct/
 offset
 done
 inbox.jsonl
-relay.err
 typing/
 *.bak
 media/
 thread/
 poll.lock
 __pycache__/
-lastmsg/
 quote/
 maybemsg/
 progress/
@@ -26,12 +24,10 @@ context.json
 share.json
 sizecheck
 .pytest_cache/
-relay.log
 /avatar.png
 /name.txt
 router.json
 state.lock
-supervisor.pid
 *.tmp
 .claude/settings.local.json
 

@@ -1,0 +1,146 @@
+"""Switchboard Cloud state across restarts and deploys, offline: routing changes are saved to the database at once,
+a deploy's new server takes the old one's state over before restoring (cloud/app.py take_over and /_handover), and
+each Grok Bot delivery is logged with its path. The database is an in-memory fake of the one table cloud/persist.py
+uses; Telegram is the fake API from test_cloud.py."""
+import json, os, sys, tempfile, threading, time, unittest
+from http.server import ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_cloud import MGR, FakeTG, _post, load_app  # noqa: E402
+from test_cloud_grokbot import Routine, wait_for  # noqa: E402
+
+
+class FakeDB:
+    """The snapshots table, as cloud/persist.py queries it."""
+    def __init__(self): self.rows = {}; self.writes = []
+
+    def sql(self, query, params=()):
+        q = " ".join(query.split())
+        if q.startswith("CREATE TABLE"): return {}
+        if q.startswith("SELECT id FROM snapshots"): return {"rows": [{"id": k} for k in self.rows if k.startswith(params[0][:-1])]}
+        if q.startswith("SELECT data FROM snapshots"): return {"rows": [{"data": self.rows[params[0]]}] if params[0] in self.rows else []}
+        if q.startswith("INSERT INTO snapshots"): self.rows[params[0]] = params[1]; self.writes.append(params[0]); return {}
+        if q.startswith("DELETE FROM snapshots"): self.rows.pop(params[0], None); return {}
+        raise AssertionError(f"unexpected query {q}")
+
+    def files(self, key, persist=None):
+        import base64, zlib
+        return json.loads(zlib.decompress(base64.b64decode(self.rows[key])))
+
+
+class TestCloudDurable(unittest.TestCase):
+    def setUp(self):
+        self.saved = dict(os.environ)
+        self.servers = []
+
+    def tearDown(self):
+        for s in self.servers: s.shutdown()
+        os.environ.clear(); os.environ.update(self.saved)
+
+    def _env(self, tg, public, state_dir):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
+        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=state_dir,
+                   CLOUD_PUBLIC_URL=public, RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0", RELAY_DIRECT_ALLOW_HTTP="1",
+                   DATABASE_URL="postgresql://u:p@db.fake/db", CLOUD_HANDOVER_TIMEOUT="5")
+        os.environ.clear(); os.environ.update(env)
+
+    def _serve(self, app):
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H)
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.servers.append(srv)
+        return f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def _boot(self, name, tg, db, public, logs):
+        self._env(tg, public, tempfile.mkdtemp())
+        app = load_app(name)
+        app.persist._sql = db.sql
+        app.log = lambda *a: logs.append(" ".join(str(x) for x in a))
+        os.makedirs(app.CLOUD_DIR, exist_ok=True)
+        app.boot()
+        return app
+
+    def test_routing_survives_a_deploy(self):
+        tg, db, router, chat_hook = FakeTG(), FakeDB(), Routine(), Routine()
+        self.servers += [tg, router, chat_hook]
+        logs1 = []
+        # the first server: no previous one answers its handover request
+        app1 = self._boot("cloud_app_durable_1", tg, db, "http://127.0.0.1:9", logs1)
+        self.assertTrue(any(l.startswith("handover: no previous server") for l in logs1), logs1)
+        base1 = self._serve(app1)
+        mh = {"X-Telegram-Bot-Api-Secret-Token": app1.AUTH.mhook_header, "Content-Type": "application/json"}
+        upd = {"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}}
+        _post(f"{base1}/tg-manager/{app1.AUTH.mhook}", json.dumps(upd).encode(), mh)
+        wait_for(lambda: "3001" in app1.TENANTS and app1.TENANTS["3001"].username, "the tenant")
+        t = app1.TENANTS["3001"]
+        tlogs = []
+        t._log = lambda *a: tlogs.append(" ".join(str(x) for x in a))
+        call = lambda name, **a: t.call_tool(name, a, None, "grokbot")
+
+        # routing tools save at once, past the 10-minute throttle
+        writes = len(db.writes)
+        key = call("webhook_key").split()[1]
+        call("set_router_webhook", url=router.url)
+        ckey = call("webhook_key", chat_id="-1009").split()[1]
+        call("set_chat_bot", chat_id="-1009", bot_id="bot_abc", bot_name="Telegram: Team")
+        call("set_direct_webhook", chat_id="-1009", url=chat_hook.url, bot_name="Telegram: Team")
+        self.assertEqual(db.writes[writes:].count("bot:3001"), 5)
+        files = db.files("bot:3001", app1.persist)
+        self.assertIn("-1009", json.loads(__import__("base64").b64decode(files["direct_routes.json"])))
+        self.assertIn("direct/-1009.secret", files)
+
+        # each delivery is logged with its path; the text never is
+        ev = {"chat_id": "-1009", "group": "Team", "from": "Ann", "text": "secret words", "message_id": 7, "bot_title": ""}
+        t.grok.P.deliver(ev, {"update_id": 9})
+        t.grok.P.deliver(dict(ev, chat_id="-1010", group="Other"), {"update_id": 10})
+        self.assertTrue(any("grokbot: -1009 → direct in" in l for l in tlogs), tlogs)
+        self.assertTrue(any("grokbot: -1010 → router (handoff, direct: missing) in" in l for l in tlogs), tlogs)
+        self.assertFalse(any("secret words" in l for l in tlogs))
+        chat_hook.shutdown(); chat_hook.server_close()   # a direct routine that fails falls back to the router, logged
+        t.grok.P.deliver(ev, {"update_id": 11})
+        self.assertTrue(any("grokbot: -1009 → direct failed" in l for l in tlogs), tlogs)
+        self.assertTrue(any("grokbot: -1009 → router (handoff, direct: present) in" in l for l in tlogs), tlogs)
+
+        # a change the throttle would still be holding back (the context buffer of a group)
+        with open(os.path.join(t.dir, "unsaved-marker.json"), "w") as f: f.write("{}")
+        self.assertNotIn("unsaved-marker.json", db.files("bot:3001", app1.persist))
+
+        # a deploy: the new server's public URL still reaches the old one, which saves and hands over
+        logs2 = []
+        app2 = self._boot("cloud_app_durable_2", tg, db, base1, logs2)
+        self.assertTrue(any(l.startswith("handover: the previous server saved its state") for l in logs2), logs2)
+        self.assertTrue(app1.HANDED_OVER.is_set())
+        t2 = app2.TENANTS["3001"]
+        self.assertTrue(os.path.exists(os.path.join(t2.dir, "unsaved-marker.json")))
+        self.assertEqual(t2.grok.P.target(ev), (chat_hook.url, ckey))
+        self.assertEqual((t2.grok.P.WEBHOOK, t2.grok.P.SECRET), (router.url, key))
+
+        # the old server now refuses work, so Telegram redelivers to the new one, and saves nothing more
+        hook = {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"}
+        self.assertEqual(_post(f"{base1}/tg/3001/{t.webhook_path}", b"{}", hook)[0], 503)
+        self.assertEqual(_post(f"{base1}/mcp", b"{}", {"Content-Type": "application/json"})[0], 503)
+        code, _, body = _post(f"{base1}/healthz", method="GET")
+        self.assertEqual((code, json.loads(body)), (200, {"ok": True}))   # public: no bot ids or router status
+        writes = len(db.writes)
+        with open(os.path.join(t.dir, "late.json"), "w") as f: f.write("{}")
+        app1.persist.save_all(force=True)   # what its SIGTERM handler does
+        self.assertEqual(len(db.writes), writes)
+
+        # a wrong key gets nothing
+        self.assertEqual(_post(f"{base1}/_handover", b"{}", {"X-Switchboard-Handover": "nope"})[0], 404)
+
+        # Muse, on the new server: turning it on, finishing setup and dropping a chat are saved at once too
+        writes = len(db.writes)
+        t2.muse.activate()
+        self.assertEqual(db.writes[writes:], ["bot:3001"])
+        bell = t2.muse.command("hooks", [])["bell"]
+        self.assertEqual(db.writes[writes:], ["bot:3001"] * 2)
+        muse = json.loads(__import__("base64").b64decode(db.files("bot:3001")["muse.json"]))
+        self.assertEqual((muse["on"], muse["bell"]), (True, bell)); self.assertTrue(muse["hooks_at"])
+        t2.muse.command("forget", ["-1010"])
+        self.assertEqual(db.writes[writes:], ["bot:3001"] * 3)
+        t2.muse.command("status", [])   # a read: no write
+        self.assertEqual(len(db.writes), writes + 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
