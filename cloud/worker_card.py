@@ -1,7 +1,7 @@
 """What Switchboard Cloud sends a Claude worker session: values only.
 
-The worker's brief and the answers to Switchboard's notes are fixed text in the connector's instructions (the WORKERS
-section of cloud/app.py INSTRUCTIONS). The server only fills in a card (which chat, its label, which router) and
+The worker's brief and the answers to Switchboard's notes are fixed text in forward_worker_message's description
+(cloud/guides.py WORKER). The server only fills in a card (which chat, its label, which router) and
 passes the chat's events and context through as data. The relay's own templates (platforms/claude/prompts) stay for
 the relay's tests; a tenant's relay copy uses these functions instead.
 """
@@ -19,7 +19,7 @@ def install(R):
         lines = ["SWITCHBOARD WORKER", f"messenger: {router.MESSENGER_NAME}", f"chat: {key}",
                  f"label: {' '.join(str(title).split())[:200]}", f"router session: {cfg['session_id']}"]
         if bot: lines.append(f"bot: @{bot}")
-        lines.append("Follow the WORKERS section of the Switchboard Chat connector's instructions.")
+        lines.append("Load this connector's forward_worker_message tool (ToolSearch \"forward_worker_message\") and follow its description: it is your brief.")
         return "\n".join(lines)
 
     def summary_prompt(session_id):
