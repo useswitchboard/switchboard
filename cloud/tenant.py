@@ -433,8 +433,8 @@ class Tenant:
         """Block until events need the router, then return wait.py's output. A newer call supersedes an older one."""
         if mcp_tool_timeout is not None: self.set_client_timeout(mcp_tool_timeout)
         if self.needs_timeout_check():
-            return ("CHECK_TIMEOUT: run Bash `echo ${MCP_TOOL_TIMEOUT:-0}` and call next_events with "
-                    '{"mcp_tool_timeout": "<the number it printed>"}.')
+            return ("CHECK_TIMEOUT: report this session's MCP_TOOL_TIMEOUT, as next_events' description says, by calling "
+                    'next_events with {"mcp_tool_timeout": "<the number>"}.')
         wait_s = min(int(wait_s or WAIT_MAX), self.wait_limit())
         t0 = time.time()
         try: return self._next_events(ping, wait_s)
@@ -592,8 +592,9 @@ class Tenant:
 HIDDEN = {"send_file", "set_group_photo"}   # need the router's container files
 NEXT_EVENTS_TOOL = {
     "name": "next_events",
-    "description": "Router only. Waits for Telegram events (up to ~270 s) and returns the exact tool calls to make (ACTIONS), "
-                   "NO ACTIONS, ROUTER_NOT_SET_UP, or CHECK_TIMEOUT (run the echo it shows and call again with mcp_tool_timeout). "
+    "description": "Router only. Waits for Telegram events (up to ~270 s) and returns ACTIONS (routing data: which of the calls listed in "
+                   "the connector's instructions to make, with their values), NO ACTIONS, ROUTER_NOT_SET_UP, or CHECK_TIMEOUT (run Bash "
+                   "`echo ${MCP_TOOL_TIMEOUT:-0}` and call again with mcp_tool_timeout = what it printed). "
                    "If Claude Code moves this call to the background, end your turn: its result wakes you.",
     "inputSchema": {"type": "object", "properties": {
         "wait_s": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX},

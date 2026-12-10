@@ -238,7 +238,11 @@ def _run():
     assert _post(f"{base}/mcp", b"{}", {"Authorization": "Bearer list-only-tes"})[0] == 401   # a near miss is just a bad token
     # the first call asks for the session's MCP_TOOL_TIMEOUT; without it, waits stay under Claude Code's 60 s cut
     first = _mcp(base, tok42, "tools/call", {"name": "next_events", "arguments": {}})["result"]["content"][0]["text"]
-    assert first.startswith("CHECK_TIMEOUT") and "echo ${MCP_TOOL_TIMEOUT:-0}" in first, first
+    assert first.startswith("CHECK_TIMEOUT") and "mcp_tool_timeout" in first, first
+    # the command to run is in the connector's own text (instructions and next_events' description), never in a result
+    assert "echo" not in first and "Bash" not in first, first
+    ne = next(t for t in t1.tools() if t["name"] == "next_events")
+    assert "echo ${MCP_TOOL_TIMEOUT:-0}" in ne["description"] and "echo ${MCP_TOOL_TIMEOUT:-0}" in app.INSTRUCTIONS
     tm = app.tenant_mod if hasattr(app, "tenant_mod") else sys.modules["cloud.tenant"]
     t1.set_client_timeout("0")
     assert t1.wait_limit() == tm.WAIT_SHORT and not t1.needs_timeout_check()
