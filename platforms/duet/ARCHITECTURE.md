@@ -1,0 +1,47 @@
+# Claude Duet platform
+
+## Architecture
+
+Claude Duet is Anthropic's proactive agent. It runs on Claude, shares the Claude account's connectors (so it signs in to Switchboard like Claude does), and works in **channels**. What sets it apart from Claude Code on the web: **a Duet channel can't create sessions**. So Duet can't hand each chat to a worker session. It is the router *and* the one who answers, from one channel. That is the router's **solo mode** (`relay/router.py`).
+
+```mermaid
+flowchart TB
+    tg["Telegram"]
+    subgraph cloud["Switchboard Cloud"]
+        relay["the bot's copy of relay/<br/>access · typing · inbox.jsonl"]
+        answer["router.answer()<br/>events per chat + history/"]
+    end
+    subgraph duet["Claude Duet"]
+        ch["the Switchboard channel<br/>next_events loop"]
+        rt["hourly routine<br/>Resume the Switchboard loop"]
+    end
+    tg -- "webhook" --> relay --> answer
+    ch -- "next_events (50 s calls)" --> answer
+    ch -- "forward_worker_message REPLY &lt;key&gt;" --> relay -- "Bot API" --> tg
+    rt -. "wakes" .-> ch
+```
+
+**Setup.** Duet reads `/setup.md` like any agent; its section 6 has it call `router_setup` with `{"session_id": "duet", "agent": "duet"}`. That sets `solo` in `router.json`, points every route (the owner's DM first) at the router itself, says "I'm ready" at once, and returns the answering rules ([prompts/answer.md](prompts/answer.md)).
+
+**The loop.** `next_events` works as it does for Claude (`CHECK_TIMEOUT`, then 50 s calls, because Duet's `MCP_TOOL_TIMEOUT` is 60000), but when events arrive it returns an `ANSWER` block instead of tool calls: per chat a `CHAT` line, its `HISTORY` (the last 20 messages, kept in the cloud under `history/`), and its `EVENT` lines. The rules come along again at most once an hour (`RELAY_SOLO_BRIEF_EVERY`), because Duet replaces a channel's session every few hours. Duet answers with the same messages a worker sends (`REPLY <key>`, `PROGRESS`, `SKIP`, `CLAIM`) through `forward_worker_message`, and every reply joins the chat's history.
+
+**Staying awake.** Nothing outside Duet can wake it: no webhook, and a connector event doesn't. It wakes for its own scheduled messages and routines (at most hourly). So the channel keeps a `next_events` call open, schedules a one-off message to itself before a turn would end without one, and an hourly routine restarts the loop after Duet replaces the session. The watchdog allows for that gap (`CLOUD_WATCHDOG_DUET_S`, 75 minutes) before it tells the owner.
+
+**Approvals.** Duet sends without asking when the reply goes only to the person it works for: the owner's own DM. For anyone else (a group, another person's DM) Duet's own rules have it show the owner the reply first. That's Duet's policy, not Switchboard's, so Duet suits an owner's own bot best.
+
+## Measured (December 10, 2026)
+
+On a real Duet channel: `next_events` held its full 50 s; two owner DMs were answered with no approval, 16 and 19 s from the Telegram message to the reply (the batch wait included).
+
+## Session model
+
+| | Claude | Claude Duet |
+|---|---|---|
+| Router | a Claude Code session | a Duet channel |
+| One per chat | a worker session per chat or topic | none: the channel answers every chat, with each chat's history from the cloud |
+| Event in | `next_events` → `send_message` → `EVENT <json>` | `next_events` → `ANSWER` block |
+| Reply out | worker → `forward_worker_message` | the channel → `forward_worker_message` |
+| `/new` | archive the worker | clear the chat's history |
+| `/stop` | `interrupt_session` | a `STOP <key>` line in the next ANSWER block |
+| `/status` | lists the sessions | says Claude Duet answers every chat |
+| Handing over | `router_setup` from a new session | a Claude Code session's `router_setup` turns solo off; each chat's next message starts a worker |

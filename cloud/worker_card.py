@@ -11,6 +11,7 @@ NO_MESSAGE = "NO MESSAGE YET"   # a worker opened ahead of its chat's first mess
 def install(R):
     """Point this tenant's relay copy (R.router) at the cards below."""
     router = R.router
+    router.GUIDED = True   # Duet's rules are in router_setup's description (cloud/guides.py DUET)
 
     def worker_prompt(key, title):
         cfg = router.config_()

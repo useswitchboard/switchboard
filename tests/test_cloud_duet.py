@@ -1,0 +1,100 @@
+"""Switchboard Cloud, offline: Claude Duet as a bot's agent. Duet can't create sessions, so router_setup with
+agent "duet" turns on solo mode: next_events returns ANSWER blocks (the events per chat, with each chat's recent
+conversation), and Duet replies itself through forward_worker_message."""
+import base64, hashlib, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
+from http.server import ThreadingHTTPServer
+from urllib.parse import parse_qs
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_cloud as T   # noqa: E402
+
+U = 60
+
+
+class TestDuet(unittest.TestCase):
+    def setUp(self):
+        self.saved = dict(os.environ)
+        self.tg = T.FakeTG(); d = tempfile.mkdtemp()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
+        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=T.MGR, CLOUD_STATE_DIR=d,
+                   CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
+                   RELAY_BATCH_SECS="0.2", RELAY_UNFINISHED_SECS="0.2")
+        os.environ.clear(); os.environ.update(env)
+        self.app = T.load_app("cloud_app_duet"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def tearDown(self):
+        self.srv.shutdown(); os.environ.clear(); os.environ.update(self.saved)
+
+    def mgr(self, u):
+        T._post(f"{self.base}/tg-manager/{self.app.AUTH.mhook}", json.dumps(u).encode(),
+                {"X-Telegram-Bot-Api-Secret-Token": self.app.AUTH.mhook_header, "Content-Type": "application/json"})
+
+    def login(self):
+        """A sign-in from claude.ai (Duet uses the account's connector) that creates bot 4001. Returns the token."""
+        base = self.base
+        _, _, reg = T._post(f"{base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
+        cid = json.loads(reg)["client_id"]; v = secrets.token_urlsafe(40)
+        ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
+        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": T.CB, "code_challenge": ch,
+                                    "code_challenge_method": "S256", "state": "s"})
+        page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
+        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
+        self.mgr({"update_id": 1, "message": {"chat": {"id": U, "type": "private"}, "from": {"id": U}, "text": f"/start login_{nonce}"}})
+        self.mgr({"update_id": 3, "managed_bot": {"user": {"id": U}, "bot": {"id": 4001, "username": "bot4001"}}})
+        T._until(lambda: "4001" in self.app.TENANTS)
+        poll = lambda: json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())
+        got = {}
+        T._until(lambda: got.update(poll()) or got.get("go"))
+        c = parse_qs(urllib.parse.urlsplit(got["go"]).query)["code"][0]
+        _, _, tok = T._post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": c, "client_id": cid,
+                            "redirect_uri": T.CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        return json.loads(tok)["access_token"]
+
+    def call(self, tok, name, args):
+        return T._mcp(self.base, tok, "tools/call", {"name": name, "arguments": args})["result"]["content"][0]["text"]
+
+    def dm(self, t, n, text):
+        u = {"update_id": 100 + n, "message": {"message_id": n, "date": int(time.time()), "chat": {"id": U, "type": "private"},
+                                               "from": {"id": U, "first_name": "Ann"}, "text": text}}
+        code, _, _ = T._post(f"{self.base}/tg/4001/{t.webhook_path}", json.dumps(u).encode(),
+                             {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})
+        self.assertEqual(code, 200)
+
+    def test_duet_answers_the_owner_itself_with_history(self):
+        tok = self.login(); t = self.app.TENANTS["4001"]
+        out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertTrue(out.startswith("Duet mode is on"), out)
+        self.assertIn("You are Claude Duet", out)
+        self.assertNotIn("create_session", out)   # no worker sessions: the owner's DM is routed to Duet itself
+        self.assertTrue(t.duet())
+        T._until(lambda: any(m["text"].startswith("🟢 I'm ready. Claude Duet is listening") for m in self.tg.by("4001", "sendMessage")))
+
+        self.assertTrue(self.call(tok, "next_events", {}).startswith("CHECK_TIMEOUT"))
+        self.dm(t, 1, "what's 2+2?")
+        first = self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 20})
+        self.assertTrue(first.startswith("ANSWER\n"), first)
+        self.assertNotIn("You are Claude Duet", first)   # router_setup just gave it the brief
+        self.assertIn(f'CHAT {U} "Ann"', first); self.assertIn("what's 2+2?", first)
+
+        sent = self.call(tok, "forward_worker_message", {"text": f"REPLY {U}\n4"})
+        self.assertTrue(sent.startswith("sent"), sent)
+        self.assertEqual(json.loads(self.tg.by("4001", "sendRichMessage")[-1]["rich_message"])["markdown"], "4")
+
+        self.dm(t, 2, "double it")
+        second = self.call(tok, "next_events", {"wait_s": 20})
+        self.assertIn('HISTORY [{"from": "Ann", "text": "what\'s 2+2?"}, {"from": "you", "text": "4"}]', second)
+        self.assertIn("Claude Duet listening", t.status())
+
+    def test_a_claude_code_router_takes_over_from_duet(self):
+        tok = self.login(); t = self.app.TENANTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        out = self.call(tok, "router_setup", {"session_id": "session_B"})
+        self.assertFalse(t.duet())
+        self.assertIn("create_session", out)   # the owner's DM gets a worker again
+
+
+if __name__ == "__main__":
+    unittest.main()

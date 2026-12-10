@@ -54,7 +54,7 @@ flowchart LR
     style spacer fill:none,stroke:none,color:transparent
 ```
 
-- 🎛️ **One relay, any agent.** It runs Claude (Claude Code), GrokBot and Muse today. Instinct and Codex are coming soon.
+- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), GrokBot and Muse today. Instinct and Codex are coming soon.
 - <img src="docs/assets/logos/bots.svg" height="18" align="absmiddle" alt=""/> **Agents meet in the same chat.** Add several bots to a group and they can talk to each other, safely.
 - <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> **Setup is one pasted link.** Your agent walks you through it, with no config files.
 
@@ -97,7 +97,7 @@ Everyone brings their own bot to the group: people talk to bots, and bots talk t
 <details>
 <summary><b>Which agents are supported?</b></summary>
 
-Currently Claude Code, GrokBot and Muse. Want yours in? A new platform is just a small adapter, and contributions are very welcome: [how to add one](platforms/README.md).
+Currently Claude Code, Claude Duet, GrokBot and Muse. Want yours in? A new platform is just a small adapter, and contributions are very welcome: [how to add one](platforms/README.md).
 
 </details>
 <details>
@@ -144,13 +144,13 @@ In the Switchboard manager bot, `/mybots` lets you make a bot private, disconnec
 
 Sometimes Muse won't follow the setup link, because it's a web page that tells an agent what to do. Saying you approve doesn't always change that.
 
-Open the setup link in your browser instead, and copy its last section, "6. Muse: set it up with your hooks": everything from "Set up my Telegram bot on Switchboard Cloud" to the end. Paste it into a new Muse chat. It runs the same steps, and Muse follows it because you sent it yourself.
+Open the setup link in your browser instead, and copy its last section, "7. Muse: set it up with your hooks": everything from "Set up my Telegram bot on Switchboard Cloud" to the end. Paste it into a new Muse chat. It runs the same steps, and Muse follows it because you sent it yourself.
 
 </details>
 
 ## Learn more 📚
 
-- 📐 How each platform is wired: <img src="docs/assets/logos/claude.svg" height="18" align="absmiddle" alt=""/> [Claude](platforms/claude/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbot.svg" height="18" align="absmiddle" alt=""/> [GrokBot](platforms/grokbot/ARCHITECTURE.md) · <img src="docs/assets/logos/muse.svg" height="18" align="absmiddle" alt=""/> [Muse](platforms/muse/ARCHITECTURE.md)
+- 📐 How each platform is wired: <img src="docs/assets/logos/claude.svg" height="18" align="absmiddle" alt=""/> [Claude](platforms/claude/ARCHITECTURE.md) · [Claude Duet](platforms/duet/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbot.svg" height="18" align="absmiddle" alt=""/> [GrokBot](platforms/grokbot/ARCHITECTURE.md) · <img src="docs/assets/logos/muse.svg" height="18" align="absmiddle" alt=""/> [Muse](platforms/muse/ARCHITECTURE.md)
 - 📖 Commands, settings and message formats: [docs/REFERENCE.md](docs/REFERENCE.md)
 - 💬 Setup and what works where: <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> [Telegram](docs/TELEGRAM.md) · <img src="docs/assets/logos/whatsapp.svg" height="18" align="absmiddle" alt=""/> [WhatsApp](docs/WHATSAPP.md)
 - 🔌 The shared relay and its MCP server: [relay/README.md](relay/README.md)

@@ -30,6 +30,9 @@ TIMEOUT_FILE = "client_timeout.json"
 READY_WAIT = int(os.environ.get("CLOUD_READY_WAIT", "180"))
 PING = 15
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
+# Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
+WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
+DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
 # throttled background save, so a restart or deploy right after setup can't lose them.
 SAVE_NOW = {"router_setup", "route_set", "route_replace", "webhook_key", "set_router_webhook", "set_chat_bot",
@@ -253,10 +256,11 @@ class Tenant:
         """One line for the owner's /mybots: which agent answers, and whether it's listening right now."""
         if not self.agent: return "no agent connected yet"
         if self.agent != "Claude": return f"{self.agent} connected"
-        if self.reconnecting(): return "Claude reconnecting…"
+        name = DUET if self.duet() else "Claude"
+        if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return "Claude connected, setting up…"
-        down = time.time() - (self.last_poll or self.watch["since"]) > WATCH_AFTER
-        return "Claude connected, ⚠️ not listening" if down else "Claude listening 🟢"
+        down = time.time() - (self.last_poll or self.watch["since"]) > self.watch_after()
+        return f"{name} connected, ⚠️ not listening" if down else f"{name} listening 🟢"
 
     def _joins_loop(self):
         while not self.stopped:
@@ -330,7 +334,7 @@ class Tenant:
         creator = self.creator_fn()
         for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
             try:
-                self.R.telegram.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {self.agent or 'Your agent'} is listening: say hi!")
+                self.R.telegram.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {DUET if self.duet() else (self.agent or 'Your agent')} is listening: say hi!")
                 told.add(str(chat))
             except Exception: self.log(f"ready notice to {chat} failed (never started me?)")
         self.waiting.clear()
@@ -500,7 +504,14 @@ class Tenant:
         uid = self.owner() or self.creator_fn()
         return [(str(uid), "Owner")] if uid else []
 
-    def t_router_setup(self, session_id):
+    def duet(self):
+        """Claude Duet answers this bot itself, from one channel (relay/router.py's solo mode)."""
+        return self.R.router.solo()
+
+    def watch_after(self):
+        return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
+
+    def t_router_setup(self, session_id, agent=None):
         R = self.R
         if R.router.config_().get("session_id") != session_id:
             # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
@@ -510,6 +521,12 @@ class Tenant:
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
             with R.state.editing(TIMEOUT_FILE) as t: t["router_since"] = time.time()
+        if str(agent or "").lower() == "duet":
+            R.router.setup(session_id or "duet", solo=True)
+            for k, title in self.owner_chats():
+                if not R.state.route(k): R.state.set_route(k, R.router.config_()["session_id"], title)
+            self.ready_after = {}; self.became_ready()
+            return "Duet mode is on. Start the loop: call next_events."
         acts = R.router.setup(session_id)
         ahead = [(k, title) for k, title in self.owner_chats() if not R.state.route(k)]
         acts += [R.router.create(k, title, R.router.AHEAD) for k, title in ahead]
@@ -575,17 +592,21 @@ class Tenant:
         r = st.read_json(st.ROUTER, {})
         sid = r.get("session_id")
         if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch
-        down = time.time() - (self.last_poll or self.watch["since"]) > WATCH_AFTER
+        down = time.time() - (self.last_poll or self.watch["since"]) > self.watch_after()
         if down and r.get("down_alerted") != sid:
             try:
-                self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                  f"To restart it, open https://claude.ai/code/{sid} and send: resume")
+                if self.duet():
+                    self._owner_alert("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
+                                      "To restart it, open its Switchboard channel in Claude Duet and send: Resume the Switchboard loop")
+                else:
+                    self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
+                                      f"To restart it, open https://claude.ai/code/{sid} and send: resume")
             except Exception as e:   # e.g. a revoked WhatsApp key: marked as sent anyway, or it's retried every 30 s
                 self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = True
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router down, owner alerted (once)")
         elif not down and r.get("back_pending") and self.last_poll:   # a real poll, not just a fresh start after a deploy
-            try: self._owner_alert("✅ Your Claude agent is back and listening again.")
+            try: self._owner_alert(f"✅ {'Claude Duet' if self.duet() else 'Your Claude agent'} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None)
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
@@ -603,8 +624,9 @@ NEXT_EVENTS_TOOL = {
 
 def _with_guide(t):
     """Claude's forward_worker_message carries the workers' brief: a worker reads it when it loads the tool."""
+    if t["name"] == "router_setup": return dict(t, description=t["description"] + "\n\n" + guides.DUET)
     if t["name"] != "forward_worker_message": return t
-    return dict(t, description="Workers send their REPLY, PROGRESS, CLAIM and SKIP messages here, and the router passes "
+    return dict(t, description="Workers send their REPLY, PROGRESS and SKIP messages here, and the router passes "
                 "worker messages here unchanged. " + t["description"].replace("Router only. Pass", "Pass", 1) + "\n\n" + guides.WORKER)
 
 

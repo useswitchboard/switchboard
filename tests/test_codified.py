@@ -398,6 +398,59 @@ class TestRouterPlan(TempState):
         with self.assertRaises(ValueError): router.check_target("111; rm")
 
 
+# ---------------------------------------------------------------- solo mode: Claude Duet answers every chat itself
+
+class TestRouterSolo(TempState):
+    def setUp(self):
+        super().setUp()
+        router.setup("duet", solo=True)
+
+    def test_solo_is_recorded_and_undone_by_a_claude_router(self):
+        self.assertTrue(router.solo())
+        state.set_route("111", "duet", "Ann")
+        router.setup("session_R")   # a Claude Code session takes over
+        self.assertFalse(router.solo())
+        self.assertEqual(state.routes(), {})   # each chat's next message starts a worker
+
+    def test_events_come_back_per_chat_with_the_brief_once(self):
+        out = router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="hi"), ev(chat_id=GROUP, group="Team", text="yo"),
+                             ev(chat_id=OWNER, **{"from": "Ann"}, text="there")])
+        self.assertTrue(out.startswith("ANSWER\nYou are Claude Duet"))
+        self.assertIn('CHAT 111 "Ann"\nEVENT {"chat_id": 111, "from": "Ann", "text": "hi"}\nEVENT {"chat_id": 111, "from": "Ann", "text": "there"}', out)
+        self.assertIn('CHAT -1009 "Team"\nEVENT', out)
+        self.assertNotIn("\nHISTORY ", out)   # nothing earlier yet
+        self.assertEqual(state.route("111"), {"id": "duet", "name": "Ann"})   # so REPLY 111 through forward_worker_message works
+        again = router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="again")])
+        self.assertNotIn("You are Claude Duet", again)   # the brief comes back only after RELAY_SOLO_BRIEF_EVERY
+        self.assertIn('HISTORY [{"from": "Ann", "text": "hi"}, {"from": "Ann", "text": "there"}]', again)
+
+    def test_replies_join_the_history_and_new_clears_it(self):
+        router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="2+2?")])
+        router.remember_reply("111", "4")
+        out = router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="double it")])
+        self.assertIn('HISTORY [{"from": "Ann", "text": "2+2?"}, {"from": "you", "text": "4"}]', out)
+        self.assertIsNone(router.answer([ev(chat_id=OWNER, command="new")]))
+        self.assertNotIn("\nHISTORY ", router.answer([ev(chat_id=OWNER, text="hi")]))
+
+    def test_commands_and_group_events(self):
+        sent = []
+        out = router.answer([ev(chat_id=GROUP, command="status"), ev(chat_id=GROUP, command="stop")],
+                            send_text=lambda k, t: sent.append((k, t)))
+        self.assertEqual(sent, [("-1009", router.SOLO_STATUS)])
+        self.assertIn("STOP -1009:", out)
+        self.assertIsNone(router.answer([ev(group_added=GROUP, group="Team")]))
+        self.assertEqual(state.route("-1009")["id"], "duet")
+        self.assertIsNone(router.answer([ev(group_removed=GROUP, group="Team")]))
+        self.assertIsNone(state.route("-1009"))
+        self.assertIsNone(router.answer(["SIZECHECK_DUE", ev(owner_claimed=OWNER)]))
+
+    def test_smart_mode_messages_are_shown_but_not_remembered(self):
+        out = router.answer([ev(chat_id=GROUP, group="Team", text="lunch?", maybe_for_you=True)])
+        self.assertIn('"maybe_for_you": true', out)
+        from relay import history
+        self.assertEqual(history.recent("-1009"), [])
+
+
 # ---------------------------------------------------------------- state files
 
 class TestState(TempState):
