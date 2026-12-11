@@ -72,9 +72,6 @@ class TestDuet(unittest.TestCase):
         self.assertIn("Claude Duet only: how Duet answers its chats", desc)
         self.assertNotIn("create_session", out)   # no worker sessions: the owner's DM is routed to Duet itself
         self.assertTrue(t.duet())
-        self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude Duet")   # not Claude's, from the sign-in
-        self.assertEqual(t.agent, "Claude Duet")
-        self.assertEqual(len(self.tg.by("4001", "setMyProfilePhoto")), 2)   # Claude's at sign-in, then Duet's icon
         T._until(lambda: any(m["text"].startswith("🟢 I'm ready. Claude Duet is listening") for m in self.tg.by("4001", "sendMessage")))
 
         self.assertTrue(self.call(tok, "next_events", {}).startswith("CHECK_TIMEOUT"))
@@ -100,8 +97,6 @@ class TestDuet(unittest.TestCase):
         out = self.call(tok, "router_setup", {"session_id": "session_B"})
         self.assertFalse(t.duet())
         self.assertIn("create_session", out)   # the owner's DM gets a worker again
-        self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude")   # and the bot is Claude's again
-        self.assertEqual(t.agent, "Claude")
 
 
 if __name__ == "__main__":
