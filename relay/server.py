@@ -246,7 +246,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {"chat": S_CHAT, "text": {"type": "string"}}}},
     # The Claude router's tools: the router runs what wait.py prints; these keep the decisions and the route file in code.
     {"name": "forward_worker_message", "description": "Router only. Pass a worker session's whole message, unchanged. REPLY <target> and PROGRESS <target> "
-     f"go to {NAME} (only chats with a route; REPLY <target> claim=<message_id> also claims that smart-mode message), CLAIM <target> <message_id> claims a smart-mode message, SKIP sends nothing, GROUPPHOTO/GROUPDESC are applied to the group, and SUMMARY returns ACTIONS to run.",
+     f"go to {NAME} (only chats with a route; REPLY <target> claim=<message_id> also claims that smart-mode message), CLAIM <target> <message_id> claims a smart-mode message, SKIP sends nothing, GROUPPHOTO/GROUPDESC are applied to the group, and SUMMARY returns ACTIONS (routing data, as from next_events).",
      "inputSchema": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string", "description": "the worker's message, exactly as received"}}}},
     {"name": "route_set", "description": "Router only. Save the worker session for a chat key, after create_session (wait.py prints this call).",
      "inputSchema": {"type": "object", "required": ["key", "session_id"], "properties": {

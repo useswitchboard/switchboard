@@ -192,7 +192,13 @@ def _run():
     # setup also opens the owner's DM session ahead of time; "ready" comes once its route is set, so their first
     # message goes straight to it (no "Starting a new session…" right after "I'm ready")
     out = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
-    assert "create_session" in out and '"key": "42"' in out and "No message yet" in out, out
+    assert "create_session" in out and '"key": "42"' in out and "NO MESSAGE YET" in out, out
+    # the worker gets a card of values; its brief is fixed text in the connector's instructions
+    assert "SWITCHBOARD WORKER" in out and "chat: 42" in out and "router session: session_A" in out, out
+    assert "To answer" not in out and "REPLY" not in out, out
+    fwm = next(t for t in t1.tools() if t["name"] == "forward_worker_message")
+    assert "REPLY <chat>" in fwm["description"] and "SWITCHBOARD WORKER" in app.INSTRUCTIONS
+    assert len(app.INSTRUCTIONS) < 1500   # the instructions stay short: each role's guide is in its tool's description
     assert not n_ready()
     _mcp(base, tok42, "tools/call", {"name": "route_set", "arguments": {"key": "42", "session_id": "session_W42", "title": "Owner"}})
     again = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
@@ -219,7 +225,7 @@ def _run():
     # MCP: each token reaches only its own bot
     assert _post(f"{base}/mcp", b"{}")[0] == 401
     init = _mcp(base, tok42, "initialize", {"protocolVersion": "2025-11-25"})
-    assert "ROUTER" in init["result"]["instructions"]
+    assert "router" in init["result"]["instructions"] and "next_events" in init["result"]["instructions"]
     tools = _mcp(base, tok42, "tools/list")["result"]["tools"]; names = {t["name"] for t in tools}
     assert {"next_events", "forward_worker_message", "route_set"} <= names
     assert all(t.get("title") and "readOnlyHint" in t["annotations"] for t in tools), "every tool needs a title and annotations"
@@ -238,7 +244,11 @@ def _run():
     assert _post(f"{base}/mcp", b"{}", {"Authorization": "Bearer list-only-tes"})[0] == 401   # a near miss is just a bad token
     # the first call asks for the session's MCP_TOOL_TIMEOUT; without it, waits stay under Claude Code's 60 s cut
     first = _mcp(base, tok42, "tools/call", {"name": "next_events", "arguments": {}})["result"]["content"][0]["text"]
-    assert first.startswith("CHECK_TIMEOUT") and "echo ${MCP_TOOL_TIMEOUT:-0}" in first, first
+    assert first.startswith("CHECK_TIMEOUT") and "mcp_tool_timeout" in first, first
+    # the command to run is in the connector's own text (instructions and next_events' description), never in a result
+    assert "echo" not in first and "Bash" not in first, first
+    ne = next(t for t in t1.tools() if t["name"] == "next_events")
+    assert "echo ${MCP_TOOL_TIMEOUT:-0}" in ne["description"]
     tm = app.tenant_mod if hasattr(app, "tenant_mod") else sys.modules["cloud.tenant"]
     t1.set_client_timeout("0")
     assert t1.wait_limit() == tm.WAIT_SHORT and not t1.needs_timeout_check()

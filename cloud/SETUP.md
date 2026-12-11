@@ -48,7 +48,7 @@ When they say done, check that the Switchboard tools are there (ToolSearch "Swit
 1. Start right away: call `get_session` with no session_id, pass its id to the Switchboard `router_setup` tool, and do any ACTIONS it returns.
 2. Tell the person in one line: "✅ Switchboard is running. Message your bot in Telegram (or your agent in WhatsApp), and keep this session open."
 3. If you haven't shown the environment card yet in this chat (you already had the connector), show it now, as in section 2, without waiting on it.
-4. Start the `next_events` loop, following the Switchboard connector's instructions, and keep it running.
+4. Start the `next_events` loop, following the guide in `next_events`' description, and keep it running.
 
 ## 4. Grok Bot: set up the routine
 

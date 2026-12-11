@@ -7,7 +7,7 @@ nothing but the interpreter, and relay/ itself is unchanged. A copy costs a few 
 """
 import base64, importlib.abc, importlib.machinery, importlib.util, json, mimetypes, os, re, secrets, sys, threading, time, traceback
 
-from cloud import persist
+from cloud import guides, persist, worker_card
 from cloud.grokbot import REPLY_TOOLS, TOOLS as GROK_TOOLS, Grok
 from cloud.muse import Muse
 
@@ -128,6 +128,7 @@ class Tenant:
         self.id, self.dir = str(bot_id), state_dir
         os.makedirs(state_dir, exist_ok=True)
         self.R, self.W = self._load_relay(token, state_dir)
+        worker_card.install(self.R)   # workers get a card of values; their brief is forward_worker_message's description
         self.rs = self.R.server
         self._log = log
         self.username = None
@@ -433,8 +434,8 @@ class Tenant:
         """Block until events need the router, then return wait.py's output. A newer call supersedes an older one."""
         if mcp_tool_timeout is not None: self.set_client_timeout(mcp_tool_timeout)
         if self.needs_timeout_check():
-            return ("CHECK_TIMEOUT: run Bash `echo ${MCP_TOOL_TIMEOUT:-0}` and call next_events with "
-                    '{"mcp_tool_timeout": "<the number it printed>"}.')
+            return ("CHECK_TIMEOUT: report this session's MCP_TOOL_TIMEOUT, as next_events' description says, by calling "
+                    'next_events with {"mcp_tool_timeout": "<the number>"}.')
         wait_s = min(int(wait_s or WAIT_MAX), self.wait_limit())
         t0 = time.time()
         try: return self._next_events(ping, wait_s)
@@ -547,7 +548,7 @@ class Tenant:
 
     def tools(self, platform="claude"):
         if platform == "grokbot": return [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS
-        return [t for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL]
+        return [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL]
 
     def describe(self, e):
         return self.rs.describe(e)
@@ -592,27 +593,22 @@ class Tenant:
 HIDDEN = {"send_file", "set_group_photo"}   # need the router's container files
 NEXT_EVENTS_TOOL = {
     "name": "next_events",
-    "description": "Router only. Waits for Telegram events (up to ~270 s) and returns the exact tool calls to make (ACTIONS), "
-                   "NO ACTIONS, ROUTER_NOT_SET_UP, or CHECK_TIMEOUT (run the echo it shows and call again with mcp_tool_timeout). "
-                   "If Claude Code moves this call to the background, end your turn: its result wakes you.",
+    "description": "Router only. Waits for Telegram events (up to ~270 s) and returns ACTIONS, NO ACTIONS, ROUTER_NOT_SET_UP, "
+                   "CHECK_TIMEOUT or SUPERSEDED, as the guide below says.\n\n" + guides.ROUTER,
     "inputSchema": {"type": "object", "properties": {
         "wait_s": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX},
         "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
     "title": "Wait for Telegram events",
     "annotations": {"title": "Wait for Telegram events", "readOnlyHint": False, "destructiveHint": False}}
 
-_TO_ROUTER = re.compile(r"To answer, send_message to the router session (\S+?)\. ")
-
-
-def _direct(m):
-    """Workers post REPLY/PROGRESS/CLAIM through the connector themselves: the router is busy for the first 120 s
-    of every next_events call, so a reply sent to it would wait up to two minutes."""
-    return ("To answer, call the Switchboard connector's forward_worker_message tool (find it with ToolSearch "
-            "\"forward_worker_message\") with `text` = your whole message; it reaches Telegram at once. Use it for every "
-            f"REPLY, PROGRESS and CLAIM message. Only SUMMARY, GROUPPHOTO and GROUPDESC answers go by send_message to the router session {m.group(1)}. ")
+def _with_guide(t):
+    """Claude's forward_worker_message carries the workers' brief: a worker reads it when it loads the tool."""
+    if t["name"] != "forward_worker_message": return t
+    return dict(t, description="Workers send their REPLY, PROGRESS, CLAIM and SKIP messages here, and the router passes "
+                "worker messages here unchanged. " + t["description"].replace("Router only. Pass", "Pass", 1) + "\n\n" + guides.WORKER)
 
 
 def ours(out):
     """ACTIONS name the relay's tools as `telegram-relay <tool>`; here they are this connector's tools."""
     if not isinstance(out, str): return out
-    return _TO_ROUTER.sub(_direct, out.replace("telegram-relay ", "Switchboard "))
+    return out.replace("telegram-relay ", "Switchboard ")
