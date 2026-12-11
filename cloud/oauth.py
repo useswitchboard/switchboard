@@ -72,6 +72,7 @@ class OAuth:
         self.manager_username = None
         self.logins = {}   # nonce -> {page, client_id, redirect_uri, challenge, state, exp, user, status}
         self.codes = {}    # code -> {client_id, redirect_uri, challenge, user, exp}
+        self.done = {}     # nonce -> {agent, name, user, exp}: sign-ins that went through, so tapping the link again says so
         self.whatsapp = whatsapp   # offer "Log in with WhatsApp" (a code sent to the agent)
         self.wa_tries = {}         # tenant id -> [times of wrong codes]
 
@@ -240,23 +241,28 @@ class OAuth:
         if not text.startswith("/start login_"):   # someone found the manager bot on its own: offer a bot
             return self._welcome(m["chat"]["id"], str(m["from"]["id"]))
         nonce, uid = text[len("/start login_"):], str(m["from"]["id"])
-        lg = self.logins.get(nonce)
-        if not lg or lg["exp"] < time.time() or lg["status"] != "new":
+        lg, done = self.logins.get(nonce), self.done.get(nonce)
+        if done and done["user"] == uid and done["exp"] > time.time():   # the same link tapped again after it went through
+            self.step(uid, "opened a sign-in link that already went through", done["bot"])
+            self.tell(m["chat"]["id"], f"✅ Already done: {done['agent']} is connected to @{done['name']}. "
+                      f"Go back to {done['agent']} to finish the setup.", what="already connected")
+            return
+        if not lg or lg["exp"] < time.time() or lg["status"] not in ("new", "waiting_bot") or lg["user"] not in (None, uid):
             self.step(uid, "opened an expired sign-in link")
             self.tell(m["chat"]["id"], "This sign-in link has expired. Start again from Claude, Grok Bot or Muse.", what="sign-in expired")
             return
         lg["user"], lg["chat"] = uid, m["chat"]["id"]
-        # every sign-in gets a new bot of its own; the sign-in waits for it. A bot this agent already uses, or one
-        # not connected yet, can be picked instead (reconnecting). Another agent's bot is never offered.
+        # A bot this agent already uses, or one not connected yet, comes first: people who already made a bot should
+        # get it, not a second one. Creating a new bot stays below. Another agent's bot is never offered.
         agent = lg.get("agent") or "Claude"
         reuse = [(bid, name) for bid, name in self.bots_for(uid) if self.agent_of(bid) in (None, agent)]
         lg["status"] = "waiting_bot"
-        rows = [[{"text": "🤖 Create a new bot", "url": self.create_link(agent)}]]
-        rows += [[{"text": f"Use @{name} instead", "callback_data": f"ok:{nonce}:{bid}"}] for bid, name in reuse]
+        rows = [[{"text": f"✅ Use @{name}", "callback_data": f"ok:{nonce}:{bid}"}] for bid, name in reuse]
+        rows += [[{"text": "🤖 Create a new bot instead" if reuse else "🤖 Create a new bot", "url": self.create_link(agent)}]]
         self.step(uid, f"opened a sign-in from {agent}" + (f", {len(reuse)} bot(s) of theirs offered" if reuse else ""))
-        self.tell(m["chat"]["id"], f"Let's create a new Telegram bot for {agent}. Tap the button, then Create, "
-                  f"and {agent} is connected to it." +
-                  (f"\n\nReconnecting? Pick your bot below instead." if reuse else "") +
+        ask = (f"Connect {agent} to your bot: tap it below. Or create a new bot for {agent}." if reuse else
+               f"Let's create a new Telegram bot for {agent}. Tap the button, then Create, and {agent} is connected to it.")
+        self.tell(m["chat"]["id"], ask +
                   f"\n\nThis sign-in is for the app at {self.app_host(lg)}. Do this only if you just started it from {agent} yourself.",
                   what="create-a-bot button", reply_markup={"inline_keyboard": rows})
         self.log("oauth: login waiting for a new bot")
@@ -265,6 +271,8 @@ class OAuth:
         """Finish a sign-in with this bot: creating it, or picking it, was the approval."""
         agent = lg.get("agent") or "Claude"
         lg["status"], lg["bot"] = "approved", str(bid)
+        if lg.get("user"):
+            self.done[nonce] = {"agent": agent, "name": name, "bot": str(bid), "user": lg["user"], "exp": time.time() + LOGIN_TTL}
         with _lock:   # one bot answers to one agent: remember which
             d = self._load(); d.setdefault("agents", {})[str(bid)] = agent; self._save(d)
         text = f"✅ {agent} is connected to @{name}."
@@ -463,6 +471,7 @@ class OAuth:
             return 503, "text/html", self._page("Sign-in unavailable", "<p>Sign-in isn't set up on this server.</p>")
         nonce, page = secrets.token_urlsafe(16), secrets.token_urlsafe(24)
         self.logins = {k: v for k, v in self.logins.items() if v["exp"] > time.time()}
+        self.done = {k: v for k, v in self.done.items() if v["exp"] > time.time()}
         if len(self.logins) >= MAX_LOGINS:   # anyone can open this page: only so many sign-ins wait at once
             return 503, "text/html", self._page("Sign-in busy", "<p>Too many sign-ins right now. Try again in a few minutes.</p>")
         self.logins[nonce] = {"page": page, "client_id": q["client_id"], "redirect_uri": q["redirect_uri"],

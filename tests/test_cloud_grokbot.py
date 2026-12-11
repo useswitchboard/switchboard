@@ -93,12 +93,12 @@ class TestCloudGrokBot(unittest.TestCase):
         _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 2, "message": {"chat": {"id": 52, "type": "private"},
               "from": {"id": 52}, "text": f"/start login_{nonce}"}}).encode(), mh)
         ask = tg.by("1000", "sendMessage")[-1]
-        self.assertTrue(ask["text"].startswith("Let's create a new Telegram bot for Grok Bot"))
+        self.assertTrue(ask["text"].startswith("Connect Grok Bot to your bot"))
         kb = json.loads(ask["reply_markup"])["inline_keyboard"]
-        self.assertEqual(kb[1][0]["text"], "Use @bot3001 instead")   # their bot, not connected to anything yet
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 3, "callback_query": {"id": "c", "data": kb[1][0]["callback_data"],
+        self.assertEqual(kb[0][0]["text"], "✅ Use @bot3001"); self.assertEqual(kb[1][0]["text"], "🤖 Create a new bot instead")   # their bot, not connected to anything yet
+        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 3, "callback_query": {"id": "c", "data": kb[0][0]["callback_data"],
               "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}}).encode(), mh)
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 4, "callback_query": {"id": "c", "data": "go:" + kb[1][0]["callback_data"][3:],
+        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 4, "callback_query": {"id": "c", "data": "go:" + kb[0][0]["callback_data"][3:],
               "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}}).encode(), mh)   # confirmed
         go = json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
         self.assertTrue(go.startswith(GROK_CB))

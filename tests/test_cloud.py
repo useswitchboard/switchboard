@@ -151,8 +151,9 @@ def _run():
         ask = tg.by("1000", "sendMessage")[-1]
         kb = json.loads(ask["reply_markup"])["inline_keyboard"]
         assert "Switch to A version" not in ask["text"]
-        assert kb[0][0]["url"].startswith("https://t.me/newbot/")   # a new bot first; their unconnected bot as the alternative
-        cq = {"update_id": 10, "callback_query": {"id": "c", "data": kb[1][0]["callback_data"], "from": {"id": uid},
+        # their unconnected bot first (people who made a bot shouldn't end up with a second); a new bot as the alternative
+        assert kb[0][0]["text"].startswith("✅ Use @bot") and kb[1][0]["url"].startswith("https://t.me/newbot/")
+        cq = {"update_id": 10, "callback_query": {"id": "c", "data": kb[0][0]["callback_data"], "from": {"id": uid},
                                                   "message": {"chat": {"id": uid}, "message_id": 3}}}
         _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(cq).encode(), mhook_hdr)
         assert json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["status"] == "waiting_bot"
@@ -161,6 +162,13 @@ def _run():
         cq["callback_query"]["data"] = json.loads(confirm["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
         _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(cq).encode(), mhook_hdr)
         go = json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
+        # the same link tapped again: it went through, so it says so (not "expired"); to anyone else it's expired
+        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(start).encode(), mhook_hdr)
+        again = tg.by("1000", "sendMessage")[-1]["text"]
+        assert again.startswith("✅ Already done: Claude is connected to @bot") and "Go back to Claude" in again, again
+        other = json.loads(json.dumps(start)); other["message"]["from"]["id"] = other["message"]["chat"]["id"] = uid + 500
+        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(other).encode(), mhook_hdr)
+        assert tg.by("1000", "sendMessage")[-1]["text"].startswith("This sign-in link has expired")
         code = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
         st, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,
                                                                   "redirect_uri": CB, "code_verifier": v}).encode(),
@@ -392,7 +400,7 @@ def _run_entry():
     mgr({"update_id": 21, "callback_query": {"id": "c", "data": f"ok:{nonce}:3001", "from": {"id": 50}, "message": {"chat": {"id": 50}, "message_id": 9}}})
     assert json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["status"] == "waiting_bot"
     nonce, pg, msg = login(CB, 50, 22)
-    assert msg["text"].startswith("Let's create a new Telegram bot for Claude") and "Use @bot3001 instead" in msg["reply_markup"]
+    assert msg["text"].startswith("Connect Claude to your bot") and json.loads(msg["reply_markup"])["inline_keyboard"][0][0]["text"] == "✅ Use @bot3001"
     assert "This sign-in is for the app at claude.ai. Do this only if you just started it from Claude yourself" in msg["text"]
     mgr({"update_id": 23, "callback_query": {"id": "c", "data": f"ok:{nonce}:3001", "from": {"id": 50}, "message": {"chat": {"id": 50}, "message_id": 9}}})
     assert json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["status"] == "waiting_bot"
