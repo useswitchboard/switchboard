@@ -160,6 +160,7 @@ class Tenant:
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
         self.muse = Muse(self, _RewritingLoader, _import_lock)
         self.creator_fn = lambda: None   # the app sets it: the Telegram user who created this bot, before they write
+        self.finish_fn = lambda: None    # the app sets it: the link that finishes a Muse sign-in for this bot, if one waits
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/handler.py)
         self.ready_after = {}            # owner chat keys whose worker is being created -> since when
 
@@ -392,10 +393,14 @@ class Tenant:
         """Before the agent is set up, nothing would answer: say so in DMs instead of taking the message."""
         m = self._private_dm(u)
         if not m: return
+        kw = {}
         if self.agent == "Grok Bot":
             text = "⏳ Connecting Grok Bot to me. I'll message you here when I'm ready."
         elif self.agent == "Muse":
-            text = ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
+            fin = self.finish_fn()   # the sign-in page may be gone by now: this button does what it would (cloud/oauth.py)
+            if fin: kw = {"reply_markup": json.dumps({"inline_keyboard": [[{"text": "↩️ Finish in Muse", "url": fin}]]})}
+            text = ("⏳ Connecting Muse to me. " + ("Tap ↩️ Finish in Muse below to finish signing in, then go back to Muse. "
+                                                    if fin else "Go back to Muse to follow the setup. ") +
                     "I'll message you here when I'm ready.")
         elif self.agent:
             text = (f"⏳ Almost there: go back to your Claude Code session and say: done. "
@@ -404,7 +409,7 @@ class Tenant:
             text = ("⏳ I'm not set up yet. Connect me to Claude, Grok Bot or Muse first (the Switchboard manager bot has the steps); "
                     "I'll message you here when I'm ready.")
         self.waiting.add(m["chat"]["id"])
-        r = self.R.telegram.call("sendMessage", chat_id=m["chat"]["id"], text=text)
+        r = self.R.telegram.call("sendMessage", chat_id=m["chat"]["id"], text=text, **kw)
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
 
     # ------------------------------------------------------------ Telegram webhook

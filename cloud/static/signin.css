@@ -27,6 +27,7 @@ p { margin: 0 0 14px; }
 .btn:hover { transform: translateY(-1px); box-shadow: 0 1px 0 rgba(255,255,255,.25) inset, 0 8px 22px rgba(30,143,214,.4); }
 .btn:active { transform: scale(.97); }
 .btn img { width: 22px; height: 22px; }
+.back-hint { color: var(--ink-2); font-size: 14px; text-align: center; margin: 16px 0 0; }
 .lede.ok { color: var(--on); } .lede.bad { color: var(--red); }
 /* the website's footer wordmark: the outlined word is a patch bay, cords hang from its letters; it lights up after the board */
 footer { padding-bottom: 56px; }

@@ -185,6 +185,7 @@ def start_tenant(bot_id):
         t = Tenant(bot_id, token, d, log)
         t.on_ready = on_ready
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
+        t.finish_fn = lambda b=bot_id: AUTH.finish_for(b)   # a Muse sign-in still to hand back (oauth.py finish_url)
         t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
         TENANTS[bot_id] = t
     try:
@@ -556,6 +557,10 @@ class H(BaseHTTPRequestHandler):
             if ctype == "location": return self._send(302, b"", extra={"Location": body})
             return self._send(code, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/authorize/poll": return self._json(AUTH.poll(query), {"Cache-Control": "no-store"})
+        if path == "/authorize/finish":   # the "↩️ Finish in Muse" button: the sign-in page's redirect, from Telegram
+            code, ctype, body = AUTH.finish(query)
+            if ctype == "location": return self._send(302, b"", extra={"Location": body, "Cache-Control": "no-store"})
+            return self._send(code, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/whatsapp" and ONBOARD:
             return self._send(200, ONBOARD.page(PUBLIC), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/whatsapp/poll" and ONBOARD: return self._json(ONBOARD.poll(query), {"Cache-Control": "no-store"})

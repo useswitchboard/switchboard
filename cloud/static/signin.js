@@ -254,8 +254,9 @@
   // the sign-in itself
   function say(t, c) { var s = document.getElementById('s'); s.textContent = t; s.className = 'lede ' + (c || ''); }
   document.querySelectorAll('[data-plug]').forEach(function (a) { a.addEventListener('click', plugIn); });
-  var agent = SB.agent;
+  var agent = SB.agent, timer = null, busy = false;
   async function tick() {
+    if (busy) return; busy = true; clearTimeout(timer);
     try {
       var r = await fetch('/authorize/poll?nonce=' + SB.nonce + '&page=' + SB.page), j = await r.json();
       if (j.go) {   // from the WhatsApp guide, the board only shows up now: it patches in and the current runs, then back
@@ -267,7 +268,10 @@
       if (j.status === 'waiting_bot') say('Create your bot in Telegram (or pick yours) to connect it.');
       if (j.status && j.status !== 'new') plugIn();   // they found Telegram another way
     } catch (e) {}
-    setTimeout(tick, 1500);
+    busy = false; timer = setTimeout(tick, 1500);
   }
+  // back from Telegram: ask at once (a hidden page's timers are slowed, or stopped on a phone)
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
+  window.addEventListener('focus', function () { tick(); });
   tick();
 })();

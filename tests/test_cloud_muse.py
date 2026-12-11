@@ -28,6 +28,102 @@ class TestCloudMuse(unittest.TestCase):
     def tearDown(self):
         os.environ.clear(); os.environ.update(self.saved)
 
+    def test_muse_sign_in_finishes_without_the_page(self):
+        """2026-12-11: a Muse asked for six sign-ins in 22 minutes. Each was approved in Telegram, but only the sign-in
+        page's redirect hands the code to Muse, and people go from Telegram back to Muse, not to the page: five codes
+        never left the server, so Muse's connection stayed signed out and it started again. Now Muse's approval carries
+        a "↩️ Finish in Muse" button that does the page's redirect, and the page asks again as soon as it's back."""
+        tg = FakeTG(); d = tempfile.mkdtemp()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "SB_"))}
+        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=d,
+                   CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
+        os.environ.clear(); os.environ.update(env)
+        app = load_app("cloud_app_muse_finish_test")
+        os.makedirs(app.CLOUD_DIR, exist_ok=True)
+        lines = []; log = app.AUTH.log
+        app.AUTH.log = lambda *a: (lines.append(" ".join(str(x) for x in a)), log(*a))
+        app.boot()
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
+        def mgr(n, **u): _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(dict(u, update_id=n)).encode(), mh)
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a): return None
+        opener = urllib.request.build_opener(NoRedirect)
+        def get(url):   # a link the cloud made (https://cloud.test/…), opened on this test server
+            url = url.replace("https://cloud.test", base)
+            try: r = opener.open(url); return r.status, r.headers, r.read().decode()
+            except urllib.error.HTTPError as e: return e.code, e.headers, e.read().decode()
+        _, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [MUSE_CB]}).encode(), {"Content-Type": "application/json"})
+        cid = json.loads(reg)["client_id"]
+
+        def sign_in(n):
+            """Muse's connection card opens /authorize; returns (nonce, page secret, PKCE verifier)."""
+            v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
+            q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": MUSE_CB, "code_challenge": ch,
+                                        "code_challenge_method": "S256", "state": f"s{n}", "resource": "https://cloud.test/muse"})
+            page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
+            self.assertIn("After Telegram, come back to this page", page)
+            return page.split("start=login_")[1].split('"')[0], page.split("p=")[1].split('"')[1], v
+
+        def trade(go, v):
+            code = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
+            return _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,
+                                                                 "redirect_uri": MUSE_CB, "code_verifier": v}).encode(),
+                         {"Content-Type": "application/x-www-form-urlencoded"})
+
+        # the first sign-in creates the bot; Telegram opens it, and the page is gone: the bot offers the way back
+        nonce, pg, v = sign_in(1)
+        mgr(1, message={"chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": f"/start login_{nonce}"})
+        mgr(2, managed_bot={"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}})
+        wait_for(lambda: "3001" in app.TENANTS and tg.by("3001", "setWebhook"), "the new bot")
+        t = app.TENANTS["3001"]
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps({"update_id": 1, "message": {"message_id": 1, "date": int(time.time()),
+              "chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": "/start"}}).encode(),
+              {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})
+        hi = tg.by("3001", "sendMessage")[-1]
+        fin = json.loads(hi["reply_markup"])["inline_keyboard"][0][0]
+        self.assertEqual(fin["text"], "↩️ Finish in Muse")
+        st, h, _ = get(fin["url"])
+        self.assertEqual(st, 302); self.assertTrue(h["Location"].startswith(MUSE_CB + "?code="))
+        self.assertEqual(trade(h["Location"], v)[0], 200)
+        self.assertIn("oauth: code handed to the app (muse, by the finish link)", lines)
+        self.assertIn("Already done", get(fin["url"])[2])   # tapped again: nothing more to hand
+        self.assertEqual(json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["status"], "expired")
+
+        # a later sign-in with the bot Ann has: the approval in the manager bot carries the button
+        nonce, pg, v = sign_in(2)
+        mgr(3, message={"chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": f"/start login_{nonce}"})
+        mgr(4, callback_query={"id": "q1", "from": {"id": 52}, "data": f"ok:{nonce}:3001", "message": {"message_id": 7, "chat": {"id": 52}}})
+        mgr(5, callback_query={"id": "q2", "from": {"id": 52}, "data": f"go:{nonce}:3001", "message": {"message_id": 7, "chat": {"id": 52}}})
+        done = tg.by("1000", "editMessageText")[-1]
+        self.assertIn("Tap ↩️ Finish in Muse below", done["text"])
+        url = json.loads(done["reply_markup"])["inline_keyboard"][0][0]["url"]
+        self.assertIn("isn't valid", get(url.replace(f"page={pg}", "page=wrong"))[2])   # the page secret is needed
+        # the link tapped again in Telegram before finishing: still offers the button
+        mgr(6, message={"chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": f"/start login_{nonce}"})
+        again = tg.by("1000", "sendMessage")[-1]
+        self.assertIn("Already done", again["text"]); self.assertIn("/authorize/finish?", again["reply_markup"])
+        st, h, _ = get(url)
+        self.assertEqual(st, 302)
+        st, _, tok = trade(h["Location"], v)
+        self.assertEqual(st, 200, tok); self.assertEqual(app.AUTH.platform("Bearer " + json.loads(tok)["access_token"]), "muse")
+        self.assertEqual(trade(h["Location"], v)[0], 400)   # a code works once, and the log says why it didn't
+        self.assertIn("oauth: code refused: unknown or used code", lines)
+        self.assertFalse(any(json.loads(tok)["access_token"] in l for l in lines))   # never a token in the log
+
+        # the page and the button both work, whichever comes first: once the page took it, no button
+        nonce, pg, v = sign_in(3)
+        mgr(7, message={"chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": f"/start login_{nonce}"})
+        mgr(8, callback_query={"id": "q3", "from": {"id": 52}, "data": f"go:{nonce}:3001", "message": {"message_id": 8, "chat": {"id": 52}}})
+        url = json.loads(tg.by("1000", "editMessageText")[-1]["reply_markup"])["inline_keyboard"][0][0]["url"]
+        go = json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
+        self.assertEqual(trade(go, v)[0], 200)
+        self.assertIn("Already done", get(url)[2])
+        mgr(9, message={"chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": f"/start login_{nonce}"})
+        self.assertNotIn("reply_markup", tg.by("1000", "sendMessage")[-1])
+
     def test_muse_end_to_end(self):
         tg = FakeTG(); d = tempfile.mkdtemp(); home = tempfile.mkdtemp(); hooks = tempfile.mkdtemp()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "SB_"))}
@@ -78,7 +174,9 @@ class TestCloudMuse(unittest.TestCase):
         _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps({"update_id": 1, "message": {"message_id": 1, "date": int(time.time()),
               "chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": "/start"}}).encode(),
               {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})
-        self.assertTrue(tg.by("3001", "sendMessage")[-1]["text"].startswith("⏳ Connecting Muse to me. Go back to Muse"))
+        hi = tg.by("3001", "sendMessage")[-1]
+        self.assertTrue(hi["text"].startswith("⏳ Connecting Muse to me. Tap ↩️ Finish in Muse"))   # the page hasn't taken it back yet
+        self.assertIn("/authorize/finish?", json.loads(hi["reply_markup"])["inline_keyboard"][0][0]["url"])
         go = json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
         code = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
         st, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,

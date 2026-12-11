@@ -9,6 +9,9 @@ claude.ai's connector flow (MCP authorization spec):
      asked. Creating the bot is the approval; picking an existing one asks again ("Connect @x to the app at <host>?")
      and that second tap is. A link someone else sends can't quietly connect their app to your bot.
   4. The page polls /authorize/poll with its own page secret; once approved it goes to redirect_uri?code=…&state=….
+     Only that redirect hands the code to the app. Muse's sign-in page is often no longer running by then (the person
+     went from it to Telegram, then straight back to Muse), so Muse's approval in Telegram also carries a
+     "↩️ Finish in Muse" button: /authorize/finish, which does the same redirect (finish_url).
   5. claude.ai trades the code at /token (PKCE checked) for an access token and a refresh token.
 
 Which bot: one server runs many bots. A person may connect a bot they own (the relay's access.json "owner") or,
@@ -244,8 +247,10 @@ class OAuth:
         lg, done = self.logins.get(nonce), self.done.get(nonce)
         if done and done["user"] == uid and done["exp"] > time.time():   # the same link tapped again after it went through
             self.step(uid, "opened a sign-in link that already went through", done["bot"])
-            self.tell(m["chat"]["id"], f"✅ Already done: {done['agent']} is connected to @{done['name']}. "
-                      f"Go back to {done['agent']} to finish the setup.", what="already connected")
+            fin = self._finish_markup(nonce)
+            self.tell(m["chat"]["id"], f"✅ Already done: {done['agent']} is connected to @{done['name']}. " +
+                      (self.FINISH_HINT if fin else f"Go back to {done['agent']} to finish the setup."),
+                      what="already connected", **fin)
             return
         if not lg or lg["exp"] < time.time() or lg["status"] not in ("new", "waiting_bot") or lg["user"] not in (None, uid):
             self.step(uid, "opened an expired sign-in link")
@@ -275,18 +280,59 @@ class OAuth:
             self.done[nonce] = {"agent": agent, "name": name, "bot": str(bid), "user": lg["user"], "exp": time.time() + LOGIN_TTL}
         with _lock:   # one bot answers to one agent: remember which
             d = self._load(); d.setdefault("agents", {})[str(bid)] = agent; self._save(d)
-        text = f"✅ {agent} is connected to @{name}."
+        text, fin = f"✅ {agent} is connected to @{name}.", self._finish_markup(nonce)
         if msg:   # an existing bot was picked: Telegram opens nothing, so say where the setup goes on
             text += "\n\n" + {"Grok Bot": "",   # Grok Bot goes on with the setup by itself
-                                "Muse": "Go back to Muse to finish the setup. "}.get(
+                                "Muse": self.FINISH_HINT + " "}.get(
                 agent, "Go back to your Claude Code session to finish (if it's waiting, say: done). ") + \
                 f"@{name} will message you when it's ready."
         if not notify: pass
-        elif msg: self._tg("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"), text=text)
+        elif msg: self._tg("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"), text=text, **fin)
         else: self.tell(lg["chat"], text, what="connected")
         self.log("oauth: login approved")
         self.step(lg.get("user"), f"connected to {agent}", bid)
         if hook and self.on_connected: self.on_connected(str(bid), agent)
+
+    # Muse opens the sign-in page from its connection card; people go from it to Telegram and, once approved, back to
+    # Muse, not to the page. Then nothing hands the code to Muse, Muse's connection stays signed out, and Muse starts
+    # a new sign-in (2026-12-11: six approvals in 22 minutes, one token). So Muse's approval carries the redirect too.
+    FINISH_HINT = "Tap ↩️ Finish in Muse below to finish signing in, then go back to Muse."
+
+    def finish_url(self, nonce):
+        lg = self.logins.get(nonce)
+        if not lg or lg["status"] != "approved" or lg["exp"] < time.time(): return None
+        return f"{self.public}/authorize/finish?" + urllib.parse.urlencode({"nonce": nonce, "page": lg["page"]})
+
+    def _finish_markup(self, nonce):
+        """The "↩️ Finish in Muse" button for an approved Muse sign-in whose code hasn't gone to Muse yet, else {}."""
+        lg, url = self.logins.get(nonce) or {}, self.finish_url(nonce)
+        if lg.get("agent") != "Muse" or not url: return {}
+        return {"reply_markup": {"inline_keyboard": [[{"text": "↩️ Finish in Muse", "url": url}]]}}
+
+    def finish_for(self, bot_id):
+        """The finish link of a Muse sign-in approved for this bot whose code hasn't gone to Muse yet, or None: the new
+        bot shows it when Telegram opens it (cloud/tenant.py)."""
+        for nonce, lg in list(self.logins.items()):
+            if lg.get("bot") == str(bot_id) and lg.get("agent") == "Muse":
+                url = self.finish_url(nonce)
+                if url: return url
+        return None
+
+    def finish(self, query):
+        """GET /authorize/finish: what the sign-in page does once approved (redirect to the app with a code), from a
+        link. The code is only good with the app's own PKCE verifier and only goes to the redirect address the app
+        registered, so the link gives nothing to whoever else opens it."""
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        nonce = q.get("nonce", ""); lg, done = self.logins.get(nonce), self.done.get(nonce)
+        if lg and not secrets.compare_digest(lg["page"], q.get("page", "")):
+            return 400, "text/html", self._page("Can't sign in", "<p>This link isn't valid. Start again from Muse.</p>")
+        if lg and lg["exp"] >= time.time():
+            if lg["status"] == "approved": return 302, "location", self._hand_code(nonce, lg, "finish link")
+            return 200, "text/html", self._page("Not approved yet", "<p>Finish in Telegram first, then tap the link again.</p>")
+        if not lg and done and done["exp"] >= time.time():   # the code already went to the app
+            a = html.escape(done["agent"])
+            return 200, "text/html", self._page("Already done", f"<p>✅ {a} is signed in. Go back to {a}.</p>")
+        return 200, "text/html", self._page("Sign-in expired", "<p>This sign-in expired. Start again from Muse.</p>")
 
     def app_host(self, lg):
         """Where this sign-in's token goes: the host of its redirect address (e.g. claude.ai), as people should see it
@@ -480,6 +526,7 @@ class OAuth:
                               "agent": AGENTS.get(platform, "Claude"), "wa_code": self._new_wa_code() if wa else None}
         link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
         agent = self.logins[nonce]["agent"]
+        self.log(f"oauth: sign-in started ({platform})")
         mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg"}.get(agent, "claude-mark.svg")
         SCENE = f"""<svg class="scene" id="scene" viewBox="0 0 380 180" aria-hidden="true">
   <circle class="avbg" cx="44" cy="56" r="26"/><image href="/assets/{mark}" x="28" y="40" width="32" height="32"/>
@@ -491,6 +538,7 @@ class OAuth:
 {"" if wa else SCENE}<h1>{"Where do you want to chat?" if wa else "Log in with Telegram"}</h1>
 <p class="lede" id="s">{"" if wa else f"Connect {agent} to your Switchboard bot."}</p>
 {SCENE if wa else ""}{self._choices(link, self.logins[nonce], agent)}
+{'<p class="back-hint">After Telegram, come back to this page: it takes the sign-in back to Muse.</p>' if agent == "Muse" else ""}
 <script>const n={json.dumps(nonce)}, p={json.dumps(page)}; var SB={{nonce: n, page: p, agent: {json.dumps(agent)}}};</script>
 <script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
         return 200, "text/html", self._page("Sign in" if wa else "Log in with Telegram", body)
@@ -597,11 +645,16 @@ class OAuth:
         if not lg or not secrets.compare_digest(lg["page"], q.get("page", "")): return {"status": "expired"}
         if lg["exp"] < time.time(): return {"status": "expired"}
         if lg["status"] != "approved": return {"status": lg["status"]}
+        return {"status": "approved", "go": self._hand_code(q["nonce"], lg, "page")}
+
+    def _hand_code(self, nonce, lg, via):
+        """An approved sign-in's way back to its app: redirect_uri?code=…&state=…. Once: the sign-in is then gone."""
         code = secrets.token_urlsafe(24)
         self.codes[code] = {"client_id": lg["client_id"], "redirect_uri": lg["redirect_uri"], "challenge": lg["challenge"],
                             "user": lg["user"], "bot": lg["bot"], "platform": lg.get("platform"), "exp": time.time() + CODE_TTL}
-        del self.logins[q["nonce"]]
-        return {"status": "approved", "go": self._redirect(lg["redirect_uri"], code=code, state=lg["state"])}
+        self.logins.pop(nonce, None)
+        self.log(f"oauth: code handed to the app ({lg.get('platform') or 'claude'}, by the {via})")
+        return self._redirect(lg["redirect_uri"], code=code, state=lg["state"])
 
     def token(self, body, ctype):
         if "json" in (ctype or ""):
@@ -612,11 +665,14 @@ class OAuth:
         gt = f.get("grant_type")
         if gt == "authorization_code":
             c = self.codes.pop(f.get("code", ""), None)
-            if not c or c["exp"] < time.time() or c["client_id"] != f.get("client_id") or c["redirect_uri"] != f.get("redirect_uri"):
-                return 400, {"error": "invalid_grant"}
+            why = ("unknown or used code" if not c else "expired code" if c["exp"] < time.time() else
+                   "another client" if c["client_id"] != f.get("client_id") else
+                   "another redirect_uri" if c["redirect_uri"] != f.get("redirect_uri") else None)
+            if why: self.log(f"oauth: code refused: {why}"); return 400, {"error": "invalid_grant"}
             verifier = f.get("code_verifier", "")
             calc = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-            if not verifier or not secrets.compare_digest(calc, c["challenge"]): return 400, {"error": "invalid_grant"}
+            if not verifier or not secrets.compare_digest(calc, c["challenge"]):
+                self.log("oauth: code refused: PKCE"); return 400, {"error": "invalid_grant"}
             self.step(c["user"], f"agent signed in ({c.get('platform') or self._platform_of(c['client_id'])})", c["bot"])
             return 200, self._issue(c["client_id"], c["user"], c["bot"], c.get("platform"))
         if gt == "refresh_token":
@@ -624,6 +680,8 @@ class OAuth:
             with _lock:
                 d = self._load(); t = d["tokens"].get(self._h(rt))
                 if not t or t["kind"] != "refresh" or t["exp"] < time.time() or (f.get("client_id") and f["client_id"] != t["client_id"]):
+                    self.log("oauth: refresh refused: " + ("unknown or used token" if not t or t["kind"] != "refresh" else
+                                                           "expired" if t["exp"] < time.time() else "another client"))
                     return 400, {"error": "invalid_grant"}
                 del d["tokens"][self._h(rt)]; self._save(d)   # rotate
             return 200, self._issue(t["client_id"], t["user"], t.get("bot") or self.default_bot, t.get("platform"))
