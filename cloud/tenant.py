@@ -590,7 +590,7 @@ class Tenant:
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None)
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
 
-HIDDEN = {"send_file", "set_group_photo"}   # need the router's container files
+HIDDEN = {"send_file", "set_group_photo", "claim"}   # the first two need the router's container files; claim is smart mode, off for Claude
 NEXT_EVENTS_TOOL = {
     "name": "next_events",
     "description": "Router only. Waits for Telegram events (up to ~270 s) and returns ACTIONS, NO ACTIONS, ROUTER_NOT_SET_UP, "
