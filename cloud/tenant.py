@@ -15,7 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RELAY_DIR = os.path.join(ROOT, "relay")
 WAIT_PY = os.path.join(ROOT, "platforms", "claude", "run", "wait.py")
 GROK_AVATAR = os.path.join(ROOT, "cloud", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
-AGENT_PLATFORM = {"Claude": "claude", "Grok Bot": "grokbot", "Muse": "muse"}   # Muse: no generated picture (its own comes with SB identity)
+DUET_AVATAR = os.path.join(ROOT, "cloud", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
+AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Muse": "muse"}   # Muse: no generated picture (its own comes with SB identity)
 READY_FILE = "cloud_ready.json"
 WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connector proxy ends calls at ~300 s
 # Claude Code cuts a connector call at 60 s unless the session's MCP_TOOL_TIMEOUT says otherwise, and a session sees a
@@ -133,6 +134,7 @@ class Tenant:
         self.R, self.W = self._load_relay(token, state_dir)
         worker_card.install(self.R)   # workers get a card of values; their brief is forward_worker_message's description
         self.rs = self.R.server
+        self._own_avatar, self._set_avatar = self.R.identity.own_avatar, self.R.identity.set_avatar   # set_agent restores them
         self._log = log
         self.username = None
         self.webhook_path = secrets.token_urlsafe(24)
@@ -255,7 +257,7 @@ class Tenant:
     def status(self):
         """One line for the owner's /mybots: which agent answers, and whether it's listening right now."""
         if not self.agent: return "no agent connected yet"
-        if self.agent != "Claude": return f"{self.agent} connected"
+        if self.agent not in ("Claude", DUET): return f"{self.agent} connected"
         name = DUET if self.duet() else "Claude"
         if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return "Claude connected, setting up…"
@@ -275,14 +277,18 @@ class Tenant:
         """Give this tenant's relay copy the agent's platform, and the bot that agent's name and picture (once per
         agent: the relay's own owner-claim setup then leaves them alone). Grok Bot uses its own mark, never a
         generated picture; Claude gets the relay's generated Claude avatar."""
+        if agent == "Claude" and self.duet(): agent = DUET   # Duet signs in as Claude; its router_setup says it's Duet
         plat = AGENT_PLATFORM.get(agent)
         if not plat: return
         self.agent = agent
         I = self.R.identity
         I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
-        if plat == "grokbot":
-            I.own_avatar = lambda: GROK_AVATAR
-            I.set_avatar = lambda force_generate=False: self._upload_photo(open(GROK_AVATAR, "rb").read())
+        own = {"grokbot": GROK_AVATAR, "duet": DUET_AVATAR}.get(plat)
+        if own:   # its own picture, never a generated one
+            I.own_avatar = lambda: own
+            I.set_avatar = lambda force_generate=False: self._upload_photo(open(own, "rb").read())
+        else:   # back from Duet to Claude: the relay's own (generated) avatar again
+            I.own_avatar, I.set_avatar = self._own_avatar, self._set_avatar
         with self.update_lock:
             a = self.R.access.load()
             if a.get("identity_platform") == plat: return
@@ -525,9 +531,11 @@ class Tenant:
             R.router.setup(session_id or "duet", solo=True)
             for k, title in self.owner_chats():
                 if not R.state.route(k): R.state.set_route(k, R.router.config_()["session_id"], title)
+            self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
             self.ready_after = {}; self.became_ready()
             return "Duet mode is on. Start the loop: call next_events."
         acts = R.router.setup(session_id)
+        if self.agent == DUET: self.set_agent("Claude")   # a Claude Code router took over from Duet
         ahead = [(k, title) for k, title in self.owner_chats() if not R.state.route(k)]
         acts += [R.router.create(k, title, R.router.AHEAD) for k, title in ahead]
         if ahead: self.ready_after = {k: time.time() for k, _ in ahead}   # "I'm ready" once their route is set
