@@ -114,6 +114,7 @@ It is stdlib only, like `relay/`. It holds connections open for minutes, so it n
 | `CLOUD_MAX_CONNECTIONS`, `CLOUD_SOCKET_TIMEOUT`, `CLOUD_BODY_DEADLINE` | Connection limits. Defaults 200, 30 s, 120 s. |
 | `CLOUD_MAX_LOGINS`, `CLOUD_MAX_UNUSED_CLIENTS` | Sign-ins and registered OAuth clients that may wait at once. Defaults 2000 and 1000. |
 | `CLOUD_WAIT_MAX`, `CLOUD_WAIT_SHORT`, `CLOUD_WATCHDOG_S` | The long poll's longest and short waits, and when a silent router counts as down. Defaults 270, 50, 360 s. |
+| `CLOUD_WATCHDOG_DUET_S` | When a silent Claude Duet router counts as down: its channel is replaced every few hours and its hourly routine brings it back. Default 4500 s. |
 | `CLOUD_WEBHOOK_HOSTS` | Hosts Grok Bot webhook routines may point to. Default `cursor.sh,cursor.com`. |
 
 Every bot runs in this one process: each `next_events` call holds a connection (counted against `CLOUD_MAX_CONNECTIONS`), and each bot has its own relay copy and a few threads. Size the host for the number of bots with a router listening at once.

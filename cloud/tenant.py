@@ -15,7 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RELAY_DIR = os.path.join(ROOT, "relay")
 WAIT_PY = os.path.join(ROOT, "platforms", "claude", "run", "wait.py")
 GROK_AVATAR = os.path.join(ROOT, "cloud", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
-AGENT_PLATFORM = {"Claude": "claude", "Grok Bot": "grokbot", "Muse": "muse"}   # Muse: no generated picture (its own comes with SB identity)
+DUET_AVATAR = os.path.join(ROOT, "cloud", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
+AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Muse": "muse"}   # Muse: no generated picture (its own comes with SB identity)
 READY_FILE = "cloud_ready.json"
 WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connector proxy ends calls at ~300 s
 # Claude Code cuts a connector call at 60 s unless the session's MCP_TOOL_TIMEOUT says otherwise, and a session sees a
@@ -30,6 +31,9 @@ TIMEOUT_FILE = "client_timeout.json"
 READY_WAIT = int(os.environ.get("CLOUD_READY_WAIT", "180"))
 PING = 15
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
+# Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
+WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
+DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
 # throttled background save, so a restart or deploy right after setup can't lose them.
 SAVE_NOW = {"router_setup", "route_set", "route_replace", "webhook_key", "set_router_webhook", "set_chat_bot",
@@ -130,6 +134,7 @@ class Tenant:
         self.R, self.W = self._load_relay(token, state_dir)
         worker_card.install(self.R)   # workers get a card of values; their brief is forward_worker_message's description
         self.rs = self.R.server
+        self._own_avatar, self._set_avatar = self.R.identity.own_avatar, self.R.identity.set_avatar   # set_agent restores them
         self._log = log
         self.username = None
         self.webhook_path = secrets.token_urlsafe(24)
@@ -252,11 +257,12 @@ class Tenant:
     def status(self):
         """One line for the owner's /mybots: which agent answers, and whether it's listening right now."""
         if not self.agent: return "no agent connected yet"
-        if self.agent != "Claude": return f"{self.agent} connected"
-        if self.reconnecting(): return "Claude reconnecting…"
+        if self.agent not in ("Claude", DUET): return f"{self.agent} connected"
+        name = DUET if self.duet() else "Claude"
+        if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return "Claude connected, setting up…"
-        down = time.time() - (self.last_poll or self.watch["since"]) > WATCH_AFTER
-        return "Claude connected, ⚠️ not listening" if down else "Claude listening 🟢"
+        down = time.time() - (self.last_poll or self.watch["since"]) > self.watch_after()
+        return f"{name} connected, ⚠️ not listening" if down else f"{name} listening 🟢"
 
     def _joins_loop(self):
         while not self.stopped:
@@ -271,14 +277,18 @@ class Tenant:
         """Give this tenant's relay copy the agent's platform, and the bot that agent's name and picture (once per
         agent: the relay's own owner-claim setup then leaves them alone). Grok Bot uses its own mark, never a
         generated picture; Claude gets the relay's generated Claude avatar."""
+        if agent == "Claude" and self.duet(): agent = DUET   # Duet signs in as Claude; its router_setup says it's Duet
         plat = AGENT_PLATFORM.get(agent)
         if not plat: return
         self.agent = agent
         I = self.R.identity
         I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
-        if plat == "grokbot":
-            I.own_avatar = lambda: GROK_AVATAR
-            I.set_avatar = lambda force_generate=False: self._upload_photo(open(GROK_AVATAR, "rb").read())
+        own = {"grokbot": GROK_AVATAR, "duet": DUET_AVATAR}.get(plat)
+        if own:   # its own picture, never a generated one
+            I.own_avatar = lambda: own
+            I.set_avatar = lambda force_generate=False: self._upload_photo(open(own, "rb").read())
+        else:   # back from Duet to Claude: the relay's own (generated) avatar again
+            I.own_avatar, I.set_avatar = self._own_avatar, self._set_avatar
         with self.update_lock:
             a = self.R.access.load()
             if a.get("identity_platform") == plat: return
@@ -330,7 +340,7 @@ class Tenant:
         creator = self.creator_fn()
         for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
             try:
-                self.R.telegram.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {self.agent or 'Your agent'} is listening: say hi!")
+                self.R.telegram.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {DUET if self.duet() else (self.agent or 'Your agent')} is listening: say hi!")
                 told.add(str(chat))
             except Exception: self.log(f"ready notice to {chat} failed (never started me?)")
         self.waiting.clear()
@@ -500,7 +510,14 @@ class Tenant:
         uid = self.owner() or self.creator_fn()
         return [(str(uid), "Owner")] if uid else []
 
-    def t_router_setup(self, session_id):
+    def duet(self):
+        """Claude Duet answers this bot itself, from one channel (relay/router.py's solo mode)."""
+        return self.R.router.solo()
+
+    def watch_after(self):
+        return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
+
+    def t_router_setup(self, session_id, agent=None):
         R = self.R
         if R.router.config_().get("session_id") != session_id:
             # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
@@ -510,7 +527,15 @@ class Tenant:
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
             with R.state.editing(TIMEOUT_FILE) as t: t["router_since"] = time.time()
+        if str(agent or "").lower() == "duet":
+            R.router.setup(session_id or "duet", solo=True)
+            for k, title in self.owner_chats():
+                if not R.state.route(k): R.state.set_route(k, R.router.config_()["session_id"], title)
+            self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
+            self.ready_after = {}; self.became_ready()
+            return "Duet mode is on. Start the loop: call next_events."
         acts = R.router.setup(session_id)
+        if self.agent == DUET: self.set_agent("Claude")   # a Claude Code router took over from Duet
         ahead = [(k, title) for k, title in self.owner_chats() if not R.state.route(k)]
         acts += [R.router.create(k, title, R.router.AHEAD) for k, title in ahead]
         if ahead: self.ready_after = {k: time.time() for k, _ in ahead}   # "I'm ready" once their route is set
@@ -575,17 +600,21 @@ class Tenant:
         r = st.read_json(st.ROUTER, {})
         sid = r.get("session_id")
         if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch
-        down = time.time() - (self.last_poll or self.watch["since"]) > WATCH_AFTER
+        down = time.time() - (self.last_poll or self.watch["since"]) > self.watch_after()
         if down and r.get("down_alerted") != sid:
             try:
-                self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                  f"To restart it, open https://claude.ai/code/{sid} and send: resume")
+                if self.duet():
+                    self._owner_alert("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
+                                      "To restart it, open its Switchboard channel in Claude Duet and send: Resume the Switchboard loop")
+                else:
+                    self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
+                                      f"To restart it, open https://claude.ai/code/{sid} and send: resume")
             except Exception as e:   # e.g. a revoked WhatsApp key: marked as sent anyway, or it's retried every 30 s
                 self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = True
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router down, owner alerted (once)")
         elif not down and r.get("back_pending") and self.last_poll:   # a real poll, not just a fresh start after a deploy
-            try: self._owner_alert("✅ Your Claude agent is back and listening again.")
+            try: self._owner_alert(f"✅ {'Claude Duet' if self.duet() else 'Your Claude agent'} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None)
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
@@ -603,8 +632,9 @@ NEXT_EVENTS_TOOL = {
 
 def _with_guide(t):
     """Claude's forward_worker_message carries the workers' brief: a worker reads it when it loads the tool."""
+    if t["name"] == "router_setup": return dict(t, description=t["description"] + "\n\n" + guides.DUET)
     if t["name"] != "forward_worker_message": return t
-    return dict(t, description="Workers send their REPLY, PROGRESS, CLAIM and SKIP messages here, and the router passes "
+    return dict(t, description="Workers send their REPLY, PROGRESS and SKIP messages here, and the router passes "
                 "worker messages here unchanged. " + t["description"].replace("Router only. Pass", "Pass", 1) + "\n\n" + guides.WORKER)
 
 

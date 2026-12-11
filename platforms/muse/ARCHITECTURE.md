@@ -76,7 +76,7 @@ Muse replaces its computer from time to time (often hourly). The home folder (`~
 
 ## Setup
 
-Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks once whether to follow a web page's instructions: say yes). That page is [cloud/SETUP.md](../../cloud/SETUP.md); its section 6 is [prompts/cloud_setup.md](prompts/cloud_setup.md), with the worker prompt ([prompts/worker.md](prompts/worker.md)) pointing `SB` at `~/switchboard-cloud/sb`. The Muse:
+Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks once whether to follow a web page's instructions: say yes). That page is [cloud/SETUP.md](../../cloud/SETUP.md); its section 7 is [prompts/cloud_setup.md](prompts/cloud_setup.md), with the worker prompt ([prompts/worker.md](prompts/worker.md)) pointing `SB` at `~/switchboard-cloud/sb`. The Muse:
 
 1. Downloads `SB` from `<cloud>/muse/sb` and runs `SB cloud <cloud>`.
 2. Asks for the `custom.switchboard-cloud` connection; the owner taps **Connect** and logs in with Telegram, which creates their bot. `SB status` prints `BOT {"username"}` once it works.
@@ -89,5 +89,5 @@ The person who created the bot is its owner from the start: their first DM alrea
 
 | File | Used for |
 |---|---|
-| [prompts/cloud_setup.md](prompts/cloud_setup.md) | section 6 of the setup page (`cloud/app.py` fills in the cloud's address) |
+| [prompts/cloud_setup.md](prompts/cloud_setup.md) | section 7 of the setup page (`cloud/app.py` fills in the cloud's address) |
 | [prompts/worker.md](prompts/worker.md) | each hook's worker prompt; the cloud points its `SB` at `~/switchboard-cloud/sb` |

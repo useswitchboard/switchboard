@@ -1,0 +1,61 @@
+"""Each chat's recent conversation, for an agent that answers every chat from one session (Claude Duet: see
+relay/router.py's solo mode). That session is replaced every few hours and serves every chat at once, so it has no
+reliable history per chat of its own: next_events hands it this.
+
+    <state dir>/history/<key>.jsonl     one line per message: {"t", "from", "text"}; "you" is the bot
+"""
+import json, os, time
+
+from . import state
+
+KEEP = 40          # entries kept per chat
+SHOW = 20          # entries shown
+SHOW_CHARS = 8000  # and at most this much text
+
+
+def _path(key):
+    if not state.valid_key(key): raise ValueError(f"not a chat key: {key!r}")
+    return state.path(os.path.join("history", str(key).replace("-", "n").replace(":", "_") + ".jsonl"))
+
+
+def remember(key, who, text):
+    """Add a message to a chat's recent conversation (who: the sender's name, or "you" for the bot)."""
+    p = _path(key); os.makedirs(os.path.dirname(p), exist_ok=True)
+    entry = {"t": int(time.time()), "from": str(who), "text": str(text)[:2000]}
+    try:
+        with open(p, encoding="utf-8") as f: lines = f.read().splitlines()
+    except FileNotFoundError: lines = []
+    lines = (lines + [json.dumps(entry, ensure_ascii=False)])[-KEEP:]
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f: f.write("\n".join(lines) + "\n")
+    os.replace(tmp, p)
+
+
+def recent(key):
+    """The chat's recent conversation, oldest first: at most SHOW entries and SHOW_CHARS of text."""
+    try:
+        with open(_path(key), encoding="utf-8") as f: rows = [json.loads(l) for l in f if l.strip()]
+    except (OSError, ValueError): return []
+    out, size = [], 0
+    for e in reversed(rows[-SHOW:]):
+        size += len(e.get("text", ""))
+        if out and size > SHOW_CHARS: break
+        out.append({"from": e.get("from"), "text": e.get("text")})
+    return out[::-1]
+
+
+def forget(key):
+    try: os.remove(_path(key))
+    except (FileNotFoundError, ValueError): pass
+
+
+def forget_chat(chat):
+    """Every history of a chat: its own and its topics'."""
+    d = state.path("history")
+    prefix = str(chat).replace("-", "n")
+    try: names = os.listdir(d)
+    except FileNotFoundError: return
+    for n in names:
+        if n == prefix + ".jsonl" or n.startswith(prefix + "_"):
+            try: os.remove(os.path.join(d, n))
+            except FileNotFoundError: pass

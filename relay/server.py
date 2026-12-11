@@ -61,6 +61,7 @@ def t_send(chat, text, buttons=None, thread_id=None, reply_to_message_id=None, p
     if buttons: text = text.rstrip("\n") + "\nBUTTONS: " + " | ".join(str(b).replace("|", "/") for b in buttons)
     ids = M.send(f"{c}:{th}" if th else c, text, reply_to=reply_to_message_id, parse_mode=parse_mode)
     if not ids: return M.STOPPED   # a late reply to work the user stopped: dropped, and that's not an error
+    router.remember_reply(f"{c}:{th}" if th else c, text)
     return f"sent {len(ids)} message(s), message_id={','.join(str(i) for i in ids)}"
 
 
@@ -196,8 +197,8 @@ def t_worker_lost(session_id, message=None):
     return router.render(acts) if acts else "dropped its routes; the chat's next message starts a fresh worker"
 
 
-def t_router_setup(session_id):
-    acts = router.setup(session_id)
+def t_router_setup(session_id, agent=None):
+    acts = router.setup(session_id, solo=str(agent or "").lower() == "duet")
     return router.render(acts) if acts else "router set up"
 
 
@@ -257,8 +258,11 @@ TOOLS = [
      "given the message that failed, returns ACTIONS that create a fresh worker with it.",
      "inputSchema": {"type": "object", "required": ["session_id"], "properties": {"session_id": {"type": "string"}, "message": {"type": "string"}}}},
     {"name": "router_setup", "description": "Router only, once at setup: this router's own session id (from get_session). "
-     "May return ACTIONS (after a handoff: tell the workers their new router).",
-     "inputSchema": {"type": "object", "required": ["session_id"], "properties": {"session_id": {"type": "string"}}}},
+     "May return ACTIONS (after a handoff: tell the workers their new router). Claude Duet passes agent \"duet\" and "
+     "session_id \"duet\": it answers every chat itself.",
+     "inputSchema": {"type": "object", "required": ["session_id"], "properties": {
+         "session_id": {"type": "string"},
+         "agent": {"type": "string", "enum": ["duet"], "description": "only \"duet\", from Claude Duet: no worker sessions"}}}},
     {"name": "size_check", "description": "Router only. The get_session results for the workers wait.py listed, unchanged. Returns ACTIONS: "
      "summary requests for idle workers whose context is too large.",
      "inputSchema": {"type": "object", "required": ["results"], "properties": {"results": {"type": "array", "items": {}}}}},

@@ -98,10 +98,10 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(_post(f"{base}/mcp", b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
                                {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})[0], 403)
 
-        # Muse's setup is section 6 of /setup.md, the link Claude and Grok Bot get; there's no separate page
+        # Muse's setup is section 7 of /setup.md, the link Claude and Grok Bot get; there's no separate page
         setup = urllib.request.urlopen(f"{base}/setup.md").read().decode()
-        self.assertIn("**Muse** (Meta's agent): Muse doesn't use a connector. Go to section 6.", setup)
-        prompt = setup.split("## 6. Muse: set it up with your hooks", 1)[1]
+        self.assertIn("**Muse** (Meta's agent): Muse doesn't use a connector. Go to section 7.", setup)
+        prompt = setup.split("## 7. Muse: set it up with your hooks", 1)[1]
         self.assertIn("SB cloud https://cloud.test", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
         self.assertTrue(setup.rstrip().endswith(prompt.rstrip()))   # the worker prompt runs "to the end of this message"
         for gone in ("/muse", "/muse/setup.txt"):

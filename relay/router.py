@@ -9,7 +9,7 @@ which parses them here.
 Inputs are the raw inbox.jsonl lines (one JSON event each) plus the one marker the cloud's next_events adds:
 SIZECHECK_DUE.
 """
-import json, os, re
+import json, os, re, time
 
 from relay import config, prompts, state
 from relay.messenger import NAME as MESSENGER_NAME
@@ -39,19 +39,34 @@ def config_():
     return state.read_json(state.ROUTER, {})
 
 
+def solo():
+    """The router answers every chat itself (Claude Duet, which can't create sessions)."""
+    return bool(config_().get("solo"))
+
+
 def _sid(v, what="session id"):
     v = str(v or "").strip()
     if not v or re.search(r"\s", v): raise ValueError(f"not a {what}: {v!r}")
     return v
 
 
-def setup(session_id):
+def setup(session_id, solo=False):
     """Record this router's session id. After a handoff (a different id than before), returns the
-    send_message actions that tell every worker its new router."""
+    send_message actions that tell every worker its new router.
+    solo: the router answers every chat itself, with no worker sessions (Claude Duet: see answer())."""
     sid = _sid(session_id)
     with state.editing(state.ROUTER) as r:
         previous = r.get("session_id")
+        was_solo = bool(r.get("solo"))
         r["session_id"] = sid
+        if solo: r["solo"] = True; r.pop("brief_at", None)
+        else: r.pop("solo", None)
+    if solo:   # every chat is answered here: each route points at the router itself
+        for k in list(state.routes()): state.set_route(k, sid, state.route(k)["name"])
+        return []
+    if was_solo:   # back from solo: those routes point at no worker, so each chat's next message starts one
+        for k in list(state.routes()): state.drop_route(k)
+        return []
     if not previous or previous == sid: return []
     note = f"ROUTER {sid}\nYour router session changed. From now on, send every REPLY and PROGRESS message to {sid}."
     return [send(wid, note) for wid in dict.fromkeys(e["id"] for e in state.routes().values())]
@@ -104,7 +119,7 @@ def worker_prompt(key, title):
     cfg = config_()
     if not cfg.get("session_id"): raise NotSetUp("router_setup has not been called")
     from relay import handler   # here, not at the top: handler learns the bot's @username when the relay starts
-    me = (f" You are the Telegram bot @{handler.BOT}: people find you, add you to groups and @mention you by that username."
+    me = (f" You are the Telegram bot @{handler.BOT}: you're added to groups and @mentioned by that username."
           if handler.BOT and MESSENGER_NAME == "Telegram" else "")
     return prompts.render("claude/worker", CHAT_ID=state.chat_of(key), KEY=key, TITLE=title, ROUTER_SESSION_ID=cfg["session_id"],
                           BOT_USERNAME_LINE=me)
@@ -218,6 +233,96 @@ def plan(items, send_text=None, starting=None):
         if cmd: continue
         deliver(key, title_of(ev, key), "EVENT " + raw, addressed=not ev.get("maybe_for_you"))
     return actions
+
+
+# ---------------------------------------------------------------- solo: the router answers every chat itself
+
+BRIEF_EVERY = int(os.environ.get("RELAY_SOLO_BRIEF_EVERY", "3600"))   # Duet replaces its session every few hours
+GUIDED = False   # True where a tool description carries Duet's rules (Switchboard Cloud): ANSWER is then only data
+SOLO_STATUS = "**Sessions**\n\nClaude Duet answers every chat with this bot, from one Duet channel."
+
+
+def brief():
+    """The rules for answering, from platforms/duet/prompts/answer.md."""
+    from relay import handler
+    me = (f" You are the Telegram bot @{handler.BOT}: you're added to groups and @mentioned by that username."
+          if handler.BOT and MESSENGER_NAME == "Telegram" else "")
+    return prompts.render("duet/answer", BOT_USERNAME_LINE=me)
+
+
+def answer(items, send_text=None):
+    """Solo mode's next_events output: the new events per chat, each chat's recent conversation, and (at most every
+    BRIEF_EVERY seconds) the rules for answering. None when the batch needs nothing. Commands are handled here, in
+    code, like plan() does for the Claude router."""
+    from relay import history
+    cfg = config_()
+    if not cfg.get("session_id"): raise NotSetUp("router_setup has not been called")
+    sid = cfg["session_id"]
+    chats = {}   # key -> {"title", "history", "lines"}, in order of first event
+
+    def chat(key, title):
+        if key not in chats:
+            if not state.route(key): state.set_route(key, sid, title)
+            chats[key] = {"title": title, "history": history.recent(key), "lines": []}
+        return chats[key]
+
+    for item in items:
+        if isinstance(item, str): continue   # SIZECHECK_DUE: Duet keeps its own context
+        raw, ev = item
+        if not isinstance(ev, dict) or any(k in ev for k in QUIET) or "group_migrated" in ev: continue
+        if "group_added" in ev:
+            key = str(ev["group_added"])
+            if not state.route(key): state.set_route(key, sid, str(ev.get("group") or key))
+            continue
+        if "group_removed" in ev:
+            state.drop_chat_routes(ev["group_removed"]); history.forget_chat(ev["group_removed"])
+            for k in [k for k in chats if state.chat_of(k) == str(ev["group_removed"])]: chats.pop(k)
+            continue
+        if "chat_id" not in ev: continue
+        key = key_of(ev)
+        cmd = ev.get("command")
+        if cmd == "new":
+            history.forget(key); chats.pop(key, None); continue
+        if cmd == "status":
+            if send_text:
+                try: send_text(key, SOLO_STATUS)
+                except Exception: pass
+            continue
+        if cmd == "stop":
+            chat(key, title_of(ev, key))["lines"].append(
+                f"STOP {key}: the person sent /stop. Stop any work for this chat and send nothing more for it.")
+            continue
+        if cmd in ("groupphoto", "groupdesc", "groupupdate"):
+            key = str(ev["chat_id"])
+            chat(key, title_of(ev, key))["lines"].append(group_task(ev)); continue
+        if cmd: continue
+        c = chat(key, title_of(ev, key))
+        c["lines"].append("EVENT " + raw)
+        if not ev.get("maybe_for_you"):
+            history.remember(key, ev.get("from") or "?", ev.get("text") or ev.get("caption") or "[" + (ev.get("file_name") or "attachment") + "]")
+    chats = {k: c for k, c in chats.items() if c["lines"]}
+    if not chats: return None
+    out = ["ANSWER"]
+    if GUIDED: pass
+    elif time.time() - float(cfg.get("brief_at") or 0) >= BRIEF_EVERY:
+        out += [brief(), ""]
+        with state.editing(state.ROUTER) as r: r["brief_at"] = int(time.time())
+    else:
+        out.append("Answer each chat below yourself, by the rules you were given (REPLY <key> through forward_worker_message), "
+                   "then call next_events again.")
+    for k, c in chats.items():
+        out.append(f"CHAT {k} {json.dumps(c['title'], ensure_ascii=False)}")
+        if c["history"]: out.append("HISTORY " + json.dumps(c["history"], ensure_ascii=False))
+        out += c["lines"]
+    return "\n".join(out)
+
+
+def remember_reply(target, text):
+    """Solo mode: the bot's reply joins its chat's history."""
+    if not solo(): return
+    from relay import history
+    try: history.remember(state.resolve(str(target)), "you", text)
+    except (ValueError, OSError): pass
 
 
 # ---------------------------------------------------------------- size check

@@ -63,6 +63,8 @@ def items_for(new):
 
 def output(items):
     """The text for the router, or None when the batch needs nothing (keep waiting)."""
+    send_text = lambda target, text: telegram.send(target, text, claim_pending=False)
+    if router.solo(): return router.answer(items, send_text=send_text)   # Claude Duet answers every chat itself
     acts = router.plan(items, send_text=lambda target, text: telegram.send(target, text, claim_pending=False),
                        starting=lambda target: telegram.progress(target, router.STARTING, prefix=""))
     return router.render(acts) if acts else None
