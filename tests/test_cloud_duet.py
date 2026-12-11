@@ -67,7 +67,9 @@ class TestDuet(unittest.TestCase):
         tok = self.login(); t = self.app.TENANTS["4001"]
         out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
         self.assertTrue(out.startswith("Duet mode is on"), out)
-        self.assertIn("You are Claude Duet", out)
+        self.assertNotIn("You are Claude Duet", out)   # the rules are in router_setup's description, not its result
+        desc = next(x["description"] for x in t.tools() if x["name"] == "router_setup")
+        self.assertIn("Claude Duet only: how Duet answers its chats", desc)
         self.assertNotIn("create_session", out)   # no worker sessions: the owner's DM is routed to Duet itself
         self.assertTrue(t.duet())
         T._until(lambda: any(m["text"].startswith("🟢 I'm ready. Claude Duet is listening") for m in self.tg.by("4001", "sendMessage")))
@@ -76,7 +78,8 @@ class TestDuet(unittest.TestCase):
         self.dm(t, 1, "what's 2+2?")
         first = self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 20})
         self.assertTrue(first.startswith("ANSWER\n"), first)
-        self.assertNotIn("You are Claude Duet", first)   # router_setup just gave it the brief
+        self.assertNotIn("You are Claude Duet", first)   # ANSWER carries only the chats' data
+        self.assertNotIn("Answer each chat", first)
         self.assertIn(f'CHAT {U} "Ann"', first); self.assertIn("what's 2+2?", first)
 
         sent = self.call(tok, "forward_worker_message", {"text": f"REPLY {U}\n4"})

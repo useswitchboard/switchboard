@@ -119,7 +119,7 @@ def worker_prompt(key, title):
     cfg = config_()
     if not cfg.get("session_id"): raise NotSetUp("router_setup has not been called")
     from relay import handler   # here, not at the top: handler learns the bot's @username when the relay starts
-    me = (f" You are the Telegram bot @{handler.BOT}: people find you, add you to groups and @mention you by that username."
+    me = (f" You are the Telegram bot @{handler.BOT}: you're added to groups and @mentioned by that username."
           if handler.BOT and MESSENGER_NAME == "Telegram" else "")
     return prompts.render("claude/worker", CHAT_ID=state.chat_of(key), KEY=key, TITLE=title, ROUTER_SESSION_ID=cfg["session_id"],
                           BOT_USERNAME_LINE=me)
@@ -245,7 +245,7 @@ SOLO_STATUS = "**Sessions**\n\nClaude Duet answers every chat with this bot, fro
 def brief():
     """The rules for answering, from platforms/duet/prompts/answer.md."""
     from relay import handler
-    me = (f" You are the Telegram bot @{handler.BOT}: people find you, add you to groups and @mention you by that username."
+    me = (f" You are the Telegram bot @{handler.BOT}: you're added to groups and @mentioned by that username."
           if handler.BOT and MESSENGER_NAME == "Telegram" else "")
     return prompts.render("duet/answer", BOT_USERNAME_LINE=me)
 
