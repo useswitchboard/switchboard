@@ -235,7 +235,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {"chat": S_CHAT, "text": {"type": "string"}}}},
     {"name": "fetch_image", "description": "The photo behind an event's image_file_id, full size. Any session can use it; it doesn't poll.",
      "inputSchema": {"type": "object", "required": ["file_id"], "properties": {"file_id": {"type": "string", "description": "the event's image_file_id"}}}},
-    {"name": "fetch_file", "description": "Download the file behind an event's file_id (a PDF, document, text, audio or video someone sent; "
+    {"name": "fetch_file", "description": "Download the file behind an event's file_id (a PDF, document, text, audio or video the user sent; "
      "file_name and file_type say what it is): its text, or the file itself. Any session can use it; it doesn't poll.",
      "inputSchema": {"type": "object", "required": ["file_id"], "properties": {"file_id": {"type": "string", "description": "the event's file_id"}}}},
     {"name": "claim", "description": "Smart mode: the agent will answer a maybe_for_you message. Handles it like a mention: "
