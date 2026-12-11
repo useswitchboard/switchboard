@@ -138,6 +138,8 @@
     main.addEventListener('pointerleave', function () { follow.mouse = null; });
     var c1 = cords[1], r0 = rest(); c1.x = r0.x; c1.y = r0.y; c1.o = 0; draw(c1);
     follow.on = true; requestAnimationFrame(track);
+  } else {   // one way in (Telegram): the agent is patched into the board from the start; Telegram's cord waits for the button
+    setTimeout(function () { var c = cords[0]; if (c.seated || c.moving) return; move(c, { x: c.x, y: c.y }, c.to, 850, 0, function () { c.seated = true; hit(c.to); }); }, reduce ? 0 : 450);
   }
   window.SBCords = {
     choose: function (card, icon) {   // seat the plug in the card's socket; later() runs once it's in
