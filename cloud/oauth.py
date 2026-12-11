@@ -154,8 +154,17 @@ class OAuth:
             self._save(d)
         return n - len(d["tokens"])
 
-    def tell(self, chat_id, text, **kw):
-        return self._tg("sendMessage", chat_id=chat_id, text=text, link_preview_options={"is_disabled": True}, **kw)
+    def tell(self, chat_id, text, what="message", **kw):
+        """Send from the manager bot, and log whether Telegram took it, by what it was (never its text): someone who
+        never started the manager bot, or blocked it, gets nothing, and the log says so."""
+        r = self._tg("sendMessage", chat_id=chat_id, text=text, link_preview_options={"is_disabled": True}, **kw)
+        self.log(f"manager → {chat_id} {what}: " + ("sent" if r.get("ok") else f"failed: {r.get('description', 'no answer')}"))
+        return r
+
+    def step(self, uid, what, bot=None):
+        """One line per onboarding step, so the log shows where each person got to: "onboard <user> [<bot>]: <step>".
+        Ids and step names only, never anything they wrote."""
+        self.log(f"onboard {uid}" + (f" [{bot}]" if bot else "") + f": {what}")
 
     def start(self):
         if not self.mtoken: self.log("oauth: no MANAGER_BOT_TOKEN, Telegram login is off"); return
@@ -191,6 +200,7 @@ class OAuth:
             with _lock:   # remember who owns it (for the first login); the app compares with who did before
                 d = self._load(); before = d["creators"].get(str(bot.get("id")))
                 d["creators"][str(bot.get("id"))] = str(user.get("id")); self._save(d)
+            if before is None: self.step(user.get("id"), "bot created", bot.get("id"))
             if self.on_new_bot: self.on_new_bot(str(bot.get("id")), str(user.get("id")), bot.get("username"), before)
             return
         if "callback_query" in u:
@@ -210,6 +220,7 @@ class OAuth:
             if self.agent_of(bid) not in (None, agent):
                 self._tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"That bot is connected to {self.agent_of(bid)}."); return
             self._tg("answerCallbackQuery", callback_query_id=cq["id"])
+            self.step(uid, "picked an existing bot" if verb == "ok" else "confirmed the existing bot", bid)
             if verb == "ok":   # picking an existing bot hands it over at once: first say who gets it, and ask again
                 self._tg("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"),
                          text=f"Connect @{mine[bid]} to the app at {self.app_host(lg)}? It gets full control of the bot.\n\n"
@@ -223,14 +234,16 @@ class OAuth:
         if m.get("chat", {}).get("type") != "private" or "from" not in m or m["from"].get("is_bot"): return
         if not text: return   # service messages (e.g. managed_bot_created) and media
         if text.split("@")[0] in ("/mybots", "/disconnect"):
+            self.step(m["from"]["id"], "opened /mybots")
             text, kw = self._mybots_view(str(m["from"]["id"]))
-            return self.tell(m["chat"]["id"], text, **kw)
+            return self.tell(m["chat"]["id"], text, what="bot list", **kw)
         if not text.startswith("/start login_"):   # someone found the manager bot on its own: offer a bot
             return self._welcome(m["chat"]["id"], str(m["from"]["id"]))
         nonce, uid = text[len("/start login_"):], str(m["from"]["id"])
         lg = self.logins.get(nonce)
         if not lg or lg["exp"] < time.time() or lg["status"] != "new":
-            self._tg("sendMessage", chat_id=m["chat"]["id"], text="This sign-in link has expired. Start again from Claude, Grok Bot or Muse.")
+            self.step(uid, "opened an expired sign-in link")
+            self.tell(m["chat"]["id"], "This sign-in link has expired. Start again from Claude, Grok Bot or Muse.", what="sign-in expired")
             return
         lg["user"], lg["chat"] = uid, m["chat"]["id"]
         # every sign-in gets a new bot of its own; the sign-in waits for it. A bot this agent already uses, or one
@@ -240,11 +253,12 @@ class OAuth:
         lg["status"] = "waiting_bot"
         rows = [[{"text": "🤖 Create a new bot", "url": self.create_link(agent)}]]
         rows += [[{"text": f"Use @{name} instead", "callback_data": f"ok:{nonce}:{bid}"}] for bid, name in reuse]
+        self.step(uid, f"opened a sign-in from {agent}" + (f", {len(reuse)} bot(s) of theirs offered" if reuse else ""))
         self.tell(m["chat"]["id"], f"Let's create a new Telegram bot for {agent}. Tap the button, then Create, "
                   f"and {agent} is connected to it." +
                   (f"\n\nReconnecting? Pick your bot below instead." if reuse else "") +
                   f"\n\nThis sign-in is for the app at {self.app_host(lg)}. Do this only if you just started it from {agent} yourself.",
-                  reply_markup={"inline_keyboard": rows})
+                  what="create-a-bot button", reply_markup={"inline_keyboard": rows})
         self.log("oauth: login waiting for a new bot")
 
     def _connect(self, nonce, lg, bid, name, msg=None, hook=True, notify=True):
@@ -261,8 +275,9 @@ class OAuth:
                 f"@{name} will message you when it's ready."
         if not notify: pass
         elif msg: self._tg("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"), text=text)
-        else: self.tell(lg["chat"], text)
+        else: self.tell(lg["chat"], text, what="connected")
         self.log("oauth: login approved")
+        self.step(lg.get("user"), f"connected to {agent}", bid)
         if hook and self.on_connected: self.on_connected(str(bid), agent)
 
     def app_host(self, lg):
@@ -297,11 +312,13 @@ class OAuth:
             text = (f"Your Switchboard bot: {names}.\n\nTo connect it to Claude (claude.ai → Settings → Connectors) or Grok Bot, "
                     f"add a custom connector with this URL:\n{self.public}/mcp\nand log in with Telegram when it asks.\n\n"
                     f"For Muse, paste {self.public}/setup.md into a new Muse chat." + self.WEB_K_HINT)
-            return self.tell(chat, text, reply_markup={"inline_keyboard": [[{"text": "⚙️ Manage your bots", "callback_data": "m:list:"}],
+            self.step(uid, f"started the manager bot, has {len(bots)} bot(s)")
+            return self.tell(chat, text, what="welcome back", reply_markup={"inline_keyboard": [[{"text": "⚙️ Manage your bots", "callback_data": "m:list:"}],
                                                                        [{"text": "🤖 Create another bot", "url": self.create_link()}]]})
+        self.step(uid, "started the manager bot, no bot yet")
         self.tell(chat, "Hi! I set up Switchboard: your own Telegram bot, answered by Claude, Grok Bot or Muse.\n\n"
                   "Tap the button, then Create. I'll send you the next steps right after." + self.WEB_K_HINT,
-                  reply_markup={"inline_keyboard": [[{"text": "🤖 Create your bot", "url": self.create_link()}]]})
+                  what="welcome", reply_markup={"inline_keyboard": [[{"text": "🤖 Create your bot", "url": self.create_link()}]]})
 
     # ------------------------------------------------------------ /mybots: the owner manages their bots
     def _my(self, uid):
@@ -591,6 +608,7 @@ class OAuth:
             verifier = f.get("code_verifier", "")
             calc = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
             if not verifier or not secrets.compare_digest(calc, c["challenge"]): return 400, {"error": "invalid_grant"}
+            self.step(c["user"], f"agent signed in ({c.get('platform') or self._platform_of(c['client_id'])})", c["bot"])
             return 200, self._issue(c["client_id"], c["user"], c["bot"], c.get("platform"))
         if gt == "refresh_token":
             rt = f.get("refresh_token", "")

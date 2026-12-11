@@ -110,6 +110,12 @@ def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
 
 
+def _tg_error(e):
+    """Telegram's own reason for a refused call (e.g. "Forbidden: bot can't initiate conversation with a user")."""
+    try: return json.load(e).get("description") or type(e).__name__
+    except Exception: return f"{type(e).__name__}: {str(e)[:120]}"
+
+
 def update_line(u, ready, now=None):
     """One log line per Telegram update: its kind, the chat type, the command if it is one, how long after it was sent
     it reached us, and whether the agent was set up. Never the text or who sent it. A late update (say a /start that
@@ -341,12 +347,30 @@ class Tenant:
         for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
             try:
                 self.R.telegram.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {DUET if self.duet() else (self.agent or 'Your agent')} is listening: say hi!")
-                told.add(str(chat))
-            except Exception: self.log(f"ready notice to {chat} failed (never started me?)")
+                told.add(str(chat)); self.log(f"ready notice to {chat}: sent")
+            except Exception as e:   # mostly "bot can't initiate conversation": they never started it (the manager tells them)
+                self.log(f"ready notice to {chat} failed: {_tg_error(e)}")
         self.waiting.clear()
         if self.on_ready:
             try: self.on_ready(self, told)
             except Exception: self.log("on_ready failed:", traceback.format_exc(limit=2))
+
+    def _first_steps(self, u):
+        """Onboarding steps the bot sees itself, logged once each like the manager bot's (oauth.py step): its owner's
+        first message once it's set up, and the first group it's added to. Ids only."""
+        if not self.ready(): return
+        m, mc = u.get("message") or {}, u.get("my_chat_member") or {}
+        uid = self.owner() or self.creator_fn()
+        if (m.get("chat") or {}).get("type") == "private" and uid and str((m.get("from") or {}).get("id")) == str(uid):
+            step, who = "first_dm", uid
+        elif (mc.get("chat") or {}).get("type") in ("group", "supergroup") and \
+                (mc.get("new_chat_member") or {}).get("status") in ("member", "administrator"):
+            step, who = "first_group", (mc.get("from") or {}).get("id")
+        else: return
+        with self.R.state.editing(READY_FILE) as r:
+            if r.get(step): return
+            r[step] = int(time.time())
+        self._log(f"onboard {who} [{self.id}]: " + ("first message to the bot" if step == "first_dm" else "added the bot to a group"))
 
     def _private_dm(self, u):
         m = u.get("message") or {}
@@ -390,6 +414,8 @@ class Tenant:
         except ValueError: return 400
         try: self.log(update_line(u, self.ready()))
         except Exception: pass   # a log line must never cost an update
+        try: self._first_steps(u)
+        except Exception: pass
         if not self.ready():
             try: self._not_ready_reply(u)
             except Exception: self.log("not-ready reply failed:", traceback.format_exc(limit=2))

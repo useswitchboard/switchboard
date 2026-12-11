@@ -321,7 +321,8 @@ def onboard(bot_id, user_id, username):
             f"🤖 @{name} is created. Now connect it to Claude or to Grok Bot: paste this link into "
             f"a Claude Code cloud session (claude.ai/code) or into Grok Bot:\n{PUBLIC}/setup.md\n\n"
             "It adds the Switchboard connector (log in with Telegram when it asks) and sets everything up.\n"
-            f"I'll tell you here when @{name} is ready to talk.\n\nUsing Muse instead? Paste the same link into a new Muse chat."))
+            f"I'll tell you here when @{name} is ready to talk.\n\nUsing Muse instead? Paste the same link into a new Muse chat."),
+            what="next steps")
     log(f"[{bot_id}] new bot onboarded")
 
 
@@ -342,7 +343,7 @@ def bot_changed(bot_id, user_id, username, before):
             name = (t and t.username) or username
             forget_tenant(bot_id, "transferred to a new owner")
             AUTH.set_creator(bot_id, user_id)
-            AUTH.tell(old, f"@{name} now belongs to someone else, so Switchboard disconnected it and deleted its data.")
+            AUTH.tell(old, f"@{name} now belongs to someone else, so Switchboard disconnected it and deleted its data.", what="bot transferred away")
             onboard(bot_id, user_id, username)
             return
         if not t:   # known but not running (it didn't start): start it, with the token Telegram gives now
@@ -351,7 +352,7 @@ def bot_changed(bot_id, user_id, username, before):
         if not token: log(f"[{bot_id}] managed_bot update, but Telegram gave no token"); return
         if t.set_token(token, PUBLIC):
             persist.save_now(f"bot:{bot_id}")
-            AUTH.tell(user_id, f"🔑 @{t.username or username} is back online with its new token.")
+            AUTH.tell(user_id, f"🔑 @{t.username or username} is back online with its new token.", what="new token")
             log(f"[{bot_id}] managed_bot update: new token")
         else: log(f"[{bot_id}] managed_bot update: nothing changed")
 
@@ -372,8 +373,9 @@ def on_ready(t, told=()):
     """The agent finished setting up this bot. The bot itself said so to whoever it could (told); if it couldn't
     reach its creator (they never started it), the manager bot tells them instead."""
     who = AUTH.creator(t.id)
+    if who: AUTH.step(who, f"{t.agent or 'agent'} set up, bot ready" + (", the bot told them" if str(who) in told else ""), t.id)
     if not who or not t.username or str(who) in told: return
-    AUTH.tell(who, f"🟢 @{t.username} is ready. {t.agent or 'Your agent'} is listening: say hi!",
+    AUTH.tell(who, f"🟢 @{t.username} is ready. {t.agent or 'Your agent'} is listening: say hi!", what="bot ready",
               reply_markup={"inline_keyboard": [[{"text": f"💬 Open @{t.username}", "url": f"https://t.me/{t.username}"}]]})
 
 
