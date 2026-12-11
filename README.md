@@ -165,3 +165,5 @@ Fixes? 🛠️ ideas? 💡 Welcome here too. 👋
 ## License 📄
 
 Open source under the [GNU Affero General Public License v3.0](LICENSE). Contributions are accepted under the [Contributor License Agreement](CLA.md). The Switchboard name and logo are covered by the [trademark policy](TRADEMARK.md), and [NOTICE](NOTICE) lists the copyright holder and the third-party files.
+
+<p align="center"><a href="https://aijet.cc/item/switchboard" target="_blank" rel="noopener noreferrer"><img src="https://aijet.cc/badge/badge_light.svg" alt="Featured on AI Jet" width="200" height="55" loading="lazy" decoding="async" /></a></p>
