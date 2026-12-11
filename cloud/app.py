@@ -95,7 +95,7 @@ def muse_prompt():
     worker prompt is platforms/muse/prompts/worker.md, with SB as the cloud's own client (~/switchboard-cloud/sb)."""
     return _prompts().render("muse/cloud_setup", CLOUD=PUBLIC, HOST=urllib.parse.urlsplit(PUBLIC).hostname or "")
 
-INSTRUCTIONS = """Switchboard Chat puts the user's agents in their messaging apps, Telegram and WhatsApp: each agent gets its own chat, and only its owner can talk to it. This connector is its relay. It works in Claude Code on the web: one session is the router, and each chat gets its own worker session.
+INSTRUCTIONS = """Switchboard Chat puts the user's agents in their messaging apps, Telegram and WhatsApp: each agent gets its own chat. This connector is its relay. It works in Claude Code on the web: one session is the router, and each chat gets its own worker session.
 - If you are the router (the user asked you to start Switchboard, or you were told you are its router): load this connector's next_events tool (ToolSearch "Switchboard next_events") and follow its description.
 - If your first message starts with SWITCHBOARD WORKER: you are a worker. Load this connector's forward_worker_message tool (ToolSearch "forward_worker_message") and follow its description.
 - Any other session: these tools are not for you. Setting it up: https://mcp.useswitchboard.chat/setup.md
