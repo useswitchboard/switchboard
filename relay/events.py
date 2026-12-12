@@ -2,6 +2,14 @@
 import json, sys
 
 EMIT_SINK = None
+OBSERVER = None   # the cloud's analytics (cloud/tenant.py): observe(kind, d) for each event, never changes delivery
+
+
+def observe(kind, d):
+    """Tell the observer what happened (kind: "emitted" or "skipped"). Never raises."""
+    if OBSERVER is None: return
+    try: OBSERVER(kind, d)
+    except Exception: pass
 
 
 class DeliveryError(Exception):
@@ -20,4 +28,5 @@ def emit(d, u):
         # what it was, never what it said: message text stays out of the logs
         print(f"no event sink set; dropped an event (chat {d.get('chat_id')}, fields: {', '.join(sorted(d))[:200]})",
               file=sys.stderr, flush=True); return None
+    observe("emitted", d)
     return EMIT_SINK(d, u)
