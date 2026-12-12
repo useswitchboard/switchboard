@@ -160,7 +160,12 @@ def start():
             time.sleep(30); save_all()
 
     def on_term(*_):
-        save_all(force=True); os._exit(0)   # after a handover save() is a no-op: the new server's state wins
+        save_all(force=True)
+        try:
+            from cloud import analytics
+            analytics.flush()
+        except Exception: pass
+        os._exit(0)   # after a handover save() is a no-op: the new server's state wins
 
     threading.Thread(target=loop, daemon=True).start()
     signal.signal(signal.SIGTERM, on_term)

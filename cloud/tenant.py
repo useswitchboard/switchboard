@@ -5,9 +5,9 @@ imported, and every module keeps its own globals. So each tenant gets its own co
 the name relay_t<bot_id> by a loader that rewrites the few absolute `relay` imports to that name. The copies share
 nothing but the interpreter, and relay/ itself is unchanged. A copy costs a few MB, not a process.
 """
-import base64, importlib.abc, importlib.machinery, importlib.util, json, mimetypes, os, re, secrets, sys, threading, time, traceback
+import base64, hashlib, importlib.abc, importlib.machinery, importlib.util, json, mimetypes, os, re, secrets, sys, threading, time, traceback
 
-from cloud import guides, persist, worker_card
+from cloud import analytics, guides, persist, worker_card
 from cloud.grokbot import REPLY_TOOLS, TOOLS as GROK_TOOLS, Grok
 from cloud.muse import Muse
 
@@ -161,6 +161,7 @@ class Tenant:
         self.muse = Muse(self, _RewritingLoader, _import_lock)
         self.creator_fn = lambda: None   # the app sets it: the Telegram user who created this bot, before they write
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/handler.py)
+        self.R.events.OBSERVER = self._observe   # analytics: what happened to each message, never what it said
         self.ready_after = {}            # owner chat keys whose worker is being created -> since when
 
     def _load_relay(self, token, state_dir):
@@ -171,6 +172,26 @@ class Tenant:
 
     def owner(self):
         return str(self.R.access.load().get("owner") or "") or None
+
+    def _observe(self, kind, d):
+        """relay/events.observe: one sb_message per message that reached the bot, delivered to the agent or skipped
+        (a group message that didn't address it). Ids, flags and the chat's type only (cloud/analytics.py)."""
+        if not analytics.enabled() or any(k in d for k in ("group_added", "group_removed", "group_migrated")): return
+        cid = d.get("chat_id")
+        if cid is None: return
+        owner = self.owner() or self.creator_fn()
+        private = str(cid).lstrip("-").isdigit() and int(cid) > 0
+        sender = d.get("user_id") or (cid if private else None)   # a DM's event names its chat, which is its sender
+        props = {"bot_id": str(self.id), "outcome": "delivered" if kind == "emitted" else "skipped",
+                 "chat_type": "private" if private else "group",
+                 "chat": hashlib.sha256(f"{self.id}:{cid}".encode()).hexdigest()[:12],
+                 "from_owner": bool(owner) and str(sender) == str(owner)}
+        plat = analytics.platform_of(self.agent)
+        if plat: props["platform"] = plat
+        if kind == "skipped":
+            props.update(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")))
+        elif d.get("maybe_for_you"): props["smart_mode"] = True
+        analytics.capture("sb_message", analytics.person(owner), props)
 
     # ------------------------------------------------------------ startup
     def start(self, public):
@@ -350,6 +371,9 @@ class Tenant:
                 told.add(str(chat)); self.log(f"ready notice to {chat}: sent")
             except Exception as e:   # mostly "bot can't initiate conversation": they never started it (the manager tells them)
                 self.log(f"ready notice to {chat} failed: {_tg_error(e)}")
+            if creator and chat == str(creator):
+                analytics.capture("sb_ready_notice", analytics.person(creator), {"bot_id": str(self.id), "ok": chat in told,
+                                                                                 "platform": analytics.platform_of(self.agent)})
         self.waiting.clear()
         if self.on_ready:
             try: self.on_ready(self, told)
@@ -370,7 +394,9 @@ class Tenant:
         with self.R.state.editing(READY_FILE) as r:
             if r.get(step): return
             r[step] = int(time.time())
-        self._log(f"onboard {who} [{self.id}]: " + ("first message to the bot" if step == "first_dm" else "added the bot to a group"))
+        what = "first message to the bot" if step == "first_dm" else "added the bot to a group"
+        self._log(f"onboard {who} [{self.id}]: {what}")
+        analytics.onboard_step(who, what, self.id)
 
     def _private_dm(self, u):
         m = u.get("message") or {}

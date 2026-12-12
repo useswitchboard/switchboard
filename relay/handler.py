@@ -5,7 +5,7 @@ import html, json, os, random, re, string, sys, time
 from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter, load, rate_ok,
                      remember_context, save, take_context)
 from .config import STATE, TIME_SCALE
-from .events import emit
+from .events import emit, observe
 from .identity import generates_avatars, set_avatar, setup_identity, track_bot
 from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, file_info, image_file_id, mark_typing, msg_text, my_title,
                        set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
@@ -503,6 +503,8 @@ def handle(u):
             set_thread(m); remember_maybe(m); emit(d, u); return
         if not (to_bot and (human_ok or bot_ok)):
             print(f"skip group msg chat={cid} from={uid} bot={bool(is_bot)} to_bot={bool(to_bot)} human_ok={bool(human_ok)} bot_ok={bool(bot_ok)}", file=sys.stderr, flush=True)
+            observe("skipped", {"chat_id": cid, "user_id": uid, "is_bot": bool(is_bot), "to_bot": bool(to_bot),
+                                "has_media": bool(has_media), "reply": bool(m.get("reply_to_message"))})
             remember_context(m, t)
         if to_bot and (human_ok or bot_ok):
             mark_typing(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None)

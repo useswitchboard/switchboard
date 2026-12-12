@@ -29,6 +29,8 @@ Env: MANAGER_BOT_TOKEN (the manager bot, with management mode on).
 """
 import base64, hashlib, html, json, os, secrets, ssl, threading, time, urllib.parse, urllib.request
 
+from cloud import analytics
+
 ACCESS_TTL = 24 * 3600
 REFRESH_TTL = 90 * 24 * 3600
 LOGIN_TTL = 600
@@ -166,6 +168,7 @@ class OAuth:
         """One line per onboarding step, so the log shows where each person got to: "onboard <user> [<bot>]: <step>".
         Ids and step names only, never anything they wrote."""
         self.log(f"onboard {uid}" + (f" [{bot}]" if bot else "") + f": {what}")
+        analytics.onboard_step(uid, what, bot)
 
     def start(self):
         if not self.mtoken: self.log("oauth: no MANAGER_BOT_TOKEN, Telegram login is off"); return

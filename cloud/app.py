@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 if os.environ.get("RENDER_EXTERNAL_URL"): os.environ.setdefault("CLOUD_PUBLIC_URL", os.environ["RENDER_EXTERNAL_URL"])
-from cloud import persist  # noqa: E402
+from cloud import analytics, persist  # noqa: E402
 from cloud import grokbot  # noqa: E402
 from cloud.oauth import OAuth  # noqa: E402
 from cloud.tenant import Tenant  # noqa: E402
@@ -324,6 +324,7 @@ def onboard(bot_id, user_id, username):
             f"I'll tell you here when @{name} is ready to talk.\n\nUsing Muse instead? Paste the same link into a new Muse chat."),
             what="next steps")
     log(f"[{bot_id}] new bot onboarded")
+    analytics.capture("sb_bot_onboarded", analytics.person(user_id), {"bot_id": str(bot_id), "platform": analytics.platform_of(agent)})
 
 
 _changed_lock = threading.Lock()
@@ -440,6 +441,7 @@ def hand_over():
     for t in list(TENANTS.values()):   # WhatsApp: stop polling, so the new server's polls aren't ended with 409
         if isinstance(t, WATenant): t.stop()
     persist.hand_over()
+    analytics.flush()
 
 
 def boot():
@@ -610,14 +612,19 @@ class H(BaseHTTPRequestHandler):
         method, mid, p = msg.get("method"), msg.get("id"), msg.get("params") or {}
         if method == "initialize":
             pv = p.get("protocolVersion")
+            sid = secrets.token_hex(8)
+            pv_out = pv if pv in PROTOCOLS else PROTOCOLS[-1]
+            analytics.capture("$mcp_initialize", analytics.person(who[0]), {
+                **analytics.mcp_props(analytics.session_id(sid), platform, self.headers, VERSION, p.get("clientInfo"), pv_out),
+                "bot_id": str(who[1])})
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
-                "protocolVersion": pv if pv in PROTOCOLS else PROTOCOLS[-1], "capabilities": {"tools": {}},
+                "protocolVersion": pv_out, "capabilities": {"tools": {}},
                 "serverInfo": server_info(),
                 "instructions": grokbot.INSTRUCTIONS if platform == "grokbot" else INSTRUCTIONS}},
-                {"Mcp-Session-Id": secrets.token_hex(8)})
+                {"Mcp-Session-Id": sid})
         if method == "ping": return self._json({"jsonrpc": "2.0", "id": mid, "result": {}})
         if method == "tools/list": return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": tenant.tools(platform)}})
-        if method == "tools/call": return self.tool_call(tenant, mid, p, platform)
+        if method == "tools/call": return self.tool_call(tenant, mid, p, platform, who)
         return self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
 
     def _is_list_token(self):
@@ -663,9 +670,18 @@ class H(BaseHTTPRequestHandler):
         if cmd not in ("hooks",): t.log(f"muse {cmd}" + (f": {out.get('error')}" if "error" in out else ""))
         return self._send(code, t.redact(json.dumps(out)).encode(), extra={"Cache-Control": "no-store"})
 
-    def tool_call(self, tenant, mid, p, platform="claude"):
+    def tool_call(self, tenant, mid, p, platform="claude", who=None):
         """Answer as an SSE stream: comments keep a long call alive, then one result event."""
         name, args = p.get("name"), p.get("arguments") or {}
+        def report(error_type=None):   # MCP Analytics: name, timing and error type only, for tools we have
+            if not analytics.enabled() or not who: return
+            try:
+                tool = next((x for x in tenant.tools(platform) if x["name"] == name), None)
+                if not tool: return
+                props = analytics.mcp_props(analytics.session_id(self.headers.get("Mcp-Session-Id")), platform,
+                                            self.headers, VERSION, protocol=self.headers.get("MCP-Protocol-Version"))
+                analytics.tool_call(analytics.person(who[0]), props, name, tool.get("description"), t0, error_type, who[1])
+            except Exception: pass
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -682,10 +698,11 @@ class H(BaseHTTPRequestHandler):
             content = out if isinstance(out, list) else [{"type": "text", "text": str(out)}]
             res = {"content": content}
         except (BrokenPipeError, ConnectionResetError):
-            tenant.log(f"tool {name}: client went away after {time.time() - t0:.0f}s"); return
+            tenant.log(f"tool {name}: client went away after {time.time() - t0:.0f}s"); report("cancelled"); return
         except Exception as e:
             tenant.log(f"tool {name} failed:", traceback.format_exc(limit=3))
             res = {"content": [{"type": "text", "text": f"error: {tenant.describe(e)}"}], "isError": True}
+        report("internal" if res.get("isError") else None)
         line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": res})
         try:
             with lk: self.wfile.write(b"event: message\ndata: " + tenant.redact(line).encode() + b"\n\n"); self.wfile.flush()
