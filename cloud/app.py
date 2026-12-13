@@ -535,9 +535,9 @@ class H(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if HANDED_OVER.is_set() and path != "/healthz":   # handed over: see hand_over
             return self._send(503, b'{"error":"restarting"}', extra={"Retry-After": "5"})
-        if path == "/claude":   # Claude's "Add custom connector" form, filled in. Claude's chat strips the query from
-            # claude.ai links (it showed .../customize/connectors with no form), so the setup links here instead
-            return self._send(302, b"", extra={"Location": claude_add_form(), "Cache-Control": "no-store"})
+        if path == "/claude":   # Switchboard Chat in Claude's connector directory (the setup links here, so the
+            # listing's address can change without changing the setup page)
+            return self._send(302, b"", extra={"Location": CLAUDE_LISTING, "Cache-Control": "no-store"})
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             add = f"{PUBLIC}/claude"
             text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
@@ -735,14 +735,12 @@ ICON_HEADERS = {"Cache-Control": "public, max-age=604800", "Access-Control-Allow
                 "Cross-Origin-Resource-Policy": "cross-origin"}
 
 
+CLAUDE_LISTING = "https://claude.ai/directory/switchboard-chat"   # Switchboard Chat in Claude's connector directory
+
+
 def server_info():
     """Who this MCP server is: its name, version and icon (the MCP spec's Implementation.icons)."""
     return {"name": NAME, "version": VERSION, "icons": [{"src": f"{PUBLIC}/icon.png", "mimeType": "image/png", "sizes": ["256x256"]}]}
-
-
-def claude_add_form():
-    return "https://claude.ai/customize/connectors?" + urllib.parse.urlencode(
-        {"modal": "add-custom-connector", "connectorName": "Switchboard", "connectorUrl": f"{PUBLIC}/mcp"})
 
 
 def main():

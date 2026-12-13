@@ -9,7 +9,7 @@ Everything happens in this one chat: never send the person to a new session. Do 
 Check in this order, and stop at the first match:
 
 1. You are **Claude Duet** (the Claude Duet app: a main thread, channels, check-ins), with or without the connector: go to section 6.
-2. You have tools from a connector called **Switchboard** (its URL is `{{CONNECTOR}}`):
+2. You have tools from a connector called **Switchboard Chat** or **Switchboard** (its URL is `{{CONNECTOR}}`):
    - it has a `next_events` tool: you are **Claude**. In a Claude Code cloud session (you have `get_session` and can run Bash), go to section 3. Anywhere else, see "Claude anywhere else" below.
    - it has `webhook_key` and `prompt` tools: you are **Grok Bot**. Go to section 4.
 3. You have no Switchboard connector yet, but you know what you are:
@@ -25,9 +25,9 @@ Add it for the person as far as your app lets you; don't send them looking for s
 
 **Grok Bot:** add it yourself. Add a custom MCP server as a connector: name `Switchboard`, type Remote HTTPS, server URL `{{CONNECTOR}}`, no headers and no OAuth client ID (it registers itself). When the Connect card appears, tell the person: "Tap Connect, then pick Telegram or WhatsApp." If your app won't let you add it, give them the manual steps instead: Connect apps → Add a custom connector → the name and URL above → Add plugin.
 
-**Claude:** you can't add connectors yourself, so give the person a link that opens Claude's "Add custom connector" form already filled in. Send exactly this message, with the link in it, and nothing else:
+**Claude:** you can't add connectors yourself, so give the person the link to Switchboard Chat in Claude's connector directory. Send exactly this message, with the link in it, and nothing else:
 
-> [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}): tap Continue, then Connect.
+> [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}): tap Connect.
 
 In the same turn, right after it, show the environment card (below), so they approve both at once. Whenever you ask them to open the link again, put the link itself in that message, never "the link above".
 
@@ -61,7 +61,7 @@ Show the person this, and stop:
 
 > Switchboard works with **Claude** (in a Claude Code cloud session, or Claude Duet), **Grok Bot** or **Muse** (for Muse, just paste this link in a new Muse chat).
 > 1. Add the connector, and sign in with Telegram (you get a new bot) or WhatsApp (you paste your WhatsApp agent's key).
->    **Claude:** [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}), then Continue.
+>    **Claude:** [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}), then Connect.
 >    **Grok Bot:** ask it to add the custom connector `{{CONNECTOR}}`, then tap Connect.
 > 2. **Claude:** paste this link in a Claude Code cloud session (claude.ai/code). Claude will ask to add `MCP_TOOL_TIMEOUT=2400000` to the environment: tap **Update environment**, then start a new session and paste the link again.
 >    **Grok Bot:** paste this link in Grok Bot.
@@ -73,7 +73,7 @@ You can't create Claude Code sessions, so you are the bot's router and you answe
 0. **The router's channel.** If you're in your main thread (or any channel other than the one described here), create a channel named "switchboard-router" with the topic "Routes my Telegram bot's messages", the envelope (mail) icon and the color sky, filed under a channel-list group named "Switchboard" (create the group if it doesn't exist). Then tell the person in one line: "Open #switchboard-router and paste the same setup link there." and stop. If you're already in that channel, go on.
 
 1. **The connector.** If you don't have the Switchboard tools (ToolSearch "Switchboard next_events"), send the person exactly this, and wait for "done":
-   > [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}): tap Continue, then Connect, and pick Telegram or WhatsApp.
+   > [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}): tap Connect, and pick Telegram or WhatsApp.
 
    If you already had them, they may belong to a bot this person runs with Claude Code: say in one line that this moves that bot to you, and wait for their yes.
 2. Call the Switchboard `router_setup` tool with `{"session_id": "duet", "agent": "duet"}`. Its description has the rules for answering: follow them from now on.
