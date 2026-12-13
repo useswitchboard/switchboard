@@ -175,7 +175,7 @@ class TestManagedBotChanges(unittest.TestCase):
         # the new owner signs in and gets the bot
         tok2 = self.login(NEW_OWNER)
         self.assertEqual(self.app.AUTH.check(f"Bearer {tok2}"), (str(NEW_OWNER), BOT))
-        self.assertEqual(self.call(tok2, "router_setup", session_id="session_N"), "RUNNING @" + self.app.TENANTS[BOT].username)
+        self.assertEqual(self.call(tok2, "router_setup", session_id="session_N").splitlines()[0], "RUNNING @" + self.app.TENANTS[BOT].username)
         self.assertEqual(self.app.TENANTS[BOT].R.state.route(str(NEW_OWNER))["id"], "session_N")   # the new owner's DM
 
 if __name__ == "__main__":

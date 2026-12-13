@@ -97,6 +97,10 @@ class WATenant(Tenant):
     def _agent_of(self, key):
         return self.H.key_state(self.Wa.key_id(key)).get("agent")
 
+    def session_title(self):
+        """WhatsApp has no @handle: "WhatsApp <the agents' names>"."""
+        return "WhatsApp " + (", ".join(n for n in self.agents().values() if n) or self.id)
+
     def agents(self):
         """{agent id: name} of the agents whose keys this tenant holds and that have written at least once."""
         out = {}

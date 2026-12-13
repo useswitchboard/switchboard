@@ -307,6 +307,12 @@ class Tenant:
         """@username, as the agent and the person call the bot (its id until Telegram told us its username)."""
         return f"@{self.username}" if self.username else self.id
 
+    def session_title(self):
+        """The title the bot's Claude Code session gives itself: "Telegram <the bot's name> (@bot)"."""
+        try: name = (self.R.telegram.call("getMe").get("result") or {}).get("first_name") or ""
+        except Exception: name = ""
+        return f"Telegram {name} ({self.handle()})" if name else f"Telegram {self.handle()}"
+
     def _joins_loop(self):
         while not self.stopped:
             try:
@@ -678,7 +684,7 @@ class Tenant:
         if duet: self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
         self.became_ready()
-        return head + ("\nDuet mode is on." if duet else "")
+        return head + ("\nDuet mode is on." if duet else "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False))
 
     def t_set_group_photo(self, chat, png_base64):
         """The group photo from a base64 PNG or JPEG: the agent's session runs elsewhere, so it can't pass a path."""

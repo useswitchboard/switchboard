@@ -144,7 +144,7 @@ class TestDuet(unittest.TestCase):
         self.assertTrue(t.duet())
         out = self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True})
         self.assertFalse(t.duet())
-        self.assertEqual(out, "RUNNING @bot4001")
+        self.assertEqual(out.splitlines()[0], "RUNNING @bot4001")
         self.assertEqual(t.R.state.route(str(U))["id"], "session_B")   # every chat is the new session's now
         self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude")   # and the bot is Claude's again
         self.assertEqual(t.agent, "Claude")

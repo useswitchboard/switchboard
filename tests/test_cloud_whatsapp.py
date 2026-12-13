@@ -119,7 +119,7 @@ class TestCloudWhatsApp(unittest.TestCase):
 
         # 3. the session sets up: "ready" in the chat; a message reaches it in an ANSWER block; replies are WhatsApp-formatted
         out = self.tool(token, "router_setup", session_id="session_router")
-        self.assertTrue(out.startswith("RUNNING "), out)
+        self.assertTrue(out.startswith("RUNNING "), out); self.assertTrue(out.endswith('\nTITLE "WhatsApp Ann"'), out)
         self.assertTrue(self.said(key, "🟢 I'm ready"))
         wa.say(key, "build me a site")
         out = self.tool(token, "next_events", wait_s=10)

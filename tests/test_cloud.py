@@ -33,7 +33,7 @@ class FakeH(BaseHTTPRequestHandler):
         if method == "getManagedBotToken" and p["user_id"] in self.server.deleted:
             out = json.dumps({"ok": False, "error_code": 403, "description": "Forbidden: user is deactivated"}).encode()
             self.send_response(403); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
-        if method == "getMe": res = {"id": int(bot), "is_bot": True, "username": f"bot{bot}",
+        if method == "getMe": res = {"id": int(bot), "is_bot": True, "username": f"bot{bot}", "first_name": "Claude",
                                      "can_read_all_group_messages": any(m == "setMySettings" for b, m, _ in self.server.calls if b == bot)}
         elif method == "getManagedBotToken": res = f"{p['user_id']}:token-of-{p['user_id']}"
         elif method == "getMyName":   # the last name set, else the one the bot was created with
@@ -202,13 +202,13 @@ def _run():
     assert not n_ready()
     # one session answers every chat of the bot: setup names the bot, and the owner's DM is that session's from the start
     out = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
-    assert out == "RUNNING @bot2001", out
+    assert out == 'RUNNING @bot2001\nTITLE "Telegram Claude (@bot2001)"', out   # the session names itself
     ne = next(t for t in t1.tools() if t["name"] == "next_events")
     assert "you answer every chat of it yourself" in ne["description"] and "next_events" in app.INSTRUCTIONS
     assert len(app.INSTRUCTIONS) < 1500   # the instructions stay short: each role's guide is in its tool's description
     assert t1.R.state.route("42")["id"] == "session_A"
     again = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
-    assert again == "ALREADY_RUNNING @bot2001", again    # setup pasted again in the same session: nothing to create
+    assert again.splitlines()[0] == "ALREADY_RUNNING @bot2001", again    # setup pasted again in the same session: nothing to create
     assert not n_ready()
     mine = [m["text"] for m in tg.by("2001", "sendMessage") if m["chat_id"] == "42"]
     assert mine[-1] == "🟢 I'm ready. Claude is listening: say hi!" and mine.count(mine[-1]) == 1

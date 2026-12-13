@@ -86,7 +86,7 @@ class TestBots(unittest.TestCase):
 
         # session A runs the sign-in's bot
         out = self.call(tok, "router_setup", {"session_id": "session_A"})
-        self.assertEqual(out, "RUNNING @bot5001")
+        self.assertEqual(out, 'RUNNING @bot5001\nTITLE "Telegram Claude (@bot5001)"')
         b = self.bot_lines(self.call(tok, "bots", {"session_id": "session_A"}))
         self.assertEqual(b["@bot5001"], {"bot": "@bot5001", "state": "this", "session": "https://claude.ai/code/session_A", "connected": True})
         # setup pasted again in the same session
