@@ -416,8 +416,8 @@ class TestRouterSolo(TempState):
         out = router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="hi"), ev(chat_id=GROUP, group="Team", text="yo"),
                              ev(chat_id=OWNER, **{"from": "Ann"}, text="there")])
         self.assertTrue(out.startswith("ANSWER\nYou are Claude Duet"))
-        self.assertIn('CHAT 111 "Ann"\nEVENT {"chat_id": 111, "from": "Ann", "text": "hi"}\nEVENT {"chat_id": 111, "from": "Ann", "text": "there"}', out)
-        self.assertIn('CHAT -1009 "Team"\nEVENT', out)
+        self.assertIn('CHAT 111 "Ann" OWNER\nEVENT {"chat_id": 111, "from": "Ann", "text": "hi"}\nEVENT {"chat_id": 111, "from": "Ann", "text": "there"}', out)
+        self.assertIn('CHAT -1009 "Team"\nEVENT', out)   # a group is not the owner's chat, even with the owner in it
         self.assertNotIn("\nHISTORY ", out)   # nothing earlier yet
         self.assertEqual(state.route("111"), {"id": "duet", "name": "Ann"})   # so REPLY 111 through forward_worker_message works
         again = router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="again")])

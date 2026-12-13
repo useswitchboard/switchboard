@@ -197,7 +197,7 @@ def t_worker_lost(session_id, message=None):
     return router.render(acts) if acts else "dropped its routes; the chat's next message starts a fresh worker"
 
 
-def t_router_setup(session_id, agent=None):
+def t_router_setup(session_id, agent=None, take_over=False):
     acts = router.setup(session_id, solo=str(agent or "").lower() == "duet")
     return router.render(acts) if acts else "router set up"
 
@@ -262,7 +262,8 @@ TOOLS = [
      "session_id \"duet\": it answers every chat itself.",
      "inputSchema": {"type": "object", "required": ["session_id"], "properties": {
          "session_id": {"type": "string"},
-         "agent": {"type": "string", "enum": ["duet"], "description": "only \"duet\", from Claude Duet: no worker sessions"}}}},
+         "agent": {"type": "string", "enum": ["duet"], "description": "only \"duet\", from Claude Duet: no worker sessions"},
+         "take_over": {"type": "boolean", "description": "only after LIVE_ELSEWHERE, once the person chose to move the bot to this session"}}}},
     {"name": "size_check", "description": "Router only. The get_session results for the workers wait.py listed, unchanged. Returns ACTIONS: "
      "summary requests for idle workers whose context is too large.",
      "inputSchema": {"type": "object", "required": ["results"], "properties": {"results": {"type": "array", "items": {}}}}},

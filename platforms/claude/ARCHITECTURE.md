@@ -112,7 +112,7 @@ The worker answers `SUMMARY <its session id>` plus the summary. `forward_worker_
 All router state lives on the server, so a new router session picks up where the old one stopped:
 
 - **The same session, after its container stopped:** open it and send "resume" (the watchdog's DM links it). Its next `next_events` call carries on.
-- **Another session:** paste the setup link there, and in the sign-in pick the same bot ("Use @x"). Until the new session calls `router_setup`, the bot still takes messages and tells each DM once that the agent is reconnecting. `router_setup` sees the router's session id changed and sends every worker a `ROUTER <new id>` message, and the new router's first `next_events` call supersedes any call the old one still has open.
+- **Another session:** paste the setup link there. The connector is already there, so `router_setup` finds the bot: if its old router is still listening, it answers `LIVE_ELSEWHERE` and the session asks the person whether to move the bot or create a new one (`add_bot`); a stopped router's bot moves at once. Picking the same bot in a new sign-in ("Use @x") moves it too. Until the new session calls `router_setup`, the bot still takes messages and tells each DM once that the agent is reconnecting. `router_setup` sees the router's session id changed and sends every worker a `ROUTER <new id>` message, and the new router's first `next_events` call supersedes any call the old one still has open.
 
 Changes to the server's code reach every bot when the cloud is redeployed; the state is handed over to the new server (see [cloud/ARCHITECTURE.md](../../cloud/ARCHITECTURE.md#state)). Routers and workers need no change.
 

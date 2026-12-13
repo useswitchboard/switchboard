@@ -7,7 +7,7 @@ Switchboard's messaging core, shared by every platform: all the Telegram (and Wh
 | `config.py` | Settings from the environment, and the state dir (`RELAY_STATE_DIR`, default: the repo; the cloud gives each bot its own). |
 | `telegram.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…. |
 | `access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
-| `identity.py` | The bot's name and avatar on first setup. The generator is `platforms/<id>/avatar.py`, loaded through `avatar.py`. |
+| `identity.py` | The bot's name and avatar on first setup (a name its owner chose is kept). The generator is `platforms/<id>/avatar.py`, loaded through `avatar.py`. |
 | `events.py` | Where events go: a sink the cloud sets for each bot. |
 | `share.py` | Get your own: says how to get a Switchboard agent where people meet one that isn't theirs (profile text, group welcome and `/help`, a stranger's DM). `RELAY_SHARE=0` turns it off. |
 | `handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |
@@ -21,7 +21,7 @@ How each platform uses it: see [platforms/README.md](../platforms/README.md).
 
 ## The tools (`server.py`)
 
-Each bot's copy of `server.py` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The cloud lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `cloud/tenant.py`). It adds `next_events`, and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. A Grok Bot gets only the reply tools, plus its own routing tools (`cloud/grokbot.py`); a Muse reaches the same code through `POST /muse/<command>` (`cloud/muse.py`).
+Each bot's copy of `server.py` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The cloud lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `cloud/tenant.py`). It adds `next_events` and the account's `bots` and `add_bot` (`cloud/bots.py`), gives every bot's tool an optional `bot` argument (one connector may run several bots), and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. A Grok Bot gets only the reply tools, plus its own routing tools (`cloud/grokbot.py`); a Muse reaches the same code through `POST /muse/<command>` (`cloud/muse.py`).
 
 Events reach the router through `inbox.jsonl`: `event_sink` appends each event as one JSON line, and the cloud's `next_events` turns new ones into the router's tool calls with `platforms/claude/run/wait.py`.
 

@@ -7,7 +7,7 @@ nothing but the interpreter, and relay/ itself is unchanged. A copy costs a few 
 """
 import base64, hashlib, importlib.abc, importlib.machinery, importlib.util, json, mimetypes, os, re, secrets, sys, threading, time, traceback
 
-from cloud import analytics, guides, persist, worker_card
+from cloud import analytics, bots, guides, persist, worker_card
 from cloud.grokbot import REPLY_TOOLS, TOOLS as GROK_TOOLS, Grok
 from cloud.muse import Muse
 
@@ -26,6 +26,8 @@ WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connecto
 WAIT_SHORT = int(os.environ.get("CLOUD_WAIT_SHORT", "50"))
 RECHECK_S = int(os.environ.get("CLOUD_TIMEOUT_RECHECK", "600"))
 TIMEOUT_FILE = "client_timeout.json"
+WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
+REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
 # The owner's own chat gets its worker session during setup, so their first message goes straight to it (no
 # "Starting a new session…" right after "I'm ready"). "I'm ready" waits for that worker's route, at most READY_WAIT s.
 READY_WAIT = int(os.environ.get("CLOUD_READY_WAIT", "180"))
@@ -148,6 +150,8 @@ class Tenant:
         self.update_lock = threading.Lock()
         self.gen_lock = threading.Lock(); self.gen = 0
         self.last_poll = 0.0
+        self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet)
+        self.inbox_lock = threading.Lock()   # next_events and wake_duet both read the inbox: one batch at a time
         self.watch = {"since": time.time()}
         self.stopped = False
         self.funcs = {k: v for k, v in self.rs.FUNCS.items() if k not in HIDDEN}
@@ -288,8 +292,25 @@ class Tenant:
         name = DUET if self.duet() else "Claude"
         if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return "Claude connected, setting up…"
-        down = time.time() - (self.last_poll or self.watch["since"]) > self.watch_after()
+        down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
         return f"{name} connected, ⚠️ not listening" if down else f"{name} listening 🟢"
+
+    def router_state(self, session_id=None):
+        """Who runs this bot, for the bots tool: ("this" | "live" | "idle" | "free", where). "this": the session asking;
+        "live": another router is listening (where: its claude.ai/code link, or "Claude Duet"); "idle": its router
+        stopped listening; "free": no agent runs it yet (or a sign-in just picked it and its new router is on the way)."""
+        if self.agent and self.agent not in ("Claude", DUET):
+            return ("live" if self.ready() else "free"), self.agent
+        sid = self.R.router.config_().get("session_id")
+        if not sid or self.reconnecting(): return "free", None
+        where = DUET if self.duet() else f"https://claude.ai/code/{sid}"
+        if session_id and sid == session_id: return "this", where
+        down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
+        return ("idle" if down else "live"), where
+
+    def handle(self):
+        """@username, as the agent and the person call the bot (its id until Telegram told us its username)."""
+        return f"@{self.username}" if self.username else self.id
 
     def _joins_loop(self):
         while not self.stopped:
@@ -411,7 +432,7 @@ class Tenant:
             if m["chat"]["id"] in self.waiting: return
             self.waiting.add(m["chat"]["id"])
         self.R.telegram.call("sendMessage", chat_id=m["chat"]["id"], text=(
-            f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in your Claude Code session "
+            f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in Claude "
             "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
 
     def _not_ready_reply(self, u):
@@ -424,7 +445,7 @@ class Tenant:
             text = ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
                     "I'll message you here when I'm ready.")
         elif self.agent:
-            text = (f"⏳ Almost there: go back to your Claude Code session and say: done. "
+            text = (f"⏳ Almost there: go back to Claude and say: done. "   # Claude Code or Duet: one sign-in for both
                     "I'll message you here when I'm ready.")
         else:
             text = ("⏳ I'm not set up yet. Connect me to Claude, Grok Bot or Muse first (the Switchboard manager bot has the steps); "
@@ -510,31 +531,99 @@ class Tenant:
             self.gen += 1; me = self.gen
         for p in (W.INBOX, W.DONE, W.SIZECHECK):
             if not os.path.exists(p): open(p, "a").close()
-        end = time.time() + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
+        t_start = time.time()
+        end = t_start + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
         last_ping = time.time()
         while time.time() < end:
             self.last_poll = time.time()
             if self.gen != me:
+                at, where = getattr(self, "moved", (0, None))
+                if at > t_start:   # the person moved this bot to another session while this call waited
+                    return ("MOVED " + json.dumps({"bot": self.handle(), "session": where}) +
+                            "\nThe person moved this bot to another session. Stop the loop.")
                 return "SUPERSEDED: a newer next_events call is open. End your turn."
-            done = W._int_file(W.DONE)
-            if len(W._lines()) > done:
-                new = W.collect(done)
-                n = done + len(new)
-                items = W.items_for(new)
-                due = n - W._int_file(W.SIZECHECK) >= int(W._num("RELAY_SIZECHECK_EVERY", 25))
-                if due: items.append("SIZECHECK_DUE")
-                try:
-                    text = W.output(items)
-                except self.R.router.NotSetUp:
-                    return "ROUTER_NOT_SET_UP"   # events stay unread
-                open(W.DONE, "w").write(str(n))
-                if due: open(W.SIZECHECK, "w").write(str(n))
-                if text: return text
-                continue
+            ready = self._held_answer(take=True)
+            if ready: return ready
+            try: text = self._take_batch()
+            except self.R.router.NotSetUp: return "ROUTER_NOT_SET_UP"   # events stay unread
+            if text: return text
+            if text is not None: continue   # a batch that needed nothing: look again at once
             if time.time() - last_ping >= PING:
                 ping(); last_ping = time.time()
             time.sleep(1)
         return "NO ACTIONS"
+
+    def _take_batch(self):
+        """The inbox's new events as the router's text: None when there are none, "" when they need nothing (a bot
+        added to a group, a group message not for the bot, /status …)."""
+        W = self.W
+        with self.inbox_lock:
+            done = W._int_file(W.DONE)
+            if len(W._lines()) <= done: return None
+            new = W.collect(done)
+            n = done + len(new)
+            items = W.items_for(new)
+            due = n - W._int_file(W.SIZECHECK) >= int(W._num("RELAY_SIZECHECK_EVERY", 25))
+            if due: items.append("SIZECHECK_DUE")
+            text = W.output(items)   # NotSetUp: the events stay unread
+            open(W.DONE, "w").write(str(n))
+            if due: open(W.SIZECHECK, "w").write(str(n))
+            return text or ""
+
+    def _held_path(self):
+        return os.path.join(os.path.dirname(self.W.DONE), "duet_answer.txt")
+
+    def _held_answer(self, take=False):
+        """The ANSWER block wake_duet prepared for Claude Duet; take=True hands it over (it's then gone)."""
+        p = self._held_path()
+        with self.inbox_lock:
+            try: text = open(p).read()
+            except FileNotFoundError: return ""
+            if take: os.remove(p)
+            return text
+
+    # ------------------------------------------------------------ Claude Duet's waker
+    def wake_duet(self, ping, project=None, mcp_tool_timeout=None):
+        """Claude Duet can't wait for messages, so a Claude Code session (its waker) waits here and wakes Duet with a
+        message. Returns WAKE once per batch Duet hasn't fetched yet (again after REWAKE_S if it still hasn't), never the
+        messages themselves: Duet fetches them with next_events. The waker prepares the batch itself (the ANSWER block
+        Duet's next_events then returns at once), so a batch that needs nothing never wakes Duet. A newer call
+        supersedes an older one."""
+        st, W = self.R.state, self.W
+        if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
+        with st.editing(WAKER_FILE) as w:
+            if project: w["project"] = str(project)
+            if mcp_tool_timeout is not None:
+                try: w["ms"] = int(str(mcp_tool_timeout).strip() or 0)
+                except ValueError: w["ms"] = 0
+                self.log(f"Duet's waker MCP_TOOL_TIMEOUT: {w['ms']} ms")
+            cfg = dict(w)
+        if "ms" not in cfg:
+            return ('CHECK_TIMEOUT: report this session\'s MCP_TOOL_TIMEOUT, as wake_duet\'s description says, by calling '
+                    'wake_duet with {"mcp_tool_timeout": "<the number>"}.')
+        limit = WAIT_SHORT if cfg["ms"] < 70_000 else max(WAIT_SHORT, min(WAIT_MAX, cfg["ms"] // 1000 - 15))
+        with self.gen_lock:
+            self.waker_gen += 1; me = self.waker_gen
+        for p in (W.INBOX, W.DONE, W.SIZECHECK):
+            if not os.path.exists(p): open(p, "a").close()
+        wake = lambda: "WAKE " + json.dumps({"bot": self.handle(), "project": cfg.get("project")})
+        end, last_ping = time.time() + limit, time.time()
+        while time.time() < end:
+            now = self.waker_poll = time.time()
+            if self.waker_gen != me: return "SUPERSEDED: a newer wake_duet call is open. End your turn."
+            if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
+            if self._held_answer():   # Duet was woken and hasn't fetched it yet: wake it again after REWAKE_S
+                if now - self.wake_at >= REWAKE_S:
+                    self.wake_at = now; return wake()
+            else:
+                try: text = self._take_batch()
+                except self.R.router.NotSetUp: text = None
+                if text:
+                    with self.inbox_lock: open(self._held_path(), "w").write(text)
+                    self.wake_at = now; return wake()
+            if now - last_ping >= PING: ping(); last_ping = now
+            time.sleep(1)
+        return "NO WAKE"
 
     # ------------------------------------------------------------ tools
     def t_fetch_image(self, file_id):
@@ -566,12 +655,25 @@ class Tenant:
         """Claude Duet answers this bot itself, from one channel (relay/router.py's solo mode)."""
         return self.R.router.solo()
 
+    def seen(self):
+        """When someone last listened for this bot: its router's next_events, or (Claude Duet) its waker's wake_duet."""
+        return max(self.last_poll or 0.0, self.waker_poll if self.duet() else 0.0)
+
     def watch_after(self):
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
 
-    def t_router_setup(self, session_id, agent=None):
+    def t_router_setup(self, session_id, agent=None, take_over=False):
         R = self.R
-        if R.router.config_().get("session_id") != session_id:
+        duet = str(agent or "").lower() == "duet"
+        sid = (session_id or "duet") if duet else session_id
+        current = R.router.config_().get("session_id")
+        state, where = self.router_state(sid)
+        if state == "live" and not take_over:   # another session answers this bot right now: the person decides
+            return "LIVE_ELSEWHERE " + json.dumps({"bot": self.handle(), "session": where})
+        again = current == sid and state == "this" and not duet   # Duet's channel is replaced often: its setup is routine
+        head = ("ALREADY_RUNNING " if again else "RUNNING ") + self.handle()
+        if current != sid:
+            if current: self.moved = (time.time(), "Claude Duet" if duet else f"https://claude.ai/code/{sid}")
             # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
             # the old one's "back" is moot
             self.last_poll = 0.0; self.watch = {"since": time.time()}
@@ -579,20 +681,20 @@ class Tenant:
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
             with R.state.editing(TIMEOUT_FILE) as t: t["router_since"] = time.time()
-        if str(agent or "").lower() == "duet":
-            R.router.setup(session_id or "duet", solo=True)
+        if duet:
+            R.router.setup(sid, solo=True)
             for k, title in self.owner_chats():
                 if not R.state.route(k): R.state.set_route(k, R.router.config_()["session_id"], title)
             self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
             self.ready_after = {}; self.became_ready()
-            return "Duet mode is on. Start the loop: call next_events."
+            return head + "\nDuet mode is on. Start the loop: call next_events."
         acts = R.router.setup(session_id)
         if self.agent == DUET: self.set_agent("Claude")   # a Claude Code router took over from Duet
         ahead = [(k, title) for k, title in self.owner_chats() if not R.state.route(k)]
         acts += [R.router.create(k, title, R.router.AHEAD) for k, title in ahead]
         if ahead: self.ready_after = {k: time.time() for k, _ in ahead}   # "I'm ready" once their route is set
         else: self.became_ready()
-        return R.router.render(acts) if acts else "router set up"
+        return head + ("\n" + R.router.render(acts) if acts else "")
 
     def _routed(self, key):
         if key in self.ready_after:
@@ -615,17 +717,29 @@ class Tenant:
             if name in self.grok_funcs: return self.grok_funcs[name](**args)
             if name not in REPLY_TOOLS: raise ValueError(f"unknown tool {name}")
             return self.funcs[name](**args)
+        if name == "wake_duet": return self.wake_duet(ping, **args)
         if name == "next_events":
             self._ready_fallback()
-            return ours(self.next_events(ping, **args))
+            return self._ours(self.next_events(ping, **args))
         if name not in self.funcs: raise ValueError(f"unknown tool {name}")
-        out = ours(self.funcs[name](**args))
+        out = self._ours(self.funcs[name](**args))
         if name == "route_set": self._routed(str(args.get("key")))
         return out
 
+    def _ours(self, out):
+        """ours(), and every Switchboard call in ACTIONS names this bot ("bot": "@x"), so it reaches this bot even from
+        a connector that runs several."""
+        out = ours(out)
+        if not isinstance(out, str) or "Switchboard " not in out: return out
+        b = json.dumps(self.handle())
+        return re.sub(r'(Switchboard \w+ )\{(\s*\})?', lambda m: m.group(1) + '{"bot": ' + b + ("}" if m.group(2) else ", "), out)
+
     def tools(self, platform="claude"):
+        """The tools the agent sees. Each bot's tool takes an optional `bot` (a connector may run several bots); Claude
+        also gets the account's bots and add_bot (cloud/bots.py)."""
         if platform == "grokbot": return [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS
-        return [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL]
+        own = [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL, WAKE_DUET_TOOL]
+        return [_with_bot(t) for t in own] + [bots.BOTS_TOOL, bots.ADD_BOT_TOOL]
 
     def describe(self, e):
         return self.rs.describe(e)
@@ -652,12 +766,12 @@ class Tenant:
         r = st.read_json(st.ROUTER, {})
         sid = r.get("session_id")
         if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch
-        down = time.time() - (self.last_poll or self.watch["since"]) > self.watch_after()
+        down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
         if down and r.get("down_alerted") != sid:
             try:
                 if self.duet():
                     self._owner_alert("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      "To restart it, open its Switchboard channel in Claude Duet and send: Resume the Switchboard loop")
+                                      "To restart it, tell Claude Duet: restart Switchboard")
                 else:
                     self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, open https://claude.ai/code/{sid} and send: resume")
@@ -665,7 +779,7 @@ class Tenant:
                 self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = True
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router down, owner alerted (once)")
-        elif not down and r.get("back_pending") and self.last_poll:   # a real poll, not just a fresh start after a deploy
+        elif not down and r.get("back_pending") and self.seen():   # a real poll, not just a fresh start after a deploy
             try: self._owner_alert(f"✅ {'Claude Duet' if self.duet() else 'Your Claude agent'} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None)
@@ -682,12 +796,29 @@ NEXT_EVENTS_TOOL = {
     "title": "Wait for Telegram events",
     "annotations": {"title": "Wait for Telegram events", "readOnlyHint": False, "destructiveHint": False}}
 
+WAKE_DUET_TOOL = {
+    "name": "wake_duet",
+    "description": "Claude Duet's waker only. Waits for Telegram messages to a bot Claude Duet answers (up to ~270 s) and "
+                   "returns WAKE, NO WAKE, CHECK_TIMEOUT, SUPERSEDED or NOT_DUET, as the guide below says. Never the "
+                   "messages themselves.\n\n" + guides.WAKER,
+    "inputSchema": {"type": "object", "properties": {
+        "project": {"type": "string", "description": "Claude Duet's project id (chan_…), once you found it: remembered from then on"},
+        "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
+    "title": "Wake Claude Duet",
+    "annotations": {"title": "Wake Claude Duet", "readOnlyHint": False, "destructiveHint": False}}
+
 def _with_guide(t):
     """Claude's forward_worker_message carries the workers' brief: a worker reads it when it loads the tool."""
     if t["name"] == "router_setup": return dict(t, description=t["description"] + "\n\n" + guides.DUET)
     if t["name"] != "forward_worker_message": return t
     return dict(t, description="Workers send their REPLY, PROGRESS and SKIP messages here, and the router passes "
                 "worker messages here unchanged. " + t["description"].replace("Router only. Pass", "Pass", 1) + "\n\n" + guides.WORKER)
+
+
+def _with_bot(t):
+    schema = dict(t.get("inputSchema") or {"type": "object"})
+    schema["properties"] = dict(schema.get("properties") or {}, bot=bots.BOT_ARG)
+    return dict(t, inputSchema=schema)
 
 
 def ours(out):

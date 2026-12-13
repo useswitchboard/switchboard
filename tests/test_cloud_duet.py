@@ -66,10 +66,10 @@ class TestDuet(unittest.TestCase):
     def test_duet_answers_the_owner_itself_with_history(self):
         tok = self.login(); t = self.app.TENANTS["4001"]
         out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
-        self.assertTrue(out.startswith("Duet mode is on"), out)
+        self.assertTrue(out.startswith("RUNNING @bot4001\nDuet mode is on"), out)
         self.assertNotIn("You are Claude Duet", out)   # the rules are in router_setup's description, not its result
         desc = next(x["description"] for x in t.tools() if x["name"] == "router_setup")
-        self.assertIn("Claude Duet only: how Duet answers its chats", desc)
+        self.assertIn("Claude Duet only: how Duet answers its bot", desc); self.assertIn("SWITCHBOARD WAKER. Bot: @<bot>.", desc)
         self.assertNotIn("create_session", out)   # no worker sessions: the owner's DM is routed to Duet itself
         self.assertTrue(t.duet())
         self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude Duet")   # not Claude's, from the sign-in
@@ -83,7 +83,7 @@ class TestDuet(unittest.TestCase):
         self.assertTrue(first.startswith("ANSWER\n"), first)
         self.assertNotIn("You are Claude Duet", first)   # ANSWER carries only the chats' data
         self.assertNotIn("Answer each chat", first)
-        self.assertIn(f'CHAT {U} "Ann"', first); self.assertIn("what's 2+2?", first)
+        self.assertIn(f'CHAT {U} "Ann" OWNER', first); self.assertIn("what's 2+2?", first)   # OWNER: Duet answers without asking
 
         sent = self.call(tok, "forward_worker_message", {"text": f"REPLY {U}\n4"})
         self.assertTrue(sent.startswith("sent"), sent)
@@ -94,14 +94,72 @@ class TestDuet(unittest.TestCase):
         self.assertIn('HISTORY [{"from": "Ann", "text": "what\'s 2+2?"}, {"from": "you", "text": "4"}]', second)
         self.assertIn("Claude Duet listening", t.status())
 
+    def test_the_waker_wakes_duet_once_per_batch_and_never_sees_messages(self):
+        tok = self.login(); t = self.app.TENANTS["4001"]
+        self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))   # Duet doesn't run this bot yet
+        self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertTrue(self.call(tok, "wake_duet", {"project": "chan_D"}).startswith("CHECK_TIMEOUT"))
+        box = {}
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "wake_duet", {"mcp_tool_timeout": "2400000"})))
+        th.start(); time.sleep(0.5)
+        self.dm(t, 3, "/status")   # answered in code: nothing for Duet, so no wake
+        time.sleep(6); self.assertTrue(th.is_alive(), box)
+        self.assertTrue(any("Claude Duet" in m["text"] for m in self.tg.by("4001", "sendMessage")[-1:]))
+        self.dm(t, 1, "secret plan")
+        th.join(10)
+        self.assertEqual(box["out"], "WAKE " + json.dumps({"bot": "@bot4001", "project": "chan_D"}))   # remembered project
+        self.assertNotIn("secret plan", box["out"])   # the waker never gets message text
+        # the same batch doesn't wake Duet again while it hasn't been fetched (until REWAKE_S)
+        t.wake_at = time.time()
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "wake_duet", {})))
+        th.start(); time.sleep(2.5)
+        self.assertTrue(th.is_alive())
+        t.waker_gen += 1; th.join(5)   # (ends the wait)
+        self.assertTrue(box["out"].startswith("SUPERSEDED"), box["out"])
+        # Duet, woken, fetches with a short wait, and the waker counts as listening for the watchdog
+        self.assertTrue(self.call(tok, "next_events", {}).startswith("CHECK_TIMEOUT"))
+        got = self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 5})
+        self.assertIn("secret plan", got)
+        self.assertEqual(self.call(tok, "next_events", {"wait_s": 1}), "NO ACTIONS")
+        t.last_poll = 0.0; t.waker_poll = time.time()
+        self.assertIn("Claude Duet listening", t.status())
+        # a Claude Code router takes the bot over: the waker is told to stop
+        self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True})
+        self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))
+
+    def test_a_name_its_owner_chose_stays(self):
+        self.tg.names = {"4001": "Jarvis"}   # renamed in Telegram's Create Bot dialog
+        tok = self.login(); t = self.app.TENANTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertEqual(t.agent, "Claude Duet")
+        self.assertEqual(self.tg.by("4001", "setMyName"), [])   # neither Claude nor Claude Duet replaced it
+        self.assertEqual(len(self.tg.by("4001", "setMyProfilePhoto")), 2)   # the picture still follows the agent
+
     def test_a_claude_code_router_takes_over_from_duet(self):
         tok = self.login(); t = self.app.TENANTS["4001"]
         self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        # Duet is listening: a Claude Code session asks first, and moves the bot only once the person chose to
         out = self.call(tok, "router_setup", {"session_id": "session_B"})
+        self.assertTrue(out.startswith("LIVE_ELSEWHERE ") and json.loads(out[15:]) == {"bot": "@bot4001", "session": "Claude Duet"}, out)
+        self.assertTrue(t.duet())
+        out = self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True})
         self.assertFalse(t.duet())
         self.assertIn("create_session", out)   # the owner's DM gets a worker again
         self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude")   # and the bot is Claude's again
         self.assertEqual(t.agent, "Claude")
+
+    def test_a_router_whose_bot_moved_away_is_told_so(self):
+        tok = self.login()
+        self.call(tok, "router_setup", {"session_id": "session_A"})
+        self.call(tok, "next_events", {})   # the first call asks for the timeout
+        box = {}
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 20})))
+        th.start(); time.sleep(0.5)
+        self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True})
+        self.call(tok, "next_events", {"wait_s": 1})   # the new session starts listening
+        th.join(10)
+        self.assertTrue(box["out"].startswith("MOVED "), box["out"])
+        self.assertEqual(json.loads(box["out"][6:].split("\n")[0]), {"bot": "@bot4001", "session": "https://claude.ai/code/session_B"})
 
 
 if __name__ == "__main__":

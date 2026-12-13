@@ -54,10 +54,24 @@ def generates_avatars():
     # platforms that supply their own image don't regenerate, nor do platforms without a generator
     return not own_avatar() and avatar.has_avatar(platform())
 
+DEFAULT_NAMES = set(PLATFORM_NAMES.values()) | {"Switchboard", ""}   # names we gave, never the owner
+
+def _named_by_owner():
+    """True when the bot's current name is one its owner chose (in Telegram's Create Bot dialog, or @BotFather), not
+    one of ours: then the agent's name never replaces it. A failed read counts as ours (the old behavior)."""
+    try: r = (call("getMyName") or {}).get("result")
+    except Exception: return False
+    return isinstance(r, dict) and str(r.get("name") or "").strip() not in DEFAULT_NAMES
+
 def setup_identity(a, force=False):
-    """One-time bot identity on first setup: its name (see own_name) + avatar (platform image if given, else generated)."""
+    """Bot identity on first setup and when the agent changes: its name (see own_name) + avatar (platform image if
+    given, else generated). The name follows the agent only while it's one of our defaults (or the agent has its own
+    name, like a Muse its owner named): a name the owner chose stays."""
     if a.get("identity_set") and not force: return
-    try: call("setMyName", name=own_name())
+    name = own_name()
+    try:
+        if name in DEFAULT_NAMES and _named_by_owner(): print("keeping the name its owner gave the bot", file=sys.stderr, flush=True)
+        else: call("setMyName", name=name)
     except Exception as e: print(f"setMyName failed: {e}", file=sys.stderr, flush=True)
     set_avatar()
     a["identity_set"] = True; save(a)

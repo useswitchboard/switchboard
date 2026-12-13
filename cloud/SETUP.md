@@ -46,8 +46,10 @@ When they say done, check that the Switchboard tools are there (ToolSearch "Swit
 
 ## 3. Claude: be the bot's router
 
-1. Start right away: call `get_session` with no session_id, pass its id to the Switchboard `router_setup` tool, and do any ACTIONS it returns.
-2. Tell the person in one line: "✅ Switchboard is running. Message your bot in Telegram (or your agent in WhatsApp), and keep this session open."
+One Telegram bot is one agent: this session runs one bot. The connector can run several (one per session), and adds a bot without signing in again.
+
+1. Start right away: call `get_session` with no session_id, and pass its id to the Switchboard `router_setup` tool. If it starts with `RUNNING @<bot>`, that's this session's bot: do any ACTIONS it returns. Any other answer (the connector has no bot yet, several, or the bot runs in another session): load the Switchboard `bots` tool (ToolSearch "Switchboard bots") and do as its description says, then go on here.
+2. Tell the person in one line: "✅ Switchboard is running. Message @<bot> in Telegram (or your agent in WhatsApp), and keep this session open."
 3. If you haven't shown the environment card yet in this chat (you already had the connector), show it now, as in section 2, without waiting on it.
 4. Start the `next_events` loop, following the guide in `next_events`' description, and keep it running.
 
@@ -68,18 +70,12 @@ Show the person this, and stop:
 
 ## 6. Claude Duet: answer the bot yourself
 
-You can't create Claude Code sessions, so you are the bot's router and you answer its chats yourself. While a Switchboard call is open you can't do anything else, so the router gets a channel of its own:
+You can't create Claude Code sessions or wait for messages, so you answer the bot's chats yourself, right here, and a small Claude Code session (the waker) wakes you when messages arrive:
 
-0. **The router's channel.** If you're in your main thread (or any channel other than the one described here), create a channel named "switchboard-router" with the topic "Routes my Telegram bot's messages", the envelope (mail) icon and the color sky, filed under a channel-list group named "Switchboard" (create the group if it doesn't exist). Then tell the person in one line: "Open #switchboard-router and paste the same setup link there." and stop. If you're already in that channel, go on.
-
-1. **The connector.** If you don't have the Switchboard tools (ToolSearch "Switchboard next_events"), send the person exactly this, and wait for "done":
+1. **The connector.** If you don't have the Switchboard tools (ToolSearch "Switchboard router_setup"), send the person exactly this, and wait for "done":
    > [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}): tap Connect, and pick Telegram or WhatsApp.
-
-   If you already had them, they may belong to a bot this person runs with Claude Code: say in one line that this moves that bot to you, and wait for their yes.
-2. Call the Switchboard `router_setup` tool with `{"session_id": "duet", "agent": "duet"}`. Its description has the rules for answering: follow them from now on.
-3. Create a routine that runs every hour, in this channel, with the message: "Resume the Switchboard loop: call Switchboard next_events now." It brings the loop back after Duet replaces this channel's session.
-4. Tell the person in one line: "✅ Switchboard is running. Message your bot in Telegram (or your agent in WhatsApp)."
-5. Start the loop: call `next_events`, answer each ANSWER block as `router_setup`'s description says, and call `next_events` again. Never end a turn without a `next_events` call open or a one-off scheduled message to yourself that resumes the loop.
+2. Call the Switchboard `router_setup` tool with `{"session_id": "duet", "agent": "duet"}`, and from then on follow its description: it has the setup's next step (the waker's Start card) and the rules for answering. If it doesn't start with `RUNNING @<bot>` (the connector has no bot for you yet, several, or the bot runs in a Claude Code session), do as the Switchboard `bots` tool's description says: you get a bot of your own without signing in again.
+3. Tell the person in one line: "✅ Switchboard is running. Message @<bot> in Telegram (or your agent in WhatsApp)."
 
 ## Rules
 

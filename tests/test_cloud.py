@@ -36,6 +36,9 @@ class FakeH(BaseHTTPRequestHandler):
         if method == "getMe": res = {"id": int(bot), "is_bot": True, "username": f"bot{bot}",
                                      "can_read_all_group_messages": any(m == "setMySettings" for b, m, _ in self.server.calls if b == bot)}
         elif method == "getManagedBotToken": res = f"{p['user_id']}:token-of-{p['user_id']}"
+        elif method == "getMyName":   # the last name set, else the one the bot was created with
+            set_ = [q["name"] for b, m, q in self.server.calls if b == bot and m == "setMyName"]
+            res = {"name": set_[-1] if set_ else getattr(self.server, "names", {}).get(bot, "Claude")}
         elif method in ("getMyDescription",): res = {"description": ""}
         elif method in ("getMyShortDescription",): res = {"short_description": ""}
         elif method in ("sendMessage", "sendRichMessage", "sendDocument", "sendPhoto"): res = {"message_id": mid}
@@ -200,6 +203,7 @@ def _run():
     # setup also opens the owner's DM session ahead of time; "ready" comes once its route is set, so their first
     # message goes straight to it (no "Starting a new session…" right after "I'm ready")
     out = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
+    assert out.startswith("RUNNING @bot2001\nACTIONS"), out   # the bot this session runs, then what to do
     assert "create_session" in out and '"key": "42"' in out and "NO MESSAGE YET" in out, out
     # the worker gets a card of values; its brief is fixed text in the connector's instructions
     assert "SWITCHBOARD WORKER" in out and "chat: 42" in out and "router session: session_A" in out, out
@@ -210,7 +214,7 @@ def _run():
     assert not n_ready()
     _mcp(base, tok42, "tools/call", {"name": "route_set", "arguments": {"key": "42", "session_id": "session_W42", "title": "Owner"}})
     again = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
-    assert again == "router set up", again    # the DM has its session now: nothing to create
+    assert again == "ALREADY_RUNNING @bot2001", again    # setup pasted again in the same session: nothing to create
     assert not n_ready()
     mine = [m["text"] for m in tg.by("2001", "sendMessage") if m["chat_id"] == "42"]
     assert mine[-1] == "🟢 I'm ready. Claude is listening: say hi!" and mine.count(mine[-1]) == 1
@@ -363,7 +367,7 @@ def _run_entry():
           "chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "text": "/start"}}).encode(),
           {"X-Telegram-Bot-Api-Secret-Token": t3.webhook_secret, "Content-Type": "application/json"})
     hi = tg.by("3001", "sendMessage")[-1]["text"]
-    assert hi == "⏳ Almost there: go back to your Claude Code session and say: done. I'll message you here when I'm ready.", hi
+    assert hi == "⏳ Almost there: go back to Claude and say: done. I'll message you here when I'm ready.", hi
     go = poll()["go"]
     c = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
     st, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": c, "client_id": cid,
@@ -410,8 +414,8 @@ def _run_entry():
     assert tg.by("1000", "editMessageText")[-1]["text"].startswith("Connect @bot3001 to the app at claude.ai?")
     mgr({"update_id": 24, "callback_query": {"id": "c", "data": f"go:{nonce}:3001", "from": {"id": 50}, "message": {"chat": {"id": 50}, "message_id": 9}}})
     assert json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["status"] == "approved"   # the second tap was the approval
-    assert tg.by("1000", "editMessageText")[-1]["text"] == ("✅ Claude is connected to @bot3001.\n\nGo back to your Claude Code "
-        "session to finish (if it's waiting, say: done). @bot3001 will message you when it's ready.")   # what's next
+    assert tg.by("1000", "editMessageText")[-1]["text"] == ("✅ Claude is connected to @bot3001.\n\nGo back to Claude "
+        "to finish (if it's waiting, say: done). @bot3001 will message you when it's ready.")   # what's next
 
     # 4. the same from Grok Bot: its sign-in names Grok Bot, and there's no extra step to take
     code, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [GROK_CB]}).encode(), {"Content-Type": "application/json"})
@@ -469,7 +473,9 @@ def _run_forget():
         assert set(app.TENANTS) == {"3002"} and set(app._registry()) == {"3002"}
         assert app._wa_agents() == {"78": "wa78"}
         assert app.AUTH.creator("3001") is None and app.AUTH.creator("3002") == "6"
-        assert {t["bot"] for t in app.AUTH._load()["tokens"].values()} == {"3002"}
+        # tokens from before grants were migrated: each now has a grant holding its bot, and only 3002's is left
+        d_ = app.AUTH._load()
+        assert {b for t in d_["tokens"].values() for b in d_["grants"][t["grant"]]["bots"]} == {"3002"}
         assert not os.path.exists(os.path.join(app.BASE, "bots", "3001")) and not os.path.exists(os.path.join(app.BASE, "bots", "wa77"))
     finally:
         for t in app.TENANTS.values(): t.stop()

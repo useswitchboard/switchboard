@@ -91,7 +91,7 @@ class TestReconnect(unittest.TestCase):
         # a new sign-in picks the bot: the manager says where the setup goes on
         tok = self.login(pick="3001")
         edit = self.tg.by("1000", "editMessageText")[-1]["text"]
-        self.assertTrue(edit.startswith("✅ Claude is connected to @bot3001.\n\nGo back to your Claude Code session"), edit)
+        self.assertTrue(edit.startswith("✅ Claude is connected to @bot3001.\n\nGo back to Claude to finish"), edit)
         T._until(lambda: t.reconnecting())
 
         # the old router isn't reported down while a new one is on its way

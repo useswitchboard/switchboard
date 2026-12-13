@@ -11,9 +11,13 @@ claude.ai's connector flow (MCP authorization spec):
   4. The page polls /authorize/poll with its own page secret; once approved it goes to redirect_uri?code=…&state=….
   5. claude.ai trades the code at /token (PKCE checked) for an access token and a refresh token.
 
-Which bot: one server runs many bots. A person may connect a bot they own (the relay's access.json "owner") or,
-before anyone has claimed it, one they created through the manager bot. With several, the manager bot asks which.
-Each token is bound to that bot. Tokens are random, stored as SHA-256 hashes in <cloud state>/oauth.json.
+Which bots: one server runs many bots, and one bot answers to one agent. A person may connect a bot they own (the
+relay's access.json "owner") or, before anyone has claimed it, one they created through the manager bot. With several,
+the manager bot asks which. A sign-in is a grant: its access and refresh tokens share it, and it holds a set of bots.
+The sign-in's bot is the first; the agent adds more without signing in again (add_bot, cloud/bots.py): a bot created
+from the link it shows joins the grant, and one of the person's other bots joins once they confirm it in Telegram.
+So one connector per account runs several bots, one per agent session. Tokens are random, stored as SHA-256 hashes
+in <cloud state>/oauth.json.
 
 Which agent: Grok Bot's connector registers Cursor's callback. Muse has no MCP, but its connections do OAuth with
 dynamic registration; its setup prompt names the resource <public>/muse, so its tokens are marked "muse" and work on
@@ -77,11 +81,33 @@ class OAuth:
         self.done = {}     # nonce -> {agent, name, user, exp}: sign-ins that went through, so tapping the link again says so
         self.whatsapp = whatsapp   # offer "Log in with WhatsApp" (a code sent to the agent)
         self.wa_tries = {}         # tenant id -> [times of wrong codes]
+        self.adds = {}             # request id -> a bot being added to a grant (start_add); kept in memory for LOGIN_TTL
+        self._migrate()
 
     # ------------------------------------------------------------ storage
     def _load(self):
         try: return json.load(open(self.file))
-        except Exception: return {"clients": {}, "tokens": {}, "creators": {}}
+        except Exception: return {"clients": {}, "tokens": {}, "creators": {}, "grants": {}}
+
+    def _migrate(self):
+        """Tokens from before grants named one bot each: give each sign-in (its access and refresh tokens, which share
+        app, person, bot and agent) a grant holding that bot."""
+        with _lock:
+            d = self._load(); grants = d.setdefault("grants", {}); made = {}
+            for t in d["tokens"].values():
+                if t.get("grant"): continue
+                bot = t.get("bot") or self.default_bot
+                k = (t.get("client_id"), t.get("user"), bot, t.get("platform"))
+                if k not in made:
+                    made[k] = "g_" + secrets.token_urlsafe(12)
+                    grants[made[k]] = {"user": t.get("user"), "client_id": t.get("client_id"), "platform": t.get("platform"),
+                                       "bots": [bot] if bot else []}
+                t["grant"] = made[k]; t.pop("bot", None)
+            if made: self._save(d)
+
+    def _bots(self, d, t):
+        """The bots a token's grant holds, oldest first."""
+        return list((d.get("grants", {}).get(t.get("grant")) or {}).get("bots") or [])
 
     def _save(self, d):
         tmp = self.file + ".tmp"
@@ -118,8 +144,8 @@ class OAuth:
         """"Claude", "Grok Bot" or "Muse": the agent a bot was connected to (its tokens say so), or None if never."""
         bot_id, d = str(bot_id), self._load()
         if d.get("agents", {}).get(bot_id): return d["agents"][bot_id]
-        for t in d["tokens"].values():
-            if (t.get("bot") or self.default_bot) == bot_id: return AGENTS.get(t.get("platform"), "Claude")
+        for g in d.get("grants", {}).values():
+            if bot_id in (g.get("bots") or []): return AGENTS.get(g.get("platform"), "Claude")
         return None
 
     def get_bot_token(self, bot_id):
@@ -142,17 +168,23 @@ class OAuth:
             d = self._load(); d["creators"][str(bot_id)] = str(user_id); self._save(d)
 
     def revoke_bot(self, bot_id):
-        """Revoke every token, code and sign-in on the way for this bot, and forget which agent it answers to.
-        Returns how many tokens were revoked."""
+        """Take this bot out of every grant, and forget which agent it answers to. A grant left with no bot is revoked
+        (its tokens stop working); codes and sign-ins on the way for this bot are dropped. Returns how many tokens
+        stopped working."""
         bot_id = str(bot_id)
-        theirs = lambda x: (x.get("bot") or self.default_bot) == bot_id
         for k, c in list(self.codes.items()):
-            if theirs(c): self.codes.pop(k, None)
+            if c.get("bot") == bot_id: self.codes.pop(k, None)
         for k, lg in list(self.logins.items()):
-            if lg.get("bot") and theirs(lg): self.logins.pop(k, None)
+            if lg.get("bot") == bot_id: self.logins.pop(k, None)
+        for k, a in list(self.adds.items()):
+            if a.get("bot") == bot_id: self.adds.pop(k, None)
         with _lock:
-            d = self._load(); n = len(d["tokens"])
-            d["tokens"] = {h: t for h, t in d["tokens"].items() if not theirs(t)}
+            d = self._load(); n = len(d["tokens"]); grants = d.setdefault("grants", {})
+            for gid, g in list(grants.items()):
+                if bot_id not in (g.get("bots") or []): continue
+                g["bots"] = [b for b in g["bots"] if b != bot_id]
+                if not g["bots"]: grants.pop(gid)
+            d["tokens"] = {h: t for h, t in d["tokens"].items() if t.get("grant") in grants}
             d.get("agents", {}).pop(bot_id, None)
             self._save(d)
         return n - len(d["tokens"])
@@ -210,6 +242,7 @@ class OAuth:
         if "callback_query" in u:
             cq = u["callback_query"]; data = cq.get("data") or ""; uid = str(cq["from"]["id"])
             if data.startswith("m:"): return self._manage(cq, uid, data)
+            if data.startswith("add:"): return self._confirm_add(cq, uid, data[4:])
             verb, _, rest = data.partition(":")
             nonce, _, bid = rest.partition(":")
             lg = self.logins.get(nonce)
@@ -282,7 +315,7 @@ class OAuth:
         if msg:   # an existing bot was picked: Telegram opens nothing, so say where the setup goes on
             text += "\n\n" + {"Grok Bot": "",   # Grok Bot goes on with the setup by itself
                                 "Muse": "Go back to Muse to finish the setup. "}.get(
-                agent, "Go back to your Claude Code session to finish (if it's waiting, say: done). ") + \
+                agent, "Go back to Claude to finish (if it's waiting, say: done). ") + \
                 f"@{name} will message you when it's ready."
         if not notify: pass
         elif msg: self._tg("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"), text=text)
@@ -307,14 +340,83 @@ class OAuth:
                 return lg.get("agent") or "Claude"
         return None
 
+    # ------------------------------------------------------------ adding a bot to a grant, without signing in again
+    def start_add(self, grant, bot=None, duet=False):
+        """The agent behind `grant` asks for another bot (cloud/bots.py add_bot). Without `bot`: a new one, created
+        from the link returned, joins the grant when the person creates it (resume_add). With `bot` (one of the
+        person's own, not in the grant): the manager bot asks them to confirm, naming the app and its host, as a sign-in
+        does. Returns {"id", "link"} or {"id", "bot"}; raises ValueError with what to tell the person."""
+        uid, agent = str(grant["user"]), AGENTS.get(grant["platform"], "Claude")
+        if not self.manager_username or not uid.isdigit():
+            raise ValueError("adding a Telegram bot needs a Telegram sign-in: this connector was signed in with WhatsApp")
+        now = time.time()
+        self.adds = {k: a for k, a in self.adds.items() if a["exp"] > now}
+        if len(self.adds) >= MAX_LOGINS: raise ValueError("too many bots are being added right now: try again in a few minutes")
+        rid = "r_" + secrets.token_urlsafe(9)
+        a = {"grant": grant["id"], "user": uid, "agent": agent, "host": grant["host"], "exp": now + LOGIN_TTL, "status": "waiting"}
+        if bot is None:
+            link = self.create_link("Claude Duet" if duet and agent == "Claude" else agent)
+            a.update(kind="new", suggested=link.split("/")[-1].split("?")[0].lower())
+            self.adds[rid] = a
+            self.step(uid, f"asked {agent} for another bot")
+            return {"id": rid, "link": link}
+        mine = dict(self.bots_for(uid))
+        if bot not in mine: raise ValueError(f"{bot} isn't one of your bots")
+        if self.agent_of(bot) not in (None, agent): raise ValueError(f"@{mine[bot]} is connected to {self.agent_of(bot)}")
+        a.update(kind="existing", bot=bot, name=mine[bot])
+        self.adds[rid] = a
+        r = self.tell(uid, f"Connect @{mine[bot]} to the {agent} app at {grant['host']}? It gets full control of the bot.\n\n"
+                           f"Only if you just asked {agent} for this yourself.", what="add-a-bot confirmation",
+                      reply_markup={"inline_keyboard": [[{"text": f"✅ Connect @{mine[bot]}", "callback_data": f"add:{rid}"}]]})
+        if not r.get("ok"): self.adds.pop(rid, None); raise ValueError("the Switchboard manager bot couldn't message you: open it in Telegram, tap Start, and try again")
+        self.step(uid, f"asked {agent} to connect an existing bot", bot)
+        return {"id": rid, "bot": bot}
+
+    def add_state(self, rid, grant_id):
+        """A request start_add made for this grant: {"status": "waiting"|"done"|"expired", "bot"}, or None."""
+        a = self.adds.get(rid or "")
+        if not a or a["grant"] != grant_id: return None
+        if a["status"] == "waiting" and a["exp"] < time.time(): a["status"] = "expired"
+        return {"status": a["status"], "bot": a.get("bot")}
+
+    def _finish_add(self, a, bot_id, name):
+        if not self.add_to_grant(a["grant"], bot_id, a["agent"]): a["status"] = "expired"; return False
+        a.update(status="done", bot=str(bot_id), name=name)
+        self.step(a["user"], f"added a bot to {a['agent']}", bot_id)
+        return True
+
+    def resume_add(self, uid, bot_id, username):
+        """A bot was just created by uid: if an agent is waiting for a new bot from this person, it joins that grant.
+        The request whose suggested username it kept wins, else the newest. Returns the agent, else None."""
+        now, uid = time.time(), str(uid)
+        waiting = [a for a in self.adds.values() if a["kind"] == "new" and a["status"] == "waiting" and a["user"] == uid and a["exp"] > now]
+        if not waiting: return None
+        a = next((a for a in waiting if a["suggested"] == str(username or "").lower()), max(waiting, key=lambda a: a["exp"]))
+        return a["agent"] if self._finish_add(a, bot_id, username or str(bot_id)) else None
+
+    def _confirm_add(self, cq, uid, rid):
+        a, msg = self.adds.get(rid), cq.get("message") or {}
+        ok = a and a["kind"] == "existing" and a["status"] == "waiting" and a["exp"] > time.time() and a["user"] == uid
+        if not ok:
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired. Ask your agent again."); return
+        if a["bot"] not in dict(self.bots_for(uid)) or self.agent_of(a["bot"]) not in (None, a["agent"]):
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
+        self._tg("answerCallbackQuery", callback_query_id=cq["id"])
+        if not self._finish_add(a, a["bot"], a["name"]): return
+        self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
+                 text=f"✅ {a['agent']} is connected to @{a['name']}. Go back to {a['agent']} to finish.")
+        if self.on_connected: self.on_connected(a["bot"], a["agent"])
+
     # Telegram Web K (web.telegram.org/k/) can't open t.me/newbot links (it shows a t.me page instead); Web A and the apps can
     WEB_K_HINT = "\n\nOn web.telegram.org/k? Switch to version A first (☰ menu → Switch to A version)."
 
     def create_link(self, agent=None):
         """t.me link that opens Telegram's Create Bot dialog, managed by our manager bot, with a free-to-edit suggestion
         named after the agent the bot is for (Switchboard when no sign-in is waiting for it)."""
-        name = {"Grok Bot": "GrokBot", "Claude": "Claude", "Muse": "Muse"}.get(agent, "Switchboard")
-        return f"https://t.me/newbot/{self.manager_username}/{name.lower()}_{secrets.token_hex(3)}_bot?name={name}"
+        name, user = {"Grok Bot": ("GrokBot", "grokbot"), "Claude": ("Claude", "claude"), "Claude Duet": ("Claude Duet", "duet"),
+                      "Muse": ("Muse", "muse")}.get(agent, ("Switchboard", "switchboard"))
+        return (f"https://t.me/newbot/{self.manager_username}/{user}_{secrets.token_hex(3)}_bot?"
+                + urllib.parse.urlencode({"name": name}, quote_via=urllib.parse.quote))
 
     def _welcome(self, chat, uid):
         bots = self.bots_for(uid)
@@ -622,23 +724,39 @@ class OAuth:
             calc = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
             if not verifier or not secrets.compare_digest(calc, c["challenge"]): return 400, {"error": "invalid_grant"}
             self.step(c["user"], f"agent signed in ({c.get('platform') or self._platform_of(c['client_id'])})", c["bot"])
-            return 200, self._issue(c["client_id"], c["user"], c["bot"], c.get("platform"))
+            return 200, self._issue(c["client_id"], c["user"], c.get("platform"), bot=c["bot"])
         if gt == "refresh_token":
             rt = f.get("refresh_token", "")
+            if not self._load()["tokens"].get(self._h(rt), {}).get("grant", True): self._migrate()
             with _lock:
                 d = self._load(); t = d["tokens"].get(self._h(rt))
                 if not t or t["kind"] != "refresh" or t["exp"] < time.time() or (f.get("client_id") and f["client_id"] != t["client_id"]):
                     return 400, {"error": "invalid_grant"}
+                if t.get("grant") not in d.get("grants", {}): return 400, {"error": "invalid_grant"}
                 del d["tokens"][self._h(rt)]; self._save(d)   # rotate
-            return 200, self._issue(t["client_id"], t["user"], t.get("bot") or self.default_bot, t.get("platform"))
+            return 200, self._issue(t["client_id"], t["user"], t.get("platform"), grant=t["grant"])
         return 400, {"error": "unsupported_grant_type"}
 
     def check(self, auth_header):
-        """(Telegram user id, bot id) behind a valid access token, or None."""
+        """(Telegram user id, its first bot id) behind a valid access token, or None."""
+        g = self.grant(auth_header)
+        return (g["user"], (g["bots"] or [None])[0]) if g else None
+
+    def grant(self, auth_header):
+        """{"id", "user", "bots", "platform", "host"} behind a valid access token, or None. "bots" are the bots it may
+        drive, oldest first; "host" is where its sign-in went (e.g. claude.ai), as the manager bot names it."""
         if not (auth_header or "").startswith("Bearer "): return None
-        t = self._load()["tokens"].get(self._h(auth_header[7:].strip()))
+        h = self._h(auth_header[7:].strip())
+        d = self._load(); t = d["tokens"].get(h)
+        if t and not t.get("grant"):   # saved before grants (a snapshot restored after start): migrate it now
+            self._migrate(); d = self._load(); t = d["tokens"].get(h)
         if not t or t["kind"] != "access" or t["exp"] < time.time(): return None
-        return t["user"], t.get("bot") or self.default_bot
+        g = d.get("grants", {}).get(t.get("grant"))
+        if not g: return None
+        uris = (d["clients"].get(t.get("client_id")) or {}).get("redirect_uris") or []
+        host = (urllib.parse.urlsplit(uris[0]).hostname or "").lower() if uris else ""
+        return {"id": t["grant"], "user": t["user"], "bots": list(g.get("bots") or []),
+                "platform": t.get("platform") or "claude", "host": host or "an unknown address"}
 
     def platform(self, auth_header):
         """"grokbot" or "muse" when the token went to that agent, else "claude"."""
@@ -652,18 +770,35 @@ class OAuth:
         return "grokbot" if any(h == "cursor.com" or h.endswith(".cursor.com") for h in hosts) else "claude"
 
     # ------------------------------------------------------------ helpers
-    def _issue(self, client_id, user, bot, platform=None):
+    def _issue(self, client_id, user, platform=None, bot=None, grant=None):
+        """An access and a refresh token for a new grant holding `bot` (a sign-in), or for an existing grant (a refresh)."""
         at, rt, now = secrets.token_urlsafe(32), secrets.token_urlsafe(32), time.time()
         platform = platform or self._platform_of(client_id)
         with _lock:
-            d = self._load()
+            d = self._load(); grants = d.setdefault("grants", {})
             d["tokens"] = {k: v for k, v in d["tokens"].items() if v["exp"] > now}
+            if not grant:
+                grant = "g_" + secrets.token_urlsafe(12)
+                grants[grant] = {"user": user, "client_id": client_id, "platform": platform, "bots": [str(bot)] if bot else []}
+            live = {v.get("grant") for v in d["tokens"].values()}   # a grant whose tokens all expired is gone
+            d["grants"] = {k: g for k, g in grants.items() if k in live or k == grant}
             if client_id in d["clients"]: d["clients"][client_id]["used"] = int(now)   # kept: it signed someone in
-            d["tokens"][self._h(at)] = {"kind": "access", "client_id": client_id, "user": user, "bot": bot, "platform": platform, "exp": now + ACCESS_TTL}
-            d["tokens"][self._h(rt)] = {"kind": "refresh", "client_id": client_id, "user": user, "bot": bot, "platform": platform, "exp": now + REFRESH_TTL}
+            for tok, kind, ttl in ((at, "access", ACCESS_TTL), (rt, "refresh", REFRESH_TTL)):
+                d["tokens"][self._h(tok)] = {"kind": kind, "client_id": client_id, "user": user, "grant": grant,
+                                             "platform": platform, "exp": now + ttl}
             self._save(d)
         self.log(f"oauth: tokens issued ({platform})")
         return {"access_token": at, "token_type": "Bearer", "expires_in": ACCESS_TTL, "refresh_token": rt, "scope": "switchboard"}
+
+    def add_to_grant(self, grant_id, bot_id, agent):
+        """Put a bot in a grant (it's added last) and note that it answers to this agent. False if the grant is gone."""
+        with _lock:
+            d = self._load(); g = d.get("grants", {}).get(grant_id)
+            if not g: return False
+            if str(bot_id) not in g["bots"]: g["bots"].append(str(bot_id))
+            d.setdefault("agents", {})[str(bot_id)] = agent
+            self._save(d)
+        return True
 
     @staticmethod
     def _redirect(uri, **params):
