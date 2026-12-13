@@ -96,6 +96,11 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         for leak in ("4321", "chairs", "Shop staff", "Staff"):
             self.assertNotIn(leak, everything)
 
+    def test_next_events_is_reported_only_when_it_fails(self):
+        for err in (None, "cancelled", "internal"):
+            self.an.tool_call("tg:1", {}, "next_events", None, time.time(), err)
+        self.assertEqual([e["properties"]["$mcp_error_type"] for e in self.events("$mcp_tool_call")], ["internal"])
+
     def test_ready_notice_is_reported(self):
         self.set_up()
         T._until(lambda: self.events("sb_ready_notice"))
