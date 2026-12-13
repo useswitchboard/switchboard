@@ -39,7 +39,8 @@ ADD_BOT_TOOL = {
                    "says what to do with each.",
     "inputSchema": {"type": "object", "properties": {
         "bot": {"type": "string", "description": "@username of one of your bots this connector can't use yet (a BOT line with \"connected\": false)"},
-        "request": {"type": "string", "description": "the request id from CREATE or CONFIRM: wait for it"}}},
+        "request": {"type": "string", "description": "the request id from CREATE or CONFIRM: wait for it"},
+        "agent": {"type": "string", "description": "\"duet\" if you are Claude Duet: the new bot is named Claude Duet"}}},
     "title": "Add a bot",
     "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False}}
 
@@ -80,7 +81,7 @@ def _find(want, ids, tenants):
     return None
 
 
-def add_bot(auth, grant, tenants, ping, bot=None, request=None):
+def add_bot(auth, grant, tenants, ping, bot=None, request=None, agent=None):
     if request:
         end, last = time.time() + WAIT, time.time()
         while True:
@@ -98,7 +99,7 @@ def add_bot(auth, grant, tenants, ping, bot=None, request=None):
         if bid in grant["bots"]: return "ADDED " + _name(tenants.get(bid), bid)
         r = auth.start_add(grant, bot=bid)
         return "CONFIRM " + json.dumps({"bot": _name(tenants.get(bid), bid), "request": r["id"]})
-    r = auth.start_add(grant)
+    r = auth.start_add(grant, duet=str(agent or "").lower() == "duet")
     return "CREATE " + json.dumps({"link": r["link"], "request": r["id"]})
 
 

@@ -107,6 +107,19 @@ class TestDuet(unittest.TestCase):
         self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude")   # and the bot is Claude's again
         self.assertEqual(t.agent, "Claude")
 
+    def test_a_router_whose_bot_moved_away_is_told_so(self):
+        tok = self.login()
+        self.call(tok, "router_setup", {"session_id": "session_A"})
+        self.call(tok, "next_events", {})   # the first call asks for the timeout
+        box = {}
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 20})))
+        th.start(); time.sleep(0.5)
+        self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True})
+        self.call(tok, "next_events", {"wait_s": 1})   # the new session starts listening
+        th.join(10)
+        self.assertTrue(box["out"].startswith("MOVED "), box["out"])
+        self.assertEqual(json.loads(box["out"][6:].split("\n")[0]), {"bot": "@bot4001", "session": "https://claude.ai/code/session_B"})
+
 
 if __name__ == "__main__":
     unittest.main()

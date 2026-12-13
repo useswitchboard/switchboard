@@ -527,11 +527,16 @@ class Tenant:
             self.gen += 1; me = self.gen
         for p in (W.INBOX, W.DONE, W.SIZECHECK):
             if not os.path.exists(p): open(p, "a").close()
-        end = time.time() + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
+        t_start = time.time()
+        end = t_start + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
         last_ping = time.time()
         while time.time() < end:
             self.last_poll = time.time()
             if self.gen != me:
+                at, where = getattr(self, "moved", (0, None))
+                if at > t_start:   # the person moved this bot to another session while this call waited
+                    return ("MOVED " + json.dumps({"bot": self.handle(), "session": where}) +
+                            "\nThe person moved this bot to another session. Stop the loop.")
                 return "SUPERSEDED: a newer next_events call is open. End your turn."
             done = W._int_file(W.DONE)
             if len(W._lines()) > done:
@@ -597,6 +602,7 @@ class Tenant:
         again = current == sid and state == "this" and not duet   # Duet's channel is replaced often: its setup is routine
         head = ("ALREADY_RUNNING " if again else "RUNNING ") + self.handle()
         if current != sid:
+            if current: self.moved = (time.time(), "Claude Duet" if duet else f"https://claude.ai/code/{sid}")
             # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
             # the old one's "back" is moot
             self.last_poll = 0.0; self.watch = {"since": time.time()}

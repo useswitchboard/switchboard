@@ -341,7 +341,7 @@ class OAuth:
         return None
 
     # ------------------------------------------------------------ adding a bot to a grant, without signing in again
-    def start_add(self, grant, bot=None):
+    def start_add(self, grant, bot=None, duet=False):
         """The agent behind `grant` asks for another bot (cloud/bots.py add_bot). Without `bot`: a new one, created
         from the link returned, joins the grant when the person creates it (resume_add). With `bot` (one of the
         person's own, not in the grant): the manager bot asks them to confirm, naming the app and its host, as a sign-in
@@ -355,7 +355,7 @@ class OAuth:
         rid = "r_" + secrets.token_urlsafe(9)
         a = {"grant": grant["id"], "user": uid, "agent": agent, "host": grant["host"], "exp": now + LOGIN_TTL, "status": "waiting"}
         if bot is None:
-            link = self.create_link(agent)
+            link = self.create_link("Claude Duet" if duet and agent == "Claude" else agent)
             a.update(kind="new", suggested=link.split("/")[-1].split("?")[0].lower())
             self.adds[rid] = a
             self.step(uid, f"asked {agent} for another bot")
@@ -413,8 +413,10 @@ class OAuth:
     def create_link(self, agent=None):
         """t.me link that opens Telegram's Create Bot dialog, managed by our manager bot, with a free-to-edit suggestion
         named after the agent the bot is for (Switchboard when no sign-in is waiting for it)."""
-        name = {"Grok Bot": "GrokBot", "Claude": "Claude", "Muse": "Muse"}.get(agent, "Switchboard")
-        return f"https://t.me/newbot/{self.manager_username}/{name.lower()}_{secrets.token_hex(3)}_bot?name={name}"
+        name, user = {"Grok Bot": ("GrokBot", "grokbot"), "Claude": ("Claude", "claude"), "Claude Duet": ("Claude Duet", "duet"),
+                      "Muse": ("Muse", "muse")}.get(agent, ("Switchboard", "switchboard"))
+        return (f"https://t.me/newbot/{self.manager_username}/{user}_{secrets.token_hex(3)}_bot?"
+                + urllib.parse.urlencode({"name": name}, quote_via=urllib.parse.quote))
 
     def _welcome(self, chat, uid):
         bots = self.bots_for(uid)

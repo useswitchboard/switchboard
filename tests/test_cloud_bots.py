@@ -70,6 +70,11 @@ class TestBots(unittest.TestCase):
     def bot_lines(self, out):
         return {json.loads(l[4:])["bot"]: json.loads(l[4:]) for l in out.splitlines() if l.startswith("BOT ")}
 
+    def test_claude_duets_new_bot_is_named_for_it(self):
+        tok = self.login()["access_token"]
+        link = json.loads(self.call(tok, "add_bot", {"agent": "duet"})[7:])["link"]
+        self.assertIn("/duet_", link); self.assertTrue(link.endswith("?name=Claude%20Duet"), link)
+
     def test_one_connector_runs_a_bot_per_session(self):
         app, t = self, self.login()
         tok = t["access_token"]
@@ -96,6 +101,7 @@ class TestBots(unittest.TestCase):
         out = self.call(tok, "add_bot", {})
         self.assertTrue(out.startswith("CREATE "), out)
         req = json.loads(out[7:]); self.assertTrue(req["link"].startswith("https://t.me/newbot/"))
+        self.assertIn("/claude_", req["link"]); self.assertTrue(req["link"].endswith("?name=Claude"))
         self.assertEqual(self.call(tok, "add_bot", {"request": req["request"]}), "WAITING " + json.dumps({"request": req["request"]}))
         self.create("5002")
         self.assertEqual(self.call(tok, "add_bot", {"request": req["request"]}), "ADDED @bot5002")

@@ -650,7 +650,9 @@ class H(BaseHTTPRequestHandler):
         bid, early = bots.resolve(grant, args, SESSIONS.get(key), TENANTS, name)
         if not bid and not early:
             early = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, grant, TENANTS, args.get("session_id")))
-        if early: return self._json({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": early}]}})
+        if early:
+            log(f"[account] {name} for user {grant['user']}: {early.split(chr(10))[0][:80]}")
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": early}]}})
         tenant = TENANTS.get(bid)
         if not tenant: return self._send(503, b'{"error":"bot not running"}')
         if key[1]:
@@ -758,7 +760,8 @@ class Account:
     def call_tool(self, name, args, ping, platform="claude"):
         args = dict(args or {})
         if name == "bots": return bots.list_bots(AUTH, self.grant, dict(TENANTS), args.get("session_id"))
-        out = bots.add_bot(AUTH, self.grant, dict(TENANTS), ping, bot=args.get("bot"), request=args.get("request"))
+        out = bots.add_bot(AUTH, self.grant, dict(TENANTS), ping, bot=args.get("bot"), request=args.get("request"),
+                          agent=args.get("agent"))
         if out.startswith("ADDED"): persist.save_now("cloud")
         return out
 
@@ -774,7 +777,7 @@ def _result_kind(res):
     c = (res.get("content") or [{}])[0]
     if c.get("type") != "text": return c.get("type") or "?"
     t = str(c.get("text", ""))
-    head = next((k for k in ("NO ACTIONS", "ACTIONS", "ROUTER_NOT_SET_UP", "CHECK_TIMEOUT", "SUPERSEDED") if t.startswith(k)), "text")
+    head = next((k for k in ("NO ACTIONS", "ACTIONS", "ROUTER_NOT_SET_UP", "CHECK_TIMEOUT", "SUPERSEDED", "MOVED") if t.startswith(k)), "text")
     return f"{head} ({len(t)} chars)"
 
 
