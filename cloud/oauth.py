@@ -243,6 +243,7 @@ class OAuth:
             cq = u["callback_query"]; data = cq.get("data") or ""; uid = str(cq["from"]["id"])
             if data.startswith("m:"): return self._manage(cq, uid, data)
             if data.startswith("add:"): return self._confirm_add(cq, uid, data[4:])
+            if data.startswith("pick:"): return self._picked(cq, uid, data[5:])
             verb, _, rest = data.partition(":")
             nonce, _, bid = rest.partition(":")
             lg = self.logins.get(nonce)
@@ -274,6 +275,8 @@ class OAuth:
             self.step(m["from"]["id"], "opened /mybots")
             text, kw = self._mybots_view(str(m["from"]["id"]))
             return self.tell(m["chat"]["id"], text, what="bot list", **kw)
+        if text.startswith("/start pick_"):   # the link an agent showed: the choice, again (or for the first time)
+            return self._pick_menu(text[len("/start pick_"):], str(m["from"]["id"]))
         if not text.startswith("/start login_"):   # someone found the manager bot on its own: offer a bot
             return self._welcome(m["chat"]["id"], str(m["from"]["id"]))
         nonce, uid = text[len("/start login_"):], str(m["from"]["id"])
@@ -389,7 +392,7 @@ class OAuth:
         """A bot was just created by uid: if an agent is waiting for a new bot from this person, it joins that grant.
         The request whose suggested username it kept wins, else the newest. Returns the agent, else None."""
         now, uid = time.time(), str(uid)
-        waiting = [a for a in self.adds.values() if a["kind"] == "new" and a["status"] == "waiting" and a["user"] == uid and a["exp"] > now]
+        waiting = [a for a in self.adds.values() if a["kind"] in ("new", "pick") and a["status"] == "waiting" and a["user"] == uid and a["exp"] > now]
         if not waiting: return None
         a = next((a for a in waiting if a["suggested"] == str(username or "").lower()), max(waiting, key=lambda a: a["exp"]))
         return a["agent"] if self._finish_add(a, bot_id, username or str(bot_id)) else None
@@ -406,6 +409,61 @@ class OAuth:
         self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
                  text=f"✅ {a['agent']} is connected to @{a['name']}. Go back to {a['agent']} to finish.")
         if self.on_connected: self.on_connected(a["bot"], a["agent"])
+
+    # ------------------------------------------------------------ choosing a session's bot, in Telegram
+    def start_pick(self, grant, session, options, duet=False):
+        """An agent session needs a bot and the person has to choose (cloud/bots.py choose): which of their bots it runs
+        (moving one from another session, or one not running), or a new one. The choice is theirs, in the manager bot,
+        so no agent can take a bot over by itself. options: [(bot id, @name, "move" | "use")]. Returns {"id", "link"}
+        (the link opens the manager bot with the choice); raises ValueError when there's no Telegram to ask in."""
+        uid, agent = str(grant["user"]), AGENTS.get(grant["platform"], "Claude")
+        if not self.manager_username or not uid.isdigit():
+            raise ValueError("choosing a bot in Telegram needs a Telegram sign-in")
+        now = time.time()
+        self.adds = {k: a for k, a in self.adds.items() if a["exp"] > now}
+        if len(self.adds) >= MAX_LOGINS: raise ValueError("too many bots are being added right now: try again in a few minutes")
+        for a in self.adds.values():   # one choice at a time per session: an older one for it is void
+            if a["kind"] == "pick" and a["grant"] == grant["id"] and a["session"] == session and a["status"] == "waiting":
+                a["status"] = "expired"
+        rid = "p_" + secrets.token_urlsafe(9)
+        new = self.create_link("Claude Duet" if duet and agent == "Claude" else agent)
+        self.adds[rid] = {"kind": "pick", "grant": grant["id"], "user": uid, "agent": agent,
+                          "label": "Claude Duet" if duet and agent == "Claude" else agent, "host": grant["host"], "exp": now + LOGIN_TTL, "status": "waiting", "session": session,
+                          "options": {str(b): [n, k] for b, n, k in options}, "new": new,
+                          "suggested": new.split("/")[-1].split("?")[0].lower()}
+        self._pick_menu(rid, uid)
+        self.step(uid, f"asked to choose a bot for {agent} ({len(options)} of theirs offered)")
+        return {"id": rid, "link": f"https://t.me/{self.manager_username}?start=pick_{rid}"}
+
+    def _pick_menu(self, rid, uid):
+        a = self.adds.get(rid or "")
+        if not a or a["kind"] != "pick" or a["user"] != uid or a["status"] != "waiting" or a["exp"] < time.time():
+            return self.tell(uid, "This request has expired. Ask your agent again.", what="pick expired")
+        rows = [[{"text": (f"↪️ Move @{n} here" if k == "move" else f"✅ Use @{n}"), "callback_data": f"pick:{rid}:{b}"}]
+                for b, (n, k) in a["options"].items()]
+        rows.append([{"text": "🤖 Create a new bot", "url": a["new"]}])
+        moving = [f"@{n}" for n, k in a["options"].values() if k == "move"]
+        text = (f"{a['label']} needs a bot for this session:\n{a['session']}\n\nWhich bot should it run?"
+                + (f"\n\nMoving {', '.join(moving)} here makes the session that runs it now stop answering it." if moving else "")
+                + f"\n\nFor the {a['agent']} app at {a['host']}. Only if you just set it up yourself.")
+        return self.tell(uid, text, what="choose-a-bot menu", reply_markup={"inline_keyboard": rows})
+
+    def _picked(self, cq, uid, rest):
+        rid, _, bid = rest.partition(":")
+        a, msg = self.adds.get(rid), cq.get("message") or {}
+        ok = a and a["kind"] == "pick" and a["status"] == "waiting" and a["exp"] > time.time() and a["user"] == uid
+        if not ok:
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired. Ask your agent again."); return
+        agent = a["agent"]
+        if bid not in a["options"] or bid not in dict(self.bots_for(uid)) or self.agent_of(bid) not in (None, agent):
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
+        self._tg("answerCallbackQuery", callback_query_id=cq["id"])
+        name, kind = a["options"][bid]
+        if not self.add_to_grant(a["grant"], bid, agent): a["status"] = "expired"; return
+        a.update(status="done", bot=bid, name=name)
+        self.step(uid, ("moved a bot to a session of " if kind == "move" else "picked a bot for ") + a["label"], bid)
+        self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
+                 text=f"✅ @{name} now runs in that {a['label']} session." + (" Its other session stops answering it." if kind == "move" else ""))
 
     # Telegram Web K (web.telegram.org/k/) can't open t.me/newbot links (it shows a t.me page instead); Web A and the apps can
     WEB_K_HINT = "\n\nOn web.telegram.org/k? Switch to version A first (☰ menu → Switch to A version)."

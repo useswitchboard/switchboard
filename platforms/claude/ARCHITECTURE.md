@@ -86,7 +86,7 @@ The session never ends a turn without a `next_events` call open. If errors keep 
 All state lives on the server, so a new session picks up where the old one stopped:
 
 - **The same session, after its container stopped:** open it and send "resume" (the watchdog's DM links it). Its next `next_events` call carries on.
-- **Another session:** paste the setup link there. The connector is already there, so `router_setup` finds the bot: if it's still running elsewhere, it answers `LIVE_ELSEWHERE` and the session asks the person whether to move the bot or create a new one (`add_bot`); a stopped session's bot moves at once, and the old one is told `MOVED`. Picking the same bot in a new sign-in ("Use @x") moves it too.
+- **Another session:** paste the setup link there. The connector is already there, so `router_setup` finds the bot: if it's still running in another session (or the person has several bots), it answers `CHOOSE` with a link, and the Switchboard manager bot asks the person in Telegram: move a bot here, use one that isn't running, or create a new one. The session waits for the tap (`router_setup` with `request`). A stopped session's bot moves at once. The session that loses a bot is told `MOVED`. Picking the same bot in a new sign-in ("Use @x") moves it too.
 
 Changes to the server's code reach every bot when the cloud is redeployed; the state is handed over to the new server (see [cloud/ARCHITECTURE.md](../../cloud/ARCHITECTURE.md#state)).
 
@@ -96,7 +96,7 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into a Claude Code cloud sessio
 
 1. Gives a link that adds the Switchboard connector. Signing in, the user picks Telegram (the manager bot creates their new bot) or WhatsApp (they paste their agent's key on the sign-in page).
 2. Shows the environment card that sets `MCP_TOOL_TIMEOUT=2400000`. Switchboard works with shorter waits until the variable reaches the session.
-3. Calls `get_session`, passes its id to `router_setup` (the bot says "🟢 I'm ready" in Telegram), names itself with the `TITLE` line (`set_session_title`, for example "Telegram Claude (@my_bot)"), and starts the `next_events` loop. That session now runs the bot. When it has to ask the person something (which bot, or whether to move one), it asks with options to tap (`AskUserQuestion`).
+3. Calls `get_session`, passes its id to `router_setup` (the bot says "🟢 I'm ready" in Telegram), names itself with the `TITLE` line (`set_session_title`, for example "Telegram Claude (@my_bot)"), and starts the `next_events` loop. That session now runs the bot. When there's a bot to choose, the person chooses in the manager bot in Telegram (`CHOOSE`), so no session takes a bot over by itself. A WhatsApp sign-in has no Telegram: there the session asks with options to tap (`AskUserQuestion`).
 
 ## Guides
 

@@ -92,28 +92,43 @@ class TestBots(unittest.TestCase):
         # setup pasted again in the same session
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_A"}).splitlines()[0], "ALREADY_RUNNING @bot5001")
 
-        # session B, same connector: the bot is live in A, so B is asked first and never takes it silently
-        out = self.call(tok, "router_setup", {"session_id": "session_B"})
-        self.assertEqual(json.loads(out[len("LIVE_ELSEWHERE "):]), {"bot": "@bot5001", "session": "https://claude.ai/code/session_A"})
-
-        # B asks for a new bot: a t.me/newbot link, one tap in Telegram, no sign-in
-        out = self.call(tok, "add_bot", {})
-        self.assertTrue(out.startswith("CREATE "), out)
-        req = json.loads(out[7:]); self.assertTrue(req["link"].startswith("https://t.me/newbot/"))
-        self.assertIn("/claude_", req["link"]); self.assertTrue(req["link"].endswith("?name=Claude"))
-        self.assertEqual(self.call(tok, "add_bot", {"request": req["request"]}), "WAITING " + json.dumps({"request": req["request"]}))
+        # session B, same connector: the bot is live in A, so the person chooses in Telegram, never the agent
+        out = self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True})   # take_over alone moves nothing
+        self.assertTrue(out.startswith("CHOOSE "), out)
+        req = json.loads(out[7:]); self.assertEqual(req["link"], f"https://t.me/bot1000?start=pick_{req['request']}")
+        menu = self.tg.by("1000", "sendMessage")[-1]
+        self.assertIn("needs a bot for this session:\nhttps://claude.ai/code/session_B", menu["text"])
+        rows = [r[0] for r in json.loads(menu["reply_markup"])["inline_keyboard"]]
+        self.assertEqual([r["text"] for r in rows], ["↪️ Move @bot5001 here", "🤖 Create a new bot"])
+        self.assertTrue(rows[1]["url"].startswith("https://t.me/newbot/") and rows[1]["url"].endswith("?name=Claude"))
+        self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]}),
+                         "WAITING " + json.dumps({"request": req["request"]}))
+        # someone else's tap does nothing
+        self.mgr({"update_id": 5, "callback_query": {"id": "z", "data": rows[0]["callback_data"], "from": {"id": U + 1}, "message": {"chat": {"id": U + 1}, "message_id": 1}}})
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]}).startswith("WAITING"))
+        # the person creates a new bot from the menu: B runs it, A keeps its own
         self.create("5002")
-        self.assertEqual(self.call(tok, "add_bot", {"request": req["request"]}), "ADDED @bot5002")
+        out = self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]})
+        self.assertEqual(out, 'RUNNING @bot5002\nTITLE "Telegram Claude (@bot5002)"')
         self.assertEqual(self.app.TENANTS["5002"].agent, "Claude")   # it answers to Claude, as a sign-in's bot would
         self.assertEqual(self.app.AUTH.grant(f"Bearer {tok}")["bots"], ["5001", "5002"])
+        self.assertEqual(self.app.TENANTS["5001"].R.router.config_()["session_id"], "session_A")
+        # the same request again (a wait cut after the tap, say) just finds the bot running here
+        self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]}).splitlines()[0], "ALREADY_RUNNING @bot5002")
+        self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_B", "request": "p_nope"}), "EXPIRED")
 
-        # two bots now: a call that doesn't say which can't guess
-        out = self.call(tok, "router_setup", {"session_id": "session_B"})
-        self.assertTrue(out.startswith("WHICH_BOT\n"), out)
-        self.assertEqual(set(self.bot_lines(out)), {"@bot5001", "@bot5002"})
-        self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_B", "bot": "@bot5002"}).startswith("RUNNING @bot5002"))
-        # A's router_setup without a bot still finds A's own bot (after compaction, say)
+        # each session's router_setup finds its own bot (after compaction, say)
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_A"}).splitlines()[0], "ALREADY_RUNNING @bot5001")
+        self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_B"}).splitlines()[0], "ALREADY_RUNNING @bot5002")
+        # session C: both bots are live, so both can be moved; the person moves @bot5001 there
+        out = self.call(tok, "router_setup", {"session_id": "session_C"})
+        req = json.loads(out[7:])
+        rows = [r[0] for r in json.loads(self.tg.by("1000", "sendMessage")[-1]["reply_markup"])["inline_keyboard"]]
+        self.assertEqual([r["text"] for r in rows], ["↪️ Move @bot5001 here", "↪️ Move @bot5002 here", "🤖 Create a new bot"])
+        self.mgr({"update_id": 6, "callback_query": {"id": "w", "data": rows[0]["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 3}}})
+        self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_C", "request": req["request"]}).splitlines()[0], "RUNNING @bot5001")
+        self.assertTrue(self.tg.by("1000", "editMessageText")[-1]["text"].startswith("✅ @bot5001 now runs in that Claude session."))
+        self.assertEqual(self.app.TENANTS["5001"].R.router.config_()["session_id"], "session_C")
         self.assertTrue(self.call(tok, "next_events", {}).startswith("WHICH_BOT"))
         self.assertTrue(self.call(tok, "next_events", {"bot": "@bot5002"}).startswith("CHECK_TIMEOUT"))
         self.assertTrue(self.call(tok, "next_events", {"bot": "bot5001"}).startswith("CHECK_TIMEOUT"))   # "@" optional

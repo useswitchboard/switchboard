@@ -647,7 +647,19 @@ class H(BaseHTTPRequestHandler):
         if platform == "claude" and name in bots.ACCOUNT_TOOLS:
             return self.tool_call(Account(grant), mid, p, platform, (grant["user"], None))
         key = (grant["id"], self.headers.get("Mcp-Session-Id") or "")
+        if platform == "claude" and name == "router_setup" and args.get("request"):   # waiting for the person's tap
+            return self.tool_call(Picker(grant, key), mid, dict(p, arguments=args), platform, (grant["user"], None))
         bid, early = bots.resolve(grant, args, SESSIONS.get(key), TENANTS, name)
+        if platform == "claude" and name == "router_setup" and early in (None, "NO_BOT"):
+            # The person chooses the bot in Telegram when there's a choice to make: several bots, none, or one that runs
+            # in another session right now. Without Telegram (WhatsApp), the session asks them (take_over then counts).
+            duet = str(args.get("agent") or "").lower() == "duet"
+            sid = (args.get("session_id") or "duet") if duet else args.get("session_id")
+            t = TENANTS.get(bid) if bid else None
+            if not bid or (t and t.router_state(sid)[0] == "live"):
+                chosen = bots.choose(AUTH, grant, dict(TENANTS), sid, duet=duet)
+                if chosen: early = chosen
+            elif str(grant["user"]).isdigit(): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
         if not bid and not early:
             early = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, grant, TENANTS, args.get("session_id")))
         if early:
@@ -769,6 +781,20 @@ class Account:
     def log(self, *a): log("[account]", *a)
     def describe(self, e): return str(e) if isinstance(e, ValueError) else type(e).__name__
     def redact(self, s): return s
+
+
+class Picker(Account):
+    """router_setup with a request: wait for the person's choice in Telegram, then set the chosen bot up here."""
+    def __init__(self, grant, key): self.grant, self.key = grant, key
+
+    def call_tool(self, name, args, ping, platform="claude"):
+        args = dict(args or {})
+        bid, early = bots.picked(AUTH, self.grant, lambda: dict(TENANTS), ping, args.pop("request"))
+        if early: return early
+        persist.save_now("cloud")
+        args.pop("bot", None); args["take_over"] = True   # the person chose it in Telegram
+        if self.key[1]: SESSIONS[self.key] = bid
+        return TENANTS[bid].call_tool("router_setup", args, ping, platform)
 
 
 def _result_kind(res):

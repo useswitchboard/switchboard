@@ -7,6 +7,10 @@ the account-level side of the connector, the part that needs no bot:
 * `bots` lists the person's bots and who runs each; its description is the guide (cloud/guides.py BOTS).
 * `add_bot` adds one: a new bot from a t.me/newbot link (one tap in Telegram, no sign-in), or one of the person's
   other bots once they confirm it in Telegram. Its wait is a short long-poll, like next_events.
+* `choose`: a session's router_setup that can't simply run a bot (the person has several, or the one it would run is
+  live in another session) asks the person in the manager bot instead: move a bot here, use one, or create a new one.
+  Their tap decides, so no agent session takes a bot over by itself. router_setup then waits for the tap (`picked`).
+  Without Telegram (a WhatsApp sign-in), the session asks them itself (WHICH_BOT, LIVE_ELSEWHERE).
 * `resolve` picks the bot a call is for: its `bot` argument, else the bot this MCP session used last, else the
   grant's only bot. With none or several, the result says so (NO_BOT, WHICH_BOT) as data the guide explains.
 
@@ -117,3 +121,29 @@ def resolve(grant, args, bound, tenants, name=None):
     if len(bots) == 1: return bots[0], None
     if not bots: return None, "NO_BOT"
     return None, None   # several: the caller lists them (WHICH_BOT)
+
+
+def choose(auth, grant, tenants, session_id, duet=False):
+    """Ask the person in Telegram which bot this session runs. "CHOOSE {link, request}", or None without Telegram."""
+    options = []
+    for line in lines(auth, grant, tenants, session_id):
+        d = json.loads(line[4:])
+        if d["state"] == "this": continue
+        bid = _find(d["bot"], [b for b, _ in auth.bots_for(str(grant["user"]))], tenants)
+        if bid: options.append((bid, d["bot"].lstrip("@"), "move" if d["state"] == "live" else "use"))
+    where = "Claude Duet" if duet else f"https://claude.ai/code/{session_id}"
+    try: r = auth.start_pick(grant, where, options, duet=duet)
+    except ValueError: return None
+    return "CHOOSE " + json.dumps({"link": r["link"], "request": r["id"]})
+
+
+def picked(auth, grant, tenants, ping, request):
+    """Wait for the person's choice: (bot id, None) once it's made and the bot runs, else (None, WAITING or EXPIRED)."""
+    end, last = time.time() + WAIT, time.time()
+    while True:
+        st = auth.add_state(request, grant["id"])
+        if not st or st["status"] not in ("waiting", "done"): return None, "EXPIRED"
+        if st["status"] == "done" and tenants().get(st["bot"]) and tenants()[st["bot"]].username: return st["bot"], None
+        if time.time() >= end: return None, "WAITING " + json.dumps({"request": request})
+        if time.time() - last >= PING: ping(); last = time.time()
+        time.sleep(1)

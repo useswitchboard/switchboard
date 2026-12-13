@@ -197,7 +197,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["session_id"], "properties": {
          "session_id": {"type": "string"},
          "agent": {"type": "string", "enum": ["duet"], "description": "only \"duet\", from Claude Duet"},
-         "take_over": {"type": "boolean", "description": "only after LIVE_ELSEWHERE, once the person chose to move the bot to this session"}}}},
+         "take_over": {"type": "boolean", "description": "only after LIVE_ELSEWHERE, once the person chose to move the bot to this session"},
+         "request": {"type": "string", "description": "the request id from CHOOSE: wait for the person's choice in Telegram"}}}},
 ]
 # MCP tool annotations: a title, and whether a tool only reads (readOnlyHint) or can overwrite or remove something
 # (destructiveHint). Clients such as Claude use them to decide when to ask the user first.

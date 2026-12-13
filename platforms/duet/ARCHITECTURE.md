@@ -50,4 +50,4 @@ On a real Duet channel: `next_events` held its full 50 s; two owner DMs were ans
 | `/new` | clear the chat's history (`NEW <key>`) | the same |
 | `/stop` | a `STOP <key>` line in the next ANSWER block | the same |
 | `/status` | links the session | says Claude Duet answers every chat |
-| Handing over | `router_setup` from a new session | a Claude Code session's `router_setup` asks first while Duet is listening (`LIVE_ELSEWHERE`); with `take_over` the Claude Code session runs the bot from then on. Usually Duet and Claude Code each get a bot of their own (`add_bot`) |
+| Handing over | `router_setup` from a new session | while Duet is listening, a Claude Code session's `router_setup` answers `CHOOSE`, and the person moves the bot (or creates a new one) in the manager bot in Telegram. Usually Duet and Claude Code each get a bot of their own (`add_bot`) |

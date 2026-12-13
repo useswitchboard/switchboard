@@ -124,7 +124,7 @@ class TestDuet(unittest.TestCase):
         t.last_poll = 0.0; t.waker_poll = time.time()
         self.assertIn("Claude Duet listening", t.status())
         # a Claude Code router takes the bot over: the waker is told to stop
-        self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True})
+        self.move_here(tok, "session_B")
         self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))
 
     def test_a_name_its_owner_chose_stays(self):
@@ -135,19 +135,38 @@ class TestDuet(unittest.TestCase):
         self.assertEqual(self.tg.by("4001", "setMyName"), [])   # neither Claude nor Claude Duet replaced it
         self.assertEqual(len(self.tg.by("4001", "setMyProfilePhoto")), 2)   # the picture still follows the agent
 
+    def move_here(self, tok, sid):
+        """router_setup from session sid for a bot live elsewhere: the person taps Move in the manager bot."""
+        out = self.call(tok, "router_setup", {"session_id": sid})
+        self.assertTrue(out.startswith("CHOOSE "), out)
+        req = json.loads(out[7:])["request"]
+        menu = self.tg.by("1000", "sendMessage")[-1]
+        tap = json.loads(menu["reply_markup"])["inline_keyboard"][0][0]
+        self.assertEqual(tap["text"], "↪️ Move @bot4001 here")
+        self.mgr({"update_id": 9, "callback_query": {"id": "m", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 4}}})
+        return menu, self.call(tok, "router_setup", {"session_id": sid, "request": req})
+
     def test_a_claude_code_router_takes_over_from_duet(self):
         tok = self.login(); t = self.app.TENANTS["4001"]
         self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
-        # Duet is listening: a Claude Code session asks first, and moves the bot only once the person chose to
-        out = self.call(tok, "router_setup", {"session_id": "session_B"})
-        self.assertTrue(out.startswith("LIVE_ELSEWHERE ") and json.loads(out[15:]) == {"bot": "@bot4001", "session": "Claude Duet"}, out)
-        self.assertTrue(t.duet())
-        out = self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True})
+        # Duet is listening: a Claude Code session gets the bot only once the person moves it, in Telegram
+        menu, out = self.move_here(tok, "session_B")
+        self.assertIn("https://claude.ai/code/session_B", menu["text"])
         self.assertFalse(t.duet())
         self.assertEqual(out.splitlines()[0], "RUNNING @bot4001")
         self.assertEqual(t.R.state.route(str(U))["id"], "session_B")   # every chat is the new session's now
         self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude")   # and the bot is Claude's again
         self.assertEqual(t.agent, "Claude")
+
+    def test_duet_chooses_its_bot_in_telegram_too(self):
+        tok = self.login()
+        self.call(tok, "router_setup", {"session_id": "session_A"})   # a Claude Code session runs the bot
+        out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertTrue(out.startswith("CHOOSE "), out)
+        menu = self.tg.by("1000", "sendMessage")[-1]
+        self.assertTrue(menu["text"].startswith("Claude Duet needs a bot for this session:\nClaude Duet"), menu["text"])
+        rows = [r[0] for r in json.loads(menu["reply_markup"])["inline_keyboard"]]
+        self.assertTrue(rows[-1]["url"].endswith("?name=Claude%20Duet"), rows[-1])   # a new bot is named for Duet
 
     def test_a_router_whose_bot_moved_away_is_told_so(self):
         tok = self.login()
@@ -156,7 +175,7 @@ class TestDuet(unittest.TestCase):
         box = {}
         th = threading.Thread(target=lambda: box.update(out=self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 20})))
         th.start(); time.sleep(0.5)
-        self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True})
+        self.move_here(tok, "session_B")
         self.call(tok, "next_events", {"wait_s": 1})   # the new session starts listening
         th.join(10)
         self.assertTrue(box["out"].startswith("MOVED "), box["out"])
