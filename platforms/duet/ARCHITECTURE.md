@@ -25,9 +25,9 @@ flowchart TB
 
 **The loop.** `next_events` works as it does for Claude (`CHECK_TIMEOUT`, then 50 s calls, because Duet's `MCP_TOOL_TIMEOUT` is 60000), but when events arrive it returns an `ANSWER` block instead of tool calls: per chat a `CHAT` line, its `HISTORY` (the last 20 messages, kept in the cloud under `history/`), and its `EVENT` lines. The block is only data: when Duet replaces a channel's session, the new session reads the rules again from `router_setup`'s description. (Off the cloud, as in the test harness, the rules from [prompts/answer.md](prompts/answer.md) come along in the block at most once an hour, `RELAY_SOLO_BRIEF_EVERY`.) Duet answers with the same messages a worker sends (`REPLY <key>`, `PROGRESS`, `SKIP`) through `forward_worker_message`, and every reply joins the chat's history.
 
-**Staying awake.** Nothing outside Duet can wake it: no webhook, and a connector event doesn't. It wakes for its own scheduled messages and routines (at most hourly). So the channel keeps a `next_events` call open, schedules a one-off message to itself before a turn would end without one, and an hourly routine restarts the loop after Duet replaces the session. The watchdog allows for that gap (`CLOUD_WATCHDOG_DUET_S`, 75 minutes) before it tells the owner.
+**Staying awake.** Nothing outside Duet can wake it: no webhook, and a connector event doesn't. It wakes for its own scheduled messages and routines (at most hourly). So the channel keeps a `next_events` call open, schedules a one-off message to itself 2 minutes ahead before a turn would end without one (the rule is in `router_setup`'s description, so it holds after setup.md is long gone), and an hourly routine restarts the loop after Duet replaces the session. The watchdog allows for that gap (`CLOUD_WATCHDOG_DUET_S`, 75 minutes) before it tells the owner.
 
-**Approvals.** Duet sends without asking in the owner's own DM. In a group, Duet's own rules may have it show the owner the reply first: that's Duet's policy, not Switchboard's.
+**Approvals.** Duet sends without asking in the owner's own DM, which the ANSWER block marks `OWNER` (in a new channel Duet can't otherwise tell that the DM's sender is the person it works for). In a group, Duet's own rules may have it show the owner the reply first: that's Duet's policy, not Switchboard's.
 
 ## Measured (December 10, 2026)
 

@@ -310,8 +310,10 @@ def answer(items, send_text=None):
     else:
         out.append("Answer each chat below yourself, by the rules you were given (REPLY <key> through forward_worker_message), "
                    "then call next_events again.")
+    owner = state.owner_chat()
     for k, c in chats.items():
-        out.append(f"CHAT {k} {json.dumps(c['title'], ensure_ascii=False)}")
+        mark = " OWNER" if owner and state.chat_of(k) == owner else ""   # the person Duet works for: answer them directly
+        out.append(f"CHAT {k} {json.dumps(c['title'], ensure_ascii=False)}{mark}")
         if c["history"]: out.append("HISTORY " + json.dumps(c["history"], ensure_ascii=False))
         out += c["lines"]
     return "\n".join(out)

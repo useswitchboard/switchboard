@@ -80,7 +80,7 @@ You can't create Claude Code sessions, so you are the bot's router and you answe
 2. Call the Switchboard `router_setup` tool with `{"session_id": "duet", "agent": "duet"}`. Its description has the rules for answering: follow them from now on. If it doesn't start with `RUNNING @<bot>` (the connector has no bot for you yet, several, or the bot runs in a Claude Code session), do as the Switchboard `bots` tool's description says: you get a bot of your own without signing in again.
 3. Create a routine that runs every hour, in this channel, with the message: "Resume the Switchboard loop: call Switchboard next_events now." It brings the loop back after Duet replaces this channel's session.
 4. Tell the person in one line: "✅ Switchboard is running. Message @<bot> in Telegram (or your agent in WhatsApp)."
-5. Start the loop: call `next_events`, answer each ANSWER block as `router_setup`'s description says, and call `next_events` again. Never end a turn without a `next_events` call open or a one-off scheduled message to yourself that resumes the loop.
+5. Start the loop: call `next_events`, answer each ANSWER block as `router_setup`'s description says, and call `next_events` again. Never end a turn without a `next_events` call open or a one-off message to yourself, scheduled 2 minutes ahead, that resumes the loop. Don't ask the person about it: it's how the bot stays answered.
 
 ## Rules
 
