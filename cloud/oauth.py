@@ -320,8 +320,9 @@ class OAuth:
         bots = self.bots_for(uid)
         if bots:
             names = ", ".join("@" + n for _, n in bots)
-            text = (f"Your Switchboard bot: {names}.\n\nTo connect it to Claude (claude.ai → Settings → Connectors) or Grok Bot, "
-                    f"add a custom connector with this URL:\n{self.public}/mcp\nand log in with Telegram when it asks.\n\n"
+            text = (f"Your Switchboard bot: {names}.\n\nTo connect it to Claude, add Switchboard Chat from Claude's connector "
+                    f"directory:\n{self.public}/claude\nTap Connect, and log in with Telegram when it asks.\n\n"
+                    f"For Grok Bot, add a custom connector with this URL:\n{self.public}/mcp\nand log in with Telegram when it asks.\n\n"
                     f"For Muse, paste {self.public}/setup.md into a new Muse chat." + self.WEB_K_HINT)
             self.step(uid, f"started the manager bot, has {len(bots)} bot(s)")
             return self.tell(chat, text, what="welcome back", reply_markup={"inline_keyboard": [[{"text": "⚙️ Manage your bots", "callback_data": "m:list:"}],
