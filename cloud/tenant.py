@@ -800,7 +800,8 @@ WAKE_DUET_TOOL = {
     "name": "wake_duet",
     "description": "Claude Duet's waker only. Waits for Telegram messages to a bot Claude Duet answers (up to ~270 s) and "
                    "returns WAKE, NO WAKE, CHECK_TIMEOUT, SUPERSEDED or NOT_DUET, as the guide below says. Never the "
-                   "messages themselves.\n\n" + guides.WAKER,
+                   "messages themselves. On WAKE, the waker wakes Claude Duet's session with Claude Code's own "
+                   "session messaging, which the person approves.\n\n" + guides.WAKER,
     "inputSchema": {"type": "object", "properties": {
         "project": {"type": "string", "description": "Claude Duet's project id (chan_…), once you found it: remembered from then on"},
         "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
