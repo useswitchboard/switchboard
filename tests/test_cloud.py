@@ -244,6 +244,8 @@ def _run():
     for icon_path in ("/icon.png", "/favicon.ico"):   # the connector's icon, where apps look for it
         r = urllib.request.urlopen(f"{base}{icon_path}")
         assert r.headers["Content-Type"] == "image/png" and r.read().startswith(b"\x89PNG\r\n\x1a\n"), icon_path
+        h = urllib.request.urlopen(urllib.request.Request(f"{base}{icon_path}", method="HEAD"))   # directories check it with HEAD
+        assert h.status == 200 and h.headers["Content-Type"] == "image/png" and h.headers["Content-Length"] == r.headers["Content-Length"] and not h.read(), icon_path
     assert _mcp(base, "list-only-test", "tools/list")["result"]["tools"] == tools
     sends = len(tg.by("2001", "sendMessage"))
     refused = _mcp(base, "list-only-test", "tools/call", {"name": "reply", "arguments": {"chat_id": "42", "text": "hi"}})
