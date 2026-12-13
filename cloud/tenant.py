@@ -7,7 +7,7 @@ nothing but the interpreter, and relay/ itself is unchanged. A copy costs a few 
 """
 import base64, hashlib, importlib.abc, importlib.machinery, importlib.util, json, mimetypes, os, re, secrets, sys, threading, time, traceback
 
-from cloud import analytics, guides, persist, worker_card
+from cloud import analytics, bots, guides, persist, worker_card
 from cloud.grokbot import REPLY_TOOLS, TOOLS as GROK_TOOLS, Grok
 from cloud.muse import Muse
 
@@ -291,6 +291,23 @@ class Tenant:
         down = time.time() - (self.last_poll or self.watch["since"]) > self.watch_after()
         return f"{name} connected, ⚠️ not listening" if down else f"{name} listening 🟢"
 
+    def router_state(self, session_id=None):
+        """Who runs this bot, for the bots tool: ("this" | "live" | "idle" | "free", where). "this": the session asking;
+        "live": another router is listening (where: its claude.ai/code link, or "Claude Duet"); "idle": its router
+        stopped listening; "free": no agent runs it yet (or a sign-in just picked it and its new router is on the way)."""
+        if self.agent and self.agent not in ("Claude", DUET):
+            return ("live" if self.ready() else "free"), self.agent
+        sid = self.R.router.config_().get("session_id")
+        if not sid or self.reconnecting(): return "free", None
+        where = DUET if self.duet() else f"https://claude.ai/code/{sid}"
+        if session_id and sid == session_id: return "this", where
+        down = time.time() - (self.last_poll or self.watch["since"]) > self.watch_after()
+        return ("idle" if down else "live"), where
+
+    def handle(self):
+        """@username, as the agent and the person call the bot (its id until Telegram told us its username)."""
+        return f"@{self.username}" if self.username else self.id
+
     def _joins_loop(self):
         while not self.stopped:
             try:
@@ -569,9 +586,17 @@ class Tenant:
     def watch_after(self):
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
 
-    def t_router_setup(self, session_id, agent=None):
+    def t_router_setup(self, session_id, agent=None, take_over=False):
         R = self.R
-        if R.router.config_().get("session_id") != session_id:
+        duet = str(agent or "").lower() == "duet"
+        sid = (session_id or "duet") if duet else session_id
+        current = R.router.config_().get("session_id")
+        state, where = self.router_state(sid)
+        if state == "live" and not take_over:   # another session answers this bot right now: the person decides
+            return "LIVE_ELSEWHERE " + json.dumps({"bot": self.handle(), "session": where})
+        again = current == sid and state == "this" and not duet   # Duet's channel is replaced often: its setup is routine
+        head = ("ALREADY_RUNNING " if again else "RUNNING ") + self.handle()
+        if current != sid:
             # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
             # the old one's "back" is moot
             self.last_poll = 0.0; self.watch = {"since": time.time()}
@@ -579,20 +604,20 @@ class Tenant:
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
             with R.state.editing(TIMEOUT_FILE) as t: t["router_since"] = time.time()
-        if str(agent or "").lower() == "duet":
-            R.router.setup(session_id or "duet", solo=True)
+        if duet:
+            R.router.setup(sid, solo=True)
             for k, title in self.owner_chats():
                 if not R.state.route(k): R.state.set_route(k, R.router.config_()["session_id"], title)
             self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
             self.ready_after = {}; self.became_ready()
-            return "Duet mode is on. Start the loop: call next_events."
+            return head + "\nDuet mode is on. Start the loop: call next_events."
         acts = R.router.setup(session_id)
         if self.agent == DUET: self.set_agent("Claude")   # a Claude Code router took over from Duet
         ahead = [(k, title) for k, title in self.owner_chats() if not R.state.route(k)]
         acts += [R.router.create(k, title, R.router.AHEAD) for k, title in ahead]
         if ahead: self.ready_after = {k: time.time() for k, _ in ahead}   # "I'm ready" once their route is set
         else: self.became_ready()
-        return R.router.render(acts) if acts else "router set up"
+        return head + ("\n" + R.router.render(acts) if acts else "")
 
     def _routed(self, key):
         if key in self.ready_after:
@@ -617,15 +642,26 @@ class Tenant:
             return self.funcs[name](**args)
         if name == "next_events":
             self._ready_fallback()
-            return ours(self.next_events(ping, **args))
+            return self._ours(self.next_events(ping, **args))
         if name not in self.funcs: raise ValueError(f"unknown tool {name}")
-        out = ours(self.funcs[name](**args))
+        out = self._ours(self.funcs[name](**args))
         if name == "route_set": self._routed(str(args.get("key")))
         return out
 
+    def _ours(self, out):
+        """ours(), and every Switchboard call in ACTIONS names this bot ("bot": "@x"), so it reaches this bot even from
+        a connector that runs several."""
+        out = ours(out)
+        if not isinstance(out, str) or "Switchboard " not in out: return out
+        b = json.dumps(self.handle())
+        return re.sub(r'(Switchboard \w+ )\{(\s*\})?', lambda m: m.group(1) + '{"bot": ' + b + ("}" if m.group(2) else ", "), out)
+
     def tools(self, platform="claude"):
+        """The tools the agent sees. Each bot's tool takes an optional `bot` (a connector may run several bots); Claude
+        also gets the account's bots and add_bot (cloud/bots.py)."""
         if platform == "grokbot": return [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS
-        return [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL]
+        own = [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL]
+        return [_with_bot(t) for t in own] + [bots.BOTS_TOOL, bots.ADD_BOT_TOOL]
 
     def describe(self, e):
         return self.rs.describe(e)
@@ -688,6 +724,12 @@ def _with_guide(t):
     if t["name"] != "forward_worker_message": return t
     return dict(t, description="Workers send their REPLY, PROGRESS and SKIP messages here, and the router passes "
                 "worker messages here unchanged. " + t["description"].replace("Router only. Pass", "Pass", 1) + "\n\n" + guides.WORKER)
+
+
+def _with_bot(t):
+    schema = dict(t.get("inputSchema") or {"type": "object"})
+    schema["properties"] = dict(schema.get("properties") or {}, bot=bots.BOT_ARG)
+    return dict(t, inputSchema=schema)
 
 
 def ours(out):

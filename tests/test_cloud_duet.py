@@ -66,7 +66,7 @@ class TestDuet(unittest.TestCase):
     def test_duet_answers_the_owner_itself_with_history(self):
         tok = self.login(); t = self.app.TENANTS["4001"]
         out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
-        self.assertTrue(out.startswith("Duet mode is on"), out)
+        self.assertTrue(out.startswith("RUNNING @bot4001\nDuet mode is on"), out)
         self.assertNotIn("You are Claude Duet", out)   # the rules are in router_setup's description, not its result
         desc = next(x["description"] for x in t.tools() if x["name"] == "router_setup")
         self.assertIn("Claude Duet only: how Duet answers its chats", desc)
@@ -97,7 +97,11 @@ class TestDuet(unittest.TestCase):
     def test_a_claude_code_router_takes_over_from_duet(self):
         tok = self.login(); t = self.app.TENANTS["4001"]
         self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        # Duet is listening: a Claude Code session asks first, and moves the bot only once the person chose to
         out = self.call(tok, "router_setup", {"session_id": "session_B"})
+        self.assertTrue(out.startswith("LIVE_ELSEWHERE ") and json.loads(out[15:]) == {"bot": "@bot4001", "session": "Claude Duet"}, out)
+        self.assertTrue(t.duet())
+        out = self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True})
         self.assertFalse(t.duet())
         self.assertIn("create_session", out)   # the owner's DM gets a worker again
         self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude")   # and the bot is Claude's again

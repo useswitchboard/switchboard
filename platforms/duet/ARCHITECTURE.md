@@ -44,4 +44,4 @@ On a real Duet channel: `next_events` held its full 50 s; two owner DMs were ans
 | `/new` | archive the worker | clear the chat's history |
 | `/stop` | `interrupt_session` | a `STOP <key>` line in the next ANSWER block |
 | `/status` | lists the sessions | says Claude Duet answers every chat |
-| Handing over | `router_setup` from a new session | a Claude Code session's `router_setup` turns solo off; each chat's next message starts a worker |
+| Handing over | `router_setup` from a new session | a Claude Code session's `router_setup` asks first while Duet is listening (`LIVE_ELSEWHERE`); with `take_over` it turns solo off, and each chat's next message starts a worker. Usually Duet and Claude Code each get a bot of their own (`add_bot`) |

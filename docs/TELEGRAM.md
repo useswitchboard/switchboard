@@ -22,7 +22,7 @@ Switchboard puts your agent on Telegram as a bot of its own. You create the bot 
 3. Telegram opens the Switchboard manager bot: tap **Start**, then **Create a new bot**, then **Create**. No Telegram app on this computer? The sign-in page has a Telegram Web link.
 4. Go back to your AI and say "done". It finishes the setup and tells you when the bot is running. Then DM your bot `/start`. Your first message makes you its owner.
 
-**Another agent, another bot.** Each agent gets a bot of its own: run the setup again from that agent, and create a new bot when you sign in.
+**Another agent, another bot.** One bot is one agent. To add one, paste the same setup link into a new Claude Code session (or a new Claude Duet channel): Switchboard is already connected, so it creates the new bot with one tap in Telegram, without signing in again. If that session finds a bot already running in another session, it asks before moving it.
 
 **Signing in again** (a new session, say) with a bot you already have: on the manager bot's sign-in message, tap "Use @yourbot instead", then confirm.
 
