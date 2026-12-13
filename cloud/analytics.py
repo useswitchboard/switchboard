@@ -15,6 +15,7 @@ What is sent, and only this:
 * sb_ready_notice      whether the bot could tell its creator "I'm ready" (they may never have started it).
 * $mcp_initialize, $mcp_tool_call   PostHog MCP Analytics' events, in its documented shape: tool name, duration,
                        error type, client name and version. No arguments, no results, no error text, no intent.
+                       Not for next_events: a router calls it all day long to wait for messages, so it is only noise.
 
 People are "tg:<Telegram user id>": the bot's owner for bot events, the person onboarding for steps. No names,
 usernames, message text, chat titles or file contents are ever sent.
@@ -123,6 +124,7 @@ def mcp_props(session, platform, headers, version, client=None, protocol=None):
 
 
 def tool_call(distinct_id, base_props, tool, description, started, error_type=None, bot=None):
+    if tool == "next_events": return   # the router's long poll, all day long: noise, not usage
     p = dict(base_props)
     p.update({"$mcp_tool_name": _clip(tool), "$mcp_resource_name": _clip(tool),
               "$mcp_is_error": bool(error_type), "$mcp_duration_ms": round((time.time() - started) * 1000)})

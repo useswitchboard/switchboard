@@ -65,6 +65,7 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         t, tok = self.set_up()
         T._mcp(self.base, tok, "initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "claude-ai", "version": "1.0"}})
         self.dm(OWNER, SECRET)
+        T._mcp(self.base, tok, "tools/call", {"name": "next_events", "arguments": {}})   # takes the message: not reported
         self.group_msg(555, "chairs delivered, payment " + SECRET)   # not addressed to the bot: skipped
         T._until(lambda: any(e["properties"].get("outcome") == "skipped" for e in self.events("sb_message")))
 
@@ -88,7 +89,8 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
             self.assertIsInstance(p["$mcp_is_error"], bool); self.assertIsInstance(p["$mcp_duration_ms"], int)
             self.assertTrue(p["$session_id"].startswith("ses_")); self.assertEqual(e["distinct_id"], f"tg:{OWNER}")
             self.assertNotIn("$mcp_parameters", p); self.assertNotIn("$mcp_response", p)
-        self.assertIn("router_setup", {e["properties"]["$mcp_tool_name"] for e in calls})
+        names = {e["properties"]["$mcp_tool_name"] for e in calls}
+        self.assertIn("router_setup", names); self.assertNotIn("next_events", names)
 
         everything = json.dumps(self.events())
         for leak in ("4321", "chairs", "Shop staff", "Staff"):
