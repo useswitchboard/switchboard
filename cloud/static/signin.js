@@ -257,9 +257,18 @@
   function say(t, c) { var s = document.getElementById('s'); s.textContent = t; s.className = 'lede ' + (c || ''); }
   document.querySelectorAll('[data-plug]').forEach(function (a) { a.addEventListener('click', plugIn); });
   var agent = SB.agent;
+  // the website's anonymous PostHog id, if this browser visited useswitchboard.chat (its cookie is set on the parent
+  // domain): sent with the poll so analytics can tie the visit to the person who signs in. Nothing else is read.
+  var visitor = '';
+  try {
+    document.cookie.split('; ').forEach(function (c) {
+      var i = c.indexOf('=');
+      if (/^ph_phc_[A-Za-z0-9]+_posthog$/.test(c.slice(0, i))) visitor = JSON.parse(decodeURIComponent(c.slice(i + 1))).distinct_id || '';
+    });
+  } catch (e) {}
   async function tick() {
     try {
-      var r = await fetch('/authorize/poll?nonce=' + SB.nonce + '&page=' + SB.page), j = await r.json();
+      var r = await fetch('/authorize/poll?nonce=' + SB.nonce + '&page=' + SB.page + (visitor ? '&v=' + encodeURIComponent(visitor) : '')), j = await r.json();
       if (j.go) {   // from the WhatsApp guide, the board only shows up now: it patches in and the current runs, then back
         say('Connected. Taking you back to ' + agent + '…', 'ok');
         var g = window.SBGuide && window.SBGuide.linked();

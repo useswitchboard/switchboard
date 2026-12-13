@@ -54,6 +54,23 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         self.an.flush()
         return [e for e in self.an.sent if name is None or e["event"] == name]
 
+    def test_website_visit_tied_to_who_signs_in(self):
+        """The sign-in page sends the website's anonymous PostHog id: once the Telegram user is known, that visitor is
+        merged into them ($identify) and recorded (sb_site_visitor), once. A malformed id is dropped."""
+        self.managed_bot(OWNER)
+        T._until(lambda: BOT in self.app.TENANTS and self.app.TENANTS[BOT].username)
+        visitor = "01a26dc8-17a1-7653-b6e5-6cac1dd25df1"
+        self.login(OWNER, visitor=visitor)
+        T._until(lambda: self.events("sb_site_visitor"))
+        ident = self.events("$identify")
+        self.assertEqual([(e["distinct_id"], e["properties"]["$anon_distinct_id"]) for e in ident], [(f"tg:{OWNER}", visitor)])
+        self.assertEqual([e["properties"]["site_distinct_id"] for e in self.events("sb_site_visitor")], [visitor])
+        self.login(OWNER, visitor="%3Cscript%3E")   # not an id: nothing
+        time.sleep(0.3)
+        self.assertEqual(len(self.events("sb_site_visitor")), 1)
+        self.login(OWNER)                        # no cookie (another browser, or never visited the site): nothing
+        self.assertEqual(len(self.events("$identify")), 1)
+
     def group_msg(self, uid, text):
         t = self.app.TENANTS[BOT]; self.n += 1
         T._post(f"{self.base}/tg/{BOT}/{t.webhook_path}", json.dumps({"update_id": self.n, "message": {

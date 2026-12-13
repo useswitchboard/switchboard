@@ -13,6 +13,9 @@ What is sent, and only this:
 * sb_message           a message reached a bot: delivered to the agent, or skipped (a group message that didn't
                        address the bot). Chat type, whether the sender is the bot's owner, the agent platform.
 * sb_ready_notice      whether the bot could tell its creator "I'm ready" (they may never have started it).
+* sb_site_visitor      the website visitor who signed in: the anonymous PostHog id useswitchboard.chat gave their
+                       browser (its cookie, read by the sign-in page), plus a $identify merging that visitor into them,
+                       so their visit to the website (where they came from, what they read) shows up as theirs.
 * $mcp_initialize, $mcp_tool_call   PostHog MCP Analytics' events, in its documented shape: tool name, duration,
                        error type, client name and version. No arguments, no results, no error text, no intent.
 
@@ -96,6 +99,16 @@ def onboard_step(uid, what, bot=None):
     if plat: props["platform"] = plat
     if bot: props["bot_id"] = str(bot)
     capture("sb_onboard_step", person(uid), props)
+
+
+_VISITOR = re.compile(r"[0-9A-Za-z-]{8,64}")
+
+
+def site_visitor(uid, visitor):
+    """uid signed in from a browser that visited the website as `visitor` (PostHog's anonymous distinct id there)."""
+    if not person(uid) or not _VISITOR.fullmatch(str(visitor or "")): return
+    capture("$identify", person(uid), {"$anon_distinct_id": visitor})
+    capture("sb_site_visitor", person(uid), {"site_distinct_id": visitor})
 
 
 def session_id(mcp_session_header):

@@ -69,8 +69,9 @@ class TestManagedBotChanges(unittest.TestCase):
 
     def to_manager(self, user): return [p["text"] for p in self.tg.by("1000", "sendMessage") if p["chat_id"] == str(user)]
 
-    def login(self, uid):
-        """A Claude sign-in by uid that picks the bot. Returns the access token."""
+    def login(self, uid, visitor=None):
+        """A Claude sign-in by uid that picks the bot. Returns the access token. visitor: the website's PostHog id the
+        sign-in page found in this browser's cookie (it sends it with its polls)."""
         base = self.base
         _, _, reg = T._post(f"{base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
         cid = json.loads(reg)["client_id"]; v = secrets.token_urlsafe(40)
@@ -79,6 +80,7 @@ class TestManagedBotChanges(unittest.TestCase):
                                     "code_challenge_method": "S256", "state": "s"})
         page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
+        if visitor: urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}&v={visitor}").read()
         self.mgr({"message": {"chat": {"id": uid, "type": "private"}, "from": {"id": uid}, "text": f"/start login_{nonce}"}})
         for verb in ("ok", "go"):   # pick the bot, then confirm the app it goes to
             self.mgr({"callback_query": {"id": "c", "data": f"{verb}:{nonce}:{BOT}", "from": {"id": uid},

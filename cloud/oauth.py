@@ -255,6 +255,7 @@ class OAuth:
             self.tell(m["chat"]["id"], "This sign-in link has expired. Start again from Claude, Grok Bot or Muse.", what="sign-in expired")
             return
         lg["user"], lg["chat"] = uid, m["chat"]["id"]
+        self._link_visitor(lg)
         # A bot this agent already uses, or one not connected yet, comes first: people who already made a bot should
         # get it, not a second one. Creating a new bot stays below. Another agent's bot is never offered.
         agent = lg.get("agent") or "Claude"
@@ -289,7 +290,17 @@ class OAuth:
         else: self.tell(lg["chat"], text, what="connected")
         self.log("oauth: login approved")
         self.step(lg.get("user"), f"connected to {agent}", bid)
+        self._link_visitor(lg)
         if hook and self.on_connected: self.on_connected(str(bid), agent)
+
+    @staticmethod
+    def _link_visitor(lg):
+        """The sign-in page sends the website's anonymous PostHog id when the browser has one (useswitchboard.chat's
+        cookie is set on the parent domain, so this page can read it): once the person is known too, analytics ties
+        that website visit to them. Once per sign-in."""
+        if lg.get("visitor") and lg.get("user") and not lg.get("visitor_linked"):
+            lg["visitor_linked"] = True
+            analytics.site_visitor(lg["user"], lg["visitor"])
 
     def app_host(self, lg):
         """Where this sign-in's token goes: the host of its redirect address (e.g. claude.ai), as people should see it
@@ -600,6 +611,8 @@ class OAuth:
         lg = self.logins.get(q.get("nonce", ""))
         if not lg or not secrets.compare_digest(lg["page"], q.get("page", "")): return {"status": "expired"}
         if lg["exp"] < time.time(): return {"status": "expired"}
+        if q.get("v") and not lg.get("visitor"):
+            lg["visitor"] = q["v"][:64]; self._link_visitor(lg)
         if lg["status"] != "approved": return {"status": lg["status"]}
         code = secrets.token_urlsafe(24)
         self.codes[code] = {"client_id": lg["client_id"], "redirect_uri": lg["redirect_uri"], "challenge": lg["challenge"],
