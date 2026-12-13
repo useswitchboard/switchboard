@@ -54,6 +54,7 @@ platforms/          one folder per platform (see platforms/README.md)
   grokbot/          ARCHITECTURE.md · prompts/ · run/sink.py (avatar: the Bot's own picture)
   muse/             ARCHITECTURE.md · prompts/ · run/sink.py, spool.py, cli.py
 cloud/              Switchboard Cloud, the hosted relay for many bots (see cloud/ARCHITECTURE.md)
+                    (cloud/local.py: the connector's tools as a local stdio server, for directories that run it)
 tests/              tests against a fake Telegram API; harness/ runs the relay as a stdio MCP server for them
 ```
 

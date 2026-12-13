@@ -16,7 +16,7 @@
 * Muse (cloud/muse.py), which has no MCP:  POST /muse/<command>  the Muse's SB commands (take, send …), with the
   OAuth token of a Muse connection;  GET /muse-bell/<bell>/<lane>  its hooks' wake-or-not;  GET /muse/sb  its client.
   Its setup is section 7 of /setup.md, like Claude's and Grok Bot's.
-* OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /token.   GET /healthz.   GET /icon.png, /favicon.ico: the connector icon.
+* OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /token.   GET /healthz.   GET and HEAD /icon.png, /favicon.ico: the connector icon.
 * POST /_handover              a deploy's new server asking this one to save its state and stop (see take_over).
 * WhatsApp (cloud/wa_onboard.py, cloud/wa_tenant.py): GET /whatsapp is the page where a user pastes their agent's key;
   each person's agents are a tenant "wa<agent id>", polled from here (WhatsApp has no webhooks), with the keys sealed
@@ -521,6 +521,15 @@ class H(BaseHTTPRequestHandler):
     def _json(self, obj, extra=None):
         self._send(200, json.dumps(obj).encode(), extra=extra)
 
+
+    def do_HEAD(self):
+        """The connector icon's headers, for directories that check an icon URL with HEAD before showing it."""
+        path = self.path.partition("?")[0]
+        if path not in ("/favicon.ico", "/icon.png"): return self._send(405, extra={"Allow": "GET"})
+        self.send_response(200)
+        for k, v in (("Content-Type", "image/png"), ("Content-Length", str(len(ICON))), ("Cache-Control", "public, max-age=604800")):
+            self.send_header(k, v)
+        self.end_headers()
 
     def do_GET(self):
         path, _, query = self.path.partition("?")

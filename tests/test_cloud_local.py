@@ -1,0 +1,43 @@
+"""cloud/local.py, offline: the local stdio server lists exactly what the hosted connector lists, and every tool call
+points to the hosted connector."""
+import json, os, subprocess, sys, tempfile, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+
+def run(*msgs):
+    """Start `python3 -m cloud.local` with a bare environment, send the messages, return the responses by id."""
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": tempfile.mkdtemp()}
+    p = subprocess.run([sys.executable, "-m", "cloud.local"], cwd=ROOT, env=env, capture_output=True, text=True,
+                       input="".join(json.dumps(m) + "\n" for m in msgs), timeout=60)
+    return {r["id"]: r for r in map(json.loads, p.stdout.splitlines())}
+
+
+class TestLocal(unittest.TestCase):
+    def test_lists_what_the_hosted_connector_lists(self):
+        out = run({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                  {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                  {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        init = out[1]["result"]
+        self.assertEqual(init["protocolVersion"], "2025-06-18")
+        self.assertEqual(init["serverInfo"]["name"], "switchboard")
+        self.assertEqual(init["serverInfo"]["icons"][0]["src"], "https://mcp.useswitchboard.chat/icon.png")
+        from cloud import app
+        self.assertEqual(init["instructions"], app.INSTRUCTIONS)
+        names = [t["name"] for t in out[2]["result"]["tools"]]
+        self.assertIn("next_events", names)
+        self.assertIn("forward_worker_message", names)
+        for hidden in ("send_file", "set_group_photo", "start_polling"):
+            self.assertNotIn(hidden, names)
+
+    def test_tool_calls_point_to_the_hosted_connector(self):
+        out = run({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "send", "arguments": {}}},
+                  {"jsonrpc": "2.0", "id": 2, "method": "resources/list"})
+        self.assertTrue(out[1]["result"]["isError"])
+        self.assertIn("https://mcp.useswitchboard.chat/mcp", out[1]["result"]["content"][0]["text"])
+        self.assertEqual(out[2]["error"]["code"], -32601)
+
+
+if __name__ == "__main__":
+    unittest.main()
