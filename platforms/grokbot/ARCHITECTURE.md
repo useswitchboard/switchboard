@@ -25,7 +25,7 @@ flowchart TB
 
 Incoming events and replies take different paths. GrokBot has no session that stays alive: each event starts a fresh routine run, so the cloud pushes every event to a webhook. Each bot gets its own copy of `run/sink.py` as its event sink (`cloud/grokbot.py`), which holds the routing code (`route_for`, the HANDOFF block, setup notices, `/status`, direct routes).
 
-The routine on the setup Bot is the **router**, like Claude's router session, with one difference: **your DM with the bot is answered by the routine's own Bot**, the one you set Switchboard up in, so the DM is the same conversation as that Bot. Every other chat (groups, topics, other people's DMs) gets its own **chat Bot** (a Grok Bot agent, GrokBot's equivalent of a Claude worker session). A router routine run is isolated: it cannot message other agents, so until the chat has a direct route the router hands the event to the parent Bot, which messages the chat Bot. Once the chat has a direct route, the cloud posts that chat's events straight to the chat Bot's own webhook routine and the router does not see them. That is what keeps group replies fast. Every Bot replies straight to Telegram with the connector's `send` tool. See [Direct routing](#direct-routing).
+The routine on the setup Bot is the **router**, like Claude's session, with one difference: **your DM with the bot is answered by the routine's own Bot**, the one you set Switchboard up in, so the DM is the same conversation as that Bot. Every other chat (groups, topics, other people's DMs) gets its own **chat Bot** (a Grok Bot agent). A router routine run is isolated: it cannot message other agents, so until the chat has a direct route the router hands the event to the parent Bot, which messages the chat Bot. Once the chat has a direct route, the cloud posts that chat's events straight to the chat Bot's own webhook routine and the router does not see them. That is what keeps group replies fast. Every Bot replies straight to Telegram with the connector's `send` tool. See [Direct routing](#direct-routing).
 
 The bookkeeping is code, not prompt: the cloud handles system events, group cleanup, `/status` and the setup notices itself, and hands the router a `route` that says exactly what to do, including a ready HANDOFF block. Connector tools write every routing file. No agent edits JSON by hand.
 
@@ -39,28 +39,28 @@ The bookkeeping is code, not prompt: the cloud handles system events, group clea
 | The connector | the cloud | The reply tools (`send`, `progress`, `claim`, `edit`, `react`, `fetch_image`, `fetch_file`, `set_group_description`) and the GrokBot tools (`prompt`, `webhook_key`, `set_router_webhook`, `set_chat_bot`, `set_direct_webhook`, `drop_direct`, `chats`, `approval_notice`). `webhook_key` returns a key once, when it issues it; no tool returns a webhook URL. |
 | **Webhook routine** (the router) | the setup Bot | Woken for the owner's DM and for any chat that has no direct route yet. Answers the owner's DM itself. For any other chat, finds or creates the chat's Bot, saves it with `set_chat_bot`, and wakes the parent Bot with the HANDOFF from `route`. |
 | **Chat webhook routine** | each chat Bot, muted | Woken by the cloud for one chat once it has a direct route. Handles that event itself and replies with `send`. |
-| **Chat Bots** | Grok Bot platform, one per chat (a whole supergroup, topics included) | The actual assistant, like Claude's worker sessions: its own memory, tools and chat. It answers with `send`, and it creates its own webhook routine when the parent Bot asks. |
+| **Chat Bots** | Grok Bot platform, one per chat (a whole supergroup, topics included) | The actual assistant: its own memory, tools and chat. It answers with `send`, and it creates its own webhook routine when the parent Bot asks. |
 
-## Session model (same behavior as Claude)
+## Session model
 
 | | Claude | GrokBot |
 |---|---|---|
-| Router | the router session | the webhook routine |
-| Owner's DM | a worker **session**, like any chat | **the router's own Bot** (the setup Bot): the only difference |
-| One per chat | a worker **session**, one **per forum topic** | a chat **Bot**, one **per supergroup** (all its topics) |
+| Router | none: the bot's one session gets every chat | the webhook routine |
+| Owner's DM | the bot's session, like any chat | **the router's own Bot** (the setup Bot): the only difference |
+| One per chat | none: one session answers every chat and topic, with each one's history | a chat **Bot**, one **per supergroup** (all its topics) |
 | Key | `<chat_id>`, or `<chat_id>:<thread_id>` for a topic | always `<chat_id>`; replies still go to the event's topic |
-| Routes | `routes.json`: key → session_id | `routes.json`: key → the chat Bot's name and ID |
-| New chat | `create_session` with the Worker prompt | create a Grok Bot with the Chat Bot prompt |
-| Event in | `next_events` → `send_message` → `EVENT <json>` | the cloud POSTs the event to the chat Bot's webhook. Until that direct route exists, the router hands it to the parent Bot, which messages the chat Bot `EVENT <json>` |
-| Reply out | worker → `REPLY` → `forward_worker_message` | the chat Bot calls `send` itself |
-| Which one | the worker for the key | the Bot named by the bot's **tag/title** in that group (existing or created), else "Telegram: <group>" |
-| `/new` | archive the worker; the next message starts a fresh one | on the direct path, the chat Bot's routine starts that chat over. On the fallback path: a fresh chat Bot for a "Telegram: <group>" Bot (`route.new_bot`; delete the old one in the app); a titled Bot gets `NEW <key>` |
-| `/stop`, or the Stop button | `interrupt_session` | on the direct path, the chat Bot's routine stops. On the fallback path, the parent Bot messages the chat Bot `STOP`. Either way, until the next message there the relay drops what the chat Bot still sends for it (`send`/`progress` return `dropped: …`) |
-| `/status` | the planner answers from `routes.json` | the cloud answers from `routes.json` |
-| Progress | `PROGRESS <target>` → the `progress` tool | the chat Bot calls `progress` itself |
-| Approval | an `APPROVAL` line; the owner's tap returns `[approval] …` | the same, through `send` |
-| Removed from a group | archive that group's workers | the cloud forgets the chat: routes, direct route, name, notices and key (delete its Bots in the app) |
-| Group became a supergroup (new chat id) | the relay moves the routes; the same worker carries on | the relay moves the route, direct route, name, notices and key; the same chat Bot carries on. Nothing is posted |
+| Routes | `routes.json`: the chats that reached the bot (only those can be answered) | `routes.json`: key → the chat Bot's name and ID |
+| New chat | nothing to set up | create a Grok Bot with the Chat Bot prompt |
+| Event in | `next_events` → an `ANSWER` block | the cloud POSTs the event to the chat Bot's webhook. Until that direct route exists, the router hands it to the parent Bot, which messages the chat Bot `EVENT <json>` |
+| Reply out | the session calls `send` | the chat Bot calls `send` itself |
+| Which one | the bot's session | the Bot named by the bot's **tag/title** in that group (existing or created), else "Telegram: <group>" |
+| `/new` | the chat's history is cleared (`NEW <key>`) | on the direct path, the chat Bot's routine starts that chat over. On the fallback path: a fresh chat Bot for a "Telegram: <group>" Bot (`route.new_bot`; delete the old one in the app); a titled Bot gets `NEW <key>` |
+| `/stop`, or the Stop button | a `STOP <key>` line; the relay drops what the session still sends there | on the direct path, the chat Bot's routine stops. On the fallback path, the parent Bot messages the chat Bot `STOP`. Either way, until the next message there the relay drops what the chat Bot still sends for it (`send`/`progress` return `dropped: …`) |
+| `/status` | the relay links the session | the cloud answers from `routes.json` |
+| Progress | the session calls `progress` | the chat Bot calls `progress` itself |
+| Approval | `send` with `approval`; the owner's tap returns `[approval] …` | the same, through `send` |
+| Removed from a group | the group's history is forgotten | the cloud forgets the chat: routes, direct route, name, notices and key (delete its Bots in the app) |
+| Group became a supergroup (new chat id) | the relay moves the routes and history | the relay moves the route, direct route, name, notices and key; the same chat Bot carries on. Nothing is posted |
 | Direct route | — | `direct_routes.json`: key → the chat Bot's webhook URL. Its key in `direct/<chat_id>.secret` |
 
 ## Direct routing

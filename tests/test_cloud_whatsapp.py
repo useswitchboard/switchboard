@@ -117,16 +117,13 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.assertEqual(app.AUTH.check(f"Bearer {token}")[1], "wa777")
         self.assertEqual(app.AUTH.agent_of("wa777"), "Claude")
 
-        # 3. the router sets up: "ready" in the chat; a message becomes the router's ACTIONS; replies are WhatsApp-formatted
+        # 3. the session sets up: "ready" in the chat; a message reaches it in an ANSWER block; replies are WhatsApp-formatted
         out = self.tool(token, "router_setup", session_id="session_router")
-        self.assertIn("create_session", out); self.assertIn('"key": "777"', out)   # the agent's session, opened ahead
-        time.sleep(0.3); self.assertFalse(any("🟢 I'm ready" in x for x in self.texts(key)))
-        self.tool(token, "route_set", key="777", session_id="session_W777", title="Ann")
+        self.assertTrue(out.startswith("RUNNING "), out)
         self.assertTrue(self.said(key, "🟢 I'm ready"))
         wa.say(key, "build me a site")
         out = self.tool(token, "next_events", wait_s=10)
-        self.assertIn("ACTIONS", out); self.assertIn("build me a site", out)
-        self.assertIn("session_W777", out); self.assertNotIn("create_session", out)   # straight to the session made ahead
+        self.assertTrue(out.startswith("ANSWER\nCHAT 777 "), out); self.assertIn("build me a site", out)
         self.assertFalse(any("Starting a new session" in x for x in self.texts(key)))
         self.tool(token, "send", chat="777", text="**Done**")
         self.assertTrue(wait(lambda: self.texts(key)[-1] == "*Done*"))
@@ -291,7 +288,6 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
         token = json.loads(tok)["access_token"]
         t1 = wait(lambda: app1.TENANTS.get("wa555"))
         T.tool(token, "router_setup", session_id="session_router")
-        T.tool(token, "route_set", key="555", session_id="session_W555", title="Ann")
         self.assertTrue(wait(lambda: t1.owner()))
         self.assertIn("bot:wa555", db.rows)
         self.assertNotIn(key, json.dumps(db.rows))   # sealed in the database too

@@ -1,7 +1,7 @@
 """A WhatsApp tenant: one person's WhatsApp agents (up to 5) in the shared Switchboard Cloud process.
 
-The same relay copy as a Telegram tenant (cloud/tenant.py), loaded with RELAY_MESSENGER=whatsapp, so the tools, the
-router and the workers don't change. What differs:
+The same relay copy as a Telegram tenant (cloud/tenant.py), loaded with RELAY_MESSENGER=whatsapp, so the tools and the
+bot's session don't change. What differs:
 * No webhook: WhatsApp has none. Each agent key gets a poll thread here (relay/wa_handler.loop).
 * The keys are stored, sealed with cloud/keybox.py, in <state dir>/wa_keys.sealed.json: WhatsApp has no way to fetch an
   agent's key again (Telegram's getManagedBotToken). Snapshots in Postgres only ever hold the sealed boxes.
@@ -207,7 +207,7 @@ class WATenant(Tenant):
                 "When it asks you to sign in, pick WhatsApp. I'll message you here when I'm ready.")
 
     def owner_chats(self):
-        """Each agent is one of the owner's chats: one worker each."""
+        """Each agent is one of the owner's chats."""
         return [(a, name or "WhatsApp") for a, name in self.agents().items()]
 
     def became_ready(self):

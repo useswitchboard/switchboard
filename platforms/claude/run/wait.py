@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
-"""Turns the bot's new inbox.jsonl events into the Claude router's tool calls. Used by the cloud's next_events
+"""Turns the bot's new inbox.jsonl events into the ANSWER block for its one session. Used by the cloud's next_events
 (cloud/tenant.py), which waits for new lines and then calls collect, items_for and output:
 - collect batches a burst: after the first new line it keeps waiting while more arrive, and closes the batch after a
   quiet gap of RELAY_BATCH_SECS (default 4), or RELAY_UNFINISHED_SECS (default 9) when the last message looks
   unfinished, capped at RELAY_BATCH_MAX seconds (default 25);
-- next_events adds SIZECHECK_DUE every RELAY_SIZECHECK_EVERY events (default 25);
-- output hands it all to relay/router.py, which decides the calls. Events that need nothing (owner_claimed,
-  pairing_request, and group_migrated unless it replaced a worker) don't wake the router at all; group_added opens
-  the group's worker ahead of its first message. /status
-  is answered here, without the router, and a chat whose message starts a new worker gets a "⚙️ Starting a new
-  session… ⏳" note right away (its first reply replaces it).
+- output hands it all to relay/router.py. Events that need nothing (owner_claimed, pairing_request, group_migrated,
+  group_added) don't wake the session at all, and /status is answered there, without the session.
 """
 import json, os, re, time
 
@@ -17,7 +13,7 @@ from relay import config, router
 from relay.messenger import M as telegram  # (relay.telegram, or relay.whatsapp)
 
 D = config.STATE
-INBOX, DONE, SIZECHECK = (os.path.join(D, n) for n in ("inbox.jsonl", "done", "sizecheck"))
+INBOX, DONE = (os.path.join(D, n) for n in ("inbox.jsonl", "done"))
 UNFINISHED = re.compile(r"(,|:|;|-|\.\.\.|\b(and|or|so|but|also|with|the|a|an|to|of|if|because|that|for|is|are|it|we|im|i)\s*)$", re.I)
 
 
@@ -62,9 +58,5 @@ def items_for(new):
 
 
 def output(items):
-    """The text for the router, or None when the batch needs nothing (keep waiting)."""
-    send_text = lambda target, text: telegram.send(target, text, claim_pending=False)
-    if router.solo(): return router.answer(items, send_text=send_text)   # Claude Duet answers every chat itself
-    acts = router.plan(items, send_text=lambda target, text: telegram.send(target, text, claim_pending=False),
-                       starting=lambda target: telegram.progress(target, router.STARTING, prefix=""))
-    return router.render(acts) if acts else None
+    """The ANSWER block for the session, or None when the batch needs nothing (keep waiting)."""
+    return router.answer(items, send_text=lambda target, text: telegram.send(target, text, claim_pending=False))

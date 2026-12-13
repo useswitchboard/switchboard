@@ -106,7 +106,6 @@ class TestManagedBotChanges(unittest.TestCase):
         T._until(lambda: any("is created" in m for m in self.to_manager(OWNER)))
         tok = self.login(OWNER)
         self.call(tok, "router_setup", session_id="session_A")
-        self.call(tok, "route_set", key=str(OWNER), session_id="session_W", title="Owner")
         self.dm(OWNER, "/start")   # the owner claims the bot (once it's set up)
         t = self.app.TENANTS[BOT]
         self.assertEqual(t.owner(), str(OWNER)); self.assertTrue(t.ready())
@@ -176,7 +175,8 @@ class TestManagedBotChanges(unittest.TestCase):
         # the new owner signs in and gets the bot
         tok2 = self.login(NEW_OWNER)
         self.assertEqual(self.app.AUTH.check(f"Bearer {tok2}"), (str(NEW_OWNER), BOT))
-        self.assertEqual(self.call(tok2, "router_setup", session_id="session_N").count("create_session"), 1)
+        self.assertEqual(self.call(tok2, "router_setup", session_id="session_N"), "RUNNING @" + self.app.TENANTS[BOT].username)
+        self.assertEqual(self.app.TENANTS[BOT].R.state.route(str(NEW_OWNER))["id"], "session_N")   # the new owner's DM
 
 if __name__ == "__main__":
     unittest.main()

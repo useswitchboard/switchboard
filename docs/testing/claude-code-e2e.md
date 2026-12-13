@@ -8,7 +8,7 @@ Obtain explicit user approval before any computer use, including inspecting apps
 
 Respect the requested execution scope. In a guided run, perform only the steps explicitly authorized and stop for comments after them. Otherwise execute the authorized suite in order, stopping at blockers or required approvals.
 
-Use connectors or HTTP requests for infrastructure readiness checks. Exercise the user flow through the user's browser, Claude desktop app, and Telegram Web. Read-only worker inspection may corroborate routing; never supply additional setup hints or corrective prompts to workers or the router.
+Use connectors or HTTP requests for infrastructure readiness checks. Exercise the user flow through the user's browser, Claude desktop app, and Telegram Web. Read-only inspection of the bot's session may corroborate what reached it; never supply additional setup hints or corrective prompts to it.
 
 Do not modify production, upgrade paid plans, invite unrelated contacts, or change privileges to bypass a failure. Do not record credentials, OAuth codes, login links containing secrets, group invite links, or unrelated private conversation contents.
 
@@ -60,13 +60,13 @@ Reload, wait for full loading, and verify matching entries are absent. If onboar
 4. Select **Telegram** on Switchboard's sign-in page. If Chrome asks **Open Telegram Lite?**, choose **Cancel**, then **OPEN IN WEB**. Use Telegram Web version A. Follow the current login request, not an older message in the manager chat.
 5. Choose **Create a new bot**, rather than reconnecting an existing one. Review the proposed bot details and manager identity. Complete required action-time access approval before **CREATE**. If Telegram opens the new bot chat with a **START** button, select it.
 6. Read the bot's instructions. It must explicitly instruct the user to return to Claude Code and say `done`. If missing, record an onboarding bug and do not send `done` from prior knowledge. If present, return to the same cloud session and send exactly `done`.
-7. Verify the connector is **Connected**, Claude reports Switchboard is running, and Telegram says the bot is ready/listening. Leave the router session open as instructed. Do not send a test DM until readiness is confirmed.
+7. Verify the connector is **Connected**, Claude reports Switchboard is running, and Telegram says the bot is ready/listening. Leave the bot's session open as instructed. Do not send a test DM until readiness is confirmed.
 
 ## 4. Verify a DM round trip
 
 Send a natural message containing a fresh synthetic marker and simple arithmetic with a known answer, asking the bot to include both in its reply. Verify the outgoing message and final answer in the same bot DM.
 
-Inspect the worker nested under the current router, without messaging it. Confirm its bot/router identity matches this run and that the marker reached the intended worker. Independently confirm the actual Telegram reply; a worker's delivery claim alone is insufficient.
+Inspect the bot's session (the one setup ran in) without messaging it. Confirm the marker reached it in an `ANSWER` block for this bot. Independently confirm the actual Telegram reply; the session's delivery claim alone is insufficient.
 
 Record expected versus actual content and time first observed. A typing indicator or placeholder is not a completed reply. Accessibility output describing a placeholder as unsupported/blank is not by itself proof of a visual defect; visually verify before making that claim.
 
@@ -82,13 +82,13 @@ Read the bot's welcome instructions, then test:
 
 - **Mention:** @mention the bot, ask for the private DM marker without revealing it, and ask a simple arithmetic question. Expect the group to lack the DM marker and answer the arithmetic correctly.
 - **Reply:** right-click that bot answer, choose **Reply**, and verify the quoted target. Without an @mention, ask for a calculation based on the group answer and introduce a fresh group-only marker. Expect a correct reply in the group.
-- **Reverse isolation:** return to the original DM and ask for both the original DM marker and the group marker, without disclosing either. Expect the DM marker to remain available and the group marker to be unavailable.
+- **The owner's DM:** return to the original DM and ask for both the original DM marker and the group marker, without disclosing either. One session answers every chat, and the owner may ask about other chats in their own DM, so expect both. A second person's DM (if the run has one) must get neither.
 
 These checks establish observable marker separation, not a full backend security audit.
 
 ## 7. Verify session controls
 
-Open the bot menu and read the advertised commands. Select **/new — Fresh session for this chat**. After the acknowledgment, ask for the earlier marker without restating it; expect it to be unavailable. Read-only worker inspection may confirm the original worker was archived and a fresh worker received the question.
+Open the bot menu and read the advertised commands. Select **/new — Start this chat over**. After the acknowledgment, ask for the earlier marker without restating it; expect it to be unavailable. Read-only inspection of the session may confirm a `NEW <key>` line came before the question.
 
 For cancellation, request a long, harmless response with a distinctive completion marker. Once Telegram shows the request is active through typing or a Stop control, send `/stop`, advertised as **Stop the current task**. Verify a stopped acknowledgment, typing ends, and no completed long response arrives during a documented observation window of at least 30 seconds. Corroborate cancellation in the worker UI without sending it prompts if needed.
 
@@ -100,7 +100,7 @@ Record the tested commit, environment, per-scenario passed/failed/blocked/not-ru
 
 Keep timing honest: polling and UI-tool delays make time first observed different from exact delivery latency. No response-time pass/fail threshold is established by this procedure; report a still-pending response or blocker rather than inventing an SLA.
 
-Preserve the connector, bot, group, sessions, and messages for review unless cleanup is explicitly authorized. Record any cleanup performed and artifacts left behind. Do not claim a router remains available indefinitely just because it was left open.
+Preserve the connector, bot, group, sessions, and messages for review unless cleanup is explicitly authorized. Record any cleanup performed and artifacts left behind. Do not claim the bot's session remains available indefinitely just because it was left open.
 
 End with a concise summary and a link to this run's local report. Update these instructions only with reusable procedural improvements, never run results.
 

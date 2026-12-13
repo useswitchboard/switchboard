@@ -84,10 +84,9 @@ class TestBots(unittest.TestCase):
         self.assertIn("bot", tools["send"]["inputSchema"]["properties"])                # every bot's tool can name its bot
         self.assertNotIn("bot", tools["add_bot"]["inputSchema"].get("required", []))
 
-        # session A runs the sign-in's bot; Switchboard calls in its ACTIONS name the bot
+        # session A runs the sign-in's bot
         out = self.call(tok, "router_setup", {"session_id": "session_A"})
-        self.assertTrue(out.startswith("RUNNING @bot5001\nACTIONS"), out)
-        self.assertIn('Switchboard route_set {"bot": "@bot5001", "key"', out)
+        self.assertEqual(out, "RUNNING @bot5001")
         b = self.bot_lines(self.call(tok, "bots", {"session_id": "session_A"}))
         self.assertEqual(b["@bot5001"], {"bot": "@bot5001", "state": "this", "session": "https://claude.ai/code/session_A", "connected": True})
         # setup pasted again in the same session

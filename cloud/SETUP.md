@@ -44,11 +44,11 @@ Everything below is the same for both; where it says Telegram or bot, a WhatsApp
 
 When they say done, check that the Switchboard tools are there (ToolSearch "Switchboard next_events"). Claude Code loads a new connector when the person sends a message, so if they're still missing, ask them to send any message, and check again.
 
-## 3. Claude: be the bot's router
+## 3. Claude: run the bot
 
-One Telegram bot is one agent: this session runs one bot. The connector can run several (one per session), and adds a bot without signing in again.
+One Telegram bot is one agent: this session runs one bot and answers every chat of it itself. The connector can run several (one per session), and adds a bot without signing in again.
 
-1. Start right away: call `get_session` with no session_id, and pass its id to the Switchboard `router_setup` tool. If it starts with `RUNNING @<bot>`, that's this session's bot: do any ACTIONS it returns. Any other answer (the connector has no bot yet, several, or the bot runs in another session): load the Switchboard `bots` tool (ToolSearch "Switchboard bots") and do as its description says, then go on here.
+1. Start right away: call `get_session` with no session_id, and pass its id to the Switchboard `router_setup` tool. If it starts with `RUNNING @<bot>`, that's this session's bot. Any other answer (the connector has no bot yet, several, or the bot runs in another session): load the Switchboard `bots` tool (ToolSearch "Switchboard bots") and do as its description says, then go on here.
 2. Tell the person in one line: "✅ Switchboard is running. Message @<bot> in Telegram (or your agent in WhatsApp), and keep this session open."
 3. If you haven't shown the environment card yet in this chat (you already had the connector), show it now, as in section 2, without waiting on it.
 4. Start the `next_events` loop, following the guide in `next_events`' description, and keep it running.

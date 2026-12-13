@@ -317,7 +317,7 @@ class TestKeys(Base):
 
 
 class TestClaudeRouter(Base):
-    """The default Claude setup: events into inbox.jsonl, wait.py prints the router's ACTIONS, workers REPLY."""
+    """The default Claude setup: events into inbox.jsonl, wait.py prints the session's ANSWER block, it replies with send."""
 
     def setUp(self):
         super().setUp(); self.env.pop("RELAY_EVENTS")
@@ -327,20 +327,17 @@ class TestClaudeRouter(Base):
         return subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "harness", "wait.py")], env=env,
                               capture_output=True, text=True, timeout=30).stdout
 
-    def test_a_message_makes_a_whatsapp_worker_and_its_reply_goes_out(self):
+    def test_a_message_reaches_the_session_and_its_reply_goes_out(self):
         p = self.start(); time.sleep(0.3)
         p.ok("router_setup", session_id="sess_router")
         self.wa.say(self.key, "hello"); self.wa.wait_sent(self.key, 1)
         self.wa.say(self.key, "build me a thing")
         out, end = "", time.time() + 15
-        while "create_session" not in out and time.time() < end: out += self.wait_sh()
-        self.assertIn('"title": "WhatsApp: Alex"', out)
-        self.assertIn("You handle WhatsApp chat 777", out)
-        self.assertIn("WhatsApp has no groups", out)
+        while "ANSWER" not in out and time.time() < end: out += self.wait_sh()
+        self.assertIn('CHAT 777 "Alex"', out)
         self.assertIn("build me a thing", out)
-        self.assertNotIn("maybe_for_you", out.split("EVENT")[0])
-        p.ok("route_set", key=str(AGENT), session_id="sess_worker", title="Alex")
-        p.ok("forward_worker_message", text=f"REPLY {AGENT}\n**Done** - here it is")
+        self.assertNotIn("maybe_for_you", out)
+        p.ok("send", chat=str(AGENT), text="**Done** - here it is")
         self.assertEqual(self.texts()[-1], "*Done* - here it is")
 
 
@@ -382,12 +379,10 @@ class TestTyping(Base):
 
     def test_skip_ends_typing(self):
         p = self.started()
-        p.ok("route_set", key=str(AGENT), session_id="sess_worker", title="Alex")
         self.message(p, "ok thanks")
         self.assertFalse(self.idle())
-        self.assertEqual(p.ok("forward_worker_message", text=f"SKIP {AGENT}"), "skipped")
+        self.assertEqual(p.ok("skip", chat=str(AGENT)), "skipped")
         self.assertTrue(self.idle())
-        self.assertEqual(p.ok("forward_worker_message", text="SKIP"), "skipped")   # the old form still works
 
     def test_one_reply_to_two_messages_stops_typing_soon(self):
         p = self.started()

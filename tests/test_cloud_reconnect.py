@@ -73,12 +73,11 @@ class TestReconnect(unittest.TestCase):
         return [p["text"] for p in self.tg.by("3001", "sendMessage") if p["chat_id"] == str(U)]
 
     def set_up_day_one(self):
-        """A new bot, its router (session_A) and the owner's worker, chatting; then the router dies."""
+        """A new bot and its session (session_A), chatting; then the session dies."""
         tok = self.login(); self.dm("/start")
         self.call(tok, "router_setup", session_id="session_A")
-        self.call(tok, "route_set", key=str(U), session_id="session_W1", title="Owner")
         self.dm("hello")
-        self.assertIn("ACTIONS", self.call(tok, "next_events", wait_s=2, mcp_tool_timeout="2400000"))
+        self.assertIn("ANSWER", self.call(tok, "next_events", wait_s=2, mcp_tool_timeout="2400000"))
         t = self.app.TENANTS["3001"]
         self.assertEqual(self.bot_says().count("🟢 I'm ready. Claude is listening: say hi!"), 1)
         return t

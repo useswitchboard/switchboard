@@ -48,7 +48,7 @@ def mark_chosen(cm, label):
 
 
 def _put_image(d, *msgs):
-    """The first of msgs with an image: image_file_id (worker sessions fetch it with the fetch_image tool) and,
+    """The first of msgs with an image: image_file_id (the agent fetches it with the fetch_image tool) and,
     when the download works, image (a small copy in this container)."""
     for x in msgs:
         fid = image_file_id(x) if x else None
@@ -57,7 +57,7 @@ def _put_image(d, *msgs):
             img = fetch_image(x)
             if img: d["image"] = img
             return
-    for x in msgs:   # no image: the first other file (a PDF, text, audio …), which workers download with fetch_file
+    for x in msgs:   # no image: the first other file (a PDF, text, audio …), which the agent downloads with fetch_file
         f = file_info(x)
         if f:
             d.update(f)
@@ -81,9 +81,9 @@ HELP_TEXT = """**Hi! I'm an AI assistant on Telegram.**
 
 **Commands**
 
-- /new: fresh conversation (new session)
+- /new: start this chat over
 - /stop: stop the current task (or tap Stop while I'm thinking)
-- /status: what my sessions are doing
+- /status: who answers this chat
 - /settings: who can use me
 - /newavatar: new random profile picture
 - /refreshgroup: (owner, when I'm a group admin) new group photo + description from the recent chat
@@ -165,7 +165,7 @@ def owner_command(m, text):
         answered = emit(ev, {}) is True
         if cmd == "/status" and answered: return True   # the platform's sink already sent the status: no "Checking…" after it
         if cmd != "/stop":
-            send(m["chat"]["id"], {"/new": "🆕 Starting a fresh session for this chat…", "/status": "📊 Checking sessions…"}[cmd]); return True
+            send(m["chat"]["id"], {"/new": "🆕 Starting this chat over…", "/status": "📊 Checking who answers…"}[cmd]); return True
         ids = send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly
         # Nothing reports back when the agent has halted, but nothing it still sends for this task reaches the chat
         # (see telegram.late), so for the user it has stopped once the stop is recorded and passed on.
@@ -259,6 +259,8 @@ def migrate(old, new, title=""):
                 if d in MOVE_DIRS and not os.path.exists(dst): os.replace(src, dst)
                 else: os.remove(src)
             except OSError: pass
+    from . import history
+    history.move_chat(o, n)   # the session's view of the chat carries on too
     return rec
 
 
@@ -578,8 +580,8 @@ def set_commands():
         a = load()
         if a.get("owner") or a.get("allowFrom"):
             cmds = [{"command": "help", "description": "What I can do"}, {"command": "settings", "description": "Who can use me"},
-                    {"command": "new", "description": "Fresh session for this chat"}, {"command": "stop", "description": "Stop the current task"},
-                    {"command": "status", "description": "Show sessions"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if generates_avatars() else [])
+                    {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
+                    {"command": "status", "description": "Who answers this chat"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if generates_avatars() else [])
         else:   # unclaimed bot: the first /start makes its sender the owner
             cmds = [{"command": "start", "description": "Claim this bot as its owner"}]
         call("setMyCommands", commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))
@@ -589,8 +591,8 @@ def set_commands():
                       {"command": "mode", "description": "smart | mention | default: when I reply in this group"},
                       {"command": "groupphoto", "description": "New group photo (reply to a photo to use it)"},
                       {"command": "groupdesc", "description": "New group description from the chat"},
-                      {"command": "new", "description": "Fresh session for this chat"}, {"command": "stop", "description": "Stop the current task"},
-                      {"command": "status", "description": "Show sessions"}, {"command": "settings", "description": "Who can use me"},
+                      {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
+                      {"command": "status", "description": "Who answers this chat"}, {"command": "settings", "description": "Who can use me"},
                       {"command": "help", "description": "What I can do"},
                       {"command": "send", "description": "Message me (works with privacy mode on)"}]
         people = set(a.get("allowFrom", [])) | {str(x) for x in a.get("coowners", [])}

@@ -68,7 +68,6 @@ class TestOnboardingLog(MC.TestManagedBotChanges):
         T._until(lambda: BOT in self.app.TENANTS and self.app.TENANTS[BOT].username)
         tok = self.login(OWNER)
         self.call(tok, "router_setup", session_id="session_A")
-        self.call(tok, "route_set", key=str(OWNER), session_id="session_W", title="Owner")
         T._until(lambda: self.lines(f"manager → {OWNER} bot ready"))
         self.assertIn(f"[{BOT}] ready notice to {OWNER} failed: {why}", self.logs)
         self.assertEqual(self.lines(f"manager → {OWNER} bot ready"), [f"manager → {OWNER} bot ready: sent"])

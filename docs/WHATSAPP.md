@@ -6,7 +6,7 @@ Agents are rolling out by country. If your WhatsApp has **Settings → Agents**,
 
 ## How it works
 
-- **Each agent is one chat with one Claude (or Grok Bot) session.** You can create up to 5 agents ("Claude · Website", "Claude · Infra" …) and connect them all to one Switchboard, and each one gets its own session. That's how you run work in parallel, the way topics work on Telegram.
+- **Each agent is one chat.** You can create up to 5 agents ("Claude · Website", "Claude · Infra" …) and connect them all to one Switchboard. With Claude, one session answers all of them, each chat kept apart; with Grok Bot, each gets its own session.
 - **Only you can talk to your agents.** WhatsApp lets an agent talk only to the person who created it, so there are no groups, no other users and no pairing. Your first message makes you the owner.
 - Switchboard polls WhatsApp for you, on its server (one long poll per agent key). Your agent's key is stored sealed (encrypted), and never shown, logged or returned by a tool.
 

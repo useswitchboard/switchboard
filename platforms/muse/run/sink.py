@@ -55,7 +55,7 @@ def handled_here(d):
         try: telegram.send(reply_target(d), status_text(d), claim_pending=False)
         except Exception as e: _log(f"/status failed: {describe(e)}")
         return True
-    if cmd == "new" and "chat_id" in d:   # the relay says "Starting a fresh session"
+    if cmd == "new" and "chat_id" in d:   # the relay says "Starting this chat over"
         spool.drop_chat(d["chat_id"]); spool.forget_history(d["chat_id"]); return True
     if cmd == "stop" and "chat_id" in d:  # the relay says "Stopped" and drops late replies
         spool.drop_chat(d["chat_id"]); return True

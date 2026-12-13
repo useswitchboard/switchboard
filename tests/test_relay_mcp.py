@@ -145,8 +145,8 @@ class TestProtocolAndTools(Base):
         self.assertEqual(r["capabilities"]["experimental"], {"claude/channel": {}})
         self.assertIn("tools", r["capabilities"]); self.assertEqual(r["protocolVersion"], "2025-06-18")
         tools = p.request("tools/list")["result"]["tools"]; names = {t["name"] for t in tools}
-        self.assertEqual(names, {"send", "edit", "react", "send_file", "progress", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image", "fetch_file",
-                                 "forward_worker_message", "route_set", "route_replace", "worker_lost", "router_setup", "size_check"})
+        self.assertEqual(names, {"send", "edit", "react", "send_file", "progress", "skip", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image", "fetch_file",
+                                 "router_setup"})
         for t in tools:   # every tool has a title and says whether it only reads or can overwrite (Claude's directory requires it)
             a = t["annotations"]; self.assertEqual(t["title"], a["title"]); self.assertIn("readOnlyHint", a)
             self.assertTrue(a["readOnlyHint"] or "destructiveHint" in a, t["name"])
@@ -851,6 +851,7 @@ class TestSupergroupMigration(Base):
         json.dump({str(OLD): {"id": "session_G", "name": "Team"}, str(OWNER): {"id": "session_A", "name": "Ann"}},
                   open(f"{self.dir}/routes.json", "w"))
         json.dump({str(OLD): [["Eve: lunch at noon?", None]]}, open(f"{self.dir}/context.json", "w"))
+        os.makedirs(f"{self.dir}/history"); open(f"{self.dir}/history/{str(OLD).replace('-', 'n')}.jsonl", "w").write('{"t": 1, "from": "Eve", "text": "hi"}\n')
         for d in ("quote", "maybemsg", "progress", "typing"):
             os.makedirs(f"{self.dir}/{d}"); open(f"{self.dir}/{d}/{OLD}", "w").write("7" if d != "maybemsg" else "{}")
 
@@ -872,14 +873,15 @@ class TestSupergroupMigration(Base):
         self.assertEqual(json.load(open(f"{self.dir}/routes.json")),
                          {str(NEW): {"id": "session_G", "name": "Team"}, str(OWNER): {"id": "session_A", "name": "Ann"}})
         self.assertEqual(json.load(open(f"{self.dir}/migrated.json")), {str(OLD): {"to": str(NEW), "announced": True, "replaced": []}})
+        self.assertTrue(os.path.exists(f"{self.dir}/history/{str(NEW).replace('-', 'n')}.jsonl"))   # the chat's history came along
         self.assertEqual(sorted(os.listdir(f"{self.dir}/typing")), [str(NEW)])                    # moved
         for d in ("quote", "maybemsg", "progress"): self.assertEqual(os.listdir(f"{self.dir}/{d}"), [])   # old chat's message ids
         # smart mode survived, and the buffered context comes along with the next mention
         self.tg.push(gm(4, EVE, "could someone check the build", chat=NEWG), gm(5, EVE, "@testbot hi", chat=NEWG))
         self.assertEqual(p.channel()["meta"]["maybe_for_you"], "true")
         m = p.channel()["meta"]; self.assertEqual((m["chat_id"], m["context"]), (str(NEW), str(["Eve: lunch at noon?"])))
-        # the worker still knows the old id: its reply reaches the new chat, and an old claim id is ignored
-        p.ok("forward_worker_message", text=f"REPLY {OLD} claim=4\nOn it")
+        # the agent still knows the old id: its reply reaches the new chat, and a message id from the old chat is ignored
+        p.ok("send", chat=str(OLD), text="On it", reply_to_message_id=4)
         sent = self.tg.find("sendRichMessage")[-1]
         self.assertEqual((sent["chat_id"], json.loads(sent["rich_message"])["markdown"]), (str(NEW), "On it"))
         self.assertEqual(json.loads(sent["reply_parameters"])["message_id"], 5)   # the mention's quote, not message 4
@@ -1089,7 +1091,7 @@ print(json.dumps(out))
         ev = p.channel()
         self.assertEqual((ev["content"], ev["meta"]["kind"], ev["meta"]["command"], ev["meta"]["from"]), ("/new", "command", "new", "Ann"))
         self.tg.wait_for("sendRichMessage", 3); texts = self.sent()
-        self.assertIn("**Commands**", texts[0]); self.assertIn("limit 7/hour", texts[1]); self.assertIn("Starting a fresh session", texts[2])
+        self.assertIn("**Commands**", texts[0]); self.assertIn("limit 7/hour", texts[1]); self.assertIn("Starting this chat over", texts[2])
         self.tg.push({"update_id": 4, **dm(OWNER, "/status", mid=4)}, {"update_id": 5, **dm(OWNER, "/stop", mid=5)})
         self.assertEqual([p.channel()["meta"]["command"] for _ in range(2)], ["status", "stop"])
         # owner commands in a forum topic carry thread_id
@@ -1113,7 +1115,7 @@ class TestStop(Base):
         return [json.loads(c["rich_message"])["markdown"] for c in self.tg.find("sendRichMessage")]
 
     def test_stop_drops_late_worker_output_until_the_next_message(self):
-        p = self.start(); p.ok("route_set", key=str(OWNER), session_id="session_A", title="Ann")
+        p = self.start()
         self.tg.push({"update_id": 1, **dm(OWNER, "research the history of tea, in depth")}); p.channel()
         self.tg.push({"update_id": 2, **dm(OWNER, "/stop", mid=2)})
         self.assertEqual(p.channel()["meta"]["command"], "stop")
@@ -1123,10 +1125,9 @@ class TestStop(Base):
         self.assertEqual(edit["text"], "⏹ Stopped.")   # the notice is resolved, in place
         self.assertTrue(os.path.exists(f"{self.dir}/stopped/{OWNER}"))
         before = len(self.tg.calls)
-        # the interrupted worker's late answer, progress and file: dropped, and the calls still succeed
-        self.assertTrue(p.ok("forward_worker_message", text=f"PROGRESS {OWNER}\n📚 reading sources").startswith(self.DROPPED))
-        self.assertTrue(p.ok("forward_worker_message", text=f"REPLY {OWNER}\n**Tea**: a 10-item history").startswith(self.DROPPED))
-        self.assertTrue(p.ok("send", chat=OWNER, text="late via send").startswith(self.DROPPED))
+        # the busy session's late answer, progress and file: dropped, and the calls still succeed
+        self.assertTrue(p.ok("progress", chat=OWNER, text="📚 reading sources").startswith(self.DROPPED))
+        self.assertTrue(p.ok("send", chat=OWNER, text="**Tea**: a 10-item history").startswith(self.DROPPED))
         f = os.path.join(tempfile.mkdtemp(), "notes.txt"); open(f, "w").write("x")
         self.assertTrue(p.ok("send_file", chat=OWNER, path=f).startswith(self.DROPPED))
         self.assertEqual(self.tg.calls[before:], [])   # nothing reached Telegram
@@ -1138,7 +1139,7 @@ class TestStop(Base):
         # a new message is answered normally
         self.tg.push({"update_id": 4, **dm(OWNER, "just the short version?", mid=4)}); p.channel()
         self.assertFalse(os.path.exists(f"{self.dir}/stopped/{OWNER}"))
-        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {OWNER}\nTea came from China."))
+        self.assertIn("sent 1", p.ok("send", chat=OWNER, text="Tea came from China."))
         self.assertEqual(self.replies()[-1], "Tea came from China.")
         self.assertFalse(os.path.exists(f"{self.dir}/typing/{OWNER}"))   # it answered the new request
 
@@ -1155,7 +1156,7 @@ class TestStop(Base):
         self.assertEqual(self.replies(), ["A short essay."])
 
     def test_stop_is_per_forum_topic(self):
-        p = self.start(); p.ok("route_set", key=f"{GROUP}:77", session_id="session_77"); p.ok("route_set", key=f"{GROUP}:88", session_id="session_88")
+        p = self.start()
         self.tg.push(gm(1, ANN, "@testbot long task", is_topic_message=True, message_thread_id=77),
                      gm(2, ANN, "@testbot other task", is_topic_message=True, message_thread_id=88))
         p.channel(); p.channel()
@@ -1163,25 +1164,26 @@ class TestStop(Base):
         ev = p.channel(); self.assertEqual((ev["meta"]["command"], ev["meta"]["thread_id"]), ("stop", "77"))
         self.assertTrue(os.path.exists(f"{self.dir}/stopped/{GROUP}:77"))
         self.assertFalse(os.path.exists(f"{self.dir}/stopped/{GROUP}"))
-        self.assertTrue(p.ok("forward_worker_message", text=f"REPLY {GROUP}:77\nlate").startswith(self.DROPPED))
-        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {GROUP}:88\ntopic 88 answer"))
+        self.assertTrue(p.ok("send", chat=f"{GROUP}:77", text="late").startswith(self.DROPPED))
+        self.assertIn("sent 1", p.ok("send", chat=f"{GROUP}:88", text="topic 88 answer"))
         self.assertEqual(self.replies()[-1], "topic 88 answer")
         self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}:88"))
         self.tg.push(gm(4, ANN, "@testbot try again", is_topic_message=True, message_thread_id=77)); p.channel()
-        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {GROUP}:77\nhere it is"))
+        self.assertIn("sent 1", p.ok("send", chat=f"{GROUP}:77", text="here it is"))
         rm = self.tg.find("sendRichMessage")[-1]
         self.assertEqual((json.loads(rm["rich_message"])["markdown"], rm["message_thread_id"]), ("here it is", "77"))
 
     def test_smart_mode_message_after_stop_is_answered(self):
         json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
-        p = self.start(); p.ok("route_set", key=str(GROUP), session_id="session_G")
+        p = self.start()
         self.tg.push(gm(1, EVE, "bot, summarize the whole thread please")); p.channel()
         self.tg.push(gm(2, ANN, "/stop@testbot")); p.channel()
-        self.assertEqual(p.ok("forward_worker_message", text=f"CLAIM {GROUP} 1"), "nothing pending")   # the stopped request
-        self.assertTrue(p.ok("forward_worker_message", text=f"REPLY {GROUP} claim=1\nthe summary").startswith(self.DROPPED))
+        self.assertEqual(p.ok("claim", chat=GROUP, message_id=1), "nothing pending")   # the stopped request
+        self.assertTrue(p.ok("send", chat=GROUP, text="the summary", reply_to_message_id=1).startswith(self.DROPPED))
         self.assertEqual(self.tg.find("setMessageReaction"), [])
         self.tg.push(gm(3, EVE, "bot, what time is the standup?")); p.channel()
-        self.assertIn("sent 1", p.ok("forward_worker_message", text=f"REPLY {GROUP} claim=3\n10:00"))
+        self.assertEqual(p.ok("claim", chat=GROUP, message_id=3), "claimed")
+        self.assertIn("sent 1", p.ok("send", chat=GROUP, text="10:00", reply_to_message_id=3))
         sent = self.tg.find("sendRichMessage")[-1]
         self.assertEqual((json.loads(sent["rich_message"])["markdown"], json.loads(sent["reply_parameters"])["message_id"]), ("10:00", 3))
         self.assertFalse(os.path.exists(f"{self.dir}/stopped/{GROUP}"))
@@ -1216,14 +1218,6 @@ class TestGroupPhotoAndDescription(Base):
         self.assertEqual(self.tg.find("setChatPhoto"), [])
         self.assertEqual(p.ok("set_group_photo", chat=GROUP, path=png), "group photo set")
         self.assertIn(b"\x89PNGfake", self.tg.find("setChatPhoto")[0]["_multipart"])
-        # a Claude worker's GROUPPHOTO: a base64 PNG is set; an SVG block is refused and the group is told
-        p.ok("route_set", key=str(GROUP), session_id="session_G", title="Team")
-        b64 = base64.b64encode(b"\x89PNGworker").decode()
-        self.assertEqual(p.ok("forward_worker_message", text=f"GROUPPHOTO {GROUP}\nFILE: photo.png base64\n<<<\n{b64}\n>>>"),
-                         "group photo set")
-        self.assertIn(b"\x89PNGworker", self.tg.find("setChatPhoto")[1]["_multipart"])
-        out = p.ok("forward_worker_message", text=f"GROUPPHOTO {GROUP}\nFILE: photo.svg\n<<<\n<svg/>\n>>>")
-        self.assertIn("failed, and the group was told", out); self.assertEqual(len(self.tg.find("setChatPhoto")), 2)
 
     def test_set_group_photo_refuses_state_files_and_sets_description(self):
         p = self.start(poll=False)
@@ -1288,72 +1282,39 @@ class TestPollerSafety(Base):
             sys.path.remove(ROOT); drop(); sys.modules.pop("poller", None)
 
 
-class TestRouterTools(Base):
-    """The Claude router's tools: worker messages and the route file are handled in code, not by the router."""
+class TestSessionTools(Base):
+    """The tools the bot's one session answers with: send, skip, progress and claim, straight to Telegram."""
 
     def setUp(self):
         super().setUp()
         self.p = self.start(poll=False)
         self.assertEqual(self.p.ok("router_setup", session_id="session_R"), "router set up")
-        self.assertIn("route -1009 -> session_G", self.p.ok("route_set", key=str(GROUP), session_id="session_G", title="Team"))
-        self.p.ok("route_set", key=str(OWNER), session_id="session_A", title="Ann")
 
-    def test_reply_goes_to_telegram_unchanged_and_fixed(self):
-        out = self.p.ok("forward_worker_message", text=f"REPLY {GROUP}\n**News**\nShipped login • fixed search\nBUTTONS: A | B")
+    def test_reply_goes_to_telegram_fixed(self):
+        out = self.p.ok("send", chat=GROUP, text="**News**\nShipped login • fixed search\nBUTTONS: A | B")
         self.assertIn("sent 1", out)
         rm = json.loads(self.tg.find("sendRichMessage")[0]["rich_message"])["markdown"]
         self.assertEqual(rm, "**News**\n\n- Shipped login\n- fixed search")
         self.assertEqual(self.tg.find("sendRichMessage")[0]["chat_id"], str(GROUP))
 
-    def test_only_routed_chats_and_real_worker_messages(self):
-        for text in ("REPLY 222\nhi", "hello there", f"REPLY {GROUP}\n", "REPLY"):
-            with self.subTest(text):
-                r = self.p.tool("forward_worker_message", text=text)
-                self.assertTrue(r.get("isError"), r)
-        self.assertEqual(self.tg.find("sendRichMessage") + self.tg.find("sendMessage"), [])
-
     def test_skip_progress_and_claim(self):
-        self.assertEqual(self.p.ok("forward_worker_message", text="SKIP"), "skipped")
-        self.p.ok("forward_worker_message", text=f"PROGRESS {OWNER}\n🔍 searching")
+        self.assertEqual(self.p.ok("skip", chat=OWNER), "skipped")
+        self.assertTrue(self.p.tool("skip", chat="../x").get("isError"))
+        self.p.ok("progress", chat=OWNER, text="🔍 searching")
         self.assertEqual(self.tg.find("sendMessage")[0]["text"], "⏳ 🔍 searching")
-        self.assertFalse(self.p.tool("forward_worker_message", text=f"CLAIM {GROUP} 5").get("isError"))
+        self.assertFalse(self.p.tool("claim", chat=GROUP, message_id=5).get("isError"))
 
-    def test_reply_with_inline_claim(self):
-        """REPLY <target> claim=<message_id> claims and quotes that smart-mode message: no separate CLAIM round trip."""
+    def test_a_claimed_smart_mode_message_is_quoted(self):
         json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))
         self.p.ok("start_polling")
         self.tg.push(gm(1, EVE, "bot, is the build green?"), gm(2, ANN, "nice weather"))
         self.p.channel(); self.p.channel()
-        self.assertIn("sent 1", self.p.ok("forward_worker_message", text=f"REPLY {GROUP} claim=1\nIt is ✅"))
+        self.assertEqual(self.p.ok("claim", chat=GROUP, message_id=1), "claimed")
+        self.assertIn("sent 1", self.p.ok("send", chat=GROUP, text="It is ✅"))
         sent = self.tg.find("sendRichMessage")[-1]
         self.assertEqual(json.loads(sent["rich_message"])["markdown"], "It is ✅")
         self.assertEqual(json.loads(sent["reply_parameters"])["message_id"], 1)
         self.assertEqual([int(x["message_id"]) for x in self.tg.find("setMessageReaction")], [1])
-        self.assertTrue(self.p.tool("forward_worker_message", text=f"REPLY {GROUP} claim=2").get("isError"))   # no text
-
-    def test_group_description_is_applied_and_confirmed(self):
-        self.p.ok("forward_worker_message", text=f"GROUPDESC {GROUP}\nWe ship things.")
-        self.assertEqual(self.tg.find("setChatDescription")[0]["description"], "We ship things.")
-        self.assertIn("description", json.loads(self.tg.find("sendRichMessage")[-1]["rich_message"])["markdown"])
-
-    def test_summary_returns_the_successor_actions(self):
-        out = self.p.ok("forward_worker_message", text="SUMMARY session_G\nThey like short answers.")
-        self.assertTrue(out.startswith("ACTIONS\n1. create_session"), out)
-        self.assertIn("They like short answers.", out)
-        self.assertIn('then: telegram-relay route_replace {"old": "session_G", "new": "<new session id>"}', out)
-        self.assertEqual(self.p.ok("route_replace", old="session_G", new="session_H"), "moved 1 route(s) to session_H")
-        self.assertEqual(json.load(open(f"{self.dir}/routes.json"))[str(GROUP)], {"id": "session_H", "name": "Team"})
-
-    def test_size_check_and_worker_lost(self):
-        out = self.p.ok("size_check", results=[{"session_id": "session_A", "status_bucket": "completed",
-                                                "external_metadata": {"context_usage": {"used_tokens": 999999}}}])
-        self.assertIn("SUMMARY session_A", out)
-        out = self.p.ok("worker_lost", session_id="session_A", message="EVENT {}")
-        self.assertTrue(out.startswith("ACTIONS\n1. create_session"), out)
-        self.assertNotIn(str(OWNER), json.load(open(f"{self.dir}/routes.json")))
-
-    def test_bad_route_keys_are_refused(self):
-        self.assertTrue(self.p.tool("route_set", key="../x", session_id="s").get("isError"))
 
 
 class TestInboxAndStartPolling(Base):
@@ -1479,8 +1440,8 @@ class TestOfficialClient(Base):
 
         init, tools, res = asyncio.run(run())
         self.assertIn("claude/channel", init.capabilities.experimental)
-        self.assertEqual({t.name for t in tools.tools}, {"send", "edit", "react", "send_file", "progress", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image", "fetch_file",
-                                 "forward_worker_message", "route_set", "route_replace", "worker_lost", "router_setup", "size_check"})
+        self.assertEqual({t.name for t in tools.tools}, {"send", "edit", "react", "send_file", "progress", "skip", "claim", "start_polling", "set_group_photo", "set_group_description", "fetch_image", "fetch_file",
+                                 "router_setup"})
         self.assertFalse(getattr(res, "isError", None) or getattr(res, "is_error", None)); self.assertEqual(json.loads(self.tg.find("sendRichMessage")[0]["rich_message"])["markdown"], "via sdk")
         self.assertTrue(any("from sdk test" in repr(m) for m in seen), seen)
 

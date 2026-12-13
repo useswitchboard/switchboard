@@ -27,8 +27,8 @@ class TestLocal(unittest.TestCase):
         self.assertEqual(init["instructions"], app.INSTRUCTIONS)
         names = [t["name"] for t in out[2]["result"]["tools"]]
         self.assertIn("next_events", names)
-        self.assertIn("forward_worker_message", names)
-        for hidden in ("send_file", "set_group_photo", "start_polling"):
+        self.assertIn("skip", names); self.assertNotIn("forward_worker_message", names)
+        for hidden in ("send_file", "start_polling"):
             self.assertNotIn(hidden, names)
 
     def test_tool_calls_point_to_the_hosted_connector(self):

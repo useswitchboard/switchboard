@@ -7,7 +7,7 @@ nothing but the interpreter, and relay/ itself is unchanged. A copy costs a few 
 """
 import base64, hashlib, importlib.abc, importlib.machinery, importlib.util, json, mimetypes, os, re, secrets, sys, threading, time, traceback
 
-from cloud import analytics, bots, guides, persist, worker_card
+from cloud import analytics, bots, guides, persist
 from cloud.grokbot import REPLY_TOOLS, TOOLS as GROK_TOOLS, Grok
 from cloud.muse import Muse
 
@@ -28,9 +28,9 @@ RECHECK_S = int(os.environ.get("CLOUD_TIMEOUT_RECHECK", "600"))
 TIMEOUT_FILE = "client_timeout.json"
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
-# The owner's own chat gets its worker session during setup, so their first message goes straight to it (no
-# "Starting a new session…" right after "I'm ready"). "I'm ready" waits for that worker's route, at most READY_WAIT s.
-READY_WAIT = int(os.environ.get("CLOUD_READY_WAIT", "180"))
+# A router set up before one session per bot (a worker session per chat) is moved to one session: it gets one last
+# ACTIONS list that starts the bot's session. If no session took the bot over after this long, it gets the list again.
+MOVE_RETRY_S = int(os.environ.get("CLOUD_MOVE_RETRY_S", "900"))
 PING = 15
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
@@ -38,8 +38,7 @@ WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
 DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
 # throttled background save, so a restart or deploy right after setup can't lose them.
-SAVE_NOW = {"router_setup", "route_set", "route_replace", "webhook_key", "set_router_webhook", "set_chat_bot",
-            "set_direct_webhook", "drop_direct", "worker_lost"}
+SAVE_NOW = {"router_setup", "webhook_key", "set_router_webhook", "set_chat_bot", "set_direct_webhook", "drop_direct"}
 _import_lock = threading.Lock()   # the environment is per-tenant only while a copy is being imported
 
 
@@ -140,7 +139,6 @@ class Tenant:
         self.id, self.dir = str(bot_id), state_dir
         os.makedirs(state_dir, exist_ok=True)
         self.R, self.W = self._load_relay(token, state_dir)
-        worker_card.install(self.R)   # workers get a card of values; their brief is forward_worker_message's description
         self.rs = self.R.server
         self._own_avatar, self._set_avatar = self.R.identity.own_avatar, self.R.identity.set_avatar   # set_agent restores them
         self._log = log
@@ -155,7 +153,8 @@ class Tenant:
         self.watch = {"since": time.time()}
         self.stopped = False
         self.funcs = {k: v for k, v in self.rs.FUNCS.items() if k not in HIDDEN}
-        self.funcs.update(fetch_image=self.t_fetch_image, fetch_file=self.t_fetch_file, router_setup=self.t_router_setup)
+        self.funcs.update(fetch_image=self.t_fetch_image, fetch_file=self.t_fetch_file, router_setup=self.t_router_setup,
+                          set_group_photo=self.t_set_group_photo)
         self.grok = Grok(self, _RewritingLoader)
         self.grok_funcs = self.grok.funcs()
         self.agent = None          # "Claude", "Grok Bot" or "Muse" once a sign-in approved this bot; see set_agent
@@ -166,7 +165,6 @@ class Tenant:
         self.creator_fn = lambda: None   # the app sets it: the Telegram user who created this bot, before they write
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/handler.py)
         self.R.events.OBSERVER = self._observe   # analytics: what happened to each message, never what it said
-        self.ready_after = {}            # owner chat keys whose worker is being created -> since when
 
     def _load_relay(self, token, state_dir):
         return load_relay(self.id, token, state_dir)
@@ -281,7 +279,7 @@ class Tenant:
         self.grok.P.WEBHOOK = None
         self.muse.on, self.muse.bell = False, None
         R.events.set_emit(R.server.event_sink)   # events wait in the inbox for the next agent
-        self.agent, self.ready_after = None, {}
+        self.agent = None
         self.waiting.clear()
         with self.gen_lock: self.gen += 1   # an open next_events call of the old router ends now
 
@@ -514,7 +512,10 @@ class Tenant:
         self.log(f"next_events was cut after {after_s:.0f}s: back to {WAIT_SHORT} s waits until the router reports MCP_TOOL_TIMEOUT")
 
     def next_events(self, ping, wait_s=None, mcp_tool_timeout=None):
-        """Block until events need the router, then return wait.py's output. A newer call supersedes an older one."""
+        """Block until events need the session, then return its ANSWER block. A newer call supersedes an older one."""
+        if self._legacy():
+            moving = self._move_to_one_session()
+            if moving: return moving
         if mcp_tool_timeout is not None: self.set_client_timeout(mcp_tool_timeout)
         if self.needs_timeout_check():
             return ("CHECK_TIMEOUT: report this session's MCP_TOOL_TIMEOUT, as next_events' description says, by calling "
@@ -529,7 +530,7 @@ class Tenant:
         W = self.W
         with self.gen_lock:
             self.gen += 1; me = self.gen
-        for p in (W.INBOX, W.DONE, W.SIZECHECK):
+        for p in (W.INBOX, W.DONE):
             if not os.path.exists(p): open(p, "a").close()
         t_start = time.time()
         end = t_start + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
@@ -542,6 +543,9 @@ class Tenant:
                     return ("MOVED " + json.dumps({"bot": self.handle(), "session": where}) +
                             "\nThe person moved this bot to another session. Stop the loop.")
                 return "SUPERSEDED: a newer next_events call is open. End your turn."
+            if self._legacy():   # the old router waits for the session it started (its MOVED ends this)
+                if time.time() - last_ping >= PING: ping(); last_ping = time.time()
+                time.sleep(1); continue
             ready = self._held_answer(take=True)
             if ready: return ready
             try: text = self._take_batch()
@@ -562,12 +566,8 @@ class Tenant:
             if len(W._lines()) <= done: return None
             new = W.collect(done)
             n = done + len(new)
-            items = W.items_for(new)
-            due = n - W._int_file(W.SIZECHECK) >= int(W._num("RELAY_SIZECHECK_EVERY", 25))
-            if due: items.append("SIZECHECK_DUE")
-            text = W.output(items)   # NotSetUp: the events stay unread
+            text = W.output(W.items_for(new))   # NotSetUp: the events stay unread
             open(W.DONE, "w").write(str(n))
-            if due: open(W.SIZECHECK, "w").write(str(n))
             return text or ""
 
     def _held_path(self):
@@ -604,7 +604,7 @@ class Tenant:
         limit = WAIT_SHORT if cfg["ms"] < 70_000 else max(WAIT_SHORT, min(WAIT_MAX, cfg["ms"] // 1000 - 15))
         with self.gen_lock:
             self.waker_gen += 1; me = self.waker_gen
-        for p in (W.INBOX, W.DONE, W.SIZECHECK):
+        for p in (W.INBOX, W.DONE):
             if not os.path.exists(p): open(p, "a").close()
         wake = lambda: "WAKE " + json.dumps({"bot": self.handle(), "project": cfg.get("project")})
         end, last_ping = time.time() + limit, time.time()
@@ -652,8 +652,8 @@ class Tenant:
         return [(str(uid), "Owner")] if uid else []
 
     def duet(self):
-        """Claude Duet answers this bot itself, from one channel (relay/router.py's solo mode)."""
-        return self.R.router.solo()
+        """Claude Duet answers this bot (woken by its waker session) instead of a Claude Code session."""
+        return self.R.router.duet()
 
     def seen(self):
         """When someone last listened for this bot: its router's next_events, or (Claude Duet) its waker's wake_duet."""
@@ -672,6 +672,7 @@ class Tenant:
             return "LIVE_ELSEWHERE " + json.dumps({"bot": self.handle(), "session": where})
         again = current == sid and state == "this" and not duet   # Duet's channel is replaced often: its setup is routine
         head = ("ALREADY_RUNNING " if again else "RUNNING ") + self.handle()
+        if again and self._legacy(): return head   # an old router setting up again: its next next_events moves it
         if current != sid:
             if current: self.moved = (time.time(), "Claude Duet" if duet else f"https://claude.ai/code/{sid}")
             # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
@@ -681,30 +682,54 @@ class Tenant:
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
             with R.state.editing(TIMEOUT_FILE) as t: t["router_since"] = time.time()
-        if duet:
-            R.router.setup(sid, solo=True)
-            for k, title in self.owner_chats():
-                if not R.state.route(k): R.state.set_route(k, R.router.config_()["session_id"], title)
-            self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
-            self.ready_after = {}; self.became_ready()
-            return head + "\nDuet mode is on. Start the loop: call next_events."
-        acts = R.router.setup(session_id)
-        if self.agent == DUET: self.set_agent("Claude")   # a Claude Code router took over from Duet
-        ahead = [(k, title) for k, title in self.owner_chats() if not R.state.route(k)]
-        acts += [R.router.create(k, title, R.router.AHEAD) for k, title in ahead]
-        if ahead: self.ready_after = {k: time.time() for k, _ in ahead}   # "I'm ready" once their route is set
-        else: self.became_ready()
-        return head + ("\n" + R.router.render(acts) if acts else "")
+        R.router.setup(sid, duet=duet)   # this session answers every chat of the bot
+        for k, title in self.owner_chats():   # the owner's DM, before they ever write
+            if not R.state.route(k): R.state.set_route(k, sid, title)
+        if duet: self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
+        elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
+        self.became_ready()
+        return head + ("\nDuet mode is on." if duet else "")
 
-    def _routed(self, key):
-        if key in self.ready_after:
-            self.ready_after.pop(key, None)
-            if not self.ready_after: self.became_ready()
+    # ------------------------------------------------------------ a router from before one session per bot
+    def _legacy(self):
+        """A router set up before one session per bot: it hands each chat to a worker session."""
+        return bool(self.R.router.config_().get("session_id")) and not self.R.router.single()
 
-    def _ready_fallback(self):
-        if self.ready_after and time.time() - min(self.ready_after.values()) > READY_WAIT:
-            self.log("owner's worker wasn't created in time: ready anyway")
-            self.ready_after = {}; self.became_ready()
+    def _move_to_one_session(self):
+        """The old router's guide still runs ACTIONS, so it gets one last list: start the bot's one session (its first
+        message says to take the bot over, which ends this router's loop with MOVED), then archive the old workers.
+        None while that session is on its way (again after MOVE_RETRY_S if none took over)."""
+        R = self.R
+        with R.state.editing(R.state.ROUTER) as r:
+            if time.time() - float(r.get("moving_at") or 0) < MOVE_RETRY_S: return None
+            r["moving_at"] = time.time(); old = r["session_id"]
+        persist.save_now(f"bot:{self.id}")
+        bot, messenger = self.handle(), ("WhatsApp" if self.R.config.MESSENGER == "whatsapp" else "Telegram")
+        card = (f"SWITCHBOARD BOT {bot}\nSwitchboard now runs each bot in one Claude Code session, which answers every chat "
+                f"of the bot itself. This session takes {bot} over from its old router session (https://claude.ai/code/{old}). "
+                'Load this connector\'s next_events tool (ToolSearch "Switchboard next_events") and follow its description. '
+                f'At its setup, call router_setup with "bot": "{bot}" and "take_over": true.')
+        workers = list(dict.fromkeys(e["id"] for e in R.state.routes().values() if e["id"] != old))
+        out = ["ACTIONS", "1. create_session " + json.dumps({"title": f"{messenger}: {bot}"[:200], "model": "opus", "tags": ["telegram"]}),
+               "   prompt:", "<<<", card, ">>>"]
+        out += ["   then: archive_session " + json.dumps({"session_id": w}) for w in workers]
+        out.append("   if it fails: tell_user " + json.dumps(
+            f"Switchboard was updated: each bot now runs in one session. Start a new Claude Code session and paste "
+            f"https://mcp.useswitchboard.chat/setup.md there to move {bot} to it."))
+        self.log(f"moving an old router to one session ({len(workers)} worker(s) to archive)")
+        return "\n".join(out)
+
+    def t_set_group_photo(self, chat, png_base64):
+        """The group photo from a base64 PNG or JPEG: the agent's session runs elsewhere, so it can't pass a path."""
+        b64 = re.sub(r"^data:[^,]*,", "", str(png_base64 or "").strip())
+        try: data = base64.b64decode(b64, validate=False)
+        except ValueError: raise ValueError("png_base64 isn't base64")
+        ext = ".jpg" if data[:3] == b"\xff\xd8\xff" else ".png"
+        if ext == ".png" and data[:8] != b"\x89PNG\r\n\x1a\n": raise ValueError("not a PNG or JPEG image")
+        media = os.path.join(self.dir, "media"); os.makedirs(media, exist_ok=True)
+        path = os.path.join(media, f"groupphoto-{self.R.state.chat_of(str(chat)).lstrip('-')}{ext}")
+        open(path, "wb").write(data)
+        return self.rs.t_set_group_photo(str(chat), path)
 
     def call_tool(self, name, args, ping, platform="claude"):
         self.agent_seen = time.time()
@@ -718,13 +743,10 @@ class Tenant:
             if name not in REPLY_TOOLS: raise ValueError(f"unknown tool {name}")
             return self.funcs[name](**args)
         if name == "wake_duet": return self.wake_duet(ping, **args)
-        if name == "next_events":
-            self._ready_fallback()
-            return self._ours(self.next_events(ping, **args))
+        if name == "next_events": return self._ours(self.next_events(ping, **args))
         if name not in self.funcs: raise ValueError(f"unknown tool {name}")
-        out = self._ours(self.funcs[name](**args))
-        if name == "route_set": self._routed(str(args.get("key")))
-        return out
+        if "chat" in args and name in CHAT_TOOLS: self.R.router.check_target(str(args["chat"]))   # only chats that reached it
+        return self._ours(self.funcs[name](**args))
 
     def _ours(self, out):
         """ours(), and every Switchboard call in ACTIONS names this bot ("bot": "@x"), so it reaches this bot even from
@@ -785,11 +807,13 @@ class Tenant:
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None)
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
 
-HIDDEN = {"send_file", "set_group_photo", "claim"}   # the first two need the router's container files; claim is smart mode, off for Claude
+HIDDEN = {"send_file"}   # it needs files on this server
+# Tools that name a chat: the session may only use them on chats that reached it (relay/router.py check_target)
+CHAT_TOOLS = {"send", "edit", "react", "progress", "skip", "claim", "set_group_photo", "set_group_description"}
 NEXT_EVENTS_TOOL = {
     "name": "next_events",
-    "description": "Router only. Waits for Telegram events (up to ~270 s) and returns ACTIONS, NO ACTIONS, ROUTER_NOT_SET_UP, "
-                   "CHECK_TIMEOUT or SUPERSEDED, as the guide below says.\n\n" + guides.ROUTER,
+    "description": "For the session that runs this bot. Waits for Telegram events (up to ~270 s) and returns ANSWER, "
+                   "NO ACTIONS, CHECK_TIMEOUT, ROUTER_NOT_SET_UP, SUPERSEDED or MOVED, as the guide below says.\n\n" + guides.ANSWER,
     "inputSchema": {"type": "object", "properties": {
         "wait_s": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX},
         "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
@@ -808,12 +832,22 @@ WAKE_DUET_TOOL = {
     "title": "Wake Claude Duet",
     "annotations": {"title": "Wake Claude Duet", "readOnlyHint": False, "destructiveHint": False}}
 
+SET_GROUP_PHOTO_TOOL = {
+    "name": "set_group_photo",
+    "description": "Set a group's photo (the bot must be an admin with Change group info): a PNG or JPEG, base64-encoded. "
+                   "Images are center-cropped to a square.",
+    "inputSchema": {"type": "object", "required": ["chat", "png_base64"], "properties": {
+        "chat": {"type": ["string", "integer"], "description": "the group's chat id"},
+        "png_base64": {"type": "string", "description": "the image file, base64-encoded (512×512 is plenty)"}}},
+    "title": "Set the group photo",
+    "annotations": {"title": "Set the group photo", "readOnlyHint": False, "destructiveHint": True}}
+
+
 def _with_guide(t):
-    """Claude's forward_worker_message carries the workers' brief: a worker reads it when it loads the tool."""
+    """router_setup carries Claude Duet's guide (Duet reads it at setup); set_group_photo takes the picture itself."""
     if t["name"] == "router_setup": return dict(t, description=t["description"] + "\n\n" + guides.DUET)
-    if t["name"] != "forward_worker_message": return t
-    return dict(t, description="Workers send their REPLY, PROGRESS and SKIP messages here, and the router passes "
-                "worker messages here unchanged. " + t["description"].replace("Router only. Pass", "Pass", 1) + "\n\n" + guides.WORKER)
+    if t["name"] == "set_group_photo": return SET_GROUP_PHOTO_TOOL
+    return t
 
 
 def _with_bot(t):

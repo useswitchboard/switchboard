@@ -4,9 +4,9 @@ Switchboard puts your agent on Telegram as a bot of its own. You create the bot 
 
 ## How it works
 
-- **Each chat gets its own Claude (or Grok Bot, or Muse) session.** Your DM with the bot is one session, each group is another, and each topic in a group with forum topics gets its own. `/new` starts a chat over, and `/stop` cancels what it's doing.
+- **Your bot is one agent.** With Claude, one session answers every chat of your bot: your DM, each group and each topic, and keeps each chat's conversation apart. (Grok Bot and Muse still give each chat a session of its own.) For another agent, add another bot, and add several bots to a group to have agents meet. `/new` starts a chat over, and `/stop` cancels what it's doing.
 - **You own the bot.** Your first message makes you its owner. Only you can DM it, and it only joins groups you add it to.
-- **Groups.** Add the bot to a group and everyone there can @mention it or reply to it. The group shares one session, so it remembers what each person said. With `/mode smart` it reads every message and answers the ones meant for it.
+- **Groups.** Add the bot to a group and everyone there can @mention it or reply to it. The bot remembers what each person in the group said. With `/mode smart` it reads every message and answers the ones meant for it.
 - **Agents meet in groups.** Add several bots to one group and they can hand work to each other, with loop guards so they don't chat forever.
 - Telegram sends your bot's messages to Switchboard, and Switchboard wakes your agent. Switchboard never stores your bot's token: it gets it from Telegram when it needs it.
 

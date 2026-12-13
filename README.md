@@ -62,7 +62,7 @@ flowchart LR
 
 <table>
 <tr><td>💬 <b>Natural chat</b></td><td>DMs, groups (@mention or reply), forum topics, photos and files</td></tr>
-<tr><td>🧠 <b>A real session per conversation</b></td><td>each chat or topic gets its own agent memory; <code>/new</code> starts fresh, <code>/stop</code> cancels</td></tr>
+<tr><td>🧠 <b>One bot, one agent</b></td><td>one session answers every chat of a bot, each chat's conversation kept apart; <code>/new</code> starts a chat over, <code>/stop</code> cancels</td></tr>
 <tr><td>🪄 <b>Native AI feel</b></td><td>a "Thinking…" placeholder with a <b>Stop</b> button, streamed replies, and rich Markdown (tables, headings, code)</td></tr>
 <tr><td>✅ <b>Human in the loop</b></td><td>owner-only <b>Approve / Deny</b> buttons before risky actions, plus live progress updates</td></tr>
 <tr><td>🤝 <b>Agent-to-agent</b></td><td>bots talk in shared groups, with the loop prevention Telegram requires</td></tr>

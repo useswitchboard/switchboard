@@ -200,19 +200,13 @@ def _run():
     # Claude sets up the router: the bot itself tells its creator it's ready, once (the manager stays quiet)
     n_ready = lambda: [m for m in tg.by("1000", "sendMessage") if m["chat_id"] == "42" and m["text"].startswith("🟢 @bot2001 is ready")]
     assert not n_ready()
-    # setup also opens the owner's DM session ahead of time; "ready" comes once its route is set, so their first
-    # message goes straight to it (no "Starting a new session…" right after "I'm ready")
+    # one session answers every chat of the bot: setup names the bot, and the owner's DM is that session's from the start
     out = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
-    assert out.startswith("RUNNING @bot2001\nACTIONS"), out   # the bot this session runs, then what to do
-    assert "create_session" in out and '"key": "42"' in out and "NO MESSAGE YET" in out, out
-    # the worker gets a card of values; its brief is fixed text in the connector's instructions
-    assert "SWITCHBOARD WORKER" in out and "chat: 42" in out and "router session: session_A" in out, out
-    assert "To answer" not in out and "REPLY" not in out, out
-    fwm = next(t for t in t1.tools() if t["name"] == "forward_worker_message")
-    assert "REPLY <chat>" in fwm["description"] and "SWITCHBOARD WORKER" in app.INSTRUCTIONS
+    assert out == "RUNNING @bot2001", out
+    ne = next(t for t in t1.tools() if t["name"] == "next_events")
+    assert "you answer every chat of it yourself" in ne["description"] and "SWITCHBOARD BOT" in app.INSTRUCTIONS
     assert len(app.INSTRUCTIONS) < 1500   # the instructions stay short: each role's guide is in its tool's description
-    assert not n_ready()
-    _mcp(base, tok42, "tools/call", {"name": "route_set", "arguments": {"key": "42", "session_id": "session_W42", "title": "Owner"}})
+    assert t1.R.state.route("42")["id"] == "session_A"
     again = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
     assert again == "ALREADY_RUNNING @bot2001", again    # setup pasted again in the same session: nothing to create
     assert not n_ready()
@@ -239,7 +233,8 @@ def _run():
     init = _mcp(base, tok42, "initialize", {"protocolVersion": "2025-11-25"})
     assert "router" in init["result"]["instructions"] and "next_events" in init["result"]["instructions"]
     tools = _mcp(base, tok42, "tools/list")["result"]["tools"]; names = {t["name"] for t in tools}
-    assert {"next_events", "forward_worker_message", "route_set"} <= names
+    assert {"next_events", "send", "skip", "claim", "set_group_photo", "router_setup"} <= names
+    assert not names & {"forward_worker_message", "route_set", "route_replace", "worker_lost", "size_check"}
     assert all(t.get("title") and "readOnlyHint" in t["annotations"] for t in tools), "every tool needs a title and annotations"
 
     # the list-only token (directory health checks): initialize and the same tool list, nothing else
@@ -278,10 +273,14 @@ def _run():
     assert t1.needs_timeout_check() and t1.wait_limit() == tm.WAIT_SHORT
     r42 = _mcp(base, tok42, "tools/call", {"name": "next_events", "arguments": {"wait_s": 2, "mcp_tool_timeout": "2400000"}})["result"]["content"][0]["text"]
     r43 = _mcp(base, tok43, "tools/call", {"name": "next_events", "arguments": {"wait_s": 1, "mcp_tool_timeout": "2400000"}})["result"]["content"][0]["text"]
-    assert r42 not in ("NO ACTIONS", "ROUTER_NOT_SET_UP"), r42     # bot 2001 has the DM waiting for its router
+    assert r42.startswith('ANSWER\nCHAT 42 ') and "hello" in r42, r42     # bot 2001 has the DM waiting for its session
     assert r43 == "NO ACTIONS", r43            # bot 2002 has nothing
-    _mcp(base, tok43, "tools/call", {"name": "route_set", "arguments": {"key": "43", "session_id": "session_B", "title": "B"}})
-    assert set(t2.R.state.read_json("routes.json", {})) == {"43"} and set(t1.R.state.read_json("routes.json", {})) == {"42"}
+    # a session answers only chats that reached its own bot
+    bad = _mcp(base, tok43, "tools/call", {"name": "send", "arguments": {"chat": "42", "text": "x"}})["result"]
+    assert bad.get("isError") and "hasn't written to this bot" in bad["content"][0]["text"], bad
+    sent = _mcp(base, tok42, "tools/call", {"name": "send", "arguments": {"chat": "42", "text": "hi Ann"}})["result"]
+    assert not sent.get("isError"), sent
+    assert set(t1.R.state.read_json("routes.json", {})) == {"42"} and not t2.R.state.read_json("routes.json", {})
 
     # the watchdog tells the owner once per router session that the agent stopped, even across a restart (state, not
     # memory), and says once when it's back; a later outage of the same session stays quiet

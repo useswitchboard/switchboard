@@ -53,20 +53,20 @@ A Muse has its own Linux computer, a shell (`muse.exec`) and **hooks**: bash scr
 | `cloud/muse_sb.py` (`SB`) | the Muse, at `~/switchboard-cloud/sb`, run by the workers with `muse.exec` | Served at `<cloud>/muse/sb`, stdlib only, so it always matches the cloud. `SB cloud <url>` saves which cloud; every other command is a `POST <cloud>/muse/<command>` with the same output as `cli.py`: `take`, `send`, `progress`, `claim`, `react`, `edit`, `send-file`, `fetch-image`, `fetch-file`, `group-photo`, `group-desc`, `status`, `forget`, `hooks` (writes each lane's hook script) and `identity` (the bot's name and picture). Files go up and down in the request (20 MB at most); `fetch-image` / `fetch-file` save to `~/switchboard-cloud/files/`. Without a signed-in connection it prints `NEEDS_LOGIN`. |
 | **Hook workers** | Muse background runs, one per wake | Answer the lane's chats, the owner's DM included, then end silently. |
 
-## Session model (same behavior as Claude and GrokBot)
+## Session model
 
 | | Claude | GrokBot | Muse |
 |---|---|---|---|
-| Router | the router session | the webhook routine | none: the cloud picks the lane, the bell wakes a worker |
-| Owner's DM | a worker session | the router's own Bot | a hook worker, like any chat |
-| One per chat | a worker session per chat or topic | a chat Bot per supergroup | a lane per chat (a supergroup's topics share it; replies go to the event's topic); a fresh worker per wake, with the chat's history |
-| Event in | `next_events` → `send_message` → `EVENT <json>` | the cloud POSTs to a webhook | the cloud writes `muse/q/<lane>/`, the bell wakes a worker, which runs `SB take` |
-| New chat | `create_session` | create a Grok Bot | nothing to set up: it gets a lane |
-| Reply out | worker → `forward_worker_message` | the connector's `send` tool | `SB send` (Muse has no MCP) |
-| `/new` | archive the worker | a fresh chat Bot | the cloud clears the chat's history. Muse's own memory still spans all its chats, so it may recall things |
-| `/stop` | `interrupt_session` | the chat Bot stops | the cloud drops the chat's waiting events; the relay drops anything a running worker still sends for it |
-| `/status` | the planner answers | the cloud answers | the cloud answers |
-| Removed from a group | archive its workers | the cloud forgets it | the cloud forgets its lane, history and waiting events |
+| Router | none: the bot's one session gets every chat | the webhook routine | none: the cloud picks the lane, the bell wakes a worker |
+| Owner's DM | the bot's session | the router's own Bot | a hook worker, like any chat |
+| One per chat | none: one session answers every chat, with each one's history | a chat Bot per supergroup | a lane per chat (a supergroup's topics share it; replies go to the event's topic); a fresh worker per wake, with the chat's history |
+| Event in | `next_events` → an `ANSWER` block | the cloud POSTs to a webhook | the cloud writes `muse/q/<lane>/`, the bell wakes a worker, which runs `SB take` |
+| New chat | nothing to set up | create a Grok Bot | nothing to set up: it gets a lane |
+| Reply out | the connector's `send` tool | the connector's `send` tool | `SB send` (Muse has no MCP) |
+| `/new` | the cloud clears the chat's history | a fresh chat Bot | the cloud clears the chat's history. Muse's own memory still spans all its chats, so it may recall things |
+| `/stop` | a `STOP <key>` line; the relay drops what the session still sends there | the chat Bot stops | the cloud drops the chat's waiting events; the relay drops anything a running worker still sends for it |
+| `/status` | the relay answers | the cloud answers | the cloud answers |
+| Removed from a group | the cloud forgets its history | the cloud forgets it | the cloud forgets its lane, history and waiting events |
 
 Latency: the hooks poll every 5 s, a worker starts a few seconds after a wake, then it takes one agent turn. The relay's 👀 and typing indicator cover the wait.
 
