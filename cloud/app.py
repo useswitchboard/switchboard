@@ -527,7 +527,7 @@ class H(BaseHTTPRequestHandler):
         path = self.path.partition("?")[0]
         if path not in ("/favicon.ico", "/icon.png"): return self._send(405, extra={"Allow": "GET"})
         self.send_response(200)
-        for k, v in (("Content-Type", "image/png"), ("Content-Length", str(len(ICON))), ("Cache-Control", "public, max-age=604800")):
+        for k, v in (("Content-Type", "image/png"), ("Content-Length", str(len(ICON))), *ICON_HEADERS.items()):
             self.send_header(k, v)
         self.end_headers()
 
@@ -557,7 +557,7 @@ class H(BaseHTTPRequestHandler):
                      "css": "text/css; charset=utf-8"}[name.rsplit(".", 1)[1]]
             return self._send(200, STATIC[name], ctype, {"Cache-Control": "public, max-age=604800"})
         if path in ("/favicon.ico", "/icon.png"):   # apps that show the connector look for an icon at its address
-            return self._send(200, ICON, "image/png", {"Cache-Control": "public, max-age=604800"})
+            return self._send(200, ICON, "image/png", ICON_HEADERS)
         if path == "/healthz":   # public: says nothing about the bots (their ids, how many, whether their agent is up)
             return self._json({"ok": True})
         if path.startswith("/.well-known/oauth-protected-resource"): return self._json(AUTH.resource_metadata(path))
@@ -728,6 +728,11 @@ def _result_kind(res):
     t = str(c.get("text", ""))
     head = next((k for k in ("NO ACTIONS", "ACTIONS", "ROUTER_NOT_SET_UP", "CHECK_TIMEOUT", "SUPERSEDED") if t.startswith(k)), "text")
     return f"{head} ({len(t)} chars)"
+
+
+# the connector icon's headers: other sites show it (Claude's directory loads it in CORS mode), so any origin may
+ICON_HEADERS = {"Cache-Control": "public, max-age=604800", "Access-Control-Allow-Origin": "*",
+                "Cross-Origin-Resource-Policy": "cross-origin"}
 
 
 def server_info():
