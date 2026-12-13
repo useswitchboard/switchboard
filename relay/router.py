@@ -32,13 +32,6 @@ def duet():
     return bool(c.get("duet") or c.get("solo"))
 
 
-def single():
-    """The session was set up as the bot's one session. A router set up before (with a worker session per chat) is
-    moved to one session first (cloud/tenant.py)."""
-    c = config_()
-    return bool(c.get("session_id")) and bool(c.get("single") or c.get("duet") or c.get("solo"))
-
-
 def _sid(v, what="session id"):
     v = str(v or "").strip()
     if not v or re.search(r"\s", v): raise ValueError(f"not a {what}: {v!r}")
@@ -49,8 +42,8 @@ def setup(session_id, duet=False):
     """Record the bot's session. Every chat it already knows now points at it."""
     sid = _sid(session_id)
     with state.editing(state.ROUTER) as r:
-        r["session_id"] = sid; r["single"] = True
-        r.pop("solo", None); r.pop("moving_at", None)
+        r["session_id"] = sid
+        r.pop("solo", None)
         if duet: r["duet"] = True
         else: r.pop("duet", None)
     for k in list(state.routes()): state.set_route(k, sid, state.route(k)["name"])

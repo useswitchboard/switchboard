@@ -88,8 +88,6 @@ All state lives on the server, so a new session picks up where the old one stopp
 - **The same session, after its container stopped:** open it and send "resume" (the watchdog's DM links it). Its next `next_events` call carries on.
 - **Another session:** paste the setup link there. The connector is already there, so `router_setup` finds the bot: if it's still running elsewhere, it answers `LIVE_ELSEWHERE` and the session asks the person whether to move the bot or create a new one (`add_bot`); a stopped session's bot moves at once, and the old one is told `MOVED`. Picking the same bot in a new sign-in ("Use @x") moves it too.
 
-**Routers from before one session per bot.** A bot set up earlier had a router session that handed each chat to a worker session, and that router's guide still runs `ACTIONS`. So its next `next_events` returns one last list: `create_session` for the bot's one session, whose first message (`SWITCHBOARD BOT @x`) tells it to take the bot over (`router_setup` with `take_over`), then `archive_session` for each old worker. The old router waits, its events kept for the new session, until the takeover ends its loop with `MOVED`. If no session takes over within 15 minutes (`CLOUD_MOVE_RETRY_S`), it gets the list again. No step for the person.
-
 Changes to the server's code reach every bot when the cloud is redeployed; the state is handed over to the new server (see [cloud/ARCHITECTURE.md](../../cloud/ARCHITECTURE.md#state)).
 
 ## Setup

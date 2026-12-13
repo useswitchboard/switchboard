@@ -204,7 +204,7 @@ def _run():
     out = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
     assert out == "RUNNING @bot2001", out
     ne = next(t for t in t1.tools() if t["name"] == "next_events")
-    assert "you answer every chat of it yourself" in ne["description"] and "SWITCHBOARD BOT" in app.INSTRUCTIONS
+    assert "you answer every chat of it yourself" in ne["description"] and "next_events" in app.INSTRUCTIONS
     assert len(app.INSTRUCTIONS) < 1500   # the instructions stay short: each role's guide is in its tool's description
     assert t1.R.state.route("42")["id"] == "session_A"
     again = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]

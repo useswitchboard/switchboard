@@ -262,13 +262,11 @@ class TestRouter(TempState):
         state.set_route("-1009", "session_old", "Team")
         router.setup("session_S")
         self.assertEqual(state.route("-1009"), {"id": "session_S", "name": "Team"})
-        self.assertTrue(router.single()); self.assertFalse(router.duet())
+        self.assertEqual(router.config_()["session_id"], "session_S"); self.assertFalse(router.duet())
         router.setup("duet", duet=True)
         self.assertTrue(router.duet())
-        json.dump({"session_id": "session_old"}, open(state.path("router.json"), "w"))   # a router from before
-        self.assertFalse(router.single())
         json.dump({"session_id": "duet", "solo": True}, open(state.path("router.json"), "w"))   # Duet, from before
-        self.assertTrue(router.single() and router.duet())
+        self.assertTrue(router.duet())
 
     def test_events_come_back_per_chat_with_their_history(self):
         out = router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="hi"), ev(chat_id=GROUP, group="Team", text="yo"),
@@ -399,7 +397,7 @@ class TestWait(unittest.TestCase):
             for e in events: f.write(json.dumps(e) + "\n")
 
     def test_prints_the_answer_block_and_advances(self):
-        json.dump({"session_id": "session_R", "single": True}, open(f"{self.dir}/router.json", "w"))
+        json.dump({"session_id": "session_R"}, open(f"{self.dir}/router.json", "w"))
         json.dump({"111": {"id": "session_R", "name": "Ann"}}, open(f"{self.dir}/routes.json", "w"))
         self.inbox({"chat_id": OWNER, "text": "hi"}, {"group_added": -5, "group": "X"})
         r = self.wait()

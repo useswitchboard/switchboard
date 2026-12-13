@@ -163,33 +163,6 @@ class TestDuet(unittest.TestCase):
         self.assertEqual(json.loads(box["out"][6:].split("\n")[0]), {"bot": "@bot4001", "session": "https://claude.ai/code/session_B"})
 
 
-    def test_a_router_from_before_moves_to_one_session(self):
-        """A router set up with a worker session per chat: its next next_events starts the bot's one session (its old
-        guide still runs ACTIONS), which takes the bot over; then it archives the workers and is told MOVED."""
-        tok = self.login(); t = self.app.TENANTS["4001"]
-        st = t.R.state
-        st.write_json(st.ROUTER, {"session_id": "session_OLD"})   # as set up before
-        st.set_route(str(U), "session_W1", "Ann"); st.set_route("-5", "session_W2", "Team"); st.set_route("-5:3", "session_W2", "Team / t")
-        self.dm(t, 1, "hi")
-        out = self.call(tok, "next_events", {})
-        self.assertTrue(out.startswith('ACTIONS\n1. create_session {"title": "Telegram: @bot4001"'), out)
-        self.assertIn("SWITCHBOARD BOT @bot4001\n", out)
-        self.assertIn('call router_setup with "bot": "@bot4001" and "take_over": true', out)
-        self.assertIn('then: archive_session {"session_id": "session_W1"}\n   then: archive_session {"session_id": "session_W2"}', out)
-        self.assertIn("if it fails: tell_user", out)
-        self.assertNotIn("hi", out.split("<<<")[0])   # no message text in it
-        # the old router waits (the message stays for the new session) until that session takes the bot over
-        box = {}
-        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "next_events", {"wait_s": 20})))
-        th.start(); time.sleep(1.5)
-        self.assertTrue(th.is_alive())
-        self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_NEW", "bot": "@bot4001", "take_over": True}), "RUNNING @bot4001")
-        got = self.call(tok, "next_events", {"wait_s": 5})   # (a router from before had its timeout assumed)
-        th.join(10)
-        self.assertTrue(box["out"].startswith("MOVED "), box["out"])
-        self.assertTrue(got.startswith(f'ANSWER\nCHAT {U} "Ann" OWNER'), got); self.assertIn('"text": "hi"', got)
-        self.assertEqual({e["id"] for e in st.routes().values()}, {"session_NEW"})
-
     def test_the_session_sets_a_group_photo_from_base64_and_answers_only_its_chats(self):
         tok = self.login(); t = self.app.TENANTS["4001"]
         self.call(tok, "router_setup", {"session_id": "session_A"})

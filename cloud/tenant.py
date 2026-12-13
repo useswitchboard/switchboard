@@ -28,9 +28,6 @@ RECHECK_S = int(os.environ.get("CLOUD_TIMEOUT_RECHECK", "600"))
 TIMEOUT_FILE = "client_timeout.json"
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
-# A router set up before one session per bot (a worker session per chat) is moved to one session: it gets one last
-# ACTIONS list that starts the bot's session. If no session took the bot over after this long, it gets the list again.
-MOVE_RETRY_S = int(os.environ.get("CLOUD_MOVE_RETRY_S", "900"))
 PING = 15
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
@@ -513,9 +510,6 @@ class Tenant:
 
     def next_events(self, ping, wait_s=None, mcp_tool_timeout=None):
         """Block until events need the session, then return its ANSWER block. A newer call supersedes an older one."""
-        if self._legacy():
-            moving = self._move_to_one_session()
-            if moving: return moving
         if mcp_tool_timeout is not None: self.set_client_timeout(mcp_tool_timeout)
         if self.needs_timeout_check():
             return ("CHECK_TIMEOUT: report this session's MCP_TOOL_TIMEOUT, as next_events' description says, by calling "
@@ -543,9 +537,6 @@ class Tenant:
                     return ("MOVED " + json.dumps({"bot": self.handle(), "session": where}) +
                             "\nThe person moved this bot to another session. Stop the loop.")
                 return "SUPERSEDED: a newer next_events call is open. End your turn."
-            if self._legacy():   # the old router waits for the session it started (its MOVED ends this)
-                if time.time() - last_ping >= PING: ping(); last_ping = time.time()
-                time.sleep(1); continue
             ready = self._held_answer(take=True)
             if ready: return ready
             try: text = self._take_batch()
@@ -672,7 +663,6 @@ class Tenant:
             return "LIVE_ELSEWHERE " + json.dumps({"bot": self.handle(), "session": where})
         again = current == sid and state == "this" and not duet   # Duet's channel is replaced often: its setup is routine
         head = ("ALREADY_RUNNING " if again else "RUNNING ") + self.handle()
-        if again and self._legacy(): return head   # an old router setting up again: its next next_events moves it
         if current != sid:
             if current: self.moved = (time.time(), "Claude Duet" if duet else f"https://claude.ai/code/{sid}")
             # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
@@ -689,35 +679,6 @@ class Tenant:
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
         self.became_ready()
         return head + ("\nDuet mode is on." if duet else "")
-
-    # ------------------------------------------------------------ a router from before one session per bot
-    def _legacy(self):
-        """A router set up before one session per bot: it hands each chat to a worker session."""
-        return bool(self.R.router.config_().get("session_id")) and not self.R.router.single()
-
-    def _move_to_one_session(self):
-        """The old router's guide still runs ACTIONS, so it gets one last list: start the bot's one session (its first
-        message says to take the bot over, which ends this router's loop with MOVED), then archive the old workers.
-        None while that session is on its way (again after MOVE_RETRY_S if none took over)."""
-        R = self.R
-        with R.state.editing(R.state.ROUTER) as r:
-            if time.time() - float(r.get("moving_at") or 0) < MOVE_RETRY_S: return None
-            r["moving_at"] = time.time(); old = r["session_id"]
-        persist.save_now(f"bot:{self.id}")
-        bot, messenger = self.handle(), ("WhatsApp" if self.R.config.MESSENGER == "whatsapp" else "Telegram")
-        card = (f"SWITCHBOARD BOT {bot}\nSwitchboard now runs each bot in one Claude Code session, which answers every chat "
-                f"of the bot itself. This session takes {bot} over from its old router session (https://claude.ai/code/{old}). "
-                'Load this connector\'s next_events tool (ToolSearch "Switchboard next_events") and follow its description. '
-                f'At its setup, call router_setup with "bot": "{bot}" and "take_over": true.')
-        workers = list(dict.fromkeys(e["id"] for e in R.state.routes().values() if e["id"] != old))
-        out = ["ACTIONS", "1. create_session " + json.dumps({"title": f"{messenger}: {bot}"[:200], "model": "opus", "tags": ["telegram"]}),
-               "   prompt:", "<<<", card, ">>>"]
-        out += ["   then: archive_session " + json.dumps({"session_id": w}) for w in workers]
-        out.append("   if it fails: tell_user " + json.dumps(
-            f"Switchboard was updated: each bot now runs in one session. Start a new Claude Code session and paste "
-            f"https://mcp.useswitchboard.chat/setup.md there to move {bot} to it."))
-        self.log(f"moving an old router to one session ({len(workers)} worker(s) to archive)")
-        return "\n".join(out)
 
     def t_set_group_photo(self, chat, png_base64):
         """The group photo from a base64 PNG or JPEG: the agent's session runs elsewhere, so it can't pass a path."""
