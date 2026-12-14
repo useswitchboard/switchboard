@@ -137,11 +137,15 @@ def choose(auth, grant, tenants, session_id, duet=False):
     return "CHOOSE " + json.dumps({"link": r["link"], "request": r["id"]})
 
 
-def picked(auth, grant, tenants, ping, request):
-    """Wait for the person's choice: (bot id, None) once it's made and the bot runs, else (None, WAITING or EXPIRED)."""
+def picked(auth, grant, tenants, ping, request, session_id):
+    """Wait for the person's choice: (bot id, None) once it's made and the bot runs, else (None, WAITING or EXPIRED).
+    A choice sets its bot up once: asked again (a wait cut after the tap), it only counts while the bot runs here."""
     end, last = time.time() + WAIT, time.time()
     while True:
         st = auth.add_state(request, grant["id"])
+        if st and st["status"] == "used":
+            t = tenants().get(st["bot"])
+            return (st["bot"], None) if t and t.router_state(session_id)[0] == "this" else (None, "EXPIRED")
         if not st or st["status"] not in ("waiting", "done"): return None, "EXPIRED"
         if st["status"] == "done" and tenants().get(st["bot"]) and tenants()[st["bot"]].username: return st["bot"], None
         if time.time() >= end: return None, "WAITING " + json.dumps({"request": request})

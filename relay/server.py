@@ -30,7 +30,11 @@ def inbox_write(d):
 
 
 def event_sink(d, u):
-    """events.emit() sink: one inbox.jsonl line."""
+    """events.emit() sink: one inbox.jsonl line. /status is answered at once, in code: it matters most when no session
+    is listening to answer it."""
+    if d.get("command") == "status" and "chat_id" in d:
+        try: M.send(router.key_of(d), router.status_text(), claim_pending=False); return True
+        except Exception: pass
     inbox_write(d)
 
 # ---------------------------------------------------------------- tools (thin wrappers over relay)

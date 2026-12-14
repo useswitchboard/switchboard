@@ -382,6 +382,19 @@ class OAuth:
         if a["status"] == "waiting" and a["exp"] < time.time(): a["status"] = "expired"
         return {"status": a["status"], "bot": a.get("bot")}
 
+    def use_pick(self, rid):
+        """The choice's bot is set up in its session: it doesn't move the bot again."""
+        a = self.adds.get(rid or "")
+        if a and a["kind"] == "pick" and a["status"] == "done": a["status"] = "used"
+
+    def done_pick(self, grant_id, session):
+        """The newest choice the person made for this session that hasn't set its bot up yet (its wait was cut, or the
+        session never waited), else None."""
+        now = time.time()
+        done = [(a["exp"], rid) for rid, a in self.adds.items() if a["kind"] == "pick" and a["grant"] == grant_id
+                and a["session"] == session and a["status"] == "done" and a["exp"] > now]
+        return max(done)[1] if done else None
+
     def _finish_add(self, a, bot_id, name):
         if not self.add_to_grant(a["grant"], bot_id, a["agent"]): a["status"] = "expired"; return False
         a.update(status="done", bot=str(bot_id), name=name)

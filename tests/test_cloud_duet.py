@@ -21,6 +21,7 @@ class TestDuet(unittest.TestCase):
                    RELAY_BATCH_SECS="0.2", RELAY_UNFINISHED_SECS="0.2")
         os.environ.clear(); os.environ.update(env)
         self.app = T.load_app("cloud_app_duet"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
+        self.app.bots.WAIT = 2   # a wait for a tap in Telegram
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)
         threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
@@ -167,6 +168,40 @@ class TestDuet(unittest.TestCase):
         self.assertTrue(menu["text"].startswith("Claude Duet needs a bot for this session:\nClaude Duet"), menu["text"])
         rows = [r[0] for r in json.loads(menu["reply_markup"])["inline_keyboard"]]
         self.assertTrue(rows[-1]["url"].endswith("?name=Claude%20Duet"), rows[-1])   # a new bot is named for Duet
+
+    def test_a_tap_during_the_wait_sets_the_bot_up_and_a_session_that_never_waited_gets_it_too(self):
+        tok = self.login(); t = self.app.TENANTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "session_A"})
+        menus = lambda: [m for m in self.tg.by("1000", "sendMessage") if "needs a bot" in m["text"]]
+        # session B: router_setup sends the menu and waits; the tap comes during that wait, so it returns RUNNING
+        self.app.bots.WAIT = 10
+        box = {}
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "router_setup", {"session_id": "session_B"})))
+        th.start(); T._until(lambda: menus())
+        tap = json.loads(menus()[-1]["reply_markup"])["inline_keyboard"][0][0]
+        self.mgr({"update_id": 11, "callback_query": {"id": "t1", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 5}}})
+        th.join(15)
+        self.assertEqual(box["out"].splitlines()[0], "RUNNING @bot4001")
+        self.assertEqual(t.R.router.config_()["session_id"], "session_B")
+        # the same button again: expired, and nothing moves
+        self.mgr({"update_id": 12, "callback_query": {"id": "t2", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 5}}})
+        self.assertIn("expired", self.tg.by("1000", "answerCallbackQuery")[-1].get("text", ""))
+        # session C's wait ends before the tap (it shows the link): its next plain router_setup picks the choice up
+        self.app.bots.WAIT = 1
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_C"}).startswith("CHOOSE "))
+        tap = json.loads(menus()[-1]["reply_markup"])["inline_keyboard"][0][0]
+        self.mgr({"update_id": 13, "callback_query": {"id": "t3", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 6}}})
+        self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_C"}).splitlines()[0], "RUNNING @bot4001")
+        # and that choice moves the bot once: B asking again doesn't get it back
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_B"}).startswith("CHOOSE "))
+
+    def test_status_is_answered_at_once_even_with_no_session_listening(self):
+        tok = self.login(); t = self.app.TENANTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "session_A"})
+        self.dm(t, 1, "/status")
+        sent = lambda: [str(m.get("text") or m.get("rich_message")) for m in self.tg.by("4001", "sendMessage") + self.tg.by("4001", "sendRichMessage")]
+        T._until(lambda: any("claude.ai/code/session_A" in x for x in sent()))
+        self.assertFalse(any("Checking who answers" in x for x in sent()))
 
     def test_a_router_whose_bot_moved_away_is_told_so(self):
         tok = self.login()

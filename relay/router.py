@@ -67,7 +67,8 @@ def status_text():
     sid = config_().get("session_id")
     if duet(): return "**Sessions**\n\nClaude Duet answers every chat with this bot."
     if not sid: return "**Sessions**\n\nNo session yet."
-    return f"**Sessions**\n\nOne Claude session answers every chat with this bot: [open it](https://claude.ai/code/{sid})"
+    return (f"**Sessions**\n\nOne Claude session answers every chat with this bot: [open it](https://claude.ai/code/{sid})\n\n"
+            "If it doesn't answer, open it and send: resume")
 
 
 def group_task(ev):
