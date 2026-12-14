@@ -72,6 +72,8 @@ Show the person this, and stop:
 
 You can't create Claude Code sessions or wait for messages, so you answer the bot's chats yourself, right here, and a small Claude Code session (the waker) wakes you when messages arrive:
 
+Already running Switchboard in this chat? The person pasted this link again to update it: do the steps below now, without asking, and drop what the earlier setup told you (a next_events loop, a routine that resumes it).
+
 1. **The connector.** If you don't have the Switchboard tools (ToolSearch "Switchboard router_setup"), send the person exactly this, and wait for "done":
    > [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}): tap Connect, and pick Telegram or WhatsApp.
 2. Call the Switchboard `router_setup` tool with `{"session_id": "duet", "agent": "duet"}`, and from then on follow its description: it has the setup's next step (the waker's Start card) and the rules for answering. If it doesn't start with `RUNNING @<bot>` (the connector has no bot for you yet, several, or the bot runs in a Claude Code session), do as the Switchboard `bots` tool's description says: you get a bot of your own without signing in again.

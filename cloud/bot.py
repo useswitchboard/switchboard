@@ -26,6 +26,13 @@ WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connecto
 WAIT_SHORT = int(os.environ.get("CLOUD_WAIT_SHORT", "50"))
 RECHECK_S = int(os.environ.get("CLOUD_TIMEOUT_RECHECK", "600"))
 TIMEOUT_FILE = "client_timeout.json"
+# what Duet does next, in router_setup's result: a Duet set up before the waker read an older description, and still
+# loops on next_events. The result is what every Duet reads.
+DUET_NEXT = ("\nDuet mode is on. Duet doesn't loop on next_events: the waker wakes you when messages arrive. Next, as this tool's "
+             "description says: offer the waker's Start card (its first message: SWITCHBOARD WAKER. Bot: <bot>. Claude Duet "
+             "session: <your current session id>. Load this connector's wake_duet tool (ToolSearch \"Switchboard wake_duet\") "
+             "and follow its description.). If this chat has a routine from an earlier setup that resumes a next_events loop, "
+             "delete it. Then, when woken, answer until next_events returns NO ACTIONS, and end your turn.")
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it
@@ -735,7 +742,7 @@ class Bot:
             with R.state.editing(LEGACY_FILE) as w: w["waker_setup"] = int(time.time())   # set up with the waker's card
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
         self.became_ready()
-        return head + ("\nDuet mode is on." if duet else "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False))
+        return head + (DUET_NEXT.replace("<bot>", self.handle()) if duet else "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False))
 
     def t_set_group_photo(self, chat, png_base64):
         """The group photo from a base64 PNG or JPEG: the agent's session runs elsewhere, so it can't pass a path."""
