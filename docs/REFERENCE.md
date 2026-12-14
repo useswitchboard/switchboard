@@ -80,7 +80,7 @@ The relay's own settings, read from its environment. You don't set any of them: 
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | The bot's token. Switchboard Cloud fetches it from Telegram (`getManagedBotToken`) and never stores it. Never print or commit it. |
 | `RELAY_MESSENGER` | `telegram` (default) or `whatsapp`: the messenger the relay talks to. WhatsApp uses the [Agent Platform](WHATSAPP.md), with `WHATSAPP_AGENT_KEYS` instead of `TELEGRAM_BOT_TOKEN`. |
-| `WHATSAPP_AGENT_KEYS`, `WHATSAPP_AGENT_KEY` | WhatsApp only. The API keys of your WhatsApp agents (the ones you paste on the sign-in page), comma-separated, up to 5. `WHATSAPP_AGENT_KEY` takes a single one. Never print or commit them. |
+| `WHATSAPP_AGENT_KEYS`, `WHATSAPP_AGENT_KEY` | WhatsApp only. The API key of the WhatsApp agent (the one pasted on the sign-in page); on Switchboard Cloud a tenant holds one agent, comma-separated only while a new key replaces an old one. `WHATSAPP_AGENT_KEY` takes a single one. Never print or commit them. |
 | `WHATSAPP_API_BASE` | WhatsApp only, tests: the API's base URL. Default `https://api.whatsapp.com`. |
 | `TELEGRAM_BOT_USERNAME` | Optional. The bot's username without `@`; if it's not set, it is looked up with `getMe`. |
 | `RELAY_PLATFORM` | `claude` (default), `grokbot` (`grok` also works) or `muse`. Sets the first-setup name ("Claude", "GrokBot" or "Muse") and which `platforms/<id>/avatar.py` generates the avatar. |

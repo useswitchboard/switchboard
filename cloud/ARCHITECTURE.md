@@ -45,7 +45,7 @@ How the relay runs here:
 | `app.py` | The HTTP server: webhooks, `/mcp`, OAuth endpoints, Muse endpoints, `/whatsapp`, `/setup.md`, `/healthz`, the connector icon (`/icon.png`, `/favicon.ico`). Starts and stops tenants, and hands state over on a deploy. |
 | `oauth.py` | OAuth 2.1 with PKCE and dynamic client registration, "Log in with Telegram" through the manager bot, the WhatsApp sign-in code, and the manager bot's `/start` and `/mybots`. |
 | `tenant.py` | One Telegram bot: its own copy of `relay/`, its webhook, the `next_events` long poll, the tools, the watchdog. |
-| `wa_tenant.py`, `wa_onboard.py`, `keybox.py` | WhatsApp: a tenant is one person's agents (up to 5), each key polled from the server; the page where a key is pasted; the keys sealed at rest. |
+| `wa_tenant.py`, `wa_onboard.py`, `keybox.py` | WhatsApp: a tenant is one agent (one bot), its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
 | `bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
 | `grokbot.py` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |
 | `muse.py`, `muse_sb.py` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |

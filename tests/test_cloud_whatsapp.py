@@ -39,8 +39,8 @@ class TestCloudWhatsApp(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     # ------------------------------------------------------------ helpers
-    def paste(self, key, add_to=None):
-        code, _, body = _post(f"{self.base}/whatsapp/key", json.dumps({"key": key, "add_to": add_to}).encode(), {"Content-Type": "application/json"})
+    def paste(self, key):
+        code, _, body = _post(f"{self.base}/whatsapp/key", json.dumps({"key": key}).encode(), {"Content-Type": "application/json"})
         return code, json.loads(body)
 
     def status(self, page):
@@ -139,61 +139,45 @@ class TestCloudWhatsApp(unittest.TestCase):
         wa.say(new, "still there?")
         self.assertIn("still there?", self.tool(token, "next_events", wait_s=10))
 
-        # 5. "Add another agent" from the connected page: a second agent in the same tenant
+        # 5. another agent gets a tenant of its own: one agent is one bot, answered by its own session
         key2 = wa.agent(888, user=wa.keys[new].user, name="Ann")
-        code, j = self.paste(key2, add_to=page)
+        code, j = self.paste(key2)
         self.assertEqual(j["status"], "waiting")
         time.sleep(0.3); wa.say(key2, "hi")
         self.assertEqual(wait(lambda: self.status(j["page"]) if self.status(j["page"]) != "waiting" else None), "connected")
-        self.assertEqual(sorted(t.keys), sorted([new, key2]))
-        self.assertEqual(app._wa_agents()["888"], "wa777")
-        self.assertIn("hi", self.tool(token, "next_events", wait_s=10))
+        self.assertEqual(t.keys, [new])
+        self.assertEqual(app._wa_agents()["888"], "wa888"); self.assertEqual(app.TENANTS["wa888"].keys, [key2])
 
         # 6. after a restart the sealed keys open again; with another secret they don't
         from cloud.wa_tenant import load_keys
-        self.assertEqual(sorted(load_keys(t.dir)), sorted([new, key2]))
+        self.assertEqual(load_keys(t.dir), [new])
         os.environ["CLOUD_KEY_SECRET"] = "another-secret-" + "y" * 32
         self.assertEqual(load_keys(t.dir), [])
 
 
-    def connect(self, key, add_to=None):
-        code, j = self.paste(key, add_to=add_to)
+    def connect(self, key):
+        code, j = self.paste(key)
         time.sleep(0.3); self.wa.say(key, "hi")
         self.assertEqual(wait(lambda: self.status(j["page"]) if self.status(j["page"]) != "waiting" else None), "connected")
         return j["page"]
 
     def test_deleted_agents_are_forgotten(self):
-        """A key WhatsApp keeps rejecting (its agent deleted) is dropped after the grace period; a tenant left with no key
-        is forgotten with all its data, like a deleted Telegram bot."""
+        """A key WhatsApp keeps rejecting (its agent deleted) is dropped after the grace period, and its tenant, left with
+        no key, is forgotten with all its data, like a deleted Telegram bot."""
         from cloud import wa_tenant
         app, wa = self.app, self.wa
-        key = wa.agent(777, name="Ann"); page = self.connect(key)
-        key2 = wa.agent(888, user=wa.keys[key].user, name="Ann"); self.connect(key2, add_to=page)
+        key = wa.agent(777, name="Ann"); self.connect(key)
         t = app.TENANTS["wa777"]
-        self.assertEqual(sorted(t.keys), sorted([key, key2]))
 
         # nothing rejected: nothing goes, however late it is
         app.forget_gone(time.time() + 10 * wa_tenant.FORGET_AFTER_S)
-        self.assertEqual(sorted(t.keys), sorted([key, key2]))
+        self.assertEqual(t.keys, [key])
 
-        # agent 777 deleted: its key is rejected, kept through the grace period, then dropped; the tenant stays
+        # agent 777 deleted: its key is rejected and kept through the grace period, then the tenant is forgotten
         wa.rotate(key)
         self.assertTrue(wait(lambda: t.H.key_state(t.Wa.key_id(key)).get("rejected_at"), timeout=10))
         app.forget_gone(time.time() + wa_tenant.FORGET_AFTER_S - 60)
-        self.assertIn(key, t.keys)
-        from unittest import mock
-        with mock.patch.object(app.persist, "save_now") as saved:
-            app.forget_gone(time.time() + wa_tenant.FORGET_AFTER_S + 1)
-        self.assertEqual({c.args[0] for c in saved.call_args_list}, {"bot:wa777", "cloud"})   # keys and agent map, at once
-        self.assertEqual(t.keys, [key2])
-        self.assertNotIn("777", app._wa_agents()); self.assertEqual(app._wa_agents()["888"], "wa777")
-        from cloud.wa_tenant import load_keys
-        self.assertEqual(load_keys(t.dir), [key2])
-        self.assertIn("wa777", app.TENANTS)
-
-        # the last agent deleted too: the whole tenant is forgotten
-        wa.rotate(key2)
-        self.assertTrue(wait(lambda: t.H.key_state(t.Wa.key_id(key2)).get("rejected_at"), timeout=10))
+        self.assertIn(key, t.keys); self.assertIn("wa777", app.TENANTS)
         app.forget_gone(time.time() + wa_tenant.FORGET_AFTER_S + 1)
         self.assertNotIn("wa777", app.TENANTS)
         self.assertFalse(os.path.exists(t.dir))

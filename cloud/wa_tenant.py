@@ -1,4 +1,5 @@
-"""A WhatsApp tenant: one person's WhatsApp agents (up to 5) in the shared Switchboard Cloud process.
+"""A WhatsApp tenant: one WhatsApp agent in the shared Switchboard Cloud process. One agent is one bot, like a
+Telegram bot: each is answered by its own agent session.
 
 The same relay copy as a Telegram tenant (cloud/tenant.py), loaded with RELAY_MESSENGER=whatsapp, so the tools and the
 bot's session don't change. What differs:
@@ -10,7 +11,7 @@ bot's session don't change. What differs:
   replaced on the onboarding page within FORGET_AFTER_S is dropped (drop_rejected), and a tenant left with no key is
   forgotten with all its data (cloud/app.py, _gone_loop), as a Telegram bot is when its owner deletes it.
 * No bot name, picture, commands or privacy mode to set: WhatsApp has no API for them.
-Its id is "wa<agent id of its first agent>".
+Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new key replaces an old one).
 """
 import json, os, re, threading, time, traceback
 

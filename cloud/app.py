@@ -261,20 +261,15 @@ def wa_login(tid, login):
     return agent
 
 
-def wa_attach(key, agent, since, add_to=None, login=None):
+def wa_attach(key, agent, since, login=None):
     """The onboarding page found the agent behind a pasted key: give it to its tenant. A known agent gets its new key
-    ("updated"); a new one joins the page's tenant ("Add another agent") or starts its own ("connected"). Pasted on a
+    ("updated"); a new one starts its own (one agent is one bot: "connected"). Pasted on a
     connector's sign-in page (login), that sign-in is approved too ("other_agent" if the tenant answers another AI)."""
     agent = str(agent)
     known = _wa_agents().get(agent)
     if known and known in TENANTS:
         TENANTS[known].add_key(key, since=since, replaces=agent); persist.save_now(f"bot:{known}")
         return known, ("updated" if not login or wa_login(known, login) else "other_agent")
-    if add_to and add_to in TENANTS:
-        t = TENANTS[add_to]
-        if len(t.keys) >= 5: raise ValueError("a tenant holds at most 5 agents")
-        t.add_key(key, since=since); _wa_note(agent, add_to); persist.save_now(f"bot:{add_to}")
-        return add_to, "connected"
     tid = f"wa{agent}"
     _register(tid); _wa_note(agent, tid)
     got = wa_login(tid, login) if login else None   # before it starts: its first reply already names the agent
