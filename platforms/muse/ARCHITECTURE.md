@@ -84,7 +84,7 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks
 
 1. Downloads `SB` from `<cloud>/muse/sb` and runs `SB cloud <cloud>`.
 2. Asks for the `custom.switchboard-cloud` connection; the owner taps **Connect** and logs in with Telegram, which creates their bot. `SB bots` lists the account's bots: a bot no hook answers yet is this chat's; if every bot already has a hook (another Muse chat runs it), `SB new-bot` creates one more in one tap.
-3. Saves its own Muse picture and name in `~/switchboard-cloud/` and runs `SB identity`: the bot takes that name and picture.
+3. Saves its own Muse picture and name in `~/switchboard-cloud/` and runs `SB identity`: the bot takes that name and picture (as it is, never fitted to a circle). `SB hooks` answers `NO_IDENTITY` until it has.
 4. Runs `SB @<bot> hooks`, which writes the bot's hook script and prints `HOOK {"hook", "script_path"}`, and adds, dry-runs and enables that hook with the worker prompt. Then the bot says "🟢 I'm ready".
 
 The person who created the bot is its owner from the start: their first DM already reaches the Muse. Nobody else can use it in DMs.

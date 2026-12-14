@@ -123,6 +123,7 @@ def _run():
     assert order.index("setWebhook") < min(order.index(m) for m in slow), order
     assert tg.by("2001", "setWebhook")[0]["url"].startswith("https://cloud.test/tg/2001/")
     assert tg.by("2001", "setMySettings")[0]["can_read_all_group_messages"] == "true"   # privacy mode off, once
+    assert tg.by("2001", "setMySettings")[0]["can_communicate_with_bots"] == "true"   # and it hears other bots in groups
     assert len(tg.by("2001", "setMySettings")) == 1
     onboard = {m["chat_id"]: m["text"] for m in tg.by("1000", "sendMessage")}
     assert "https://cloud.test/setup.md" in onboard["42"]

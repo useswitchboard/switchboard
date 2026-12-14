@@ -90,6 +90,7 @@ class TestCloudMuse(unittest.TestCase):
         wait_for(t.muse.active, "the Muse on"); self.assertEqual(app.AUTH.agent_of("3001"), "Muse")
         wait_for(lambda: tg.by("3001", "setMyName"), "the bot's name")
         self.assertEqual(tg.by("3001", "setMyName")[-1]["name"], "Muse"); self.assertEqual(t.agent, "Muse")
+        wait_for(lambda: any(p.get("can_communicate_with_bots") == "true" for p in tg.by("3001", "setMySettings")), "bot-to-bot on")
         self.assertFalse(t.ready())   # until the Muse's hooks are set up
         st, _, ref = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": toks["refresh_token"],
                                                                    "client_id": cid}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
@@ -129,6 +130,23 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(sb("@bot3001", "status")[1].splitlines()[0], 'BOT {"username": "bot3001"}')
         code, out, err = sb("@nobody", "status")
         self.assertEqual(code, 1); self.assertIn('NOT_CONNECTED {"bot": "@nobody"}', err)
+
+        # no hooks before the bot has the Muse's name and picture (setup step 5)
+        code, out, err = sb("@bot3001", "hooks")
+        self.assertEqual(code, 1); self.assertIn("NO_IDENTITY", err)
+        # SB identity: the bot takes the Muse's own name (one its owner gave it, not "Muse") and its own picture
+        import struct, zlib
+        def png(w, h):
+            raw = b"".join(b"\x00" + b"\xff\x80\x00" * w for _ in range(h))
+            chunk = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d) & 0xffffffff)
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+        open(os.path.join(home, "avatar.png"), "wb").write(png(64, 64))
+        open(os.path.join(home, "name.txt"), "w").write("Nova\n")
+        names, photos = len(tg.by("3001", "setMyName")), len(tg.by("3001", "setMyProfilePhoto"))
+        code, out, err = sb("@bot3001", "identity")
+        self.assertEqual((code, out), (0, "identity set"), err)
+        self.assertEqual(tg.by("3001", "setMyName")[names:][-1]["name"], "Nova")
+        self.assertEqual(len(tg.by("3001", "setMyProfilePhoto")), photos + 1)   # its own picture, uploaded
 
         # hooks: one per bot, named after it, asking the bell about the bot's one lane; the stub holds no key
         code, out, err = sb("@bot3001", "hooks")

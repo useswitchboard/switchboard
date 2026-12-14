@@ -224,16 +224,22 @@ class Bot:
             self.log("setting the owner failed:", type(e).__name__, str(e)[:200])
 
     def _privacy_off(self):
-        """Privacy mode off, so @mentions and smart mode work in groups: the bot sets it on itself (setMySettings),
-        no BotFather needed. Only when getMe says it's on. Groups the bot was in before keep the old mode until
-        it's re-added (Telegram's rule)."""
+        """Privacy mode off, so @mentions and smart mode work in groups, and Bot-to-Bot Communication Mode on, so it
+        hears other bots there (two agents in one group): the bot sets both on itself (setMySettings), no BotFather
+        needed. Privacy only when getMe says it's on; bot-to-bot once (getMe doesn't report it). Groups the bot was in
+        before keep the old privacy mode until it's re-added (Telegram's rule)."""
         try:
             me = self.R.telegram.call("getMe").get("result") or {}
-            if me.get("can_read_all_group_messages") is False:
-                r = self.R.telegram.call("setMySettings", can_read_all_group_messages="true")
-                self.log("privacy mode off:", r.get("ok"), r.get("description", ""))
+            talk = self.R.state.read_json("settings.json", {}).get("bots_talk")
+            params = {**({"can_read_all_group_messages": "true"} if me.get("can_read_all_group_messages") is False else {}),
+                      **({} if talk else {"can_communicate_with_bots": "true"})}
+            if params:
+                r = self.R.telegram.call("setMySettings", **params)
+                self.log("group settings", ", ".join(params), r.get("ok"), r.get("description", ""))
+                if r.get("ok") and not talk:
+                    with self.R.state.editing("settings.json") as st: st["bots_talk"] = True
         except Exception as e:
-            self.log("privacy mode check failed:", type(e).__name__, str(e)[:200])
+            self.log("group settings failed:", type(e).__name__, str(e)[:200])
 
     def stop(self):
         self.stopped = True
@@ -334,6 +340,9 @@ class Bot:
         if own:   # its own picture, never a generated one
             I.own_avatar = lambda: own
             I.set_avatar = lambda force_generate=False: self._upload_photo(open(own, "rb").read())
+        elif plat == "muse":   # the Muse's own picture (SB identity saves it), as it is: never fitted, never generated
+            I.own_avatar = self._own_avatar
+            I.set_avatar = lambda force_generate=False: (lambda p: self._upload_photo(open(p, "rb").read()) if p else None)(self._own_avatar())
         else:   # back from Duet to Claude: the relay's own (generated) avatar again
             I.own_avatar, I.set_avatar = self._own_avatar, self._set_avatar
         with self.update_lock:

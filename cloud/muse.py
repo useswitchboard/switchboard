@@ -134,7 +134,7 @@ class Muse:
             with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())
             self.t.became_ready()
             hook = "switchboard-" + re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
-            return {"bell": self.bell, "lane": S.LANE, "hook": hook}
+            return {"bell": self.bell, "lane": S.LANE, "hook": hook, "identity": bool(self._state().get("identity_at"))}
         if cmd == "status":
             return {"out": "BOT " + json.dumps({"username": self.t.username}) + f"\n{len(S.pending(S.LANE))} waiting"}
         if cmd == "forget" and n == 1:
@@ -179,5 +179,6 @@ class Muse:
             from importlib import import_module
             access, identity = (import_module(f"relay_t{self.t.id}.{m}") for m in ("access", "identity"))
             identity.setup_identity(access.load(), force=True)
+            with self.R.state.editing(MUSE_FILE) as m: m["identity_at"] = int(time.time())
             return {"out": "identity set"}
         raise ValueError(f"unknown command: {cmd} {' '.join(args)}".strip())

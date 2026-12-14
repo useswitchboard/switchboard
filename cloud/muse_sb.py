@@ -118,6 +118,7 @@ def main(argv):
     if c == ["hooks"]:
         r = call("hooks")
         if not r.get("bell"): raise RuntimeError("Muse isn't turned on for this bot yet")
+        if not r.get("identity"): raise RuntimeError("NO_IDENTITY: the bot has no name and picture yet. Do step 5 first (your picture and name, then SB identity), then run SB hooks again")
         url = cloud_url()
         return "HOOK " + json.dumps({"hook": r["hook"], "script_path": hook_script(r["hook"], f"{url}/muse-bell/{r['bell']}/{r['lane']}")})
     if c == ["identity"]:
