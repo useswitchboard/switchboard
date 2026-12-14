@@ -56,22 +56,24 @@ def generates_avatars():
 
 DEFAULT_NAMES = set(PLATFORM_NAMES.values()) | {"Switchboard", ""}   # names we gave, never the owner
 
-def _named_by_owner():
-    """True when the bot's current name is one its owner chose (in Telegram's Create Bot dialog, or @BotFather), not
-    one of ours: then the agent's name never replaces it. A failed read counts as ours (the old behavior)."""
+def _named_by_owner(ours=""):
+    """True when the bot's current name is one its owner chose (in Telegram's Create Bot dialog, or @BotFather): not one
+    of our defaults, and not the last name we set (an agent's own, such as a Muse's or a Grok Bot's). Then no name
+    replaces it. A failed read counts as ours (the old behavior)."""
     try: r = (call("getMyName") or {}).get("result")
     except Exception: return False
-    return isinstance(r, dict) and str(r.get("name") or "").strip() not in DEFAULT_NAMES
+    cur = str(r.get("name") or "").strip() if isinstance(r, dict) else ""
+    return isinstance(r, dict) and cur not in DEFAULT_NAMES and cur != ours
 
 def setup_identity(a, force=False):
     """Bot identity on first setup and when the agent changes: its name (see own_name) + avatar (platform image if
-    given, else generated). The name follows the agent only while it's one of our defaults (or the agent has its own
-    name, like a Muse its owner named): a name the owner chose stays."""
+    given, else generated). The name follows the agent (its default, or its own, like a Muse its owner named) while the
+    bot's name is one of ours: a name the owner chose always stays."""
     if a.get("identity_set") and not force: return
     name = own_name()
     try:
-        if name in DEFAULT_NAMES and _named_by_owner(): print("keeping the name its owner gave the bot", file=sys.stderr, flush=True)
-        else: call("setMyName", name=name)
+        if _named_by_owner(a.get("name_set", "")): print("keeping the name its owner gave the bot", file=sys.stderr, flush=True)
+        else: call("setMyName", name=name); a["name_set"] = name
     except Exception as e: print(f"setMyName failed: {e}", file=sys.stderr, flush=True)
     set_avatar()
     a["identity_set"] = True; save(a)

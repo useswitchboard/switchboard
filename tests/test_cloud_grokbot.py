@@ -175,6 +175,13 @@ class TestCloudGrokBot(unittest.TestCase):
         self.assertEqual(A._decode_png(saved)[2][0][0], (255, 255, 255, 255))   # transparent became white
         self.assertEqual(up(path, PNG)[0], 404)   # once
         self.assertTrue(call(base, tok, "identity", name=" ")[1])
+        # a name an agent set is ours to change (another Bot takes the bot over); a name the owner chose always stays
+        call(base, tok, "identity", name="SB Grok B")
+        self.assertEqual(tg.by("3001", "setMyName")[-1]["name"], "SB Grok B")
+        with tg.lock: tg.calls.append(("3001", "setMyName", {"name": "Ann's helper"}))   # Ann renames it in @BotFather
+        n = len(tg.by("3001", "setMyName"))
+        call(base, tok, "identity", name="SB Grok C")
+        self.assertEqual(len(tg.by("3001", "setMyName")), n)   # kept
 
         # the router routine: the server issues the key, the Bot sends back only the URL
         self.assertTrue(call(base, tok, "set_router_webhook", url=router.url)[1])   # no key issued yet
