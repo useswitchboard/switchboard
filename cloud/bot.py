@@ -806,7 +806,7 @@ class Bot:
         return self.t_set_group_photo(group, base64.b64encode(pic).decode())
 
     DUET_UPDATE = ("🔄 **Switchboard update: one step needed**\n\n"
-                   "Paste this in **#switchboard-router** in Claude Duet:\n```\nSet up " + guides.SETUP_LINK + "\n```\n"
+                   "Paste this in `#switchboard-router` in Claude Duet:\n```\nSet up " + guides.SETUP_LINK + "\n```\n"
                    "Until then I may take up to an hour to answer.")
 
     def _legacy_update(self):
