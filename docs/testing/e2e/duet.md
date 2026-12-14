@@ -1,12 +1,13 @@
 # End-to-end: Claude Duet
 
-Read [README.md](README.md) first. Runner: Claude. The user does the taps and pastes in the Duet app when your tools can only view it. Codex can't run this one.
+Read [README.md](README.md) first. Runner: Codex or Claude, driving the Duet app if its tools can; where they can't, the user does that tap or paste.
 
 | Scenario | Telegram | WhatsApp |
 |---|---|---|
 | S1–S3, S5, S7, S8, S10 | ✓ | ✓ |
 | S6 | ✓ (in a second Duet channel) | ✓ (a new agent) |
-| S4, S9 (groups) | ✓, see below | n/a |
+| S4 (groups) | ✓, see below | n/a |
+| S9 | not yet: Claude Duet runs one bot for now | n/a |
 
 ## Things to know
 
@@ -27,7 +28,7 @@ Read [README.md](README.md) first. Runner: Claude. The user does the taps and pa
 
 ## S6. Second bot
 
-In a second Duet channel, paste the setup link. Pass: it doesn't take over the first channel's bot. On Telegram the manager bot offers a new bot, named for Claude Duet; on WhatsApp it asks for a new agent.
+In a second Duet channel, paste the setup link while the first channel's waker runs. Pass: it doesn't take over the first channel's bot, and offers no second waker. For now Claude Duet runs one bot: Duet says Switchboard already runs @<bot> in another Claude Duet chat, which answers it. The bot still answers from the first channel. (One bot per Duet channel is planned; then this becomes a new bot, as for Claude Code.)
 
 ## S10. Moving the bot
 
