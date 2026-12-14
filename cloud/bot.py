@@ -26,7 +26,7 @@ WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connecto
 WAIT_SHORT = int(os.environ.get("CLOUD_WAIT_SHORT", "50"))
 RECHECK_S = int(os.environ.get("CLOUD_TIMEOUT_RECHECK", "600"))
 TIMEOUT_FILE = "client_timeout.json"
-LEGACY_FILE = "legacy_update.json"   # a Duet still on forward_worker_message: its owner was asked to set up again
+LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
@@ -207,6 +207,7 @@ class Bot:
         self._own_by_creator()
         self.grok.start()
         self.muse.start()
+        self._legacy_update()
         self.username = (R.telegram.call("getMe").get("result") or {}).get("username")
         # then the webhook, before the slow setup below: a new bot's first /start comes seconds after it's created
         r = R.telegram.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
@@ -729,7 +730,9 @@ class Bot:
         R.router.setup(sid, duet=duet)   # this session answers every chat of the bot
         for k, title in self.owner_chats():   # the owner's DM, before they ever write
             if not R.state.route(k): R.state.set_route(k, sid, title)
-        if duet: self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
+        if duet:
+            self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
+            with R.state.editing(LEGACY_FILE) as w: w["waker_setup"] = int(time.time())   # set up with the waker's card
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
         self.became_ready()
         return head + ("\nDuet mode is on." if duet else "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False))
@@ -804,14 +807,16 @@ class Bot:
 
     DUET_UPDATE = ("🔄 **Switchboard update: one step needed**\n\n"
                    "Paste this in **#switchboard-router** in Claude Duet:\n```\nSet up " + guides.SETUP_LINK + "\n```\n"
-                   "Without it, the connection won't work properly.")
+                   "Until then I may take up to an hour to answer.")
 
     def _legacy_update(self):
-        """A Claude Duet set up before this server still answers through forward_worker_message: its owner is asked,
-        once, to paste the setup link again, which moves it to today's tools."""
+        """A Claude Duet set up before the waker (it loops on next_events itself, and an hourly routine restarts it): its
+        owner is asked, once, to paste the setup link again. router_setup then offers the waker, which wakes Duet the
+        moment a message arrives. A Duet set up since (router_setup marks it) is never asked."""
         if not self.duet(): return
         R = self.R
-        if R.state.read_json(LEGACY_FILE, {}).get("sent"): return
+        w0 = R.state.read_json(LEGACY_FILE, {})
+        if w0.get("sent") or w0.get("waker_setup"): return
         owner = self.owner()
         if not owner: return
         with R.state.editing(LEGACY_FILE) as w:
@@ -821,7 +826,7 @@ class Bot:
         except Exception as e:
             with R.state.editing(LEGACY_FILE) as w: w.pop("sent", None)
             self.log("duet: update DM failed:", type(e).__name__); return
-        self.log("duet: owner asked to set up again (answers through forward_worker_message)")
+        self.log("duet: owner asked to set up again (set up before the waker)")
 
     def _ours(self, out):
         """ours(), and every Switchboard call in ACTIONS names this bot ("bot": "@x"), so it reaches this bot even from
