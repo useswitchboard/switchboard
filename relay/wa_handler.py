@@ -20,9 +20,9 @@ HELP_TEXT = """*Hi! I'm an AI agent on WhatsApp.*
 Send me anything: text, photos, files or voice notes. When I offer choices, answer with the number.
 
 *Commands*
-- /new: fresh conversation (new session)
+- /new: start this chat over
 - /stop: stop the current task
-- /status: what my sessions are doing
+- /status: who answers this chat
 - /newavatar: a profile picture you can set for me
 - /help: this message"""
 
@@ -119,7 +119,7 @@ def command(agent, msg, text, name):
         if cmd == "/stop": W.mark_stopped(agent)
         handled = emit(ev, msg) is True
         if cmd == "/status" and handled: return True
-        say(agent, {"/new": "🆕 Starting a fresh session for this chat…", "/status": "📊 Checking sessions…",
+        say(agent, {"/new": "🆕 Starting this chat over…", "/status": "📊 Checking who answers…",
                     "/stop": "⏹ Stopped."}[cmd])
         return True
     if cmd == "/newavatar":
@@ -168,7 +168,7 @@ def handle_message(agent, msg, name):
     ctx = msg.get("context") or {}
     if ctx.get("id"):
         d["reply_to"] = (W.text_of(agent, ctx["id"]) or "[an earlier message]")[:500]
-    if t == "reaction":   # usually needs no answer (the worker SKIPs it): blue ticks, but no typing and no pending request
+    if t == "reaction":   # usually needs no answer (the agent skips it): blue ticks, but no typing and no pending request
         W.mark_read(agent, msg["id"])
     else:
         W.queue_quote(agent, None, msg["id"])

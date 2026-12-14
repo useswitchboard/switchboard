@@ -33,14 +33,14 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
 
     def tearDown(self):
-        for t in list(self.app.TENANTS.values()): t.stop()
+        for t in list(self.app.BOTS.values()): t.stop()
         self.srv.shutdown(); self.wa.shutdown(); self.tg.shutdown()
         os.environ.clear(); os.environ.update(self.saved)
         shutil.rmtree(self.dir, ignore_errors=True)
 
     # ------------------------------------------------------------ helpers
-    def paste(self, key, add_to=None):
-        code, _, body = _post(f"{self.base}/whatsapp/key", json.dumps({"key": key, "add_to": add_to}).encode(), {"Content-Type": "application/json"})
+    def paste(self, key):
+        code, _, body = _post(f"{self.base}/whatsapp/key", json.dumps({"key": key}).encode(), {"Content-Type": "application/json"})
         return code, json.loads(body)
 
     def status(self, page):
@@ -101,7 +101,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         page = j["page"]
         time.sleep(0.3); wa.say(key, "hi")
         self.assertEqual(wait(lambda: self.status(page) if self.status(page) != "waiting" else None), "connected")
-        t = app.TENANTS["wa777"]
+        t = app.BOTS["wa777"]
         from cloud import persist
         self.assertEqual(persist._stores["bot:wa777"]["dir"], t.dir)   # saved to the database, so a restart keeps it
         self.assertTrue(self.said(key, "/setup.md"))
@@ -117,16 +117,15 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.assertEqual(app.AUTH.check(f"Bearer {token}")[1], "wa777")
         self.assertEqual(app.AUTH.agent_of("wa777"), "Claude")
 
-        # 3. the router sets up: "ready" in the chat; a message becomes the router's ACTIONS; replies are WhatsApp-formatted
+        # 3. the session sets up: "ready" in the chat; a message reaches it in an ANSWER block; replies are WhatsApp-formatted
         out = self.tool(token, "router_setup", session_id="session_router")
-        self.assertIn("create_session", out); self.assertIn('"key": "777"', out)   # the agent's session, opened ahead
-        time.sleep(0.3); self.assertFalse(any("🟢 I'm ready" in x for x in self.texts(key)))
-        self.tool(token, "route_set", key="777", session_id="session_W777", title="Ann")
+        self.assertTrue(out.startswith("RUNNING "), out); self.assertTrue(out.endswith('\nTITLE "WhatsApp Ann"'), out)
+        # no Telegram to choose in: another session is asked in Claude, and take_over is the person's choice there
+        self.assertTrue(self.tool(token, "router_setup", session_id="session_other").startswith("LIVE_ELSEWHERE "))
         self.assertTrue(self.said(key, "🟢 I'm ready"))
         wa.say(key, "build me a site")
         out = self.tool(token, "next_events", wait_s=10)
-        self.assertIn("ACTIONS", out); self.assertIn("build me a site", out)
-        self.assertIn("session_W777", out); self.assertNotIn("create_session", out)   # straight to the session made ahead
+        self.assertTrue(out.startswith("ANSWER\nCHAT 777 "), out); self.assertIn("build me a site", out)
         self.assertFalse(any("Starting a new session" in x for x in self.texts(key)))
         self.tool(token, "send", chat="777", text="**Done**")
         self.assertTrue(wait(lambda: self.texts(key)[-1] == "*Done*"))
@@ -140,63 +139,47 @@ class TestCloudWhatsApp(unittest.TestCase):
         wa.say(new, "still there?")
         self.assertIn("still there?", self.tool(token, "next_events", wait_s=10))
 
-        # 5. "Add another agent" from the connected page: a second agent in the same tenant
+        # 5. another agent gets a tenant of its own: one agent is one bot, answered by its own session
         key2 = wa.agent(888, user=wa.keys[new].user, name="Ann")
-        code, j = self.paste(key2, add_to=page)
+        code, j = self.paste(key2)
         self.assertEqual(j["status"], "waiting")
         time.sleep(0.3); wa.say(key2, "hi")
         self.assertEqual(wait(lambda: self.status(j["page"]) if self.status(j["page"]) != "waiting" else None), "connected")
-        self.assertEqual(sorted(t.keys), sorted([new, key2]))
-        self.assertEqual(app._wa_agents()["888"], "wa777")
-        self.assertIn("hi", self.tool(token, "next_events", wait_s=10))
+        self.assertEqual(t.keys, [new])
+        self.assertEqual(app._wa_agents()["888"], "wa888"); self.assertEqual(app.BOTS["wa888"].keys, [key2])
 
         # 6. after a restart the sealed keys open again; with another secret they don't
-        from cloud.wa_tenant import load_keys
-        self.assertEqual(sorted(load_keys(t.dir)), sorted([new, key2]))
+        from cloud.wa_bot import load_keys
+        self.assertEqual(load_keys(t.dir), [new])
         os.environ["CLOUD_KEY_SECRET"] = "another-secret-" + "y" * 32
         self.assertEqual(load_keys(t.dir), [])
 
 
-    def connect(self, key, add_to=None):
-        code, j = self.paste(key, add_to=add_to)
+    def connect(self, key):
+        code, j = self.paste(key)
         time.sleep(0.3); self.wa.say(key, "hi")
         self.assertEqual(wait(lambda: self.status(j["page"]) if self.status(j["page"]) != "waiting" else None), "connected")
         return j["page"]
 
     def test_deleted_agents_are_forgotten(self):
-        """A key WhatsApp keeps rejecting (its agent deleted) is dropped after the grace period; a tenant left with no key
-        is forgotten with all its data, like a deleted Telegram bot."""
-        from cloud import wa_tenant
+        """A key WhatsApp keeps rejecting (its agent deleted) is dropped after the grace period, and its tenant, left with
+        no key, is forgotten with all its data, like a deleted Telegram bot."""
+        from cloud import wa_bot
         app, wa = self.app, self.wa
-        key = wa.agent(777, name="Ann"); page = self.connect(key)
-        key2 = wa.agent(888, user=wa.keys[key].user, name="Ann"); self.connect(key2, add_to=page)
-        t = app.TENANTS["wa777"]
-        self.assertEqual(sorted(t.keys), sorted([key, key2]))
+        key = wa.agent(777, name="Ann"); self.connect(key)
+        t = app.BOTS["wa777"]
 
         # nothing rejected: nothing goes, however late it is
-        app.forget_gone(time.time() + 10 * wa_tenant.FORGET_AFTER_S)
-        self.assertEqual(sorted(t.keys), sorted([key, key2]))
+        app.forget_gone(time.time() + 10 * wa_bot.FORGET_AFTER_S)
+        self.assertEqual(t.keys, [key])
 
-        # agent 777 deleted: its key is rejected, kept through the grace period, then dropped; the tenant stays
+        # agent 777 deleted: its key is rejected and kept through the grace period, then the tenant is forgotten
         wa.rotate(key)
         self.assertTrue(wait(lambda: t.H.key_state(t.Wa.key_id(key)).get("rejected_at"), timeout=10))
-        app.forget_gone(time.time() + wa_tenant.FORGET_AFTER_S - 60)
-        self.assertIn(key, t.keys)
-        from unittest import mock
-        with mock.patch.object(app.persist, "save_now") as saved:
-            app.forget_gone(time.time() + wa_tenant.FORGET_AFTER_S + 1)
-        self.assertEqual({c.args[0] for c in saved.call_args_list}, {"bot:wa777", "cloud"})   # keys and agent map, at once
-        self.assertEqual(t.keys, [key2])
-        self.assertNotIn("777", app._wa_agents()); self.assertEqual(app._wa_agents()["888"], "wa777")
-        from cloud.wa_tenant import load_keys
-        self.assertEqual(load_keys(t.dir), [key2])
-        self.assertIn("wa777", app.TENANTS)
-
-        # the last agent deleted too: the whole tenant is forgotten
-        wa.rotate(key2)
-        self.assertTrue(wait(lambda: t.H.key_state(t.Wa.key_id(key2)).get("rejected_at"), timeout=10))
-        app.forget_gone(time.time() + wa_tenant.FORGET_AFTER_S + 1)
-        self.assertNotIn("wa777", app.TENANTS)
+        app.forget_gone(time.time() + wa_bot.FORGET_AFTER_S - 60)
+        self.assertIn(key, t.keys); self.assertIn("wa777", app.BOTS)
+        app.forget_gone(time.time() + wa_bot.FORGET_AFTER_S + 1)
+        self.assertNotIn("wa777", app.BOTS)
         self.assertFalse(os.path.exists(t.dir))
         self.assertEqual(app._wa_agents(), {})
         self.assertNotIn("wa777", app._registry())
@@ -204,18 +187,18 @@ class TestCloudWhatsApp(unittest.TestCase):
 
     def test_a_key_accepted_again_is_kept(self):
         """WhatsApp rejects a key once, then takes it again after a restart: it is no longer dropped after the grace period."""
-        from cloud import wa_tenant
+        from cloud import wa_bot
         app, wa = self.app, self.wa
         key = wa.agent(777, name="Ann"); self.connect(key)
-        t = app.TENANTS["wa777"]; kid = t.Wa.key_id(key)
+        t = app.BOTS["wa777"]; kid = t.Wa.key_id(key)
         wa.fail_next("GET", "/updates", 401, 190)   # a passing rejection: the key itself still works
         self.assertTrue(wait(lambda: t.H.key_state(kid).get("rejected_at"), timeout=10))
         wait(lambda: not t.loops.get(kid) or not t.loops[kid].is_alive() or None, timeout=5)
         t._start_loop(key)   # what a restart does
         self.assertTrue(wait(lambda: not t.H.key_state(kid).get("rejected_at") or None, timeout=10))
-        app.forget_gone(time.time() + wa_tenant.FORGET_AFTER_S + 1)
+        app.forget_gone(time.time() + wa_bot.FORGET_AFTER_S + 1)
         self.assertEqual(t.keys, [key])
-        self.assertIn("wa777", app.TENANTS)
+        self.assertIn("wa777", app.BOTS)
 
     def test_muse_signs_in_with_telegram_only(self):
         """Muse is built into WhatsApp, so its sign-in page offers Telegram alone, with no WhatsApp code."""
@@ -235,7 +218,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         poll = lambda: json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())
         res = wait(lambda: (lambda r: r if r["status"] == "approved" else None)(poll()))
         self.assertTrue(res and res["go"].startswith(CB))
-        t = wait(lambda: app.TENANTS.get("wa901"))
+        t = wait(lambda: app.BOTS.get("wa901"))
         self.assertEqual((t.agent, app.AUTH.agent_of("wa901")), ("Claude", "Claude"))
         self.assertTrue(self.said(key, "Connecting Claude to me"))   # its first reply already knows the agent
         self.assertFalse(any("/setup.md" in x for x in self.texts(key)))
@@ -289,18 +272,17 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
         _, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": auth_code,
                           "client_id": cid, "redirect_uri": CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
         token = json.loads(tok)["access_token"]
-        t1 = wait(lambda: app1.TENANTS.get("wa555"))
+        t1 = wait(lambda: app1.BOTS.get("wa555"))
         T.tool(token, "router_setup", session_id="session_router")
-        T.tool(token, "route_set", key="555", session_id="session_W555", title="Ann")
         self.assertTrue(wait(lambda: t1.owner()))
         self.assertIn("bot:wa555", db.rows)
         self.assertNotIn(key, json.dumps(db.rows))   # sealed in the database too
-        for t in app1.TENANTS.values(): t.stop()   # the old server dies (no handover, no SIGTERM save)
+        for t in app1.BOTS.values(): t.stop()   # the old server dies (no handover, no SIGTERM save)
         time.sleep(1)
 
         # the second server: a fresh disk, the same database
         app2, base2 = boot("cloud_app_wa_restart_2")
-        t2 = wait(lambda: app2.TENANTS.get("wa555"))
+        t2 = wait(lambda: app2.BOTS.get("wa555"))
         self.assertTrue(t2, "the WhatsApp tenant came back")
         self.assertEqual((t2.keys, t2.agent, t2.owner()), ([key], "Claude", wa.keys[key].user))
         self.assertEqual(app2.AUTH.check(f"Bearer {token}")[1], "wa555")   # the connector's sign-in still works

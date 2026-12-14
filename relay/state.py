@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Switchboard's state files, owned by code: atomic JSON writes under a lock, the route map and GrokBot's direct
-routes.
+"""Switchboard's state files, owned by code: atomic JSON writes under a lock, and the route map.
 
 Every file lives in the state dir (RELAY_STATE_DIR: each bot's own folder on Switchboard Cloud) and is written mode 600.
 
-routes.json   {"<key>": {"id": "<session_id or Grok Bot id>", "name": "<title or Bot name>"}}
-              The key is "<chat_id>", or "<chat_id>:<thread_id>" for a Claude forum topic. Older installs stored
+routes.json   {"<key>": {"id": "<session id, or "webhook" for Grok Bot's routine>", "name": "<chat title>"}}
+              The chats that reached the bot's agent. The key is "<chat_id>", or "<chat_id>:<thread_id>" for a forum topic. Older installs stored
               a bare session_id string (Claude) or other field names (GrokBot); reads accept those.
 migrated.json {"<old chat_id>": {"to": "<new chat_id>", "announced": bool, "replaced": [ids]}}
               Basic groups that Telegram turned into supergroups (a new chat id). Their routes moved to the new
@@ -16,7 +15,6 @@ import contextlib, fcntl, json, os, re
 from relay import config
 
 ROUTES, ROUTER, MIGRATED = "routes.json", "router.json", "migrated.json"
-DIRECT_ROUTES, DIRECT_NAMES, DIRECT_SETUP, DIRECT_DIR = "direct_routes.json", "direct_names.json", "direct_setup.json", "direct"
 KEY = re.compile(r"-?\d+(:\d+)?")
 CHAT = re.compile(r"-?\d+")
 
@@ -154,104 +152,10 @@ def keys_for(rid):
     return [k for k, e in routes().items() if e["id"] == str(rid)]
 
 
-# ---------------------------------------------------------------- GrokBot direct routes
-
-def allowed_url(url):
-    """Direct webhooks are https. Tests set RELAY_DIRECT_ALLOW_HTTP=1 for a local http fake."""
-    if not isinstance(url, str): return False
-    url = url.strip()
-    if url.startswith("https://"): return True
-    allow = os.environ.get("RELAY_DIRECT_ALLOW_HTTP", "").strip().lower() in ("1", "true", "yes", "on")
-    return allow and url.startswith("http://")
-
-
-def secret_path(chat):
-    _need(valid_chat(chat), "chat id", chat)
-    return path(os.path.join(DIRECT_DIR, f"{chat}.secret"))
-
-
-def read_secret(chat):
-    try:
-        with open(secret_path(chat)) as f: return f.read().strip()
-    except (FileNotFoundError, ValueError): return ""
-
-
-def write_secret(chat, value):
-    """direct/<chat>.secret, mode 600 in a mode-700 folder. The value is never printed."""
-    value = (value or "").strip()
-    if not value: raise ValueError("the secret is empty")
-    folder = path(DIRECT_DIR); os.makedirs(folder, mode=0o700, exist_ok=True); os.chmod(folder, 0o700)
-    p = secret_path(chat); tmp = p + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f: f.write(value + "\n")
-    os.chmod(tmp, 0o600); os.replace(tmp, p)
-
-
-def direct_route(chat):
-    """(url, secret) for a usable direct route, or (None, None). A broken routes file counts as no route."""
-    try: url = read_json(DIRECT_ROUTES, {}).get(str(chat))
-    except StateError: return None, None
-    if not allowed_url(url): return None, None
-    secret = read_secret(chat)
-    return (url.strip(), secret) if secret else (None, None)
-
-
-def direct_name(chat):
-    """The Bot name a direct route was set up for, or None."""
-    try: name = read_json(DIRECT_NAMES, {}).get(str(chat))
-    except StateError: return None
-    return name.strip() if isinstance(name, str) and name.strip() else None
-
-
-def latch_direct_name(chat, name):
-    """Record a name for a direct route that has none yet. Never changes a stored name."""
-    try:
-        with editing(DIRECT_NAMES) as n:
-            if not (isinstance(n.get(str(chat)), str) and n[str(chat)].strip()): n[str(chat)] = name
-    except StateError: pass
-
-
-def direct_set(chat, url, name):
-    """Register a chat Bot's webhook: the secret file must already exist (the chat Bot writes it first)."""
-    _need(valid_chat(chat), "chat id", chat)
-    if not allowed_url(url): raise ValueError("the webhook URL must start with https://")
-    if not read_secret(chat): raise ValueError(f"direct/{chat}.secret is missing or empty: the chat Bot writes it first (cli.py direct write-secret)")
-    with locked():
-        r = read_json(DIRECT_ROUTES, {}); r[str(chat)] = url.strip(); write_json(DIRECT_ROUTES, r)
-        n = read_json(DIRECT_NAMES, {}); n[str(chat)] = str(name or "").strip(); write_json(DIRECT_NAMES, n)
-        s = read_json(DIRECT_SETUP, {}); s.pop(str(chat), None); write_json(DIRECT_SETUP, s)
-
-
-def direct_drop(chat):
-    """Send this chat back through the router (the secret file stays; forget_chat removes it)."""
-    with locked():
-        for name in (DIRECT_ROUTES, DIRECT_NAMES, DIRECT_SETUP):
-            try: d = read_json(name, {})
-            except StateError: d = {}   # a broken file is replaced: dropping a route must always work
-            else:
-                if str(chat) not in d: continue
-            d.pop(str(chat), None); write_json(name, d)
-
-
-def setup_notice(chat):
-    """How far the setup notices for this chat got: None, "announced" or "queued"."""
-    try: return read_json(DIRECT_SETUP, {}).get(str(chat))
-    except StateError: return None
-
-
-def set_setup_notice(chat, value):
-    with editing(DIRECT_SETUP) as s:
-        if value: s[str(chat)] = value
-        else: s.pop(str(chat), None)
-
-
 def forget_chat(chat):
-    """Everything about a chat the bot left: its routes, direct route, setup notices and secret. Returns removed routes."""
+    """Everything about a chat the bot left: its routes and migration records. Returns removed routes."""
     _need(valid_chat(chat), "chat id", chat)
     gone = drop_chat_routes(chat)
-    direct_drop(chat)
-    try: os.remove(secret_path(chat))
-    except FileNotFoundError: pass
     drop_migrations(chat)
     return gone
 
@@ -289,8 +193,8 @@ def resolve(target):
 
 
 def migrate_chat(old, new):
-    """Telegram turned basic group `old` into supergroup `new`: move its routes (topics included), GrokBot direct route,
-    direct names, setup notices and secret to the new id, and remember the move. Idempotent: a second call (Telegram
+    """Telegram turned basic group `old` into supergroup `new`: move its routes (topics included) to the new id, and
+    remember the move. Idempotent: a second call (Telegram
     sends a service message in each chat) changes nothing and returns the same record.
     When the new id already had a route of its own, the old group's route wins (it has the conversation's memory)
     and the displaced ids are listed in the record's "replaced"."""
@@ -309,12 +213,6 @@ def migrate_chat(old, new):
                 if gone and gone != kept: replaced.append(gone)
             r[nk] = r.pop(k)
         if keys: write_json(ROUTES, r)
-        for name in (DIRECT_ROUTES, DIRECT_NAMES, DIRECT_SETUP):
-            try: d = read_json(name, {})
-            except StateError: continue   # a broken file is never overwritten
-            if o in d:
-                d[n] = d.pop(o); write_json(name, d)
-        if os.path.exists(secret_path(o)): os.replace(secret_path(o), secret_path(n))
         rec = {"to": n, "announced": False, "replaced": list(dict.fromkeys(replaced))}
         for v in mig.values():   # a chain (a -> o -> n): a now leads to n
             if isinstance(v, dict) and str(v.get("to")) == o: v["to"] = n

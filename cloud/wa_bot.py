@@ -1,7 +1,8 @@
-"""A WhatsApp tenant: one person's WhatsApp agents (up to 5) in the shared Switchboard Cloud process.
+"""A WhatsApp tenant: one WhatsApp agent in the shared Switchboard Cloud process. One agent is one bot, like a
+Telegram bot: each is answered by its own agent session.
 
-The same relay copy as a Telegram tenant (cloud/tenant.py), loaded with RELAY_MESSENGER=whatsapp, so the tools, the
-router and the workers don't change. What differs:
+The same relay copy as a Telegram tenant (cloud/bot.py), loaded with RELAY_MESSENGER=whatsapp, so the tools and the
+bot's session don't change. What differs:
 * No webhook: WhatsApp has none. Each agent key gets a poll thread here (relay/wa_handler.loop).
 * The keys are stored, sealed with cloud/keybox.py, in <state dir>/wa_keys.sealed.json: WhatsApp has no way to fetch an
   agent's key again (Telegram's getManagedBotToken). Snapshots in Postgres only ever hold the sealed boxes.
@@ -10,12 +11,12 @@ router and the workers don't change. What differs:
   replaced on the onboarding page within FORGET_AFTER_S is dropped (drop_rejected), and a tenant left with no key is
   forgotten with all its data (cloud/app.py, _gone_loop), as a Telegram bot is when its owner deletes it.
 * No bot name, picture, commands or privacy mode to set: WhatsApp has no API for them.
-Its id is "wa<agent id of its first agent>".
+Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new key replaces an old one).
 """
 import json, os, re, threading, time, traceback
 
 from cloud import keybox, persist
-from cloud.tenant import READY_FILE, Tenant, load_relay
+from cloud.bot import READY_FILE, Bot, load_relay
 
 KEYS_FILE = "wa_keys.sealed.json"
 CODE = re.compile(r"\d{4} ?\d{4}")
@@ -31,7 +32,7 @@ def load_keys(state_dir):
     return [k for k in (keybox.open_(b) for b in boxes) if k]
 
 
-class WATenant(Tenant):
+class WABot(Bot):
     messenger = "whatsapp"
 
     def __init__(self, tid, keys, state_dir, log, since=None):
@@ -97,6 +98,10 @@ class WATenant(Tenant):
     def _agent_of(self, key):
         return self.H.key_state(self.Wa.key_id(key)).get("agent")
 
+    def session_title(self):
+        """WhatsApp has no @handle: "WhatsApp <the agents' names>"."""
+        return "WhatsApp " + (", ".join(n for n in self.agents().values() if n) or self.id)
+
     def agents(self):
         """{agent id: name} of the agents whose keys this tenant holds and that have written at least once."""
         out = {}
@@ -160,7 +165,7 @@ class WATenant(Tenant):
     # ------------------------------------------------------------ the agent this tenant answers to
     def set_agent(self, agent):
         """Only the platform: WhatsApp has no API for the agent's name or picture (the user sets them in WhatsApp)."""
-        from cloud.tenant import AGENT_PLATFORM
+        from cloud.bot import AGENT_PLATFORM
         plat = AGENT_PLATFORM.get(agent)
         if not plat: return
         self.agent = agent
@@ -207,7 +212,7 @@ class WATenant(Tenant):
                 "When it asks you to sign in, pick WhatsApp. I'll message you here when I'm ready.")
 
     def owner_chats(self):
-        """Each agent is one of the owner's chats: one worker each."""
+        """Each agent is one of the owner's chats."""
         return [(a, name or "WhatsApp") for a, name in self.agents().items()]
 
     def became_ready(self):

@@ -4,7 +4,7 @@
     python3 -I relay/prompts.py <name> [VAR=value ...]     prints the filled-in prompt
     python3 -I relay/prompts.py <name> --vars              lists the variables it needs
 
-Names: "claude/worker" is platforms/claude/prompts/worker.md, and a bare name such as "format_rules" is
+Names: "grokbot/cloud_routine" is platforms/grokbot/prompts/cloud_routine.md, and a bare name such as "format_rules" is
 relay/templates/format_rules.md (shared by every platform).
 In a template, {{VAR}} is a variable (capitals, digits and _), and {{> name}} includes another template.
 Rendering fails if a variable is missing, so a half-filled prompt never goes out.

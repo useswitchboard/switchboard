@@ -1,6 +1,6 @@
 """Switchboard Cloud, offline: Claude Duet as a bot's agent. Duet can't create sessions, so router_setup with
 agent "duet" turns on solo mode: next_events returns ANSWER blocks (the events per chat, with each chat's recent
-conversation), and Duet replies itself through forward_worker_message."""
+conversation), and Duet replies itself with the send tool."""
 import base64, hashlib, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
@@ -21,6 +21,7 @@ class TestDuet(unittest.TestCase):
                    RELAY_BATCH_SECS="0.2", RELAY_UNFINISHED_SECS="0.2")
         os.environ.clear(); os.environ.update(env)
         self.app = T.load_app("cloud_app_duet"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
+        self.app.bots.WAIT = 2   # a wait for a tap in Telegram
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)
         threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
@@ -44,7 +45,7 @@ class TestDuet(unittest.TestCase):
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
         self.mgr({"update_id": 1, "message": {"chat": {"id": U, "type": "private"}, "from": {"id": U}, "text": f"/start login_{nonce}"}})
         self.mgr({"update_id": 3, "managed_bot": {"user": {"id": U}, "bot": {"id": 4001, "username": "bot4001"}}})
-        T._until(lambda: "4001" in self.app.TENANTS)
+        T._until(lambda: "4001" in self.app.BOTS)
         poll = lambda: json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())
         got = {}
         T._until(lambda: got.update(poll()) or got.get("go"))
@@ -64,12 +65,12 @@ class TestDuet(unittest.TestCase):
         self.assertEqual(code, 200)
 
     def test_duet_answers_the_owner_itself_with_history(self):
-        tok = self.login(); t = self.app.TENANTS["4001"]
+        tok = self.login(); t = self.app.BOTS["4001"]
         out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
-        self.assertTrue(out.startswith("Duet mode is on"), out)
+        self.assertTrue(out.startswith("RUNNING @bot4001\nDuet mode is on"), out)
         self.assertNotIn("You are Claude Duet", out)   # the rules are in router_setup's description, not its result
         desc = next(x["description"] for x in t.tools() if x["name"] == "router_setup")
-        self.assertIn("Claude Duet only: how Duet answers its chats", desc)
+        self.assertIn("Claude Duet only: how Duet runs its bot", desc); self.assertIn("SWITCHBOARD WAKER. Bot: @<bot>.", desc)
         self.assertNotIn("create_session", out)   # no worker sessions: the owner's DM is routed to Duet itself
         self.assertTrue(t.duet())
         self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude Duet")   # not Claude's, from the sign-in
@@ -83,9 +84,9 @@ class TestDuet(unittest.TestCase):
         self.assertTrue(first.startswith("ANSWER\n"), first)
         self.assertNotIn("You are Claude Duet", first)   # ANSWER carries only the chats' data
         self.assertNotIn("Answer each chat", first)
-        self.assertIn(f'CHAT {U} "Ann"', first); self.assertIn("what's 2+2?", first)
+        self.assertIn(f'CHAT {U} "Ann" OWNER', first); self.assertIn("what's 2+2?", first)   # OWNER: Duet answers without asking
 
-        sent = self.call(tok, "forward_worker_message", {"text": f"REPLY {U}\n4"})
+        sent = self.call(tok, "send", {"chat": str(U), "text": "4"})
         self.assertTrue(sent.startswith("sent"), sent)
         self.assertEqual(json.loads(self.tg.by("4001", "sendRichMessage")[-1]["rich_message"])["markdown"], "4")
 
@@ -93,16 +94,166 @@ class TestDuet(unittest.TestCase):
         second = self.call(tok, "next_events", {"wait_s": 20})
         self.assertIn('HISTORY [{"from": "Ann", "text": "what\'s 2+2?"}, {"from": "you", "text": "4"}]', second)
         self.assertIn("Claude Duet listening", t.status())
+        # a Duet set up before this server answers through forward_worker_message: unlisted, and still delivered
+        tools = {x["name"] for x in T._mcp(self.base, tok, "tools/list")["result"]["tools"]}
+        self.assertNotIn("forward_worker_message", tools)
+        self.assertTrue(self.call(tok, "forward_worker_message", {"text": f"REPLY {U}\n8"}).startswith("sent"))
+        self.assertEqual(json.loads(self.tg.by("4001", "sendRichMessage")[-1]["rich_message"])["markdown"], "8")
+        ups = lambda: [m for m in self.tg.by("4001", "sendRichMessage") if "Switchboard update" in m["rich_message"]]
+        self.assertEqual(ups(), [])   # set up with today's router_setup: never asked to set up again
+        # a Duet set up before the waker: at boot its owner is asked, once, to paste the setup link again
+        os.remove(t.R.state.path("legacy_update.json")); t._legacy_update(); t._legacy_update()
+        ups = ups()
+        self.assertEqual(len(ups), 1); self.assertIn("#switchboard-router", ups[0]["rich_message"])
+        self.assertIn("```\nSet up https://cloud.test/setup.md\n```", json.loads(ups[0]["rich_message"])["markdown"])
+        self.assertTrue(self.call(tok, "forward_worker_message", {"text": f"PROGRESS {U}\nthinking"}))
+        self.assertEqual(self.call(tok, "forward_worker_message", {"text": f"SKIP {U}"}), self.call(tok, "skip", {"chat": str(U)}))
+        self.assertIn("Nothing was sent", self.call(tok, "forward_worker_message", {"text": "REPLY -100999\nhi"}))   # a chat that never reached it
+        self.assertIn("Nothing was sent", self.call(tok, "forward_worker_message", {"text": "hello"}))
+        self.assertEqual(len([m for m in self.tg.by("4001", "sendRichMessage") if "Switchboard update" in m["rich_message"]]), 1)
+
+    def test_the_waker_wakes_duet_once_per_batch_and_never_sees_messages(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))   # Duet doesn't run this bot yet
+        self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertTrue(self.call(tok, "wake_duet", {"project": "chan_D"}).startswith("CHECK_TIMEOUT"))
+        box = {}
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "wake_duet", {"mcp_tool_timeout": "2400000"})))
+        th.start(); time.sleep(0.5)
+        self.dm(t, 3, "/status")   # answered in code: nothing for Duet, so no wake
+        time.sleep(6); self.assertTrue(th.is_alive(), box)
+        self.assertTrue(any("Claude Duet" in m["text"] for m in self.tg.by("4001", "sendMessage")[-1:]))
+        self.dm(t, 1, "secret plan")
+        th.join(10)
+        self.assertEqual(box["out"], "WAKE " + json.dumps({"bot": "@bot4001", "project": "chan_D"}))   # remembered project
+        self.assertNotIn("secret plan", box["out"])   # the waker never gets message text
+        # the same batch doesn't wake Duet again while it hasn't been fetched (until REWAKE_S)
+        t.wake_at = time.time()
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "wake_duet", {})))
+        th.start(); time.sleep(2.5)
+        self.assertTrue(th.is_alive())
+        t.waker_gen += 1; th.join(5)   # (ends the wait)
+        self.assertTrue(box["out"].startswith("SUPERSEDED"), box["out"])
+        # Duet, woken, fetches with a short wait, and the waker counts as listening for the watchdog
+        self.assertTrue(self.call(tok, "next_events", {}).startswith("CHECK_TIMEOUT"))
+        got = self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 5})
+        self.assertIn("secret plan", got)
+        self.assertEqual(self.call(tok, "next_events", {"wait_s": 1}), "NO ACTIONS")
+        t.last_poll = 0.0; t.waker_poll = time.time()
+        self.assertIn("Claude Duet listening", t.status())
+        # a Claude Code router takes the bot over: the waker is told to stop
+        self.move_here(tok, "session_B")
+        self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))
+
+    def test_a_name_its_owner_chose_stays(self):
+        self.tg.names = {"4001": "Jarvis"}   # renamed in Telegram's Create Bot dialog
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertEqual(t.agent, "Claude Duet")
+        self.assertEqual(self.tg.by("4001", "setMyName"), [])   # neither Claude nor Claude Duet replaced it
+        self.assertEqual(len(self.tg.by("4001", "setMyProfilePhoto")), 2)   # the picture still follows the agent
+
+    def move_here(self, tok, sid):
+        """router_setup from session sid for a bot live elsewhere: the person taps Move in the manager bot."""
+        out = self.call(tok, "router_setup", {"session_id": sid})
+        self.assertTrue(out.startswith("CHOOSE "), out)
+        req = json.loads(out[7:])["request"]
+        menu = self.tg.by("1000", "sendMessage")[-1]
+        tap = json.loads(menu["reply_markup"])["inline_keyboard"][0][0]
+        self.assertEqual(tap["text"], "↪️ Move @bot4001 here")
+        self.mgr({"update_id": 9, "callback_query": {"id": "m", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 4}}})
+        return menu, self.call(tok, "router_setup", {"session_id": sid, "request": req})
 
     def test_a_claude_code_router_takes_over_from_duet(self):
-        tok = self.login(); t = self.app.TENANTS["4001"]
+        tok = self.login(); t = self.app.BOTS["4001"]
         self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
-        out = self.call(tok, "router_setup", {"session_id": "session_B"})
+        # Duet is listening: a Claude Code session gets the bot only once the person moves it, in Telegram
+        menu, out = self.move_here(tok, "session_B")
+        self.assertIn("https://claude.ai/code/session_B", menu["text"])
         self.assertFalse(t.duet())
-        self.assertIn("create_session", out)   # the owner's DM gets a worker again
+        self.assertEqual(out.splitlines()[0], "RUNNING @bot4001")
+        self.assertEqual(t.R.state.route(str(U))["id"], "session_B")   # every chat is the new session's now
         self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude")   # and the bot is Claude's again
         self.assertEqual(t.agent, "Claude")
 
+    def test_a_second_duet_chat_gets_no_second_waker_while_the_first_ones_runs(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"}).startswith("RUNNING @bot4001"))
+        t.waker_poll = time.time()   # the first chat's waker is waiting for messages
+        out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertEqual(out, "DUET_RUNNING @bot4001")   # every Duet chat is "duet": the bot is answered in the first one
+        t.waker_poll = time.time() - 600   # that waker stopped: setting up again starts over, with a new waker
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"}).startswith("RUNNING @bot4001"))
+
+    def test_duet_chooses_its_bot_in_telegram_too(self):
+        tok = self.login()
+        self.call(tok, "router_setup", {"session_id": "session_A"})   # a Claude Code session runs the bot
+        out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertTrue(out.startswith("CHOOSE "), out)
+        menu = self.tg.by("1000", "sendMessage")[-1]
+        self.assertTrue(menu["text"].startswith("Claude Duet needs a bot for this session:\nClaude Duet"), menu["text"])
+        rows = [r[0] for r in json.loads(menu["reply_markup"])["inline_keyboard"]]
+        self.assertTrue(rows[-1]["url"].endswith("?name=Claude%20Duet"), rows[-1])   # a new bot is named for Duet
+
+    def test_a_tap_during_the_wait_sets_the_bot_up_and_a_session_that_never_waited_gets_it_too(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "session_A"})
+        menus = lambda: [m for m in self.tg.by("1000", "sendMessage") if "needs a bot" in m["text"]]
+        # session B: router_setup sends the menu and waits; the tap comes during that wait, so it returns RUNNING
+        self.app.bots.WAIT = 10
+        box = {}
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "router_setup", {"session_id": "session_B"})))
+        th.start(); T._until(lambda: menus())
+        tap = json.loads(menus()[-1]["reply_markup"])["inline_keyboard"][0][0]
+        self.mgr({"update_id": 11, "callback_query": {"id": "t1", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 5}}})
+        th.join(15)
+        self.assertEqual(box["out"].splitlines()[0], "RUNNING @bot4001")
+        self.assertEqual(t.R.router.config_()["session_id"], "session_B")
+        # the same button again: expired, and nothing moves
+        self.mgr({"update_id": 12, "callback_query": {"id": "t2", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 5}}})
+        self.assertIn("expired", self.tg.by("1000", "answerCallbackQuery")[-1].get("text", ""))
+        # session C's wait ends before the tap (it shows the link): its next plain router_setup picks the choice up
+        self.app.bots.WAIT = 1
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_C"}).startswith("CHOOSE "))
+        tap = json.loads(menus()[-1]["reply_markup"])["inline_keyboard"][0][0]
+        self.mgr({"update_id": 13, "callback_query": {"id": "t3", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 6}}})
+        self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_C"}).splitlines()[0], "RUNNING @bot4001")
+        # and that choice moves the bot once: B asking again doesn't get it back
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_B"}).startswith("CHOOSE "))
+
+    def test_status_is_answered_at_once_even_with_no_session_listening(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "session_A"})
+        self.dm(t, 1, "/status")
+        sent = lambda: [str(m.get("text") or m.get("rich_message")) for m in self.tg.by("4001", "sendMessage") + self.tg.by("4001", "sendRichMessage")]
+        T._until(lambda: any("claude.ai/code/session_A" in x for x in sent()))
+        self.assertFalse(any("Checking who answers" in x for x in sent()))
+
+    def test_a_router_whose_bot_moved_away_is_told_so(self):
+        tok = self.login()
+        self.call(tok, "router_setup", {"session_id": "session_A"})
+        self.call(tok, "next_events", {})   # the first call asks for the timeout
+        box = {}
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 20})))
+        th.start(); time.sleep(0.5)
+        self.move_here(tok, "session_B")
+        self.call(tok, "next_events", {"wait_s": 1})   # the new session starts listening
+        th.join(10)
+        self.assertTrue(box["out"].startswith("MOVED "), box["out"])
+        self.assertEqual(json.loads(box["out"][6:].split("\n")[0]), {"bot": "@bot4001", "session": "https://claude.ai/code/session_B"})
+
+
+    def test_the_session_sets_a_group_photo_from_base64_and_answers_only_its_chats(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "session_A"})
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
+        r = self.call(tok, "set_group_photo", {"chat": "-5", "png_base64": png})
+        self.assertIn("hasn't written to this bot", r)   # a group that never reached the bot
+        t.R.state.set_route("-5", "session_A", "Team")
+        self.assertEqual(self.call(tok, "set_group_photo", {"chat": "-5", "png_base64": "data:image/png;base64," + png}), "group photo set")
+        self.assertEqual(len(self.tg.by("4001", "setChatPhoto")), 1)
+        self.assertIn("not a PNG or JPEG", self.call(tok, "set_group_photo", {"chat": "-5", "png_base64": base64.b64encode(b"<svg/>").decode()}))
+        self.assertEqual(self.call(tok, "skip", {"chat": str(U)}), "skipped")
 
 if __name__ == "__main__":
     unittest.main()

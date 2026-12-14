@@ -7,7 +7,7 @@ from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter
 from .config import STATE, TIME_SCALE
 from .events import emit, observe
 from .identity import generates_avatars, set_avatar, setup_identity, track_bot
-from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, file_info, image_file_id, mark_typing, msg_text, my_title,
+from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, file_info, image_file_id, mark_typing, msg_text,
                        set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
 from . import share, state, telegram
 
@@ -48,7 +48,7 @@ def mark_chosen(cm, label):
 
 
 def _put_image(d, *msgs):
-    """The first of msgs with an image: image_file_id (worker sessions fetch it with the fetch_image tool) and,
+    """The first of msgs with an image: image_file_id (the agent fetches it with the fetch_image tool) and,
     when the download works, image (a small copy in this container)."""
     for x in msgs:
         fid = image_file_id(x) if x else None
@@ -57,7 +57,7 @@ def _put_image(d, *msgs):
             img = fetch_image(x)
             if img: d["image"] = img
             return
-    for x in msgs:   # no image: the first other file (a PDF, text, audio …), which workers download with fetch_file
+    for x in msgs:   # no image: the first other file (a PDF, text, audio …), which the agent downloads with fetch_file
         f = file_info(x)
         if f:
             d.update(f)
@@ -65,25 +65,18 @@ def _put_image(d, *msgs):
             return
 
 
-def _put_title(d, chat_id):
-    """Stamp bot_title when the lookup succeeded, including "" for no tag. Omit it when the lookup failed."""
-    tt = my_title(chat_id)
-    if tt is None:
-        return
-    d["bot_title"] = tt
-
-
 HELP_TEXT = """**Hi! I'm an AI assistant on Telegram.**
 
 - **DM me** anything, or **@mention / reply to me** in a group.
 - In a group, `/send@<my username> <text>` reaches me too, even with privacy mode on.
 - I can read photos, send files, and show buttons.
+- One bot is one AI. For another AI, give it a bot of its own: ask me how.
 
 **Commands**
 
-- /new: fresh conversation (new session)
+- /new: start this chat over
 - /stop: stop the current task (or tap Stop while I'm thinking)
-- /status: what my sessions are doing
+- /status: who answers this chat
 - /settings: who can use me
 - /newavatar: new random profile picture
 - /refreshgroup: (owner, when I'm a group admin) new group photo + description from the recent chat
@@ -165,7 +158,7 @@ def owner_command(m, text):
         answered = emit(ev, {}) is True
         if cmd == "/status" and answered: return True   # the platform's sink already sent the status: no "Checking…" after it
         if cmd != "/stop":
-            send(m["chat"]["id"], {"/new": "🆕 Starting a fresh session for this chat…", "/status": "📊 Checking sessions…"}[cmd]); return True
+            send(m["chat"]["id"], {"/new": "🆕 Starting this chat over…", "/status": "📊 Checking who answers…"}[cmd]); return True
         ids = send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly
         # Nothing reports back when the agent has halted, but nothing it still sends for this task reaches the chat
         # (see telegram.late), so for the user it has stopped once the stop is recorded and passed on.
@@ -259,6 +252,8 @@ def migrate(old, new, title=""):
                 if d in MOVE_DIRS and not os.path.exists(dst): os.replace(src, dst)
                 else: os.remove(src)
             except OSError: pass
+    from . import history
+    history.move_chat(o, n)   # the session's view of the chat carries on too
     return rec
 
 
@@ -392,6 +387,11 @@ def _note_other_bots(m, acc, cid, cmd_target):
     if new != known:
         acc.setdefault("groups", {}).setdefault(cid, {"title": m["chat"].get("title", "")})["bots"] = sorted(new); save(acc)
 
+def _put_bots(d, acc, cid):
+    """The other bots we've seen in this group, as "@username": the agent mentions one by that, never by its name."""
+    b = (acc.get("groups", {}).get(cid) or {}).get("bots")
+    if b: d["bots"] = ["@" + x for x in b]
+
 def handle(u):
     smg = u.get("stopped_message_generation")
     if smg:
@@ -498,8 +498,7 @@ def handle(u):
             if m.get("is_topic_message") and m.get("message_thread_id"): d["thread_id"] = m["message_thread_id"]
             r = m.get("reply_to_message")
             if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
-            _put_image(d, m)
-            _put_title(d, m["chat"]["id"])
+            _put_image(d, m); _put_bots(d, acc, cid)
             set_thread(m); remember_maybe(m); emit(d, u); return
         if not (to_bot and (human_ok or bot_ok)):
             print(f"skip group msg chat={cid} from={uid} bot={bool(is_bot)} to_bot={bool(to_bot)} human_ok={bool(human_ok)} bot_ok={bool(bot_ok)}", file=sys.stderr, flush=True)
@@ -512,7 +511,6 @@ def handle(u):
             set_thread(m)
             d = {"chat_id": m["chat"]["id"], "group": m["chat"].get("title"), "from": (m["from"].get("first_name","") + (" " + m["from"]["last_name"] if m["from"].get("last_name") else "") + (" @" + m["from"]["username"] if m["from"].get("username") else "") + (" [bot]" if m["from"].get("is_bot") else "")), "user_id": m["from"]["id"], "text": t}
             if m.get("is_topic_message") and m.get("message_thread_id"): d["thread_id"] = m["message_thread_id"]
-            _put_title(d, m["chat"]["id"])
             tn = ((m.get("reply_to_message") or {}).get("forum_topic_created") or {}).get("name")
             if tn: d["topic"] = tn
             _put_image(d, m, m.get("reply_to_message"))
@@ -520,6 +518,7 @@ def handle(u):
             if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
             ctx = take_context(m)
             if ctx: d["context"] = ctx
+            _put_bots(d, acc, cid)
             emit(d, u)
         return
     name = m["from"].get("first_name", "") + (" @" + m["from"]["username"] if m["from"].get("username") else "")
@@ -578,8 +577,8 @@ def set_commands():
         a = load()
         if a.get("owner") or a.get("allowFrom"):
             cmds = [{"command": "help", "description": "What I can do"}, {"command": "settings", "description": "Who can use me"},
-                    {"command": "new", "description": "Fresh session for this chat"}, {"command": "stop", "description": "Stop the current task"},
-                    {"command": "status", "description": "Show sessions"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if generates_avatars() else [])
+                    {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
+                    {"command": "status", "description": "Who answers this chat"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if generates_avatars() else [])
         else:   # unclaimed bot: the first /start makes its sender the owner
             cmds = [{"command": "start", "description": "Claim this bot as its owner"}]
         call("setMyCommands", commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))
@@ -589,8 +588,8 @@ def set_commands():
                       {"command": "mode", "description": "smart | mention | default: when I reply in this group"},
                       {"command": "groupphoto", "description": "New group photo (reply to a photo to use it)"},
                       {"command": "groupdesc", "description": "New group description from the chat"},
-                      {"command": "new", "description": "Fresh session for this chat"}, {"command": "stop", "description": "Stop the current task"},
-                      {"command": "status", "description": "Show sessions"}, {"command": "settings", "description": "Who can use me"},
+                      {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
+                      {"command": "status", "description": "Who answers this chat"}, {"command": "settings", "description": "Who can use me"},
                       {"command": "help", "description": "What I can do"},
                       {"command": "send", "description": "Message me (works with privacy mode on)"}]
         people = set(a.get("allowFrom", [])) | {str(x) for x in a.get("coowners", [])}

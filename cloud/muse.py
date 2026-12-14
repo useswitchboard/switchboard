@@ -1,6 +1,6 @@
 """Muse on Switchboard Cloud: the same bot, answered by a Muse's hook workers.
 
-The cloud holds the bot (Telegram webhooks, cloud/tenant.py). Each tenant gets its own copy of
+The cloud holds the bot (Telegram webhooks, cloud/bot.py). Each tenant gets its own copy of
 platforms/muse/run/sink.py as its event sink, which writes each event to its chat's lane (platforms/muse/run/spool.py,
 kept in the tenant's state dir). Muse hooks (bash, every 5 s) wake a worker that runs `SB take` and answers with
 `SB send`; cli.py's take, the per-chat HISTORY, /status, /new and /stop come from those modules.
@@ -28,7 +28,7 @@ MUSE_FILE = "muse.json"
 STILL_WAITING = 300   # wake again when events have waited this long since the last wake
 MAX_UPLOAD = 20 * 1024 * 1024
 # Commands whose change a restart must not lose (setup done, a chat dropped, the bot's name and picture): saved to the
-# database before they return, like the routing tools (cloud/tenant.py SAVE_NOW). The rest keep the throttled save.
+# database before they return, like the routing tools (cloud/bot.py SAVE_NOW). The rest keep the throttled save.
 SAVE_NOW = {"hooks", "forget", "identity"}
 
 
@@ -71,8 +71,11 @@ class Muse:
         return self.on and bool(self._state().get("hooks_at"))
 
     def start(self):
-        """At boot: a tenant a Muse answers gets its events spooled again."""
-        if self.active(): self.R.events.set_emit(self.P.deliver)
+        """At boot: a tenant a Muse answers gets its events spooled again, all in its one lane."""
+        if not self.active(): return
+        moved = self.S.merge_old_lanes()
+        if moved: self.t.log(f"muse: {moved} waiting events moved to the bot's one lane")
+        self.R.events.set_emit(self.P.deliver)
 
     def activate(self):
         with self.R.state.editing(MUSE_FILE) as m:
@@ -126,18 +129,16 @@ class Muse:
     def _command(self, cmd, args, stdin="", upload=None):
         C, S, s, R = self.C, self.S, self.t.rs, self.R
         args = [str(a) for a in (args or [])]; stdin = stdin or ""; n = len(args)
-        if cmd == "take" and n == 1: return {"out": C.take(args[0])}
+        if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None)}
         if cmd == "hooks":
             with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())
             self.t.became_ready()
-            return {"bell": self.bell, "lanes": S.LANES}
+            hook = "switchboard-" + re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
+            return {"bell": self.bell, "lane": S.LANE, "hook": hook, "identity": bool(self._state().get("identity_at"))}
         if cmd == "status":
-            m = S.lanes()
-            lines = ["BOT " + json.dumps({"username": self.t.username})]
-            lines += [f"{l}: chats {', '.join(c for c, x in sorted(m.items()) if x == l) or '-'}; {len(S.pending(l))} waiting" for l in S.LANES]
-            return {"out": "\n".join(lines)}
+            return {"out": "BOT " + json.dumps({"username": self.t.username}) + f"\n{len(S.pending(S.LANE))} waiting"}
         if cmd == "forget" and n == 1:
-            chat = args[0]; R.state.forget_chat(chat); S.drop_chat(chat); S.forget_history(chat); S.forget_lane(chat)
+            chat = args[0]; R.state.forget_chat(chat); S.drop_chat(chat); S.forget_history(chat)
             return {"out": f"forgot {chat}"}
         if cmd == "send" and n >= 1:
             reply = None
@@ -178,5 +179,6 @@ class Muse:
             from importlib import import_module
             access, identity = (import_module(f"relay_t{self.t.id}.{m}") for m in ("access", "identity"))
             identity.setup_identity(access.load(), force=True)
+            with self.R.state.editing(MUSE_FILE) as m: m["identity_at"] = int(time.time())
             return {"out": "identity set"}
         raise ValueError(f"unknown command: {cmd} {' '.join(args)}".strip())

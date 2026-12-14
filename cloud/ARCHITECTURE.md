@@ -20,14 +20,11 @@ flowchart LR
     end
     proxy["the agent's<br/>connector proxy"]
     subgraph cc["The user's agent (their subscription)"]
-        router["router session"]
-        workers["worker sessions<br/>one per chat or topic"]
+        session["the bot's session<br/>answers every chat"]
     end
     tg -- "webhook push" --> hook --> relay --> q
     wa -- "GET /updates" --> wapoll --> relay
-    router -- "next_events (long poll)" --> proxy --> mcp --> q
-    router -- "create_session / send_message" --> workers
-    workers -- "forward_worker_message · fetch_file" --> proxy
+    session -- "next_events (long poll) · send · fetch_file" --> proxy --> mcp --> q
     mcp -- "Bot API" --> tg
     mgr -- "managed_bot → getManagedBotToken" --> tg
 ```
@@ -36,8 +33,8 @@ How the relay runs here:
 
 - It runs on the server; the agent reaches it as a remote MCP **custom connector**.
 - Telegram sends updates to the server by **webhook**, so the agent's container needs no network access.
-- The `next_events` tool is the router's waiter: it is held open, and its result wakes the session. It uses `platforms/claude/run/wait.py` to turn events into tool calls.
-- The router's rules are the connector's **server instructions**, which survive compaction.
+- The `next_events` tool is the session's waiter: it is held open, and its result wakes the session. It uses `platforms/claude/run/wait.py` to turn events into `ANSWER` blocks.
+- The session's rules are fixed text in the tools' descriptions (`cloud/guides.py`), which survive compaction.
 - The manager bot gets each bot's token with `getManagedBotToken`; tokens are never stored.
 - State is in files on the server (the relay's own format), snapshotted to Postgres.
 
@@ -45,11 +42,12 @@ How the relay runs here:
 
 | File | What it does |
 |---|---|
-| `app.py` | The HTTP server: webhooks, `/mcp`, OAuth endpoints, Muse endpoints, `/whatsapp`, `/setup.md`, `/healthz`, the connector icon (`/icon.png`, `/favicon.ico`). Starts and stops tenants, and hands state over on a deploy. |
+| `app.py` | The HTTP server: webhooks, `/mcp`, OAuth endpoints, Muse endpoints, `/whatsapp`, `/setup.md`, `/healthz`, the connector icon (`/icon.png`, `/favicon.ico`). Starts and stops the bots, and hands state over on a deploy. |
 | `oauth.py` | OAuth 2.1 with PKCE and dynamic client registration, "Log in with Telegram" through the manager bot, the WhatsApp sign-in code, and the manager bot's `/start` and `/mybots`. |
-| `tenant.py` | One Telegram bot: its own copy of `relay/`, its webhook, the `next_events` long poll, the tools, the watchdog. |
-| `wa_tenant.py`, `wa_onboard.py`, `keybox.py` | WhatsApp: a tenant is one person's agents (up to 5), each key polled from the server; the page where a key is pasted; the keys sealed at rest. |
-| `grokbot.py` | Grok Bot: events wake the user's webhook routines, signed with a key the server issues. |
+| `bot.py` | One Telegram bot: its own copy of `relay/`, its webhook, the `next_events` long poll, the tools, the watchdog. |
+| `wa_bot.py`, `wa_onboard.py`, `keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
+| `bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
+| `grokbot.py` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |
 | `muse.py`, `muse_sb.py` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |
 | `persist.py` | Snapshots each tenant's state directory into Postgres, and restores it at boot. |
 | `SETUP.md` | The setup instructions an agent reads at `/setup.md`. |
@@ -62,8 +60,10 @@ How the relay runs here:
 
 1. **Create the bot.** A `t.me/newbot/<manager>/<suggested_username>?name=<name>` link opens Telegram's Create Bot dialog. The new bot belongs to the user and is managed by our manager bot (bot management mode). The manager gets a `managed_bot` update, fetches the token with `getManagedBotToken`, starts the tenant and points the bot's webhook at the server.
 2. **Connect the agent.** The agent adds the connector (`<public>/mcp`). Its OAuth sign-in page links to `t.me/<manager>?start=login_<nonce>`. In Telegram, creating a new bot approves the sign-in. Picking one of the user's own with "Use @x instead" asks once more ("Connect @x to the app at <host>?"), and the second tap approves it. The manager bot names the host the token goes to in both messages, because anyone can register an OAuth client under any name.
-3. The page polls `/authorize/poll` with its own page secret, gets the authorization code, and the agent trades it at `/token` (PKCE checked) for an access and a refresh token. Each token is bound to one bot and one agent (Claude, Grok Bot or Muse), and stored only as a SHA-256 hash.
-4. **Start.** The agent reads `/setup.md` and sets itself up: a Claude router calls `router_setup` and starts its `next_events` loop.
+3. The page polls `/authorize/poll` with its own page secret, gets the authorization code, and the agent trades it at `/token` (PKCE checked) for an access and a refresh token. They share a **grant**: one agent (Claude, Grok Bot or Muse) and a set of bots, the sign-in's bot first. Tokens are stored only as SHA-256 hashes.
+
+**More bots, one connector.** One bot answers to one agent session, and a connector is added once per account. So a grant holds several bots: the agent's `add_bot` tool (`cloud/bots.py`) returns a `t.me/newbot` link, and the bot the person creates from it joins the grant, with no sign-in. One of their other bots joins once they confirm it in Telegram (the manager bot names the app and host, as at sign-in). Each tool call names its bot (`bot`), or the server picks it: the bot that MCP session used last, or the grant's only one. When a session's `router_setup` has a bot to choose (the person has several or none yet, or the bot runs in another session right now), the manager bot asks the person in Telegram: move one of their bots here, use one, or create a new one (`CHOOSE`; `start_pick` in `cloud/oauth.py`). The session waits for the tap, then runs the chosen bot. So only the person, never an agent, moves a bot: `take_over` from an agent is ignored, except for a WhatsApp sign-in, which has no Telegram and asks in the session. See the `bots` tool's guide (`BOTS` in `cloud/guides.py`).
+4. **Start.** The agent reads `/setup.md` and sets itself up: a Claude session calls `router_setup` and starts its `next_events` loop.
 
 WhatsApp has no manager bot: the user pastes their agent's API key on the sign-in page (or on `/whatsapp`) and sends the agent a message, or sends an already connected agent the 8-digit code the page shows. The agent then names the app and host the code is for, and the sign-in is approved only when the user replies "yes" (within 10 minutes).
 
@@ -71,19 +71,19 @@ Only a bot's creator can claim it as owner, and after that only the people the o
 
 ## The long poll
 
-A cloud router has no background process to wake it, so `next_events` is the waiter:
+A cloud session has no background process to wake it, so `next_events` is the waiter:
 
 - The call is held open and streams an SSE `: ping` comment every 15 s, then returns the ACTIONS text `wait.py` makes, or `NO ACTIONS` when its time is up.
 - Claude Code moves a call still running at 120 s to the background and ends the turn; the call's result wakes the idle session.
-- Claude Code cuts a connector call at 60 s unless the session's `MCP_TOOL_TIMEOUT` is higher. `next_events` asks the router for that value (`CHECK_TIMEOUT`) and waits 50 s until it knows; setup asks the user to set `MCP_TOOL_TIMEOUT=2400000` on the environment.
+- Claude Code cuts a connector call at 60 s unless the session's `MCP_TOOL_TIMEOUT` is higher. `next_events` asks the session for that value (`CHECK_TIMEOUT`) and waits 50 s until it knows; setup asks the user to set `MCP_TOOL_TIMEOUT=2400000` on the environment.
 - The connector proxy ends any call at about 300 s, so a call returns at 270 s at the latest (`CLOUD_WAIT_MAX`).
 - A newer `next_events` call for the same bot supersedes an older one (`SUPERSEDED`), so events are never handed out twice.
 
-Workers answer through `forward_worker_message` themselves, so a reply never waits for the router's long poll.
+The session answers with the reply tools (`send`, `progress`, `skip`, `claim`) between `next_events` calls.
 
 ## Watchdog
 
-A router's long poll dies with its container. When a bot has had no `next_events` call for 6 minutes (`CLOUD_WATCHDOG_S`), the bot DMs its owner once with a link to the router session and how to restart it, and again when the router is back. Events wait on the server meanwhile.
+A session's long poll dies with its container. When a bot has had no `next_events` call for 6 minutes (`CLOUD_WATCHDOG_S`), the bot DMs its owner once with a link to the session and how to restart it, and again when it's back. Events wait on the server meanwhile.
 
 ## State
 
@@ -113,8 +113,9 @@ It is stdlib only, like `relay/`. It holds connections open for minutes, so it n
 | `CLOUD_FORGET` | Optional: comma-separated tenant ids to delete at boot. |
 | `CLOUD_MAX_CONNECTIONS`, `CLOUD_SOCKET_TIMEOUT`, `CLOUD_BODY_DEADLINE` | Connection limits. Defaults 200, 30 s, 120 s. |
 | `CLOUD_MAX_LOGINS`, `CLOUD_MAX_UNUSED_CLIENTS` | Sign-ins and registered OAuth clients that may wait at once. Defaults 2000 and 1000. |
-| `CLOUD_WAIT_MAX`, `CLOUD_WAIT_SHORT`, `CLOUD_WATCHDOG_S` | The long poll's longest and short waits, and when a silent router counts as down. Defaults 270, 50, 360 s. |
-| `CLOUD_WATCHDOG_DUET_S` | When a silent Claude Duet router counts as down: its channel is replaced every few hours and its hourly routine brings it back. Default 4500 s. |
+| `CLOUD_WAIT_MAX`, `CLOUD_WAIT_SHORT`, `CLOUD_WATCHDOG_S` | The long poll's longest and short waits, and when a silent session counts as down. Defaults 270, 50, 360 s. |
+| `CLOUD_REWAKE_S` | How long Duet's waker waits before waking Duet again for an ANSWER block it hasn't fetched. Default 300 s. |
+| `CLOUD_WATCHDOG_DUET_S` | When a silent Claude Duet bot counts as down, if neither its waker (`wake_duet`) nor Duet itself has called in. Default 4500 s. |
 | `POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST` | Optional: product analytics in PostHog (`cloud/analytics.py`): onboarding steps, messages delivered or skipped, and MCP tool calls in MCP Analytics' shape. Ids, flags and timings only, never message text, names or tool arguments. Unset = nothing is sent. Host default `https://eu.i.posthog.com`. |
 | `CLOUD_WEBHOOK_HOSTS` | Hosts Grok Bot webhook routines may point to. Default `cursor.sh,cursor.com`. |
 

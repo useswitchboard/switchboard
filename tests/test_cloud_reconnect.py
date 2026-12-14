@@ -50,7 +50,7 @@ class TestReconnect(unittest.TestCase):
                                                              "message": {"chat": {"id": U}, "message_id": 9}}})
         else:
             self.mgr({"update_id": 3, "managed_bot": {"user": {"id": U}, "bot": {"id": 3001, "username": "bot3001"}}})
-            T._until(lambda: "3001" in self.app.TENANTS)
+            T._until(lambda: "3001" in self.app.BOTS)
         poll = lambda: json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())
         got = {}
         T._until(lambda: got.update(poll()) or got.get("go"))   # the page gets its redirect once
@@ -63,7 +63,7 @@ class TestReconnect(unittest.TestCase):
         return T._mcp(self.base, tok, "tools/call", {"name": name, "arguments": a})["result"]["content"][0]["text"]
 
     def dm(self, text):
-        t = self.app.TENANTS["3001"]; self.n += 1
+        t = self.app.BOTS["3001"]; self.n += 1
         T._post(f"{self.base}/tg/3001/{t.webhook_path}", json.dumps({"update_id": self.n, "message": {
             "message_id": self.n, "date": int(time.time()), "chat": {"id": U, "type": "private"},
             "from": {"id": U, "first_name": "Ann"}, "text": text}}).encode(),
@@ -73,13 +73,12 @@ class TestReconnect(unittest.TestCase):
         return [p["text"] for p in self.tg.by("3001", "sendMessage") if p["chat_id"] == str(U)]
 
     def set_up_day_one(self):
-        """A new bot, its router (session_A) and the owner's worker, chatting; then the router dies."""
+        """A new bot and its session (session_A), chatting; then the session dies."""
         tok = self.login(); self.dm("/start")
         self.call(tok, "router_setup", session_id="session_A")
-        self.call(tok, "route_set", key=str(U), session_id="session_W1", title="Owner")
         self.dm("hello")
-        self.assertIn("ACTIONS", self.call(tok, "next_events", wait_s=2, mcp_tool_timeout="2400000"))
-        t = self.app.TENANTS["3001"]
+        self.assertIn("ANSWER", self.call(tok, "next_events", wait_s=2, mcp_tool_timeout="2400000"))
+        t = self.app.BOTS["3001"]
         self.assertEqual(self.bot_says().count("🟢 I'm ready. Claude is listening: say hi!"), 1)
         return t
 
@@ -91,7 +90,7 @@ class TestReconnect(unittest.TestCase):
         # a new sign-in picks the bot: the manager says where the setup goes on
         tok = self.login(pick="3001")
         edit = self.tg.by("1000", "editMessageText")[-1]["text"]
-        self.assertTrue(edit.startswith("✅ Claude is connected to @bot3001.\n\nGo back to your Claude Code session"), edit)
+        self.assertTrue(edit.startswith("✅ Claude is connected to @bot3001.\n\nGo back to Claude to finish"), edit)
         T._until(lambda: t.reconnecting())
 
         # the old router isn't reported down while a new one is on its way

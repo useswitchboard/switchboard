@@ -4,7 +4,7 @@ import itertools, os, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from cloud.tenant import load_relay  # noqa: E402  (a private copy of relay/, so this test's settings stay its own)
+from cloud.bot import load_relay  # noqa: E402  (a private copy of relay/, so this test's settings stay its own)
 
 
 _ids = itertools.count(7771)

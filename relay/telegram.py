@@ -450,7 +450,7 @@ GETFILE_MAX = 20 * 1024 * 1024   # the largest file the Bot API's getFile downlo
 
 def image_file_id(m):
     """The file_id of a message's photo (its largest size) or image document, or None.
-    Worker sessions run in other containers, so events carry this id and workers fetch the photo themselves."""
+    Agent sessions run in other containers, so events carry this id and the agent fetches the photo itself."""
     if m.get("photo"):
         sizes = [x for x in m["photo"] if x.get("file_size", 0) <= GETFILE_MAX] or m["photo"][:1]
         return max(sizes, key=lambda x: (x.get("file_size", 0), x.get("width", 0)))["file_id"]
@@ -461,8 +461,8 @@ def image_file_id(m):
 FILE_KINDS = ("document", "audio", "voice", "video", "video_note", "animation")
 
 def file_info(m):
-    """A message's non-image attachment (a PDF, text, audio, voice note, video …) as event fields: file_id (workers
-    download it with the fetch_file tool), file_name, file_type (MIME) and file_size. None when there's none, or it's
+    """A message's non-image attachment (a PDF, text, audio, voice note, video …) as event fields: file_id (the agent
+    downloads it with the fetch_file tool), file_name, file_type (MIME) and file_size. None when there's none, or it's
     an image (image_file_id covers those). A file over 20 MB, which the Bot API won't download, comes without file_id."""
     if not m or image_file_id(m): return None
     for kind in FILE_KINDS:
@@ -515,31 +515,7 @@ def set_thread(m):
     if m.get("is_topic_message") and m.get("message_thread_id"): open(fp, "w").write(str(m["message_thread_id"]))
     elif os.path.exists(fp): os.remove(fp)
 
-_ME = {}; _TITLES = {}
-# Telegram labels admins "Admin" by default; that isn't a tag anyone chose, so it means no tag.
-DEFAULT_LABELS = {"admin", "administrator"}
-
-def clean_title(t):
-    t = (t or "").strip()
-    return "" if t.lower() in DEFAULT_LABELS else t
-
-def my_title(chat):
-    """The bot's custom title in a group, cached 10 min.
-
-    "" means the lookup succeeded and the bot has no tag (Telegram's default "Admin" label counts as none). None means the lookup failed
-    and there is no cached value: callers must not treat that as "tag removed".
-    """
-    try:
-        if "id" not in _ME: _ME["id"] = call("getMe")["result"]["id"]
-        c = _TITLES.get(chat)
-        if not c or time.time() - c[0] > 600:
-            r = call("getChatMember", chat_id=chat, user_id=_ME["id"])["result"]
-            c = (time.time(), clean_title(r.get("custom_title") or r.get("tag")))
-            _TITLES[chat] = c
-        return c[1]
-    except Exception:
-        c = _TITLES.get(chat)
-        return c[1] if c else None
+_ME = {}
 
 # Activity: while a chat (or forum topic) has requests waiting for an answer, it shows the typing indicator,
 # and a private chat also shows the native Thinking… placeholder with a Stop button.
@@ -657,7 +633,7 @@ def clear_activity(key):
     if not th: stop_thinking(chat)
 
 # Stop: /stop or the Stop button ends the work in a chat or topic. An agent can't always be halted mid-task
-# (an interrupted Claude worker may still finish a reply already under way), so the relay drops the agent's
+# (a Claude session may still finish a reply already under way), so the relay drops the agent's
 # late replies, progress and files for that conversation itself:
 #   stopped/<key>   when the work was stopped (a Unix time)
 # The next request there (mark_typing, or a smart-mode message received after the stop and then claimed)

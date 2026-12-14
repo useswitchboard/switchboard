@@ -4,7 +4,7 @@ relay.telegram: send, send_file, progress, typing, stop, files. Built to Meta's 
 
 How it maps:
 - Each agent (a chat in its creator's WhatsApp) has its own API key. Its numeric id (entry[].id) is the chat id
-  and the session key, so every agent gets its own worker. Only the creator can be messaged: replies go to the
+  and the session key, so each agent is its own chat. Only the creator can be messaged: replies go to the
   `from` of the latest message received, never a stored id ("Participant identifiers: Stability").
 - No edits, no outgoing reactions, no buttons, no drafts: typing = read receipt + typing indicator (refreshed
   every 20 s, it lasts 25 s); progress = a few throttled "⏳" messages; BUTTONS / APPROVAL = a numbered list the

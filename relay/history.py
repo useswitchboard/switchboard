@@ -1,5 +1,5 @@
-"""Each chat's recent conversation, for an agent that answers every chat from one session (Claude Duet: see
-relay/router.py's solo mode). That session is replaced every few hours and serves every chat at once, so it has no
+"""Each chat's recent conversation, for the one session that answers every chat of a bot (relay/router.py). It serves
+every chat at once, and its own context gets compacted (or, in Claude Duet, replaced every few hours), so it has no
 reliable history per chat of its own: next_events hands it this.
 
     <state dir>/history/<key>.jsonl     one line per message: {"t", "from", "text"}; "you" is the bot
@@ -59,3 +59,15 @@ def forget_chat(chat):
         if n == prefix + ".jsonl" or n.startswith(prefix + "_"):
             try: os.remove(os.path.join(d, n))
             except FileNotFoundError: pass
+
+
+def move_chat(old, new):
+    """A group became a supergroup: its history (topics included) carries on under the new chat id."""
+    folder = state.path("history")
+    o, n = (str(x).replace("-", "n") for x in (old, new))
+    for f in (os.listdir(folder) if os.path.isdir(folder) else []):
+        if not (f == o + ".jsonl" or f.startswith(o + "_")): continue
+        dst = os.path.join(folder, n + f[len(o):])
+        try:
+            if not os.path.exists(dst): os.replace(os.path.join(folder, f), dst)
+        except OSError: pass

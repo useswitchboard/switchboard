@@ -41,7 +41,7 @@ class TestMyBots(MC.TestManagedBotChanges):
         said = [p.get("text") for p in self.tg.by("1000", "answerCallbackQuery")]
         self.assertEqual(said.count("That bot isn't yours."), 3)
         self.assertEqual(self.app.AUTH.check(f"Bearer {tok}"), (str(OWNER), BOT))
-        self.assertIn(BOT, self.app.TENANTS); self.assertTrue(t.ready())
+        self.assertIn(BOT, self.app.BOTS); self.assertTrue(t.ready())
         self.assertEqual(self.tg.by("1000", "setManagedBotAccessSettings"), [])
 
     def test_disconnect(self):
@@ -75,9 +75,9 @@ class TestMyBots(MC.TestManagedBotChanges):
     def test_delete_my_data(self):
         t, tok = self.set_up()
         self.tap(OWNER, f"m:del:{BOT}")
-        self.assertIn(BOT, self.app.TENANTS)   # asking isn't doing
+        self.assertIn(BOT, self.app.BOTS)   # asking isn't doing
         self.tap(OWNER, f"m:del!:{BOT}")
-        T._until(lambda: BOT not in self.app.TENANTS)
+        T._until(lambda: BOT not in self.app.BOTS)
         self.assertIsNone(self.app.AUTH.creator(BOT)); self.assertIsNone(self.app.AUTH.check(f"Bearer {tok}"))
         self.assertTrue(t.stopped)
         self.assertFalse(os.path.exists(os.path.join(self.app.BASE, "bots", BOT)))

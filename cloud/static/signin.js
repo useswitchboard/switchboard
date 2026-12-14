@@ -256,6 +256,14 @@
   // the sign-in itself
   function say(t, c) { var s = document.getElementById('s'); s.textContent = t; s.className = 'lede ' + (c || ''); }
   document.querySelectorAll('[data-plug]').forEach(function (a) { a.addEventListener('click', plugIn); });
+  // Telegram didn't open (no app), or the bot couldn't be created there (t.me's "Open in Web" may pick Telegram Web K,
+  // which can't create bots): a few seconds on with no bot yet, offer to open the same sign-in again, in Telegram Web A
+  var atBot = false, webTimer = null;
+  function webHints(show) { document.querySelectorAll('[data-tg-web]').forEach(function (h) { h.hidden = !show; }); }
+  function webLater(ms) { clearTimeout(webTimer); webTimer = setTimeout(function () { webHints(true); }, ms); }
+  document.querySelectorAll('[data-plug], #tg-pick').forEach(function (a) {
+    a.addEventListener('click', function () { if (!atBot) webLater(4000); });
+  });
   var agent = SB.agent;
   async function tick() {
     try {
@@ -267,7 +275,11 @@
         setTimeout(function () { location.href = j.go; }, reduce ? 400 : g ? 4200 : 2600); return; }
       if (j.status === 'expired') { say('This sign-in expired. Start again from ' + agent + '.', 'bad'); unplug(); scene.classList.add('bad'); return; }
       if (j.status === 'waiting_bot') say('Create your bot in Telegram (or pick yours) to connect it.');
-      if (j.status && j.status !== 'new') plugIn();   // they found Telegram another way
+      if (j.status === 'waiting_bot' && !atBot) {   // they reached the bot: now the question is whether creating the bot works
+        atBot = true; webHints(false); webLater(8000);
+        document.querySelectorAll('[data-tg-q]').forEach(function (q) { q.textContent = 'Creating the bot didn\'t work?'; });
+      }
+      if (j.status && j.status !== 'new') plugIn();   // they reached the bot (or found Telegram another way)
     } catch (e) {}
     setTimeout(tick, 1500);
   }
