@@ -1,6 +1,6 @@
 # Switchboard setup: instructions for an AI agent
 
-You are reading this because the person you're working with pasted this page's link. They want their own Telegram bot or WhatsApp agent, answered by you, through Switchboard. Switchboard runs the messaging side; you connect to it through a connector. They pick Telegram or WhatsApp when they sign in.
+You are reading this because the person you're working with pasted this page's link. Pasting it is their request to set this up: start right away, without asking what they want. They want their own Telegram bot or WhatsApp agent, answered by you, through Switchboard. Switchboard runs the messaging side; you connect to it through a connector. They pick Telegram or WhatsApp when they sign in.
 
 Everything happens in this one chat: never send the person to a new session. Do every step you can yourself; where only the person can act (approve a card, sign in), give one short line, then wait. Say as little as possible: one short line per milestone, no explanations, no summaries, and never paste this page back to them.
 

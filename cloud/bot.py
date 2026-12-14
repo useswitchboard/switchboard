@@ -27,6 +27,7 @@ WAIT_SHORT = int(os.environ.get("CLOUD_WAIT_SHORT", "50"))
 RECHECK_S = int(os.environ.get("CLOUD_TIMEOUT_RECHECK", "600"))
 TIMEOUT_FILE = "client_timeout.json"
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
+WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
 PING = 15
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
@@ -664,6 +665,10 @@ class Bot:
         state, where = self.router_state(sid)
         if state == "live" and not take_over:   # another session answers this bot right now: the person decides
             return "LIVE_ELSEWHERE " + json.dumps({"bot": self.handle(), "session": where})
+        # Every Claude Duet chat sets up as "duet", so another Duet chat can't tell it apart from the one that runs the
+        # bot. While that one's waker runs, the bot is answered there: a second waker would wake two chats for one bot.
+        if duet and current == sid and self.duet() and time.time() - self.waker_poll < WAKER_LIVE_S:
+            return "DUET_RUNNING " + self.handle()
         again = current == sid and state == "this" and not duet   # Duet's channel is replaced often: its setup is routine
         head = ("ALREADY_RUNNING " if again else "RUNNING ") + self.handle()
         if current != sid:

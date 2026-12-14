@@ -387,7 +387,14 @@ def _run_entry():
     assert "(https://cloud.test/claude)" in md and "customize/connectors" not in md   # Claude: the directory listing, through /claude
     import http.client
     c = http.client.HTTPConnection(base.split("//")[1]); c.request("GET", "/claude"); r = c.getresponse()
-    assert r.status == 302 and r.getheader("Location") == "https://claude.ai/directory/switchboard-chat"
+    # the directory's listing connects to the hosted server: this one (not hosted) shows its own address instead
+    body = r.read().decode()
+    assert r.status == 200 and "Add custom connector" in body and 'value="https://cloud.test/mcp"' in body
+    old, app.PUBLIC = app.PUBLIC, app.HOSTED   # the hosted server: Claude's connector directory
+    try:
+        c = http.client.HTTPConnection(base.split("//")[1]); c.request("GET", "/claude"); r = c.getresponse()
+        assert r.status == 302 and r.getheader("Location") == "https://claude.ai/directory/switchboard-chat"
+    finally: app.PUBLIC = old
     assert "## 3. Claude" in md and "## 4. Grok Bot" in md and "MCP_TOOL_TIMEOUT=2400000" in md and "update_environment" in md
 
     # 3. with a bot, opening the manager bot again shows it and the connector URL

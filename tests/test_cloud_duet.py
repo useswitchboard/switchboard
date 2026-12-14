@@ -159,6 +159,15 @@ class TestDuet(unittest.TestCase):
         self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude")   # and the bot is Claude's again
         self.assertEqual(t.agent, "Claude")
 
+    def test_a_second_duet_chat_gets_no_second_waker_while_the_first_ones_runs(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"}).startswith("RUNNING @bot4001"))
+        t.waker_poll = time.time()   # the first chat's waker is waiting for messages
+        out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertEqual(out, "DUET_RUNNING @bot4001")   # every Duet chat is "duet": the bot is answered in the first one
+        t.waker_poll = time.time() - 600   # that waker stopped: setting up again starts over, with a new waker
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"}).startswith("RUNNING @bot4001"))
+
     def test_duet_chooses_its_bot_in_telegram_too(self):
         tok = self.login()
         self.call(tok, "router_setup", {"session_id": "session_A"})   # a Claude Code session runs the bot

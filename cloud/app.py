@@ -535,8 +535,16 @@ class H(BaseHTTPRequestHandler):
         if HANDED_OVER.is_set() and path != "/healthz":   # handed over: see hand_over
             return self._send(503, b'{"error":"restarting"}', extra={"Retry-After": "5"})
         if path == "/claude":   # Switchboard Chat in Claude's connector directory (the setup links here, so the
-            # listing's address can change without changing the setup page)
-            return self._send(302, b"", extra={"Location": CLAUDE_LISTING, "Cache-Control": "no-store"})
+            # listing's address can change without changing the setup page). The listing connects to the hosted server,
+            # so any other server (staging) shows how to add it as a custom connector instead.
+            if PUBLIC == HOSTED:
+                return self._send(302, b"", extra={"Location": CLAUDE_LISTING, "Cache-Control": "no-store"})
+            url = html.escape(f"{PUBLIC}/mcp")
+            return self._send(200, AUTH._page("Add Switchboard to Claude", (
+                "<p class=\"lede\">In Claude, open <b>Settings → Connectors</b>, tap <b>Add custom connector</b>, and add:</p>"
+                "<p>Name: <b>Switchboard</b><br>URL: <input readonly size=\"40\" onfocus=\"this.select()\" "
+                f"value=\"{url}\"></p><p>Then tap <b>Connect</b>, and pick Telegram or WhatsApp.</p>")),
+                "text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             add = f"{PUBLIC}/claude"
             text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
@@ -830,6 +838,7 @@ ICON_HEADERS = {"Cache-Control": "public, max-age=604800", "Access-Control-Allow
                 "Cross-Origin-Resource-Policy": "cross-origin"}
 
 
+HOSTED = "https://mcp.useswitchboard.chat"   # the hosted server: the one Claude's directory listing connects to
 CLAUDE_LISTING = "https://claude.ai/directory/switchboard-chat"   # Switchboard Chat in Claude's connector directory
 
 
