@@ -60,7 +60,7 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into Grok Bot. That page is [cl
 
 **Bots set up before one routine per bot.** Their routine expected a routing handoff. At the first boot after the update, the cloud DMs the owner once: paste the setup link in that Grok Bot again, which replaces the routine's prompt in place. The chat Bots Switchboard created per group are no longer used; the owner can delete them in the app.
 
-**Avatar.** GrokBot uses **its own mark**, never a generated picture: the cloud sets `cloud/static/grokbot-avatar.png` as the bot's profile photo as it is.
+**Name and avatar.** The bot looks like the Bot that runs it, never a generated picture. Setup's `identity` tool sets the bot's name to the Bot's own and returns a one-time link (10 minutes); the Bot saves its own avatar on its computer and uploads it there with `curl`. The cloud keeps both (`name.txt`, `avatar.png` in the bot's state) and sets the picture as it is, transparent parts on white. Until then, or if the Bot can't upload it, the bot has Grok Bot's mark (`cloud/static/grokbot-avatar.png`). A Bot that takes over the bot runs setup, so the bot takes its name and picture.
 
 **Routine limits.** Each message starts one routine run. Grok Bot allows each routine up to 200 runs an hour, and all your routines together up to 300 ([Rate limits](https://docs.grok.com/grok-bot/skills-routines-and-automations#rate-limits)). A run past either limit fails with `Automation run rate limit exceeded`. In busy groups, keep `/mode mention` (the default) and the member rate limit (20 messages an hour per member) on. System events, `/status`, `/new` and `/stop` don't cost a run.
 

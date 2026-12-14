@@ -312,7 +312,9 @@ def onboard(bot_id, user_id, username):
     if not t: return
     if agent == "Muse" and not t.muse.active(): t.muse.activate()   # started before (start_bot does it otherwise)
     name = t.username or username
-    if agent: persist.save_now("cloud")   # its grant now holds it: a restart must keep that
+    if agent:
+        persist.save_now("cloud")   # its grant now holds it: a restart must keep that
+        threading.Thread(target=t.setting_up_note, daemon=True).start()   # "setting me up", before any /start
     if not agent:   # from an agent's sign-in, Telegram opens the new bot, which says what's next when they start it
         AUTH.tell(user_id, (
             f"🤖 @{name} is created. Now connect it to Claude or to Grok Bot: paste this link into "
@@ -595,6 +597,10 @@ class H(BaseHTTPRequestHandler):
             return self._send(503, b'{"error":"restarting"}', extra={"Retry-After": "5"})
         parts = path.split("/")
         if len(parts) == 3 and parts[1] == "muse": return self.muse_call(parts[2], body)
+        if len(parts) == 4 and parts[1] == "grok-avatar":   # a Grok Bot's own picture, from its identity tool's link
+            t = BOTS.get(parts[2])
+            code, msg = t.grok.take_avatar(parts[3], body) if t and hasattr(t, "grok") else (404, "unknown link")
+            return self._send(code, (msg + "\n").encode(), "text/plain; charset=utf-8")
         if len(parts) == 4 and parts[1] == "tg":
             t = BOTS.get(parts[2])
             if not t or not secrets.compare_digest(parts[3], t.webhook_path): return self._send(404)

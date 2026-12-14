@@ -11,12 +11,17 @@ How a Grok Bot is woken:
 * Wakes are signed. Grok Bot treats a key it was given as a signing key, so every POST carries
   `Authorization: t=<unix seconds>,v1=<hex HMAC-SHA256(key, "<t>.<raw body>")>`.
 
+The bot looks like the Bot: its identity tool sets the bot's name to the Bot's own and returns a one-time link, and the
+Bot uploads its own avatar there from its computer (curl). Both are saved as name.txt and avatar.png in the state dir,
+as a Muse's are (cloud/muse.py identity). Without a picture the bot keeps Grok Bot's mark.
+
 State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at"},
 "pending": {"router": key}, "v": VERSION, "update_sent": bool}.
 """
 import hashlib, hmac, importlib.util, os, secrets, threading, time, urllib.parse
 
 from cloud import guides
+from relay import avatar
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SINK_PY = os.path.join(ROOT, "platforms", "grokbot", "run", "sink.py")
@@ -29,6 +34,8 @@ UPDATE = ("🔄 Switchboard updated how Grok Bot answers this bot: one Bot now a
           "To finish, paste this in the Grok Bot you set Switchboard up in:\nSet up " + guides.SETUP_LINK + "\n\n"
           "The Bots Switchboard made for each group aren't used anymore: you can delete them in the Grok Bot app.")
 _lock = threading.Lock()
+UPLOAD_TTL = 600            # the picture link works once, for 10 minutes
+MAX_PICTURE = 1024 * 1024   # the server's limit for any body but a Muse's
 # What a Bot must set on a routine we sign for. Without it a Bot guesses the header (one picked X-Switchboard-Signature,
 # and every direct POST got a 401), so webhook_key says it every time it issues a key.
 SIGNATURE = ('The signature comes in the "Authorization" header, never another one: '
@@ -66,6 +73,7 @@ class Grok:
         P.bot = self._handle
         P._post = self._logged_post(P._post)
         self.P = P
+        self.upload = None   # (token, expires): the picture link the identity tool gave out
 
     def _logged_post(self, post):
         """The sink's _post, logging how long each wake took. Never logs message text."""
@@ -132,12 +140,54 @@ class Grok:
         self.t.became_ready()
         return "ok: Telegram events now wake that routine"
 
+    def t_identity(self, name):
+        """The Bot's own name for the bot now, and a one-time link for its own picture."""
+        name = " ".join(str(name or "").split())[:64]   # Telegram's limit for a bot's name
+        if not name: raise ValueError("pass name: this Bot's own name, as the Grok Bot app shows it")
+        with open(os.path.join(self.t.dir, "name.txt"), "w", encoding="utf-8") as f: f.write(name + "\n")
+        self.t.apply_identity()
+        token = secrets.token_urlsafe(24)
+        with _lock: self.upload = (token, time.time() + UPLOAD_TTL)
+        url = f"{self.t.public}/grok-avatar/{self.t.id}/{token}"
+        return (f"NAME SET: the bot is now called {name}.\nUPLOAD {url}\n"
+                "Now give the bot your picture: save your own avatar (the picture the Grok Bot app shows for you) as a PNG "
+                f"or JPEG file on your computer, then upload it with: curl -sS --data-binary @<file> '{url}'\n"
+                "It answers \"picture set\". The link works once, for 10 minutes: call identity again for a new one. "
+                "If you can't get your picture, skip this: the bot keeps Grok Bot's mark.")
+
+    def take_avatar(self, token, data):
+        """The picture the identity link was for -> (HTTP code, one line). Transparent parts become white: Telegram
+        would show them black."""
+        with _lock:
+            up = self.upload
+            if not up or up[1] < time.time() or not secrets.compare_digest(str(token), up[0]): return 404, "unknown or expired link: call identity again"
+            self.upload = None
+        if not data or len(data) > MAX_PICTURE: return 413, "send a picture of at most 1 MB"
+        if data[:8] != b"\x89PNG\r\n\x1a\n" and data[:3] != b"\xff\xd8\xff": return 415, "send a PNG or JPEG picture"
+        data = on_white(data)
+        with open(os.path.join(self.t.dir, "avatar.png"), "wb") as f: f.write(data)
+        self.t.apply_identity()
+        self.t.log("grokbot: the Bot's own picture set")
+        return 200, "picture set"
+
     def t_prompt(self, name):
         if name not in PROMPTS: raise ValueError(f"unknown prompt {name!r}: one of {', '.join(PROMPTS)}")
         return self.P.prompts.render(PROMPTS[name], **({"BOT": self._handle(), "SETUP": guides.SETUP_LINK} if name == "routine" else {}))
 
     def funcs(self):
-        return {"webhook_key": self.t_webhook_key, "set_router_webhook": self.t_set_router_webhook, "prompt": self.t_prompt}
+        return {"webhook_key": self.t_webhook_key, "set_router_webhook": self.t_set_router_webhook, "prompt": self.t_prompt,
+                "identity": self.t_identity}
+
+
+def on_white(data):
+    """A PNG with transparency, flattened onto white; anything else (JPEG, a PNG we can't decode) as it is."""
+    d = avatar._decode_png(data)
+    if not d: return data
+    w, h, rows = d
+    if all(p[3] == 255 for r in rows for p in r): return data
+    flat = [[c for (r, g, b, a) in row for c in (
+        (r * a + 255 * (255 - a)) // 255, (g * a + 255 * (255 - a)) // 255, (b * a + 255 * (255 - a)) // 255)] for row in rows]
+    return avatar._png(w, h, flat)
 
 
 # The relay tools a Grok Bot uses: replies only (the cloud delivers the events, and Claude's next_events doesn't apply).
@@ -152,6 +202,9 @@ TOOLS = [
     {"name": "webhook_key", "description": "Issues the signing key for the Switchboard webhook routine. Create the routine "
      "with this key as its secret, then register only its URL with set_router_webhook. Never print or share the key.",
      "inputSchema": _S()},
+    {"name": "identity", "description": "The bot takes this Bot's own name now, and returns a one-time UPLOAD link for "
+     "this Bot's own picture (upload the file there with curl from your computer).",
+     "inputSchema": dict(_S(name=_str), required=["name"])},
     {"name": "set_router_webhook", "description": "The Switchboard routine's webhook URL, after creating it with the key "
      "from webhook_key. From then on every Telegram event wakes that routine.",
      "inputSchema": dict(_S(url=_str), required=["url"])},
@@ -172,7 +225,8 @@ _W, _O, _R = (False, False), (False, True), (True, False)   # write, overwrite, 
 for _t in TOOLS:
     _title, (_ro, _dst) = {
         "prompt": ("Get a Switchboard prompt", _R), "webhook_key": ("Issue a webhook signing key", _W),
-        "set_router_webhook": ("Set the routine's webhook", _O)}[_t["name"]]
+        "set_router_webhook": ("Set the routine's webhook", _O),
+        "identity": ("Set the bot's name and picture", _O)}[_t["name"]]
     _t["title"] = _title
     _t["annotations"] = {"title": _title, "readOnlyHint": True} if _ro else {"title": _title, "readOnlyHint": False, "destructiveHint": _dst}
 

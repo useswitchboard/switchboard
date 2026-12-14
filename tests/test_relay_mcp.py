@@ -698,6 +698,9 @@ class TestGroups(Base):
         self.assertEqual(len(self.sent()), n + 1)   # only "Checking sessions…"
         self.tg.push(gm(9, EVE, "/help@testbot")); self.tg.wait_for("sendRichMessage", n + 2)
         self.assertIn("**Commands**", self.sent()[-1])
+        # a message for us names the other bots, so the agent can mention one by its username
+        self.tg.push(gm(12, EVE, "@testbot ask the other bot"))
+        self.assertEqual(p.channel()["meta"]["bots"], str(["@otherbot"]))
         # the other bot leaves: a plain /help is ours again
         self.tg.push(gm(10, ANN, "", left_chat_member=OBOT), gm(11, EVE, "/help")); self.tg.wait_for("sendRichMessage", n + 3)
         self.assertIn("**Commands**", self.sent()[-1]); self.assertEqual(self.acc()["groups"][str(GROUP)]["bots"], [])

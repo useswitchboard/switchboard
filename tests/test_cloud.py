@@ -371,6 +371,8 @@ def _run_entry():
           {"X-Telegram-Bot-Api-Secret-Token": t3.webhook_secret, "Content-Type": "application/json"})
     hi = tg.by("3001", "sendMessage")[-1]["text"]
     assert hi == "⏳ Almost there: go back to Claude and say: done. I'll message you here when I'm ready.", hi
+    # the bot said so on its own as soon as it was created (a /start sent before its webhook never reaches it): once
+    assert [m["text"] for m in tg.by("3001", "sendMessage")].count(hi) == 1
     go = poll()["go"]
     c = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
     st, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": c, "client_id": cid,

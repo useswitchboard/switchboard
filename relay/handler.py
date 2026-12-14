@@ -387,6 +387,11 @@ def _note_other_bots(m, acc, cid, cmd_target):
     if new != known:
         acc.setdefault("groups", {}).setdefault(cid, {"title": m["chat"].get("title", "")})["bots"] = sorted(new); save(acc)
 
+def _put_bots(d, acc, cid):
+    """The other bots we've seen in this group, as "@username": the agent mentions one by that, never by its name."""
+    b = (acc.get("groups", {}).get(cid) or {}).get("bots")
+    if b: d["bots"] = ["@" + x for x in b]
+
 def handle(u):
     smg = u.get("stopped_message_generation")
     if smg:
@@ -493,7 +498,7 @@ def handle(u):
             if m.get("is_topic_message") and m.get("message_thread_id"): d["thread_id"] = m["message_thread_id"]
             r = m.get("reply_to_message")
             if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
-            _put_image(d, m)
+            _put_image(d, m); _put_bots(d, acc, cid)
             set_thread(m); remember_maybe(m); emit(d, u); return
         if not (to_bot and (human_ok or bot_ok)):
             print(f"skip group msg chat={cid} from={uid} bot={bool(is_bot)} to_bot={bool(to_bot)} human_ok={bool(human_ok)} bot_ok={bool(bot_ok)}", file=sys.stderr, flush=True)
@@ -513,6 +518,7 @@ def handle(u):
             if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
             ctx = take_context(m)
             if ctx: d["context"] = ctx
+            _put_bots(d, acc, cid)
             emit(d, u)
         return
     name = m["from"].get("first_name", "") + (" @" + m["from"]["username"] if m["from"].get("username") else "")

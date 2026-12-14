@@ -11,6 +11,16 @@ from test_cloud import MGR, FakeTG, _mcp, _post, load_app  # noqa: E402
 GROK_CB = "https://www.cursor.com/agents/mcp/oauth/callback"
 
 
+def _rgba_png(w, h, rows):
+    import struct, zlib
+    raw = b"".join(b"\x00" + bytes(c for p in r for c in p) for r in rows)
+    ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+
+
+PNG = _rgba_png(2, 1, [[(0, 0, 0, 0), (255, 160, 0, 255)]])   # a transparent pixel and an orange one
+
+
 class Routine(ThreadingHTTPServer):
     """A fake Grok Bot routine webhook: records (Authorization, raw body)."""
     daemon_threads = True
@@ -128,7 +138,7 @@ class TestCloudGrokBot(unittest.TestCase):
         tools = _mcp(base, tok, "tools/list")["result"]["tools"]; names = {x["name"] for x in tools}
         self.assertTrue(all(x.get("title") and "readOnlyHint" in x["annotations"] for x in tools))
         self.assertEqual(names, {"send", "progress", "skip", "claim", "edit", "react", "fetch_image", "fetch_file",
-                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook", "bots", "add_bot"})
+                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook", "identity", "bots", "add_bot"})
         self.assertTrue(all("bot" in x["inputSchema"]["properties"] for x in tools if x["name"] not in ("bots", "add_bot")))
         # setup starts by picking this Bot's bot: the connector's one bot, free (no routine answers it yet)
         self.assertEqual(call(base, tok, "bots")[0], 'BOT {"bot": "@bot3001", "state": "free", "session": "Grok Bot", "connected": true}')
@@ -139,6 +149,32 @@ class TestCloudGrokBot(unittest.TestCase):
         another = next(l for l in routine.splitlines() if "connect another agent" in l)   # this server's link, not production's
         self.assertIn("https://cloud.test/setup.md", another); self.assertNotIn("mcp.useswitchboard.chat", another)
         self.assertNotIn("{{", routine); self.assertIn('"bot": "@bot3001"', routine); self.assertIn("OWNER", routine)
+
+        # the bot takes the Bot's own name, and its own picture from a one-time link (curl from the Bot's computer)
+        self.assertIn("Switchboard identity", setup)
+        photos = len(tg.by("3001", "setMyProfilePhoto"))
+        out, err = call(base, tok, "identity", name="  SB   Grok A ")
+        self.assertFalse(err, out)
+        self.assertEqual(tg.by("3001", "setMyName")[-1]["name"], "SB Grok A")
+        self.assertEqual(len(tg.by("3001", "setMyProfilePhoto")), photos + 1)   # Grok Bot's mark until the picture comes
+        link = next(l.split()[1] for l in out.splitlines() if l.startswith("UPLOAD "))
+        self.assertTrue(link.startswith("https://cloud.test/grok-avatar/3001/"), link)
+        up = lambda path, data: _post(f"{base}{path}", data, {"Content-Type": "application/octet-stream"})
+        path = urllib.parse.urlsplit(link).path
+        self.assertEqual(up("/grok-avatar/3001/wrong", PNG)[0], 404)
+        self.assertEqual(up(path, b"not a picture")[0], 415)   # spends the link
+        self.assertEqual(up(path, PNG)[0], 404)
+        path = urllib.parse.urlsplit(next(l.split()[1] for l in call(base, tok, "identity", name="SB Grok A")[0].splitlines()
+                                          if l.startswith("UPLOAD "))).path
+        n = len(tg.by("3001", "setMyProfilePhoto"))
+        code, _, body = up(path, PNG)
+        self.assertEqual((code, body.strip()), (200, b"picture set"))
+        self.assertEqual(len(tg.by("3001", "setMyProfilePhoto")), n + 1)
+        saved = open(os.path.join(t.dir, "avatar.png"), "rb").read()
+        from relay import avatar as A
+        self.assertEqual(A._decode_png(saved)[2][0][0], (255, 255, 255, 255))   # transparent became white
+        self.assertEqual(up(path, PNG)[0], 404)   # once
+        self.assertTrue(call(base, tok, "identity", name=" ")[1])
 
         # the router routine: the server issues the key, the Bot sends back only the URL
         self.assertTrue(call(base, tok, "set_router_webhook", url=router.url)[1])   # no key issued yet

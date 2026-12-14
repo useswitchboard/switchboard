@@ -159,6 +159,8 @@ class Bot:
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
+        self.noted = set()         # chats the bot told "setting up" on its own (setting_up_note): not told again
+        self.public = ""           # this server's public URL (start)
         self.muse = Muse(self, _RewritingLoader, _import_lock)
         self.creator_fn = lambda: None   # the app sets it: the Telegram user who created this bot, before they write
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/handler.py)
@@ -196,6 +198,7 @@ class Bot:
     # ------------------------------------------------------------ startup
     def start(self, public):
         R = self.R
+        self.public = public
         os.makedirs(R.config.TYP, exist_ok=True)
         threading.Thread(target=R.telegram.typing_loop, daemon=True).start()
         # what a webhook update needs first: who we are (group @mentions) and where Grok Bot's or Muse's events go
@@ -336,8 +339,11 @@ class Bot:
         self.agent = agent
         I = self.R.identity
         I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
-        own = {"grokbot": GROK_AVATAR, "duet": DUET_AVATAR}.get(plat)
-        if own:   # its own picture, never a generated one
+        own = {"duet": DUET_AVATAR}.get(plat)
+        if plat == "grokbot":   # the Bot's own picture (its identity tool uploads it, cloud/grokbot.py), else Grok Bot's mark
+            I.own_avatar = lambda: self._own_avatar() or GROK_AVATAR
+            I.set_avatar = lambda force_generate=False: self._upload_photo(open(I.own_avatar(), "rb").read())
+        elif own:   # its own picture, never a generated one
             I.own_avatar = lambda: own
             I.set_avatar = lambda force_generate=False: self._upload_photo(open(own, "rb").read())
         elif plat == "muse":   # the Muse's own picture (SB identity saves it), as it is: never fitted, never generated
@@ -348,16 +354,27 @@ class Bot:
         with self.update_lock:
             a = self.R.access.load()
             if a.get("identity_platform") == plat: return
+            if a.get("identity_platform"):   # another agent now: the last one's own name and picture aren't this one's
+                for f in ("name.txt", "avatar.png"):
+                    try: os.remove(os.path.join(self.dir, f))
+                    except OSError: pass
             I.setup_identity(a, force=True)
             a = self.R.access.load(); a["identity_platform"] = plat; self.R.access.save(a)
         self.log("identity set for", agent)
+
+    def apply_identity(self):
+        """The agent gave its own name or picture (name.txt, avatar.png in the state dir): the bot takes them now."""
+        with self.update_lock:
+            self.R.identity.setup_identity(self.R.access.load(), force=True)
+        self.log("identity: the agent's own name and picture set")
 
     def _upload_photo(self, data):
         """setMyProfilePhoto with the picture as it is (relay's set_avatar would fit it to a black circle)."""
         import urllib.request
         b = "----sb" + secrets.token_hex(8)
         body = (f'--{b}\r\nContent-Disposition: form-data; name="photo"\r\n\r\n' + json.dumps({"type": "static", "photo": "attach://pic"}) + "\r\n").encode()
-        body += f'--{b}\r\nContent-Disposition: form-data; name="pic"; filename="avatar.png"\r\nContent-Type: image/png\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
+        ext, mime = ("jpg", "jpeg") if data[:3] == b"\xff\xd8\xff" else ("png", "png")
+        body += f'--{b}\r\nContent-Disposition: form-data; name="pic"; filename="avatar.{ext}"\r\nContent-Type: image/{mime}\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
         try:
             req = urllib.request.Request(self.R.config.API + "setMyProfilePhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
             with urllib.request.urlopen(req, timeout=60, context=self.R.config.CTX) as r: r.read()
@@ -443,21 +460,40 @@ class Bot:
             f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in Claude "
             "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
 
+    def setting_up_note(self, tries=8, every=3):
+        """A new bot, connected from an agent's sign-in, that the agent is still setting up: it tells its creator so
+        itself, without waiting for their /start (one sent in the seconds before our webhook is set never reaches us).
+        Telegram lets it write only once they started it, so it tries for a short while."""
+        creator = str(self.creator_fn() or "")
+        if not creator: return
+        for i in range(tries):
+            if i: time.sleep(every)
+            with self.gen_lock:
+                if self.ready() or self.stopped or creator in self.noted: return
+            try: self.R.telegram.call("sendMessage", chat_id=creator, text=self._not_ready_text())
+            except Exception: continue   # mostly "bot can't initiate conversation": they haven't started it yet
+            with self.gen_lock: self.noted.add(creator); self.waiting.add(creator)
+            self.log("setting-up note sent"); return
+
+    def _not_ready_text(self):
+        if self.agent == "Grok Bot":
+            return "⏳ Grok Bot is setting me up. It takes about a minute: I'll message you here when I'm ready."
+        if self.agent == "Muse":
+            return ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
+                    "I'll message you here when I'm ready.")
+        if self.agent:
+            return (f"⏳ Almost there: go back to Claude and say: done. "   # Claude Code or Duet: one sign-in for both
+                    "I'll message you here when I'm ready.")
+        return ("⏳ I'm not set up yet. Connect me to Claude, Grok Bot or Muse first (the Switchboard manager bot has the steps); "
+                "I'll message you here when I'm ready.")
+
     def _not_ready_reply(self, u):
         """Before the agent is set up, nothing would answer: say so in DMs instead of taking the message."""
         m = self._private_dm(u)
         if not m: return
-        if self.agent == "Grok Bot":
-            text = "⏳ Connecting Grok Bot to me. I'll message you here when I'm ready."
-        elif self.agent == "Muse":
-            text = ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
-                    "I'll message you here when I'm ready.")
-        elif self.agent:
-            text = (f"⏳ Almost there: go back to Claude and say: done. "   # Claude Code or Duet: one sign-in for both
-                    "I'll message you here when I'm ready.")
-        else:
-            text = ("⏳ I'm not set up yet. Connect me to Claude, Grok Bot or Muse first (the Switchboard manager bot has the steps); "
-                    "I'll message you here when I'm ready.")
+        with self.gen_lock:   # the bot already said so on its own (setting_up_note): once is enough
+            if str(m["chat"]["id"]) in self.noted: return
+        text = self._not_ready_text()
         self.waiting.add(m["chat"]["id"])
         r = self.R.telegram.call("sendMessage", chat_id=m["chat"]["id"], text=text)
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
