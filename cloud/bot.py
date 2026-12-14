@@ -32,7 +32,7 @@ DUET_NEXT = ("\nDuet mode is on. Duet doesn't loop on next_events: the waker wak
              "description says: offer the waker's Start card (its first message: SWITCHBOARD WAKER. Bot: <bot>. Claude Duet "
              "session: <your current session id>. Load this connector's wake_duet tool (ToolSearch \"Switchboard wake_duet\") "
              "and follow its description.). If this chat has a routine from an earlier setup that resumes a next_events loop, "
-             "delete it. Then, when woken, answer until next_events returns NO ACTIONS, and end your turn.")
+             "the waker replaces it: delete it, and tell the person in one line. Then, when woken, answer until next_events returns NO ACTIONS, and end your turn.")
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it

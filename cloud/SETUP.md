@@ -72,7 +72,7 @@ Show the person this, and stop:
 
 You can't create Claude Code sessions or wait for messages, so you answer the bot's chats yourself, right here, and a small Claude Code session (the waker) wakes you when messages arrive:
 
-Already running Switchboard in this chat? The person pasted this link again to update it: do the steps below now, without asking, and drop what the earlier setup told you (a next_events loop, a routine that resumes it).
+Already running Switchboard in this chat? The person pasted this link again to update it, so go ahead with the steps below. They replace the earlier setup's steps (a next_events loop, and a routine that resumes it).
 
 1. **The connector.** If you don't have the Switchboard tools (ToolSearch "Switchboard router_setup"), send the person exactly this, and wait for "done":
    > [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}): tap Connect, and pick Telegram or WhatsApp.
