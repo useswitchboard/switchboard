@@ -26,7 +26,7 @@ Reproduce a first-time user's experience. Follow the instructions actually shown
 
 Resolve these before starting, from the user's chosen test environment:
 
-- The server's public HTTPS URL, and its setup link (`<server>/setup.md`) and connector URL (`<server>/mcp`).
+- The server's public HTTPS URL, and its setup link (`<server>/setup.md`) and connector URL (`<server>/mcp`). A local test server needs a tunnel every agent's servers can reach: free Cloudflare quick tunnels refuse Claude's fetcher (403) and Meta's servers, and free ngrok shows Claude a warning page. A Tailscale Funnel works for all of them.
 - The expected commit, and the test manager bot (never the production one).
 - The user's browser profile, the agent's app, and the messenger account (Telegram Web, or WhatsApp with Settings → Agents).
 - A fresh run id, and distinct markers for each chat.
