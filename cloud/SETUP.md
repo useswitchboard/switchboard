@@ -12,11 +12,13 @@ Check in this order, and stop at the first match:
 2. You have tools from a connector called **Switchboard Chat** or **Switchboard** (its URL is `{{CONNECTOR}}`):
    - it has a `next_events` tool: you are **Claude**. In a Claude Code cloud session (you have `get_session` and can run Bash), go to section 3. Anywhere else, see "Claude anywhere else" below.
    - it has `webhook_key` and `prompt` tools: you are **Grok Bot**. Go to section 4.
+   - you are **ChatGPT** (a Codex Work chat, or Dot) and it has a `next_events` tool: go to section 8.
 3. You have no Switchboard connector yet, but you know what you are:
    - **Claude in a Claude Code cloud session** (you have session tools such as `get_session` and `create_session`): section 2, then section 3.
    - **Claude anywhere else** (a claude.ai or Claude app chat, Claude Code on a computer): you can't run Switchboard there. Tell the person: "Switchboard runs in a Claude Code cloud session. Open claude.ai/code, start a session in a cloud environment, and paste this link there." Then stop.
    - **Grok Bot**: section 2, then section 4.
    - **Muse** (Meta's agent): Muse doesn't use a connector. Go to section 7.
+   - **ChatGPT** (a Codex Work chat, or Dot): tell the person: "In ChatGPT, open Plugins → Add → Add custom MCP server, with the URL `{{CONNECTOR}}` and OAuth, and log in with Telegram. Then tell me: Start Switchboard." Then stop.
 4. You can't tell: show the person section 5 and stop.
 
 ## 2. The connector (only if you don't have it yet)
@@ -61,7 +63,7 @@ Call the Switchboard `prompt` tool with name `setup`, and follow what it returns
 
 Show the person this, and stop:
 
-> Switchboard works with **Claude** (in a Claude Code cloud session, or Claude Duet), **Grok Bot** or **Muse** (for Muse, just paste this link in a new Muse chat).
+> Switchboard works with **Claude** (in a Claude Code cloud session, or Claude Duet), **ChatGPT** (a Codex Work chat, or Dot: add the custom MCP server `{{CONNECTOR}}` in ChatGPT's Plugins, then say "Start Switchboard"), **Grok Bot** or **Muse** (for Muse, just paste this link in a new Muse chat).
 > 1. Add the connector, and sign in with Telegram (you get a new bot) or WhatsApp (you paste your WhatsApp agent's key).
 >    **Claude:** [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}), then Connect.
 >    **Grok Bot:** ask it to add the custom connector `{{CONNECTOR}}`, then tap Connect.

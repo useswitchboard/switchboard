@@ -1,0 +1,38 @@
+# End-to-end: Codex (a ChatGPT Work chat)
+
+Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on chatgpt.com (or computer use on the ChatGPT app). How it works: [platforms/chatgpt/ARCHITECTURE.md](../../../platforms/chatgpt/ARCHITECTURE.md).
+
+| Scenario | Telegram | WhatsApp |
+|---|---|---|
+| S1–S3, S5, S7, S8, S10 | ✓ | ✓ |
+| S6 | ✓ (in a second Work chat) | ✓ (a new agent) |
+| S4, S9 (groups) | ✓ | n/a |
+
+## Things to know
+
+- The chat is a ChatGPT **Work** chat with the Switchboard connector on. Pick a model that keeps calling tools in a long turn (GPT-6.2 Sol worked), and record which one you used.
+- Nothing wakes a ChatGPT chat: the bot is answered only while the chat's turn runs its `next_events` loop. Record whether it kept looping without being told, and for how long.
+- ChatGPT ends a connector call at about 120 s, so expect `next_events` calls of up to 90 s.
+- ChatGPT can't add the connector itself: the user adds it (below).
+
+## Clean state
+
+In ChatGPT's Plugins, remove custom MCP servers that point at the test server (only within the cleanup the user authorized).
+
+## S1. First setup
+
+1. The user adds the connector: **Plugins → Add → Add custom MCP server**, the test server's `/mcp` URL, OAuth. The sign-in page opens: it must say **Connect ChatGPT to your Switchboard bot**, with ChatGPT's mark. Log in with Telegram as in [claude-code.md](claude-code.md) S1 step 5; the manager bot must name ChatGPT and chatgpt.com.
+2. In a new Work chat with the connector on, send only: `Start Switchboard`.
+3. Pass: the chat calls `router_setup` with an id it made up, says the bot is running, and keeps looping on `next_events` without being told to; the bot says it's ready and is named ChatGPT.
+
+## S5
+
+`/status` names the ChatGPT chat by its id (not a claude.ai link).
+
+## S10
+
+In a new Work chat, say `Start Switchboard` and ask to run the S1 bot here. Pass: the manager bot's menu says "a ChatGPT chat (<id>)", and after the tap the new chat runs the bot.
+
+## Extra: the loop stops
+
+Stop the chat's turn (the stop button). Pass: within about 6 minutes the owner gets a DM that ChatGPT stopped listening and how to restart it; after "continue" in that chat, the bot answers again and the owner gets "back and listening".

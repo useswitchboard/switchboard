@@ -98,6 +98,7 @@ def muse_prompt():
 INSTRUCTIONS = """Switchboard Chat puts the user's agents in Telegram and WhatsApp. This connector is its relay. One bot is one agent: one session runs a bot and answers every chat of it.
 - If you run a bot, or should start one (the user asked you to start or set up Switchboard): load this connector's next_events tool (ToolSearch "Switchboard next_events") and follow its description.
 - If you are Claude Duet: load this connector's router_setup tool (ToolSearch "Switchboard router_setup") and follow its description.
+- If you are ChatGPT (a Codex chat or Dot) and the user asked you to start or set up Switchboard: read next_events' description (the ChatGPT parts) and follow it. You don't need the setup link: this connector is the setup.
 - If your first message starts with SWITCHBOARD WAKER: load wake_duet (ToolSearch "Switchboard wake_duet") and follow its description.
 - Another bot or agent: load the bots tool (ToolSearch "Switchboard bots").
 - Any other session: these tools are not for you. Setting it up: https://mcp.useswitchboard.chat/setup.md
@@ -320,7 +321,9 @@ def onboard(bot_id, user_id, username):
             f"🤖 @{name} is created. Now connect it to Claude or to Grok Bot: paste this link into "
             f"a Claude Code cloud session (claude.ai/code) or into Grok Bot:\n{PUBLIC}/setup.md\n\n"
             "It adds the Switchboard connector (log in with Telegram when it asks) and sets everything up.\n"
-            f"I'll tell you here when @{name} is ready to talk.\n\nUsing Muse instead? Paste the same link into a new Muse chat."),
+            f"I'll tell you here when @{name} is ready to talk.\n\nUsing Muse instead? Paste the same link into a new Muse chat.\n\n"
+            f"ChatGPT (Codex or Dot)? In ChatGPT's Plugins, add a custom MCP server with {PUBLIC}/mcp, log in with Telegram, "
+            "then tell a Work chat or Dot: Start Switchboard"),
             what="next steps")
     log(f"[{bot_id}] new bot onboarded")
     analytics.capture("sb_bot_onboarded", analytics.person(user_id), {"bot_id": str(bot_id), "platform": analytics.platform_of(agent)})
@@ -364,7 +367,7 @@ def on_connected(bot_id, agent):
         t = BOTS.get(str(bot_id)) or start_bot(bot_id)
         if not t: return
         if agent == "Muse": t.muse.activate()
-        if agent == "Claude" and not isinstance(t, WABot): t.reconnect()   # a router on record: a new one is on its way
+        if agent in ("Claude", "ChatGPT") and not isinstance(t, WABot): t.reconnect()   # a router on record: a new one is on its way
         t.set_agent(agent)
         persist.save_now("cloud")
     threading.Thread(target=go, daemon=True).start()
@@ -653,17 +656,21 @@ class H(BaseHTTPRequestHandler):
     def call(self, grant, mid, p, platform):
         """A tool call: the account's own tools (bots, add_bot), or one bot's, picked by cloud/bots.py resolve."""
         name, args = p.get("name"), dict(p.get("arguments") or {})
-        if platform in ("claude", "grokbot") and name in bots.ACCOUNT_TOOLS:
-            return self.tool_call(Account(grant), mid, p, platform, (grant["user"], None))
         key = (grant["id"], self.headers.get("Mcp-Session-Id") or "")
-        if platform == "claude" and name == "router_setup" and not args.get("request"):   # a choice made, not set up yet
+        if platform == "chatgpt" and ("session_id" in args or name == "router_setup"):
+            args["session_id"] = chatgpt_session(args.get("session_id"))
+            p = dict(p, arguments=args)
+        if platform in ("claude", "grokbot", "chatgpt") and name in bots.ACCOUNT_TOOLS:
+            return self.tool_call(Account(grant), mid, p, platform, (grant["user"], None))
+        sessions = platform in SESSION_PLATFORMS   # one session per bot, chosen with router_setup
+        if sessions and name == "router_setup" and not args.get("request"):   # a choice made, not set up yet
             duet = str(args.get("agent") or "").lower() == "duet"
-            rid = AUTH.done_pick(grant["id"], "Claude Duet" if duet else f"https://claude.ai/code/{args.get('session_id')}")
+            rid = AUTH.done_pick(grant["id"], bots.session_where(args.get("session_id"), duet))
             if rid: args["request"] = rid
-        if platform == "claude" and name == "router_setup" and args.get("request"):   # waiting for the person's tap
+        if sessions and name == "router_setup" and args.get("request"):   # waiting for the person's tap
             return self.tool_call(Picker(grant, key), mid, dict(p, arguments=args), platform, (grant["user"], None))
         bid, early = bots.resolve(grant, args, SESSIONS.get(key), BOTS, name)
-        if platform == "claude" and name == "router_setup" and early in (None, "NO_BOT"):
+        if sessions and name == "router_setup" and early in (None, "NO_BOT"):
             # The person chooses the bot in Telegram when there's a choice to make: several bots, none, or one that runs
             # in another session right now. Without Telegram (WhatsApp), the session asks them (take_over then counts).
             duet = str(args.get("agent") or "").lower() == "duet"
@@ -782,6 +789,17 @@ class H(BaseHTTPRequestHandler):
 
 
 SESSIONS = {}   # (grant id, Mcp-Session-Id) -> the bot that MCP session used last: its calls without `bot` go there
+SESSION_PLATFORMS = ("claude", "chatgpt")   # an agent session runs a bot and sets it up with router_setup
+
+
+def chatgpt_session(session_id):
+    """A ChatGPT chat's session id, as stored: "chatgpt:<id>". The chat names itself, with an id it made up once and
+    reuses (next_events' guide): ChatGPT opens a new MCP session for every tool call (tested 2026-12-14), so
+    Mcp-Session-Id can't tell its chats apart. The prefix keeps it apart from Claude Code's session ids, which become
+    claude.ai/code links."""
+    sid = str(session_id or "").strip()
+    if sid.startswith(bots.CHATGPT_SESSION): return sid
+    return bots.CHATGPT_SESSION + (sid or "chat")[:64]
 
 
 def _any_bot():
@@ -796,7 +814,7 @@ class Account:
 
     def call_tool(self, name, args, ping, platform="claude"):
         args = dict(args or {})
-        agent = "Grok Bot" if platform == "grokbot" else "Claude"
+        agent = bots.AGENT_OF_PLATFORM.get(platform, "Claude")
         if name == "bots": return bots.list_bots(AUTH, self.grant, dict(BOTS), args.get("session_id"), agent=agent)
         out = bots.add_bot(AUTH, self.grant, dict(BOTS), ping, bot=args.get("bot"), request=args.get("request"),
                           agent=args.get("agent"))

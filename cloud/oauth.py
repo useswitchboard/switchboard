@@ -19,7 +19,7 @@ from the link it shows joins the grant, and one of the person's other bots joins
 So one connector per account runs several bots, one per agent session. Tokens are random, stored as SHA-256 hashes
 in <cloud state>/oauth.json.
 
-Which agent: Grok Bot's connector registers Cursor's callback. Muse has no MCP, but its connections do OAuth with
+Which agent: Grok Bot's connector registers Cursor's callback, and ChatGPT's (Codex and Dot) a chatgpt.com one. Muse has no MCP, but its connections do OAuth with
 dynamic registration; its setup prompt names the resource <public>/muse, so its tokens are marked "muse" and work on
 the /muse endpoints (cloud/muse.py). A refreshed token keeps its agent.
 
@@ -34,6 +34,7 @@ Env: MANAGER_BOT_TOKEN (the manager bot, with management mode on).
 import base64, hashlib, html, json, os, secrets, ssl, threading, time, urllib.parse, urllib.request
 
 from cloud import analytics
+from cloud.bots import AGENT_OF_PLATFORM
 
 ACCESS_TTL = 24 * 3600
 REFRESH_TTL = 90 * 24 * 3600
@@ -43,17 +44,17 @@ MAX_UNUSED_CLIENTS = int(os.environ.get("CLOUD_MAX_UNUSED_CLIENTS", "1000"))   #
 MAX_REDIRECT_URIS, MAX_URI_LEN = 5, 512
 MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waiting at once (kept in memory for LOGIN_TTL)
 MAX_STATE_LEN = 1024
-AGENTS = {"grokbot": "Grok Bot", "muse": "Muse"}   # a token's platform -> the agent's name ("claude" otherwise)
+AGENTS = AGENT_OF_PLATFORM   # a token's platform -> the agent's name ("claude" otherwise)
 CODE_TTL = 120
 WA_TRIES = 5   # wrong sign-in codes a WhatsApp tenant may send per LOGIN_TTL
 CTX = ssl.create_default_context()
 _lock = threading.Lock()
 
 # the manager bot's profile (OAuth._profile): description <= 512, short description <= 120
-MANAGER_DESCRIPTION = ("Switchboard gives you your own Telegram bot, answered by Claude, Grok Bot or Muse.\n\n"
+MANAGER_DESCRIPTION = ("Switchboard gives you your own Telegram bot, answered by Claude, ChatGPT, Grok Bot or Muse.\n\n"
                        "Tap Start and I'll help you create it. The bot is yours: you own it in Telegram and can delete it "
                        "any time from @BotFather.")
-MANAGER_SHORT = "Your own Telegram bot, answered by Claude, Grok Bot or Muse."
+MANAGER_SHORT = "Your own Telegram bot, answered by Claude, ChatGPT, Grok Bot or Muse."
 MANAGER_COMMANDS = [{"command": "start", "description": "Create your bot, or see the ones you have"},
                     {"command": "mybots", "description": "Your bots: status, disconnect, privacy, delete data"}]
 
@@ -141,7 +142,7 @@ class OAuth:
         return out
 
     def agent_of(self, bot_id):
-        """"Claude", "Grok Bot" or "Muse": the agent a bot was connected to (its tokens say so), or None if never."""
+        """"Claude", "ChatGPT", "Grok Bot" or "Muse": the agent a bot was connected to (its tokens say so), or None if never."""
         bot_id, d = str(bot_id), self._load()
         if d.get("agents", {}).get(bot_id): return d["agents"][bot_id]
         for g in d.get("grants", {}).values():
@@ -288,7 +289,7 @@ class OAuth:
             return
         if not lg or lg["exp"] < time.time() or lg["status"] not in ("new", "waiting_bot") or lg["user"] not in (None, uid):
             self.step(uid, "opened an expired sign-in link")
-            self.tell(m["chat"]["id"], "This sign-in link has expired. Start again from Claude, Grok Bot or Muse.", what="sign-in expired")
+            self.tell(m["chat"]["id"], "This sign-in link has expired. Start again from Claude, ChatGPT, Grok Bot or Muse.", what="sign-in expired")
             return
         lg["user"], lg["chat"] = uid, m["chat"]["id"]
         # A bot this agent already uses, or one not connected yet, comes first: people who already made a bot should
@@ -317,7 +318,8 @@ class OAuth:
         text = f"✅ {agent} is connected to @{name}."
         if msg:   # an existing bot was picked: Telegram opens nothing, so say where the setup goes on
             text += "\n\n" + {"Grok Bot": "",   # Grok Bot goes on with the setup by itself
-                                "Muse": "Go back to Muse to finish the setup. "}.get(
+                                "Muse": "Go back to Muse to finish the setup. ",
+                                "ChatGPT": "Go back to ChatGPT to finish (if it's waiting, say: done). "}.get(
                 agent, "Go back to Claude to finish (if it's waiting, say: done). ") + \
                 f"@{name} will message you when it's ready."
         if not notify: pass
@@ -492,7 +494,7 @@ class OAuth:
         """t.me link that opens Telegram's Create Bot dialog, managed by our manager bot, with a free-to-edit suggestion
         named after the agent the bot is for (Switchboard when no sign-in is waiting for it)."""
         name, user = {"Grok Bot": ("GrokBot", "grokbot"), "Claude": ("Claude", "claude"), "Claude Duet": ("Claude Duet", "duet"),
-                      "Muse": ("Muse", "muse")}.get(agent, ("Switchboard", "switchboard"))
+                      "Muse": ("Muse", "muse"), "ChatGPT": ("ChatGPT", "chatgpt")}.get(agent, ("Switchboard", "switchboard"))
         return (f"https://t.me/newbot/{self.manager_username}/{user}_{secrets.token_hex(3)}_bot?"
                 + urllib.parse.urlencode({"name": name}, quote_via=urllib.parse.quote))
 
@@ -502,13 +504,15 @@ class OAuth:
             names = ", ".join("@" + n for _, n in bots)
             text = (f"Your Switchboard bot: {names}.\n\nTo connect it to Claude, add Switchboard Chat from Claude's connector "
                     f"directory:\n{self.public}/claude\nTap Connect, and log in with Telegram when it asks.\n\n"
+                    f"For ChatGPT (Codex or Dot), add a custom MCP server in ChatGPT's Plugins with this URL:\n{self.public}/mcp\n"
+                    f"and log in with Telegram when it asks. Then tell it: Start Switchboard\n\n"
                     f"For Grok Bot, add a custom connector with this URL:\n{self.public}/mcp\nand log in with Telegram when it asks.\n\n"
                     f"For Muse, paste {self.public}/setup.md into a new Muse chat." + self.WEB_K_HINT)
             self.step(uid, f"started the manager bot, has {len(bots)} bot(s)")
             return self.tell(chat, text, what="welcome back", reply_markup={"inline_keyboard": [[{"text": "⚙️ Manage your bots", "callback_data": "m:list:"}],
                                                                        [{"text": "🤖 Create another bot", "url": self.create_link()}]]})
         self.step(uid, "started the manager bot, no bot yet")
-        self.tell(chat, "Hi! I set up Switchboard: your own Telegram bot, answered by Claude, Grok Bot or Muse.\n\n"
+        self.tell(chat, "Hi! I set up Switchboard: your own Telegram bot, answered by Claude, ChatGPT, Grok Bot or Muse.\n\n"
                   "Tap the button, then Create. I'll send you the next steps right after." + self.WEB_K_HINT,
                   what="welcome", reply_markup={"inline_keyboard": [[{"text": "🤖 Create your bot", "url": self.create_link()}]]})
 
@@ -664,7 +668,7 @@ class OAuth:
                               "agent": AGENTS.get(platform, "Claude"), "wa_code": self._new_wa_code() if wa else None}
         link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
         agent = self.logins[nonce]["agent"]
-        mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg"}.get(agent, "claude-mark.svg")
+        mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg"}.get(agent, "claude-mark.svg")
         SCENE = f"""<svg class="scene" id="scene" viewBox="0 0 380 180" aria-hidden="true">
   <circle class="avbg" cx="44" cy="56" r="26"/><image href="/assets/{mark}" x="28" y="40" width="32" height="32"/>
   <g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/telegram.svg" x="309" y="29" width="54" height="54"/></g>
@@ -842,15 +846,19 @@ class OAuth:
                 "platform": t.get("platform") or "claude", "host": host or "an unknown address"}
 
     def platform(self, auth_header):
-        """"grokbot" or "muse" when the token went to that agent, else "claude"."""
+        """"grokbot", "muse" or "chatgpt" when the token went to that agent, else "claude"."""
         t = self._load()["tokens"].get(self._h((auth_header or "")[7:].strip()))
         return (t or {}).get("platform") or "claude"
 
     def _platform_of(self, client_id):
-        """Grok Bot's connector registers Cursor's OAuth callback (https://www.cursor.com/agents/mcp/oauth/callback)."""
+        """Grok Bot's connector registers Cursor's OAuth callback (https://www.cursor.com/agents/mcp/oauth/callback);
+        ChatGPT's custom connectors (Codex and Dot) register https://chatgpt.com/connector/oauth/<id>."""
         uris = (self._load()["clients"].get(client_id) or {}).get("redirect_uris") or []
         hosts = {(urllib.parse.urlsplit(u).hostname or "").lower() for u in uris}
-        return "grokbot" if any(h == "cursor.com" or h.endswith(".cursor.com") for h in hosts) else "claude"
+        def on(domain): return any(h == domain or h.endswith("." + domain) for h in hosts)
+        if on("cursor.com"): return "grokbot"
+        if on("chatgpt.com"): return "chatgpt"
+        return "claude"
 
     # ------------------------------------------------------------ helpers
     def _issue(self, client_id, user, platform=None, bot=None, grant=None):

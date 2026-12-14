@@ -1,0 +1,131 @@
+"""Switchboard Cloud with ChatGPT (a Codex Work chat or Dot), offline: ChatGPT's custom connector signs in (it registers
+a chatgpt.com callback), its token is ChatGPT's, a chat sets the bot up with an id it made up, and next_events never
+asks it for MCP_TOOL_TIMEOUT. Uses the fake Telegram API from test_cloud.py; never a real token."""
+import base64, hashlib, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
+from http.server import ThreadingHTTPServer
+from urllib.parse import parse_qs
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_cloud import MGR, FakeTG, _mcp, _post, load_app  # noqa: E402
+from test_cloud_grokbot import call, wait_for  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from cloud import bots, guides  # noqa: E402
+
+CHATGPT_CB = "https://chatgpt.com/connector/oauth/TLp7SMa5DhYK"
+
+
+class TestChatGPTPieces(unittest.TestCase):
+    def test_session_where_names_a_chatgpt_chat_not_a_claude_link(self):
+        self.assertEqual(bots.session_where("chatgpt:k7f3qz"), "a ChatGPT chat (k7f3qz)")
+        self.assertEqual(bots.session_where("cse_1"), "https://claude.ai/code/cse_1")
+        self.assertEqual(bots.session_where("duet", duet=True), "Claude Duet")
+
+    def test_a_chatgpt_grant_is_chatgpts_agent(self):
+        self.assertEqual(bots.agent_of_grant({"platform": "chatgpt"}), "ChatGPT")
+        self.assertEqual(bots.agent_of_grant({"platform": "claude"}), "Claude")
+        self.assertEqual(bots.agent_of_grant({}), "Claude")
+
+    def test_the_guide_tells_chatgpt_to_keep_its_loop_in_the_turn(self):
+        self.assertIn("Setup (ChatGPT", guides.ANSWER)
+        self.assertIn("Loop (ChatGPT)", guides.ANSWER)
+        self.assertIn("Never end your turn yourself", guides.ANSWER)
+        self.assertIn("ChatGPT: a new Work chat", guides.BOTS)
+
+
+class TestCloudChatGPT(unittest.TestCase):
+    def setUp(self):
+        self.saved = dict(os.environ)
+
+    def tearDown(self):
+        os.environ.clear(); os.environ.update(self.saved)
+
+    def test_chatgpt_end_to_end(self):
+        tg = FakeTG()
+        d = tempfile.mkdtemp()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
+        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=d,
+                   CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
+        os.environ.clear(); os.environ.update(env)
+        app = load_app("cloud_app_chatgpt_test")
+        os.makedirs(app.CLOUD_DIR, exist_ok=True)
+        app.boot()
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
+
+        # Ann (52) creates a bot through the manager bot
+        upd = {"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}}
+        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(upd).encode(), mh)
+        wait_for(lambda: "3001" in app.BOTS and app.BOTS["3001"].username, "the tenant")
+
+        # ChatGPT's connector signs in: it registers a chatgpt.com callback, as client "ChatGPT"
+        _, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [CHATGPT_CB], "client_name": "ChatGPT"}).encode(),
+                          {"Content-Type": "application/json"})
+        cid = json.loads(reg)["client_id"]
+        v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
+        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": CHATGPT_CB, "code_challenge": ch,
+                                    "code_challenge_method": "S256", "state": "s"})
+        page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
+        self.assertIn("Connect ChatGPT to your Switchboard bot", page)
+        self.assertIn("chatgpt-mark.svg", page)
+        self.assertEqual(urllib.request.urlopen(f"{base}/assets/chatgpt-mark.svg").status, 200)
+        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
+        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 2, "message": {"chat": {"id": 52, "type": "private"},
+              "from": {"id": 52}, "text": f"/start login_{nonce}"}}).encode(), mh)
+        ask = tg.by("1000", "sendMessage")[-1]
+        self.assertTrue(ask["text"].startswith("Connect ChatGPT to your bot"), ask["text"])
+        self.assertIn("chatgpt.com", ask["text"])
+        kb = json.loads(ask["reply_markup"])["inline_keyboard"]
+        self.assertEqual(kb[0][0]["text"], "✅ Use @bot3001")
+        self.assertIn("name=ChatGPT", kb[1][0]["url"])   # a new bot from here is named for ChatGPT
+        for i, data in ((3, kb[0][0]["callback_data"]), (4, "go:" + kb[0][0]["callback_data"][3:])):
+            _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": i, "callback_query": {"id": "c", "data": data,
+                  "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}}).encode(), mh)
+        go = json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
+        self.assertTrue(go.startswith(CHATGPT_CB))
+        code = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
+        st, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,
+                                                                   "redirect_uri": CHATGPT_CB, "code_verifier": v}).encode(),
+                           {"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(st, 200, tok)
+        tok = json.loads(tok)["access_token"]
+        self.assertEqual(app.AUTH.platform(f"Bearer {tok}"), "chatgpt")
+        self.assertEqual(app.AUTH.agent_of("3001"), "ChatGPT")
+        wait_for(lambda: tg.by("3001", "setMyName"), "the bot's name")
+        self.assertEqual(tg.by("3001", "setMyName")[-1]["name"], "ChatGPT")
+        wait_for(lambda: tg.by("3001", "setMyProfilePhoto"), "the bot's picture")   # ChatGPT's mark, not a generated one
+
+        # ChatGPT gets the session tools, and the instructions point it at the connector itself (no setup link)
+        init = _mcp(base, tok, "initialize", {"protocolVersion": "2025-11-25"})["result"]["instructions"]
+        self.assertIn("If you are ChatGPT", init)
+        names = {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]}
+        self.assertTrue({"router_setup", "next_events", "send", "bots", "add_bot"} <= names, names)
+
+        # a chat sets the bot up with the id it made up: no session title, and its session is a ChatGPT chat's
+        out, err = call(base, tok, "router_setup", session_id="k7f3qz")
+        self.assertFalse(err, out)
+        self.assertEqual(out, "RUNNING @bot3001")
+        t = app.BOTS["3001"]
+        self.assertEqual(t.R.router.config_().get("session_id"), "chatgpt:k7f3qz")
+        self.assertEqual(t.router_state("chatgpt:k7f3qz"), ("this", "a ChatGPT chat (k7f3qz)"))
+        out, _ = call(base, tok, "router_setup", session_id="k7f3qz")
+        self.assertEqual(out, "ALREADY_RUNNING @bot3001")
+        lines = call(base, tok, "bots", session_id="k7f3qz")[0]
+        self.assertEqual(json.loads(lines.split("\n")[0][4:])["state"], "this")
+
+        # next_events never asks ChatGPT for MCP_TOOL_TIMEOUT, and caps its wait under ChatGPT's ~120 s cut
+        t0 = time.time()
+        out, err = call(base, tok, "next_events", bot="@bot3001", wait_s=1)
+        self.assertFalse(err, out)
+        self.assertTrue(out.startswith("NO ACTIONS"), out)
+        self.assertLess(time.time() - t0, 10)
+        self.assertLess(app.Bot.__init__.__globals__["CHATGPT_WAIT"], 120)
+        self.assertIn("ChatGPT", t.status())
+        st = t.R.router.status_text()
+        self.assertIn("ChatGPT chat (k7f3qz)", st); self.assertNotIn("claude.ai", st)
+
+
+if __name__ == "__main__":
+    unittest.main()
