@@ -460,8 +460,8 @@ class TestGroups(Base):
                         reply_to_message={"message_id": 77, "forum_topic_created": {"name": "Ops"}, "from": {"id": OWNER}}))
         p = self.start(); ev = p.channel(); m = ev["meta"]
         self.assertEqual(ev["content"], "hey @testbot")
-        self.assertEqual((m["group"], m["thread_id"], m["topic"], m["bot_title"], m["from"], m["user_id"], m["message_id"]),
-                         ("Team", "77", "Ops", "Helper", "Eve Smith @eve", str(MEMBER), "2"))
+        self.assertEqual((m["group"], m["thread_id"], m["topic"], m["from"], m["user_id"], m["message_id"]),
+                         ("Team", "77", "Ops", "Eve Smith @eve", str(MEMBER), "2"))
         r = self.tg.find("setMessageReaction")
         self.assertEqual((r[0]["message_id"], json.loads(r[0]["reaction"])[0]["emoji"]), ("2", "👀"))
         p.ok("send", chat=GROUP, text="reply")  # remembered topic + quote of the triggering message

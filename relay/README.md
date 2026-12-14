@@ -13,7 +13,7 @@ Switchboard's messaging core, shared by every platform: all the Telegram (and Wh
 | `handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |
 | `server.py` | The tools: the reply tools for every platform, and the Claude router's tools. The cloud uses its tool functions and `TOOLS` list. |
 | `router.py` | The Claude session's view of a batch of events: the `ANSWER` block (each chat's `CHAT` line, history and events, and the commands), and which chats the session may answer. |
-| `state.py` | Routing state in code: `routes.json`, the GrokBot direct-route files, `router.json`, `migrated.json` (groups that became supergroups). Atomic writes, mode 600, under a lock; a broken file raises instead of being overwritten. |
+| `state.py` | Routing state in code: `routes.json`, `router.json`, `migrated.json` (groups that became supergroups). Atomic writes, mode 600, under a lock; a broken file raises instead of being overwritten. |
 | `format.py` | Repairs a reply before it's rendered: a literal `\n`, and items joined with ` • `. `hard_breaks()` keeps single newlines as line breaks in Rich Markdown. |
 | `prompts.py` | Renders the prompt templates (`{{VAR}}` and `{{> include}}`, strict). `python3 -I relay/prompts.py <name> [VAR=value …]`. Shared pieces are in `templates/`, platform prompts in `platforms/<id>/prompts/`. |
 

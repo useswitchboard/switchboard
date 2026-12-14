@@ -60,8 +60,8 @@ class TestCloudDurable(unittest.TestCase):
         return app
 
     def test_routing_survives_a_deploy(self):
-        tg, db, router, chat_hook = FakeTG(), FakeDB(), Routine(), Routine()
-        self.servers += [tg, router, chat_hook]
+        tg, db, router = FakeTG(), FakeDB(), Routine()
+        self.servers += [tg, router]
         logs1 = []
         # the first server: no previous one answers its handover request
         app1 = self._boot("cloud_app_durable_1", tg, db, "http://127.0.0.1:9", logs1)
@@ -76,29 +76,19 @@ class TestCloudDurable(unittest.TestCase):
         t._log = lambda *a: tlogs.append(" ".join(str(x) for x in a))
         call = lambda name, **a: t.call_tool(name, a, None, "grokbot")
 
-        # routing tools save at once, past the 10-minute throttle
+        # setup tools save at once, past the 10-minute throttle
         writes = len(db.writes)
         key = call("webhook_key").split()[1]
         call("set_router_webhook", url=router.url)
-        ckey = call("webhook_key", chat_id="-1009").split()[1]
-        call("set_chat_bot", chat_id="-1009", bot_id="bot_abc", bot_name="Telegram: Team")
-        call("set_direct_webhook", chat_id="-1009", url=chat_hook.url, bot_name="Telegram: Team")
-        self.assertEqual(db.writes[writes:].count("bot:3001"), 5)
-        files = db.files("bot:3001", app1.persist)
-        self.assertIn("-1009", json.loads(__import__("base64").b64decode(files["direct_routes.json"])))
-        self.assertIn("direct/-1009.secret", files)
+        self.assertEqual(db.writes[writes:].count("bot:3001"), 2)
+        self.assertIn("grok.json", db.files("bot:3001", app1.persist))
 
-        # each delivery is logged with its path; the text never is
-        ev = {"chat_id": "-1009", "group": "Team", "from": "Ann", "text": "secret words", "message_id": 7, "bot_title": ""}
+        # each wake is logged; the text never is
+        ev = {"chat_id": "-1009", "group": "Team", "from": "Ann", "text": "secret words", "message_id": 7}
         t.grok.P.deliver(ev, {"update_id": 9})
         t.grok.P.deliver(dict(ev, chat_id="-1010", group="Other"), {"update_id": 10})
-        self.assertTrue(any("grokbot: -1009 → direct in" in l for l in tlogs), tlogs)
-        self.assertTrue(any("grokbot: -1010 → router (handoff, direct: missing) in" in l for l in tlogs), tlogs)
+        self.assertTrue(any("grokbot: woke the routine in" in l for l in tlogs), tlogs)
         self.assertFalse(any("secret words" in l for l in tlogs))
-        chat_hook.shutdown(); chat_hook.server_close()   # a direct routine that fails falls back to the router, logged
-        t.grok.P.deliver(ev, {"update_id": 11})
-        self.assertTrue(any("grokbot: -1009 → direct failed" in l for l in tlogs), tlogs)
-        self.assertTrue(any("grokbot: -1009 → router (handoff, direct: present) in" in l for l in tlogs), tlogs)
 
         # a change the throttle would still be holding back (the context buffer of a group)
         with open(os.path.join(t.dir, "unsaved-marker.json"), "w") as f: f.write("{}")
@@ -111,7 +101,6 @@ class TestCloudDurable(unittest.TestCase):
         self.assertTrue(app1.HANDED_OVER.is_set())
         t2 = app2.TENANTS["3001"]
         self.assertTrue(os.path.exists(os.path.join(t2.dir, "unsaved-marker.json")))
-        self.assertEqual(t2.grok.P.target(ev), (chat_hook.url, ckey))
         self.assertEqual((t2.grok.P.WEBHOOK, t2.grok.P.SECRET), (router.url, key))
 
         # the old server now refuses work, so Telegram redelivers to the new one, and saves nothing more

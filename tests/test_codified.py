@@ -94,7 +94,7 @@ def code_block(md):
 class TestPrompts(unittest.TestCase):
     def test_every_template_renders(self):
         names = all_templates()
-        self.assertGreater(len(names), 10)
+        self.assertGreater(len(names), 6)
         for name in names:
             with self.subTest(name):
                 values = {v: f"<{v}>" for v in prompts.variables(name)}
@@ -108,12 +108,12 @@ class TestPrompts(unittest.TestCase):
         self.assertNotIn("MESSENGER", prompts.variables("grokbot/cloud_routine"))
         for messenger, name in (("telegram", "Telegram"), ("whatsapp", "WhatsApp")):
             with self.subTest(messenger), mock.patch.object(config, "MESSENGER", messenger):
-                for t in ("grokbot/cloud_routine", "grokbot/cloud_chat_bot"):
+                for t in ("grokbot/cloud_routine", "grokbot/cloud_setup"):
                     first = prompts.render(t, **{v: f"<{v}>" for v in prompts.variables(t)}).splitlines()[0]
                     self.assertIn(name, first, t)   # the agent knows its messenger, for the format rules' WhatsApp line
 
     def test_missing_variables_are_an_error(self):
-        with self.assertRaises(KeyError): prompts.render("grokbot/cloud_chat_webhook", CHAT_ID="1")
+        with self.assertRaises(KeyError): prompts.render("grokbot/cloud_routine")
 
     def test_cli_prints_and_lists_variables(self):
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "relay", "prompts.py"), "grokbot/cloud_setup", "--vars"],
@@ -223,7 +223,7 @@ class TestStateFiles(unittest.TestCase):
 
     def test_the_scan_finds_the_known_paths(self):
         paths = self.code_paths()
-        for p in ("access.json", "routes.json", "router.json", "state.lock", "direct/", "inbox.jsonl", "done",
+        for p in ("access.json", "routes.json", "router.json", "state.lock", "history/", "inbox.jsonl", "done",
                   "typing/", "quote/", "stopped/", "maybemsg/", "media/"):
             self.assertIn(p, paths)
 
@@ -342,30 +342,14 @@ class TestState(TempState):
     def test_bad_keys_and_urls_are_refused(self):
         for bad in ("abc", "1:2:3", ""):
             with self.assertRaises(ValueError): state.set_route(bad, "s", "x")
-        self.assertFalse(state.allowed_url("http://example.com/x"))
-        self.assertTrue(state.allowed_url("https://example.com/x"))
 
-    def test_direct_set_needs_the_secret_and_forget_clears_everything(self):
-        with self.assertRaises(ValueError): state.direct_set("-5", "https://h/x", "Bot")
-        state.write_secret("-5", "s3cret"); state.set_setup_notice("-5", {"stage": "announced", "bot": "Bot"})
-        state.direct_set("-5", "https://h/x", "Bot")
-        self.assertEqual(state.direct_route("-5"), ("https://h/x", "s3cret"))
-        self.assertIsNone(state.setup_notice("-5"))
-        self.assertEqual(oct(os.stat(state.secret_path("-5")).st_mode & 0o777), "0o600")
-        state.set_route("-5", "bot-1", "Bot"); state.forget_chat("-5")
-        self.assertEqual((state.direct_route("-5"), state.routes(), os.path.exists(state.secret_path("-5"))), ((None, None), {}, False))
-
-    def test_migrate_chat_moves_routes_and_direct_files_once(self):
+    def test_migrate_chat_moves_routes_once(self):
         state.set_route("-4001", "session_G", "Team"); state.set_route("-4001:3", "session_T", "Team / t")
         state.set_route("-1004001", "session_N", "Team"); state.set_route("111", "session_A", "Ann")
-        state.write_secret("-4001", "s3cret"); state.direct_set("-4001", "https://h/x", "Bot"); state.set_setup_notice("-4001", "announced")
         rec = state.migrate_chat(-4001, -1004001)
         self.assertEqual(rec, {"to": "-1004001", "announced": False, "replaced": ["session_N"]})   # the old group's worker wins
         self.assertEqual(state.routes(), {"-1004001": {"id": "session_G", "name": "Team"}, "-1004001:3": {"id": "session_T", "name": "Team / t"},
                                           "111": {"id": "session_A", "name": "Ann"}})
-        self.assertEqual((state.direct_route("-1004001"), state.direct_name("-1004001"), state.setup_notice("-1004001")),
-                         (("https://h/x", "s3cret"), "Bot", "announced"))
-        self.assertEqual((state.direct_route("-4001"), os.path.exists(state.secret_path("-4001"))), ((None, None), False))
         before = open(state.path("routes.json")).read()
         self.assertEqual(state.migrate_chat("-4001", "-1004001"), rec)   # the second service message: nothing changes
         self.assertEqual(open(state.path("routes.json")).read(), before)

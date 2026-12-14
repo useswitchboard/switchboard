@@ -7,7 +7,7 @@ from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter
 from .config import STATE, TIME_SCALE
 from .events import emit, observe
 from .identity import generates_avatars, set_avatar, setup_identity, track_bot
-from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, file_info, image_file_id, mark_typing, msg_text, my_title,
+from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, file_info, image_file_id, mark_typing, msg_text,
                        set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
 from . import share, state, telegram
 
@@ -63,14 +63,6 @@ def _put_image(d, *msgs):
             d.update(f)
             if d.get("text") in ("", "[non-text message]", "[image]"): d["text"] = f"[file: {f['file_name']}]"
             return
-
-
-def _put_title(d, chat_id):
-    """Stamp bot_title when the lookup succeeded, including "" for no tag. Omit it when the lookup failed."""
-    tt = my_title(chat_id)
-    if tt is None:
-        return
-    d["bot_title"] = tt
 
 
 HELP_TEXT = """**Hi! I'm an AI assistant on Telegram.**
@@ -501,7 +493,6 @@ def handle(u):
             r = m.get("reply_to_message")
             if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
             _put_image(d, m)
-            _put_title(d, m["chat"]["id"])
             set_thread(m); remember_maybe(m); emit(d, u); return
         if not (to_bot and (human_ok or bot_ok)):
             print(f"skip group msg chat={cid} from={uid} bot={bool(is_bot)} to_bot={bool(to_bot)} human_ok={bool(human_ok)} bot_ok={bool(bot_ok)}", file=sys.stderr, flush=True)
@@ -514,7 +505,6 @@ def handle(u):
             set_thread(m)
             d = {"chat_id": m["chat"]["id"], "group": m["chat"].get("title"), "from": (m["from"].get("first_name","") + (" " + m["from"]["last_name"] if m["from"].get("last_name") else "") + (" @" + m["from"]["username"] if m["from"].get("username") else "") + (" [bot]" if m["from"].get("is_bot") else "")), "user_id": m["from"]["id"], "text": t}
             if m.get("is_topic_message") and m.get("message_thread_id"): d["thread_id"] = m["message_thread_id"]
-            _put_title(d, m["chat"]["id"])
             tn = ((m.get("reply_to_message") or {}).get("forum_topic_created") or {}).get("name")
             if tn: d["topic"] = tn
             _put_image(d, m, m.get("reply_to_message"))

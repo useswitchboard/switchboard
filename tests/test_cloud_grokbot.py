@@ -58,7 +58,7 @@ class TestCloudGrokBot(unittest.TestCase):
         os.environ.clear(); os.environ.update(self.saved)
 
     def test_grokbot_end_to_end(self):
-        tg, router, chat_hook = FakeTG(), Routine(), Routine()
+        tg, router = FakeTG(), Routine()
         d = tempfile.mkdtemp()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
         env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=d,
@@ -127,12 +127,14 @@ class TestCloudGrokBot(unittest.TestCase):
         self.assertIn("Grok Bot", init); self.assertNotIn("ROUTER:", init)
         tools = _mcp(base, tok, "tools/list")["result"]["tools"]; names = {x["name"] for x in tools}
         self.assertTrue(all(x.get("title") and "readOnlyHint" in x["annotations"] for x in tools))
-        self.assertTrue({"send", "progress", "webhook_key", "set_router_webhook", "set_direct_webhook", "prompt"} <= names)
-        self.assertFalse(names & {"next_events", "router_setup", "forward_worker_message", "start_polling"})
+        self.assertEqual(names, {"send", "progress", "skip", "claim", "edit", "react", "fetch_image", "fetch_file",
+                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook"})
+        self.assertTrue(all("bot" in x["inputSchema"]["properties"] for x in tools))   # one connector, any number of bots
         self.assertTrue(call(base, tok, "next_events")[1])   # not a Grok Bot tool
         setup = call(base, tok, "prompt", name="setup")[0]
         self.assertIn("@bot3001", setup); self.assertIn("set_router_webhook", setup); self.assertNotIn("cli.py", setup)
-        self.assertNotIn("{{", call(base, tok, "prompt", name="routine")[0])
+        routine = call(base, tok, "prompt", name="routine")[0]
+        self.assertNotIn("{{", routine); self.assertIn('"bot": "@bot3001"', routine); self.assertIn("OWNER", routine)
 
         # the router routine: the server issues the key, the Bot sends back only the URL
         self.assertTrue(call(base, tok, "set_router_webhook", url=router.url)[1])   # no key issued yet
@@ -158,68 +160,54 @@ class TestCloudGrokBot(unittest.TestCase):
         auth, body = router.posts[0]
         self.assertFalse(auth.startswith("Bearer")); self.assertTrue(signed_ok(auth, body, key))
         b = json.loads(body)
-        self.assertEqual(b["route"], {"kind": "owner_dm"}); self.assertEqual(b["event"]["text"], "hello")
+        self.assertEqual((set(b), b["bot"]), ({"bot", "answer"}, "@bot3001"))
+        lines = b["answer"].splitlines()
+        self.assertEqual(lines[:2], ["ANSWER", 'CHAT 52 "Ann" OWNER'])
+        self.assertEqual(json.loads(lines[2][len("EVENT "):])["text"], "hello")
 
-        # a group's handoff names the connector tool for its direct route
+        # the routine answers with send; the reply joins the chat's history, which the next wake carries (a routine
+        # run starts fresh every time)
+        self.assertTrue(call(base, tok, "send", bot="@bot3001", chat="52", text="Hi Ann!")[0].startswith("sent"))
+        self.assertEqual(to_bot(dict(dm, update_id=7, message=dict(dm["message"], message_id=3, text="and again"))), 200)
+        wait_for(lambda: len(router.posts) == 2, "the second wake")
+        lines = json.loads(router.posts[1][1])["answer"].splitlines()
+        self.assertEqual(json.loads(lines[2][len("HISTORY "):]), [{"from": "Ann", "text": "hello"}, {"from": "you", "text": "Hi Ann!"}])
+
+        # the same routine answers a group: its own CHAT, no OWNER; it can't send to a chat that never wrote
         P = t.grok.P
-        ev = {"chat_id": "-1009", "group": "Team", "from": "Ann", "text": "hi", "message_id": 7, "bot_title": ""}
-        handoff = P.route_for(ev)["handoff"]
-        self.assertIn('register: Switchboard set_direct_webhook {"chat_id": "-1009", "url": "<WEBHOOK_URL>", "bot_name": "Telegram: Team"', handoff)
-        self.assertNotIn("cli.py", handoff)
+        self.assertTrue(call(base, tok, "send", chat="-1009", text="hi")[1])   # not yet
+        P.deliver({"chat_id": "-1009", "group": "Team", "from": "Ann", "text": "hi all", "message_id": 7}, {"update_id": 9})
+        lines = json.loads(router.posts[-1][1])["answer"].splitlines()
+        self.assertEqual(lines[1], 'CHAT -1009 "Team"')
+        self.assertTrue(call(base, tok, "send", chat="-1009", text="Hi team")[0].startswith("sent"))
 
-        # the chat Bot gets its own key; the parent registers the URL; the group's events then go straight there
-        self.assertTrue(call(base, tok, "set_direct_webhook", chat_id="-1009", url=chat_hook.url, bot_name="Telegram: Team")[1])
-        ckey = call(base, tok, "webhook_key", chat_id="-1009")[0].split()[1]
-        self.assertNotEqual(ckey, key)
-        self.assertEqual(call(base, tok, "set_chat_bot", chat_id="-1009", bot_id="bot_abc", bot_name="Telegram: Team"), ("ok", False))
-        self.assertEqual(call(base, tok, "set_direct_webhook", chat_id="-1009", url=chat_hook.url, bot_name="Telegram: Team",
-                              notify="-1009"), ("ok", False))
-        self.assertIn("Direct connection ready", tg.by("3001", "sendRichMessage")[-1]["rich_message"])
-        self.assertEqual(P.target(ev), (chat_hook.url, ckey))
-        self.assertEqual(call(base, tok, "chats")[0], "-1009\tTelegram: Team\tbot_abc\tdirect")
-        P.deliver(ev, {"update_id": 9})
-        auth, body = chat_hook.posts[-1]
-        self.assertTrue(signed_ok(auth, body, ckey)); self.assertEqual(json.loads(body)["event"]["text"], "hi")
+        # handled in code, no routine run: joining and leaving a group, /status, /new and /stop
+        n = len(router.posts)
+        self.assertIsNone(P.deliver({"group_added": "-2002", "group": "Ops", "added_by": "Ann"}, {"update_id": 10}))
+        self.assertTrue(P.deliver({"chat_id": "-1009", "group": "Team", "command": "status"}, {"update_id": 11}))
+        self.assertIn("One Grok Bot answers every chat", tg.by("3001", "sendRichMessage")[-1]["rich_message"])
+        P.deliver({"chat_id": "-1009", "group": "Team", "command": "new"}, {"update_id": 12})
+        P.deliver({"chat_id": "-1009", "group": "Team", "command": "stop"}, {"update_id": 13})
+        P.deliver({"group_removed": "-1009"}, {"update_id": 14})
+        self.assertEqual(len(router.posts), n)
+        self.assertTrue(call(base, tok, "send", chat="-1009", text="hi")[1])   # it left the group: no more replies there
 
-        # the routine refuses our signature (a Bot set it up with another header): the route is dropped, the group
-        # is told, and the router gets a handoff that registers the webhook again
-        chat_hook.status = 401; n_direct, n_router = len(chat_hook.posts), len(router.posts)
-        P.deliver(dict(ev, text="still there?", message_id=8), {"update_id": 10})
-        self.assertEqual(len(chat_hook.posts), n_direct + 1)   # one try: a 401 is never retried
-        self.assertEqual(len(router.posts), n_router + 1)
-        route = json.loads(router.posts[-1][1])["route"]
-        self.assertEqual(route["direct"], "missing"); self.assertIn("register: Switchboard set_direct_webhook", route["handoff"])
-        self.assertEqual(P.target(ev), (router.url, key))
-        sent = [json.loads(m["rich_message"])["markdown"] for m in tg.by("3001", "sendRichMessage") if m["chat_id"] == "-1009"]
-        self.assertTrue(sent[-1].startswith('⚙️ Lost my direct connection to "Telegram: Team". Reconnecting'), sent)
-        # re-registering with a fresh key puts the group back on its direct route
-        chat_hook.status = 200
-        ckey2 = call(base, tok, "webhook_key", chat_id="-1009")[0].split()[1]
-        self.assertEqual(call(base, tok, "set_direct_webhook", chat_id="-1009", url=chat_hook.url, bot_name="Telegram: Team"), ("ok", False))
-        self.assertEqual(P.target(ev), (chat_hook.url, ckey2))
-
-        # added to a new group: its setup starts at once (a handoff ending in SETUP, no event to pass on), quietly
-        n_router, n_rich = len(router.posts), len(tg.by("3001", "sendRichMessage"))
-        self.assertTrue(P.deliver({"group_added": "-2002", "group": "Ops", "added_by": "Ann"}, {"update_id": 11}))
-        self.assertEqual(len(router.posts), n_router + 1)
-        auth, body = router.posts[-1]; route = json.loads(body)["route"]
-        self.assertTrue(signed_ok(auth, body, key))
-        self.assertEqual((route["kind"], route["key"], route["bot_name"], route["direct"]), ("handoff", "-2002", "Telegram: Ops", "missing"))
-        self.assertTrue(route["handoff"].endswith("\nSETUP")); self.assertIn("register: Switchboard set_direct_webhook", route["handoff"])
-        self.assertEqual(len(tg.by("3001", "sendRichMessage")), n_rich)   # the relay's welcome is enough
-        # a group that already has its direct route (added back after a migration, say) isn't set up again
-        self.assertTrue(P.deliver({"group_added": "-1009", "group": "Team", "added_by": "Ann"}, {"update_id": 12}))
-        self.assertEqual(len(router.posts), n_router + 1)
-        # a router that's down only logs: the join is still handled (no Telegram retry, no second welcome)
-        router.status = 400
-        self.assertTrue(P.deliver({"group_added": "-2003", "group": "Dev", "added_by": "Ann"}, {"update_id": 13}))
-        router.status = 200
-
-        # after a restart, a tenant with a router webhook pushes to Grok Bot again
+        # after a restart, a tenant with a routine webhook pushes to Grok Bot again
         t.R.events.set_emit(None)
         t.grok.start()
         self.assertIs(t.R.events.EMIT_SINK, P.deliver)
-        srv.shutdown(); tg.shutdown(); router.shutdown(); chat_hook.shutdown()
+
+        # a routine set up before one routine answered every chat: its owner is asked once to paste the setup link again
+        with t.grok._edit() as g: g["v"] = 1
+        n = len(tg.by("3001", "sendRichMessage"))
+        t.grok.start(); t.grok.start()
+        sent = tg.by("3001", "sendRichMessage")[n:]
+        self.assertEqual(len(sent), 1); self.assertIn("mcp.useswitchboard.chat/setup.md", sent[0]["rich_message"])
+        self.assertEqual(sent[0]["chat_id"], "52")
+        self.assertEqual(call(base, tok, "webhook_key")[1], False)
+        self.assertEqual(call(base, tok, "set_router_webhook", url=router.url)[1], False)
+        self.assertEqual(t.grok._load()["v"], 2)
+        srv.shutdown(); tg.shutdown(); router.shutdown()
 
 
 if __name__ == "__main__":

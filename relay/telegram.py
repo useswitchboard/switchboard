@@ -515,31 +515,7 @@ def set_thread(m):
     if m.get("is_topic_message") and m.get("message_thread_id"): open(fp, "w").write(str(m["message_thread_id"]))
     elif os.path.exists(fp): os.remove(fp)
 
-_ME = {}; _TITLES = {}
-# Telegram labels admins "Admin" by default; that isn't a tag anyone chose, so it means no tag.
-DEFAULT_LABELS = {"admin", "administrator"}
-
-def clean_title(t):
-    t = (t or "").strip()
-    return "" if t.lower() in DEFAULT_LABELS else t
-
-def my_title(chat):
-    """The bot's custom title in a group, cached 10 min.
-
-    "" means the lookup succeeded and the bot has no tag (Telegram's default "Admin" label counts as none). None means the lookup failed
-    and there is no cached value: callers must not treat that as "tag removed".
-    """
-    try:
-        if "id" not in _ME: _ME["id"] = call("getMe")["result"]["id"]
-        c = _TITLES.get(chat)
-        if not c or time.time() - c[0] > 600:
-            r = call("getChatMember", chat_id=chat, user_id=_ME["id"])["result"]
-            c = (time.time(), clean_title(r.get("custom_title") or r.get("tag")))
-            _TITLES[chat] = c
-        return c[1]
-    except Exception:
-        c = _TITLES.get(chat)
-        return c[1] if c else None
+_ME = {}
 
 # Activity: while a chat (or forum topic) has requests waiting for an answer, it shows the typing indicator,
 # and a private chat also shows the native Thinking… placeholder with a Stop button.

@@ -26,6 +26,18 @@ def config_():
     return state.read_json(state.ROUTER, {})
 
 
+def agent_id():
+    """Who answers this bot: the session id, or "webhook" when Grok Bot's routine does (platforms/grokbot/run/sink.py).
+    None until it's set up."""
+    c = config_()
+    return c.get("session_id") or ("webhook" if c.get("webhook") else None)
+
+
+def setup_webhook():
+    """Grok Bot's routine answers this bot: next_events isn't used, but the ANSWER block and the chats' history are."""
+    with state.editing(state.ROUTER) as r: r["webhook"] = True
+
+
 def duet():
     """Claude Duet answers this bot (it can't wait for messages: a waker session wakes it). "solo" is its older name."""
     c = config_()
@@ -87,9 +99,8 @@ def answer(items, send_text=None):
     """next_events' output: the new events per chat, with each chat's recent conversation. None when the batch needs
     nothing. items: (raw_line, event_dict) pairs."""
     from relay import history
-    cfg = config_()
-    if not cfg.get("session_id"): raise NotSetUp("router_setup has not been called")
-    sid = cfg["session_id"]
+    sid = agent_id()
+    if not sid: raise NotSetUp("router_setup has not been called")
     chats = {}   # key -> {"title", "history", "lines"}, in order of first event
 
     def chat(key, title):
@@ -148,8 +159,8 @@ def answer(items, send_text=None):
 
 
 def remember_reply(target, text):
-    """A Claude or Duet session's reply joins its chat's history (Grok Bot and Muse keep their own)."""
-    if not config_().get("session_id"): return
+    """A reply joins its chat's history (Claude, Duet and Grok Bot; Muse keeps its own)."""
+    if not agent_id(): return
     from relay import history
     try: history.remember(state.resolve(str(target)), "you", text)
     except (ValueError, OSError): pass

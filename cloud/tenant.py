@@ -35,7 +35,7 @@ WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
 DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
 # throttled background save, so a restart or deploy right after setup can't lose them.
-SAVE_NOW = {"router_setup", "webhook_key", "set_router_webhook", "set_chat_bot", "set_direct_webhook", "drop_direct"}
+SAVE_NOW = {"router_setup", "webhook_key", "set_router_webhook"}
 _import_lock = threading.Lock()   # the environment is per-tenant only while a copy is being imported
 
 
@@ -265,14 +265,11 @@ class Tenant:
 
     def _let_go(self):
         """Forget the connected agent: its router and routes, Grok Bot routines, Muse hooks. Under update_lock."""
-        import shutil
         from cloud.grokbot import GROK_FILE
         from cloud.muse import MUSE_FILE
         R, st = self.R, self.R.state
-        for f in (st.ROUTER, st.ROUTES, st.DIRECT_ROUTES, st.DIRECT_NAMES, st.DIRECT_SETUP, READY_FILE, TIMEOUT_FILE,
-                  GROK_FILE, MUSE_FILE):
+        for f in (st.ROUTER, st.ROUTES, READY_FILE, TIMEOUT_FILE, GROK_FILE, MUSE_FILE):
             if os.path.exists(st.path(f)): os.remove(st.path(f))
-        shutil.rmtree(st.path(st.DIRECT_DIR), ignore_errors=True)   # the direct routines' signing keys
         self.grok.P.WEBHOOK = None
         self.muse.on, self.muse.bell = False, None
         R.events.set_emit(R.server.event_sink)   # events wait in the inbox for the next agent
@@ -705,9 +702,10 @@ class Tenant:
         return out
 
     def _call_tool(self, name, args, ping, platform):
-        if platform == "grokbot":   # Grok Bot: the reply tools and the routing tools of cloud/grokbot.py
+        if platform == "grokbot":   # Grok Bot: the reply tools and the setup tools of cloud/grokbot.py
             if name in self.grok_funcs: return self.grok_funcs[name](**args)
             if name not in REPLY_TOOLS: raise ValueError(f"unknown tool {name}")
+            if "chat" in args and name in CHAT_TOOLS: self.R.router.check_target(str(args["chat"]))   # only chats that reached it
             return self.funcs[name](**args)
         if name == "wake_duet": return self.wake_duet(ping, **args)
         if name == "next_events": return self._ours(self.next_events(ping, **args))
@@ -726,7 +724,7 @@ class Tenant:
     def tools(self, platform="claude"):
         """The tools the agent sees. Each bot's tool takes an optional `bot` (a connector may run several bots); Claude
         also gets the account's bots and add_bot (cloud/bots.py)."""
-        if platform == "grokbot": return [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS
+        if platform == "grokbot": return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS]
         own = [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL, WAKE_DUET_TOOL]
         return [_with_bot(t) for t in own] + [bots.BOTS_TOOL, bots.ADD_BOT_TOOL]
 

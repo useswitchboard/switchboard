@@ -55,7 +55,7 @@ One Telegram bot is one agent: this session runs one bot and answers every chat 
 
 ## 4. Grok Bot: set up the routine
 
-Call the Switchboard `prompt` tool with name `setup`, and follow what it returns. It creates your router routine and connects it, so every Telegram message to the bot wakes you.
+Call the Switchboard `prompt` tool with name `setup`, and follow what it returns. It creates your Switchboard routine and connects it, so every Telegram message to the bot wakes it, and it answers every chat.
 
 ## 5. If you can't tell which agent you are
 

@@ -47,7 +47,7 @@ How the relay runs here:
 | `tenant.py` | One Telegram bot: its own copy of `relay/`, its webhook, the `next_events` long poll, the tools, the watchdog. |
 | `wa_tenant.py`, `wa_onboard.py`, `keybox.py` | WhatsApp: a tenant is one person's agents (up to 5), each key polled from the server; the page where a key is pasted; the keys sealed at rest. |
 | `bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
-| `grokbot.py` | Grok Bot: events wake the user's webhook routines, signed with a key the server issues. |
+| `grokbot.py` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |
 | `muse.py`, `muse_sb.py` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |
 | `persist.py` | Snapshots each tenant's state directory into Postgres, and restores it at boot. |
 | `SETUP.md` | The setup instructions an agent reads at `/setup.md`. |
