@@ -495,6 +495,9 @@ class Bot:
         if self.agent == "Muse":
             return ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
                     "I'll message you here when I'm ready.")
+        if self.agent == "ChatGPT":   # its sign-in ends in ChatGPT's Plugins page, not in a chat waiting for "done"
+            return ("⏳ Almost there: in ChatGPT, open a Work chat (or Dot) and say: Start Switchboard. "
+                    "I'll message you here when I'm ready.")
         if self.agent:
             return (f"⏳ Almost there: go back to Claude and say: done. "   # Claude Code or Duet: one sign-in for both
                     "I'll message you here when I'm ready.")
@@ -507,6 +510,7 @@ class Bot:
         if not m: return
         with self.gen_lock:   # the bot already said so on its own (setting_up_note): once is enough
             if str(m["chat"]["id"]) in self.noted: return
+        with self.gen_lock: self.noted.add(str(m["chat"]["id"]))   # so setting_up_note doesn't say it again
         text = self._not_ready_text()
         self.waiting.add(m["chat"]["id"])
         r = self.R.telegram.call("sendMessage", chat_id=m["chat"]["id"], text=text)

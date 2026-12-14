@@ -319,7 +319,7 @@ class OAuth:
         if msg:   # an existing bot was picked: Telegram opens nothing, so say where the setup goes on
             text += "\n\n" + {"Grok Bot": "",   # Grok Bot goes on with the setup by itself
                                 "Muse": "Go back to Muse to finish the setup. ",
-                                "ChatGPT": "Go back to ChatGPT to finish (if it's waiting, say: done). "}.get(
+                                "ChatGPT": "In ChatGPT, open a Work chat (or Dot) and say: Start Switchboard. "}.get(
                 agent, "Go back to Claude to finish (if it's waiting, say: done). ") + \
                 f"@{name} will message you when it's ready."
         if not notify: pass

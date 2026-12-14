@@ -14,6 +14,8 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on ch
 - Nothing wakes a ChatGPT chat: the bot is answered only while the chat's turn runs its `next_events` loop. Record whether it kept looping without being told, and for how long.
 - ChatGPT ends a connector call at about 120 s, so expect `next_events` calls of up to 90 s.
 - ChatGPT can't add the connector itself: the user adds it (below).
+- In ChatGPT's composer, "@" opens a mention picker: name a bot without it (`chatgpt_x_bot`, not `@chatgpt_x_bot`).
+- The chat's loop runs on ChatGPT's servers: it keeps going with the browser tab closed or asleep.
 
 ## Clean state
 
