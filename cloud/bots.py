@@ -1,7 +1,7 @@
 """Which bots a connector runs, and adding one without signing in again.
 
 One Telegram bot answers to one agent session. A sign-in's grant (cloud/oauth.py) holds a set of bots, so one
-connector per account runs several: each Claude Code session, or Claude Duet channel, runs one of them. This module is
+connector per account runs several: each Claude Code session runs one of them (Claude Duet runs one for now). This module is
 the account-level side of the connector, the part that needs no bot:
 
 * `bots` lists the person's bots and who runs each; its description is the guide (cloud/guides.py BOTS).
