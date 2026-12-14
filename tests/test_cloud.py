@@ -426,6 +426,9 @@ def _run_entry():
     page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
     assert "Connect Grok Bot to your Switchboard bot" in page
     nonce = page.split("start=login_")[1].split('"')[0]
+    # no app, or t.me's "Open in Web" picked Web K (it can't create bots): a hidden "Open again" for Telegram Web A
+    web = "https://web.telegram.org/a/#?tgaddr=tg%3A%2F%2Fresolve%3Fdomain%3Dbot1000%26start%3Dlogin_" + nonce
+    assert "data-tg-web hidden>Didn't work? <a href=\"" + web + '"' in page
     mgr({"update_id": 7, "message": {"chat": {"id": 60, "type": "private"}, "from": {"id": 60}, "text": f"/start login_{nonce}"}})
     assert sent()[-1]["text"].startswith("Let's create a new Telegram bot for Grok Bot")
     btn = json.loads(sent()[-1]["reply_markup"])["inline_keyboard"][0][0]

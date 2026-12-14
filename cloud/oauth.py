@@ -479,6 +479,13 @@ class OAuth:
                  text=f"✅ @{name} now runs in that {a['label']} session." + (" Its other session stops answering it." if kind == "move" else ""))
 
     # Telegram Web K (web.telegram.org/k/) can't open t.me/newbot links (it shows a t.me page instead); Web A and the apps can
+    @staticmethod
+    def web_link(link):
+        """A t.me/<bot>?start=<x> link, opened straight in Telegram Web A (t.me's own "Open in Web" may pick Web K)."""
+        u = urllib.parse.urlsplit(link)
+        tg = "tg://resolve?" + urllib.parse.urlencode({"domain": u.path.strip("/"), **dict(urllib.parse.parse_qsl(u.query))})
+        return "https://web.telegram.org/a/#?tgaddr=" + urllib.parse.quote(tg, safe="")
+
     WEB_K_HINT = "\n\nOn web.telegram.org/k? Switch to version A first (☰ menu → Switch to A version)."
 
     def create_link(self, agent=None):
@@ -684,9 +691,12 @@ class OAuth:
         agent that's already connected), as two cards. Either one finishes the same sign-in; the page's poll takes them
         back. WhatsApp opens a step-by-step guide with a phone that acts out each step (static/wa-guide.js)."""
         c = lg.get("wa_code")
+        # shown a few seconds after the Telegram button if the sign-in hasn't reached the bot (no app?): Telegram Web A
+        again = (f'<p class="hint" data-tg-web hidden>Didn\'t work? <a href="{html.escape(self.web_link(link))}" target="_blank" '
+                 f'rel="noopener">Open again</a></p>') if self.manager_username else ""
         if not c:
             return (f'<a class="btn" data-plug href="{html.escape(link)}" target="_blank" rel="noopener">'
-                    f'<img src="/assets/telegram.svg" alt="">Open Telegram</a>') if self.manager_username else ""
+                    f'<img src="/assets/telegram.svg" alt="">Open Telegram</a>' + again) if self.manager_username else ""
         a = html.escape(agent)
         tg_card = f"""
 <a class="card tg" id="tg-pick" href="{html.escape(link)}" target="_blank" rel="noopener">
@@ -696,6 +706,7 @@ class OAuth:
         tg_wait = f"""
 <div id="tg" class="step-view" hidden>
   <a class="btn" data-plug href="{html.escape(link)}" target="_blank" rel="noopener"><img src="/assets/telegram.svg" alt="">Open Telegram again</a>
+  {again}
   <button class="back" type="button" data-back>← Choose again</button>
 </div>""" if self.manager_username else ""
         return f"""
