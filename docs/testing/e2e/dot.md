@@ -21,7 +21,7 @@ As in [codex.md](codex.md).
 
 1. Add the connector and sign in, as in [codex.md](codex.md) S1 step 1.
 2. Tell Dot only: `Start Switchboard, using the <connector name> connector`.
-3. Pass: Dot calls `router_setup`, says the bot is running, and keeps looping on `next_events`; the bot says it's ready (on Telegram, after the user presses Start in the bot).
+3. Pass: Dot calls `router_setup`, says the bot is running, and keeps looping on `next_events`; the bot says it's ready (on Telegram, after the user presses Start in the bot). The bot is named Dot (or the Dot's own name, if it was renamed in ChatGPT) and its picture is Dot's white cloud.
 
 ## S5
 

@@ -7,7 +7,7 @@ from .config import API, CTX, STATE
 from .telegram import call
 
 
-PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "GrokBot", "muse": "Muse", "chatgpt": "ChatGPT"}
+PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "GrokBot", "muse": "Muse", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dot"}
 
 def platform():
     return os.environ.get("RELAY_PLATFORM", "claude").lower().replace("grok", "grokbot").replace("grokbotbot", "grokbot")

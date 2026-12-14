@@ -14,6 +14,18 @@ sys.path.insert(0, ROOT)
 from cloud import bots, guides  # noqa: E402
 
 CHATGPT_CB = "https://chatgpt.com/connector/oauth/TLp7SMa5DhYK"
+CODEX_UA, DOT_UA = "openai-mcp/1.0.0 (Codex)", "openai-mcp/1.0.0"   # a Work chat's MCP client, and Dot's
+
+
+def ucall(base, tok, ua, tool, **args):
+    """A tool call as one ChatGPT client makes it (its User-Agent says Codex or not)."""
+    code, _, body = _post(f"{base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": tool, "arguments": args}}).encode(),
+                          {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": ua})
+    assert code == 200, (code, body)
+    text = body.decode()
+    r = json.loads(text if text.startswith("{") else [l for l in text.splitlines() if l.startswith("data: ")][-1][6:])["result"]
+    return r["content"][0]["text"], r.get("isError", False)
 
 
 class TestChatGPTPieces(unittest.TestCase):
@@ -104,13 +116,13 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertTrue({"router_setup", "next_events", "send", "bots", "add_bot"} <= names, names)
 
         # a chat sets the bot up with the id it made up: no session title, and its session is a ChatGPT chat's
-        out, err = call(base, tok, "router_setup", session_id="k7f3qz")
+        out, err = ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz", name="Not Codex")
         self.assertFalse(err, out)
         self.assertEqual(out, "RUNNING @bot3001")
         t = app.BOTS["3001"]
         self.assertEqual(t.R.router.config_().get("session_id"), "chatgpt:k7f3qz")
         self.assertEqual(t.router_state("chatgpt:k7f3qz"), ("this", "a ChatGPT chat (k7f3qz)"))
-        out, _ = call(base, tok, "router_setup", session_id="k7f3qz")
+        out, _ = ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz")
         self.assertEqual(out, "ALREADY_RUNNING @bot3001")
         lines = call(base, tok, "bots", session_id="k7f3qz")[0]
         self.assertEqual(json.loads(lines.split("\n")[0][4:])["state"], "this")
@@ -122,9 +134,30 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertTrue(out.startswith("NO ACTIONS"), out)
         self.assertLess(time.time() - t0, 10)
         self.assertLess(app.Bot.__init__.__globals__["CHATGPT_WAIT"], 120)
-        self.assertIn("ChatGPT", t.status())
+        # a Work chat makes the bot Codex's: its name (a name passed in is Dot's only) and the Codex mark
+        self.assertEqual(t.chatgpt_kind(), "codex"); self.assertEqual(t.agent, "Codex")
+        wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "Codex", "the Codex name")
+        self.assertIn("Codex", t.status())
         st = t.R.router.status_text()
-        self.assertIn("ChatGPT chat (k7f3qz)", st); self.assertNotIn("claude.ai", st)
+        self.assertIn("Codex Work chat (k7f3qz)", st); self.assertNotIn("claude.ai", st)
+
+        # Dot takes the bot over: Dot's own name and picture, and /status says Dot
+        photos = len(tg.by("3001", "setMyProfilePhoto"))
+        self.assertEqual(app.chatgpt_kind(DOT_UA), "dot"); self.assertEqual(app.chatgpt_kind(CODEX_UA), "codex")
+        out = t.t_router_setup("chatgpt:dot", agent="dot", take_over=True, name="Pip")   # as their Move tap does
+        self.assertTrue(out.startswith("RUNNING @bot3001"), out)
+        self.assertEqual(t.chatgpt_kind(), "dot"); self.assertEqual(t.agent, "Dot")
+        wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "Pip", "Dot's own name")
+        wait_for(lambda: len(tg.by("3001", "setMyProfilePhoto")) > photos, "Dot's picture")
+        self.assertIn("Dot answers every chat", t.R.router.status_text())
+        self.assertIn("Dot", t.status())
+
+        # a loop set up before Codex and Dot were told apart: its next poll names the bot after the chat that runs it
+        with t.R.state.editing(t.R.state.ROUTER) as r: r.pop("chatgpt", None)
+        ucall(base, tok, CODEX_UA, "next_events", bot="@bot3001", wait_s=1)
+        self.assertEqual(t.chatgpt_kind(), "codex"); self.assertEqual(t.agent, "Codex")
+        ucall(base, tok, DOT_UA, "next_events", bot="@bot3001", wait_s=1)
+        self.assertEqual(t.chatgpt_kind(), "codex")   # only once: set up, it stays until the next router_setup
 
 
 if __name__ == "__main__":

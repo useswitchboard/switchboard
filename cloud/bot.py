@@ -16,14 +16,20 @@ RELAY_DIR = os.path.join(ROOT, "relay")
 WAIT_PY = os.path.join(ROOT, "platforms", "claude", "run", "wait.py")
 GROK_AVATAR = os.path.join(ROOT, "cloud", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
 DUET_AVATAR = os.path.join(ROOT, "cloud", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
-CHATGPT_AVATAR = os.path.join(ROOT, "cloud", "static", "chatgpt-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
-AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Muse": "muse", "ChatGPT": "chatgpt"}   # Muse: no generated picture (its own comes with SB identity)
+CODEX_AVATAR = os.path.join(ROOT, "cloud", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
+DOT_AVATAR = os.path.join(ROOT, "cloud", "static", "dot-avatar.png")   # Dot's default look (Blossie), from ChatGPT's own assets
+# A ChatGPT sign-in is "ChatGPT"; the chat that sets the bot up makes it Codex (a Work chat) or Dot (cloud/app.py tells
+# them apart by User-Agent), like Claude Duet does for Claude.
+CHATGPT_KINDS = {"codex": "Codex", "dot": "Dot"}
+AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Muse": "muse", "ChatGPT": "chatgpt",
+                  "Codex": "codex", "Dot": "dot"}   # Muse: no generated picture (its own comes with SB identity)
 READY_FILE = "cloud_ready.json"
 WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connector proxy ends calls at ~300 s
 # ChatGPT (Codex and Dot) ends a connector call at ~120 s, pings or not ("MCP request timed out", tested 2026-12-14),
 # and has no MCP_TOOL_TIMEOUT to report: its next_events waits this long, with no CHECK_TIMEOUT.
 CHATGPT_WAIT = int(os.environ.get("CLOUD_CHATGPT_WAIT", "90"))
-SESSION_AGENTS = ("Claude", "Claude Duet", "ChatGPT")   # a session runs the bot (router_setup), and is watched
+CHATGPT_AGENTS = ("ChatGPT", "Codex", "Dot")
+SESSION_AGENTS = ("Claude", "Claude Duet") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
 # Claude Code cuts a connector call at 60 s unless the session's MCP_TOOL_TIMEOUT says otherwise, and a session sees a
 # changed environment variable only once Claude Code gives it a new machine. So next_events waits WAIT_SHORT until the
 # router reports MCP_TOOL_TIMEOUT (CHECK_TIMEOUT), asks again every RECHECK_S while it's short, and drops back to short
@@ -305,7 +311,7 @@ class Bot:
         """One line for the owner's /mybots: which agent answers, and whether it's listening right now."""
         if not self.agent: return "no agent connected yet"
         if self.agent not in SESSION_AGENTS: return f"{self.agent} connected"
-        name = DUET if self.duet() else ("ChatGPT" if self.agent == "ChatGPT" else "Claude")
+        name = DUET if self.duet() else (self.agent if self.agent in CHATGPT_AGENTS else "Claude")
         if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return f"{name} connected, setting up…"
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
@@ -348,12 +354,13 @@ class Bot:
         agent: the relay's own owner-claim setup then leaves them alone). Grok Bot, Duet and ChatGPT use their own
         mark, never a generated picture; Claude gets the relay's generated Claude avatar."""
         if agent == "Claude" and self.duet(): agent = DUET   # Duet signs in as Claude; its router_setup says it's Duet
+        if agent == "ChatGPT" and self.chatgpt_kind(): agent = CHATGPT_KINDS[self.chatgpt_kind()]   # likewise Codex, Dot
         plat = AGENT_PLATFORM.get(agent)
         if not plat: return
         self.agent = agent
         I = self.R.identity
         I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
-        own = {"duet": DUET_AVATAR, "chatgpt": CHATGPT_AVATAR}.get(plat)
+        own = {"duet": DUET_AVATAR, "chatgpt": CODEX_AVATAR, "codex": CODEX_AVATAR, "dot": DOT_AVATAR}.get(plat)
         if plat == "grokbot":   # the Bot's own picture (its identity tool uploads it, cloud/grokbot.py), else Grok Bot's mark
             I.own_avatar = lambda: self._own_avatar() or GROK_AVATAR
             I.set_avatar = lambda force_generate=False: self._upload_photo(open(I.own_avatar(), "rb").read())
@@ -495,7 +502,7 @@ class Bot:
         if self.agent == "Muse":
             return ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
                     "I'll message you here when I'm ready.")
-        if self.agent == "ChatGPT":   # its sign-in ends in ChatGPT's Plugins page, not in a chat waiting for "done"
+        if self.agent in CHATGPT_AGENTS:   # its sign-in ends in ChatGPT's Plugins page, not in a chat waiting for "done"
             return ("⏳ Almost there: in ChatGPT, open a Work chat (or Dot) and say: Start Switchboard. "
                     "I'll message you here when I'm ready.")
         if self.agent:
@@ -712,6 +719,19 @@ class Bot:
         uid = self.owner() or self.creator_fn()
         return [(str(uid), "Owner")] if uid else []
 
+    def chatgpt_kind(self):
+        """"codex" or "dot": which ChatGPT chat runs this bot (set at router_setup), else None."""
+        k = self.R.router.config_().get("chatgpt")
+        return k if k in CHATGPT_KINDS else None
+
+    def chatgpt_seen(self, kind):
+        """The ChatGPT chat that runs this bot polled: once, a bot set up before Codex and Dot were told apart takes
+        the name and picture of the one that runs it."""
+        if self.chatgpt_kind() or kind not in CHATGPT_KINDS: return
+        if not str(self.R.router.config_().get("session_id") or "").startswith(bots.CHATGPT_SESSION): return
+        with self.R.state.editing(self.R.state.ROUTER) as r: r["chatgpt"] = kind
+        self.set_agent("ChatGPT")
+
     def duet(self):
         """Claude Duet answers this bot (woken by its waker session) instead of a Claude Code session."""
         return self.R.router.duet()
@@ -723,8 +743,9 @@ class Bot:
     def watch_after(self):
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
 
-    def t_router_setup(self, session_id, agent=None, take_over=False):
+    def t_router_setup(self, session_id, agent=None, take_over=False, name=None):
         R = self.R
+        kind = str(agent or "").lower() if str(agent or "").lower() in CHATGPT_KINDS else None   # set by cloud/app.py only
         duet = str(agent or "").lower() == "duet"
         sid = (session_id or "duet") if duet else session_id
         current = R.router.config_().get("session_id")
@@ -752,6 +773,16 @@ class Bot:
         if duet:
             self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
             with R.state.editing(LEGACY_FILE) as w: w["waker_setup"] = int(time.time())   # set up with the waker's card
+        elif kind:
+            with R.state.editing(R.state.ROUTER) as r: r["chatgpt"] = kind
+            self.set_agent("ChatGPT")   # the bot's name and picture become Codex's or Dot's
+            own = " ".join(str(name or "").split())[:64] if kind == "dot" else ""   # Dot's own name, as its profile shows it
+            path = os.path.join(self.dir, "name.txt")
+            try: had = open(path, encoding="utf-8").readline().strip()
+            except OSError: had = ""
+            if own and own != had:
+                with open(path, "w", encoding="utf-8") as f: f.write(own + "\n")
+                self.apply_identity()
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
         self.became_ready()
         if str(sid).startswith(bots.CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
@@ -897,8 +928,10 @@ class Bot:
                     self._owner_alert("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       "To restart it, tell Claude Duet: restart Switchboard")
                 elif str(sid).startswith(bots.CHATGPT_SESSION):
-                    self._owner_alert("⚠️ ChatGPT stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      "To restart it, open the ChatGPT chat that runs it (a Work chat, or Dot) and send: continue")
+                    who, where = {"dot": ("Dot", "open Dot in ChatGPT"), "codex": ("Codex", "open the ChatGPT Work chat that runs it")}.get(
+                        self.chatgpt_kind(), ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, or Dot)"))
+                    self._owner_alert(f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
+                                      f"To restart it, {where} and send: continue")
                 else:
                     self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, open https://claude.ai/code/{sid} and send: resume")
@@ -907,7 +940,7 @@ class Bot:
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = True
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router down, owner alerted (once)")
         elif not down and r.get("back_pending") and self.seen():   # a real poll, not just a fresh start after a deploy
-            back = "Claude Duet" if self.duet() else ("ChatGPT" if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
+            back = "Claude Duet" if self.duet() else (CHATGPT_KINDS.get(self.chatgpt_kind(), "ChatGPT") if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
             try: self._owner_alert(f"✅ {back} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None)

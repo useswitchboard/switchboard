@@ -659,7 +659,9 @@ class H(BaseHTTPRequestHandler):
         key = (grant["id"], self.headers.get("Mcp-Session-Id") or "")
         if platform == "chatgpt" and ("session_id" in args or name == "router_setup"):
             args["session_id"] = chatgpt_session(args.get("session_id"))
+            if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
             p = dict(p, arguments=args)
+        elif name == "router_setup": args.pop("name", None)   # a name is Dot's only
         if platform in ("claude", "grokbot", "chatgpt") and name in bots.ACCOUNT_TOOLS:
             return self.tool_call(Account(grant), mid, p, platform, (grant["user"], None))
         sessions = platform in SESSION_PLATFORMS   # one session per bot, chosen with router_setup
@@ -771,6 +773,8 @@ class H(BaseHTTPRequestHandler):
         t0 = time.time()
         try:
             ping()
+            if platform == "chatgpt" and name == "next_events" and hasattr(tenant, "chatgpt_seen"):
+                tenant.chatgpt_seen(chatgpt_kind(self.headers.get("User-Agent")))   # a loop from before Codex/Dot were told apart
             out = tenant.call_tool(name, args, ping, platform)
             content = out if isinstance(out, list) else [{"type": "text", "text": str(out)}]
             res = {"content": content}
@@ -790,6 +794,12 @@ class H(BaseHTTPRequestHandler):
 
 SESSIONS = {}   # (grant id, Mcp-Session-Id) -> the bot that MCP session used last: its calls without `bot` go there
 SESSION_PLATFORMS = ("claude", "chatgpt")   # an agent session runs a bot and sets it up with router_setup
+
+
+def chatgpt_kind(user_agent):
+    """Which ChatGPT chat calls: "codex" for a Work chat (its MCP client is "openai-mcp (Codex)"), else "dot" (plain
+    "openai-mcp", as Dot's calls came in 2026-12-15)."""
+    return "codex" if "(codex)" in str(user_agent or "").lower() else "dot"
 
 
 def chatgpt_session(session_id):

@@ -25,7 +25,16 @@ flowchart TB
     chat -- "send" --> mcp -- replies --> tg
 ```
 
-**Which agent.** ChatGPT's connector registers `https://chatgpt.com/connector/oauth/<id>` as its OAuth callback (client name "ChatGPT"), so its tokens are marked `chatgpt` (`_platform_of` in `cloud/oauth.py`). The sign-in page and the manager bot say ChatGPT, and the bot takes the name ChatGPT and its mark as its picture (`cloud/static/chatgpt-avatar.png`, never a generated one). Codex chats and Dot share that callback, so Switchboard can't tell them apart from the sign-in: both are "ChatGPT". (Their MCP client info differs: `openai-mcp (Codex)` from Work chats.)
+**Which agent.** ChatGPT's connector registers `https://chatgpt.com/connector/oauth/<id>` as its OAuth callback (client name "ChatGPT"), so its tokens are marked `chatgpt` (`_platform_of` in `cloud/oauth.py`). The sign-in page and the manager bot say ChatGPT. Codex chats and Dot share that callback, so the sign-in can't tell them apart: both are "ChatGPT".
+
+**Codex or Dot.** Their MCP clients differ: a Work chat's calls come with User-Agent `openai-mcp/1.0.0 (Codex)`, Dot's with plain `openai-mcp/1.0.0` (seen 2026-12-15). `router_setup` from a ChatGPT token gets `agent` "codex" or "dot" from that header (`chatgpt_kind` in `cloud/app.py`; the model can't pass it), and the bot takes that one's name and picture, as a Duet bot takes Claude Duet's:
+
+| Chat | Bot name | Bot picture |
+|---|---|---|
+| Codex (Work chat) | Codex | the Codex mark on white (`cloud/static/codex-avatar.png`) |
+| Dot | Dot's own name: `router_setup` takes `name` from Dot only (its profile name; ChatGPT lets the user rename a Dot); "Dot" without one | Blossie, Dot's default look, from ChatGPT's own assets (`cloud/static/dot-avatar.png`) |
+
+Dot's picture can be changed in ChatGPT (a set of characters, or a custom one), but Dot can't see which one it has, or get the image, so the bot always shows the default. A bot whose loop started before this (agent still "ChatGPT") takes the right one at its chat's next `next_events` call (`chatgpt_seen` in `cloud/bot.py`). Never a generated picture.
 
 **Nothing wakes a ChatGPT chat.** ChatGPT has no hooks, no background commands and no channels, so the chat must hold the loop inside its own turn: call `next_events`, handle the ANSWER block, call it again at once. While its turn runs, the bot answers; when the turn ends, it doesn't. The guide in `next_events`' description (`Loop (ChatGPT)` in `cloud/guides.py`) tells it never to end the turn, and the watchdog DMs the owner when the loop stops, with how to restart it (send "continue" in that chat).
 
