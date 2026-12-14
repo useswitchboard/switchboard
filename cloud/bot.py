@@ -26,6 +26,7 @@ WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connecto
 WAIT_SHORT = int(os.environ.get("CLOUD_WAIT_SHORT", "50"))
 RECHECK_S = int(os.environ.get("CLOUD_TIMEOUT_RECHECK", "600"))
 TIMEOUT_FILE = "client_timeout.json"
+LEGACY_FILE = "legacy_update.json"   # a Duet still on forward_worker_message: its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
@@ -278,7 +279,7 @@ class Bot:
         from cloud.grokbot import GROK_FILE
         from cloud.muse import MUSE_FILE
         R, st = self.R, self.R.state
-        for f in (st.ROUTER, st.ROUTES, READY_FILE, TIMEOUT_FILE, GROK_FILE, MUSE_FILE):
+        for f in (st.ROUTER, st.ROUTES, READY_FILE, TIMEOUT_FILE, LEGACY_FILE, GROK_FILE, MUSE_FILE):
             if os.path.exists(st.path(f)): os.remove(st.path(f))
         self.grok.P.WEBHOOK = None
         self.muse.on, self.muse.bell = False, None
@@ -776,6 +777,7 @@ class Bot:
         kind = words[0].upper() if words else ""
         if kind not in self.LEGACY_KINDS:
             raise ValueError("the first line must start with REPLY, PROGRESS, SKIP or CLAIM and the chat. Nothing was sent.")
+        self._legacy_update()
         if kind == "SUMMARY": return "ok"   # a router's hand-over to a successor: one session answers every chat now
         if kind == "SKIP" and len(words) < 2: return "skipped"
         if len(words) < 2: raise ValueError(f"{kind} needs the chat on its first line. Nothing was sent.")
@@ -799,6 +801,27 @@ class Bot:
         pic = next((d for n, d in files if n.lower().endswith((".png", ".jpg", ".jpeg"))), None)
         if not pic: raise ValueError("no FILE: photo.png base64 block (the photo must be a PNG or JPEG)")
         return self.t_set_group_photo(group, base64.b64encode(pic).decode())
+
+    DUET_UPDATE = ("🔄 **Switchboard update: one step needed**\n\n"
+                   "Paste this in **#switchboard-router** in Claude Duet:\n```\nSet up " + guides.SETUP_LINK + "\n```\n"
+                   "Without it, the connection won't work properly.")
+
+    def _legacy_update(self):
+        """A Claude Duet set up before this server still answers through forward_worker_message: its owner is asked,
+        once, to paste the setup link again, which moves it to today's tools."""
+        if not self.duet(): return
+        R = self.R
+        if R.state.read_json(LEGACY_FILE, {}).get("sent"): return
+        owner = self.owner()
+        if not owner: return
+        with R.state.editing(LEGACY_FILE) as w:
+            if w.get("sent"): return
+            w["sent"] = int(time.time())
+        try: R.telegram.send(owner, self.DUET_UPDATE, claim_pending=False)
+        except Exception as e:
+            with R.state.editing(LEGACY_FILE) as w: w.pop("sent", None)
+            self.log("duet: update DM failed:", type(e).__name__); return
+        self.log("duet: owner asked to set up again (answers through forward_worker_message)")
 
     def _ours(self, out):
         """ours(), and every Switchboard call in ACTIONS names this bot ("bot": "@x"), so it reaches this bot even from

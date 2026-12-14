@@ -30,10 +30,9 @@ GROK_FILE = "grok.json"
 HOSTS = tuple(h.strip().lower() for h in os.environ.get("CLOUD_WEBHOOK_HOSTS", "cursor.sh,cursor.com").split(",") if h.strip())
 PROMPTS = {"setup": "grokbot/cloud_setup", "routine": "grokbot/cloud_routine"}
 VERSION = 2   # 2: one routine answers every chat (the ANSWER block). A routine set up before that gets the owner a DM
-UPDATE = ("🔄 Switchboard updated how Grok Bot answers this bot: one Bot now answers every chat, the DM and every group.\n\n"
-          "To finish, paste this in the Grok Bot you set Switchboard up in:\nSet up " + guides.SETUP_LINK + "\n\n"
-          "Until then, messages to the bot wait, and it answers them once it's set up.\n\n"
-          "The Bots Switchboard made for each group aren't used anymore: you can delete them in the Grok Bot app.")
+UPDATE = ("🔄 **Switchboard update: one step needed**\n\n"
+          "Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + "\n```\n"
+          "Until then I can't answer. Messages wait, and I'll answer them right after.")
 _lock = threading.Lock()
 UPLOAD_TTL = 600            # the picture link works once, for 10 minutes
 MAX_PICTURE = 1024 * 1024   # the server's limit for any body but a Muse's

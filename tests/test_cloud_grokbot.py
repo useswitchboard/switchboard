@@ -255,7 +255,7 @@ class TestCloudGrokBot(unittest.TestCase):
         t.grok.start(); t.grok.start()
         sent = tg.by("3001", "sendRichMessage")[n:]
         self.assertEqual(len(sent), 1); self.assertIn("https://cloud.test/setup.md", sent[0]["rich_message"])
-        self.assertEqual(sent[0]["chat_id"], "52"); self.assertIn("messages to the bot wait", sent[0]["rich_message"])
+        self.assertEqual(sent[0]["chat_id"], "52"); self.assertIn("Messages wait", sent[0]["rich_message"]); self.assertIn("```", sent[0]["rich_message"])
         # its old routine can't read today's events: they wait, and go to the new routine once it's set up
         self.assertIsNot(t.R.events.EMIT_SINK, P.deliver)
         n = len(router.posts)
