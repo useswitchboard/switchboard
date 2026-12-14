@@ -105,7 +105,7 @@ def _run():
     app.boot()
     srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
-    assert app.TENANTS == {}
+    assert app.BOTS == {}
     mhook_hdr = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
 
     # two people create bots through the manager bot
@@ -113,9 +113,9 @@ def _run():
         upd = {"update_id": 1, "managed_bot": {"user": {"id": user, "first_name": "U"}, "bot": {"id": int(bot), "username": f"bot{bot}"}}}
         assert _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(upd).encode(), mhook_hdr)[0] == 200
     for _ in range(100):
-        if len(app.TENANTS) == 2 and all(t.username for t in app.TENANTS.values()) and len(tg.by("1000", "sendMessage")) >= 2: break
+        if len(app.BOTS) == 2 and all(t.username for t in app.BOTS.values()) and len(tg.by("1000", "sendMessage")) >= 2: break
         time.sleep(0.1)
-    assert set(app.TENANTS) == {"2001", "2002"}
+    assert set(app.BOTS) == {"2001", "2002"}
     # the webhook comes before the slow setup (privacy, commands, profile): a new bot's first /start isn't missed
     slow = ("setMySettings", "setMyCommands")
     _until(lambda: all(m in [m for b, m, _ in tg.calls if b == "2001"] for m in slow + ("setWebhook",)))
@@ -129,7 +129,7 @@ def _run():
 
     # owner 42 messages their bot before any agent is set up: the bot says so and takes nothing. Each bot is its
     # creator's from the start (no claim step)
-    t1, t2 = app.TENANTS["2001"], app.TENANTS["2002"]
+    t1, t2 = app.BOTS["2001"], app.BOTS["2002"]
     assert "ready to talk" in onboard["42"] and "Then message" not in onboard["42"]
     dm = {"update_id": 5, "message": {"message_id": 1, "date": int(time.time()), "chat": {"id": 42, "type": "private"},
                                       "from": {"id": 42, "first_name": "Ann"}, "text": "/start"}}
@@ -260,7 +260,7 @@ def _run():
     assert "echo" not in first and "Bash" not in first, first
     ne = next(t for t in t1.tools() if t["name"] == "next_events")
     assert "echo ${MCP_TOOL_TIMEOUT:-0}" in ne["description"]
-    tm = app.tenant_mod if hasattr(app, "tenant_mod") else sys.modules["cloud.tenant"]
+    tm = app.bot_mod if hasattr(app, "bot_mod") else sys.modules["cloud.bot"]
     t1.set_client_timeout("0")
     assert t1.wait_limit() == tm.WAIT_SHORT and not t1.needs_timeout_check()
     with t1.R.state.editing(tm.TIMEOUT_FILE) as x: x["at"] -= tm.RECHECK_S + 1
@@ -303,8 +303,8 @@ def _run():
     assert not app.AUTH.bot_deleted("2002")
     tg.deleted.add("2002")
     assert app.AUTH.bot_deleted("2002")
-    app.forget_tenant("2002")
-    assert set(app.TENANTS) == {"2001"} and "2002" not in app._registry() and t2.stopped
+    app.forget_bot("2002")
+    assert set(app.BOTS) == {"2001"} and "2002" not in app._registry() and t2.stopped
     assert app.AUTH.check(f"Bearer {tok43}") is None and app.AUTH.check(f"Bearer {tok42}") == ("42", "2001")
     assert app.AUTH.creator("2002") is None and not os.path.exists(t2.dir)
     assert _post(f"{base}/tg/2002/{t2.webhook_path}", b"{}")[0] == 404
@@ -312,8 +312,8 @@ def _run():
     for bad in ("..", "../_cloud", "a/b", "", "wa/../.."):
         try: app._bot_dir(bad); raise AssertionError(bad)
         except ValueError: pass
-    assert app.start_tenant("..") is None and app.start_wa_tenant("wa/../..") is None
-    app.forget_tenant("../_cloud")
+    assert app.start_bot("..") is None and app.start_wa_bot("wa/../..") is None
+    app.forget_bot("../_cloud")
     assert os.path.isdir(app.CLOUD_DIR)
     assert _post(f"{base}/mcp", b"{}", {"Authorization": f"Bearer {tok43}"})[0] == 401
     srv.shutdown()
@@ -355,13 +355,13 @@ def _run_entry():
     mgr({"update_id": 3, "message": {"chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "text": f"/start login_{nonce}"}})
     assert sent()[-1]["text"].startswith("Let's create a new Telegram bot for Claude") and poll()["status"] == "waiting_bot"
     mgr({"update_id": 4, "managed_bot": {"user": {"id": 50}, "bot": {"id": 3001, "username": "bot3001"}}})
-    _until(lambda: "3001" in app.TENANTS)
+    _until(lambda: "3001" in app.BOTS)
     time.sleep(0.3)
     assert not [m["text"] for m in sent()[n:] if m["chat_id"] == "50" and not m["text"].startswith("Let's create")]   # the manager stays quiet
     assert not any("Approve" in m.get("reply_markup", "") for m in sent()[n:])   # no separate approval
     assert not any("add a custom connector" in m["text"] for m in sent()[n:])   # no "add the connector" step: it's under way
     # Telegram opens the new bot and sends /start: it says what's happening and where to go
-    t3 = app.TENANTS["3001"]
+    t3 = app.BOTS["3001"]
     _post(f"{base}/tg/3001/{t3.webhook_path}", json.dumps({"update_id": 1, "message": {"message_id": 1, "date": int(time.time()),
           "chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "text": "/start"}}).encode(),
           {"X-Telegram-Bot-Api-Secret-Token": t3.webhook_secret, "Content-Type": "application/json"})
@@ -428,7 +428,7 @@ def _run_entry():
     btn = json.loads(sent()[-1]["reply_markup"])["inline_keyboard"][0][0]
     assert btn["url"].startswith("https://t.me/newbot/bot1000/grokbot_") and btn["url"].endswith("_bot?name=GrokBot")
     mgr({"update_id": 8, "managed_bot": {"user": {"id": 60}, "bot": {"id": 3002, "username": "bot3002"}}})
-    _until(lambda: "3002" in app.TENANTS)
+    _until(lambda: "3002" in app.BOTS)
     time.sleep(0.3)
     msgs = [m["text"] for m in sent() if m["chat_id"] == "60"]
     assert not msgs[-1].startswith("✅") and "Let's create" in msgs[-1]
@@ -452,7 +452,7 @@ def _until(cond):
 
 
 def _run_forget():
-    """CLOUD_FORGET deletes the named tenants at boot (a Telegram bot and a WhatsApp tenant) and keeps the rest."""
+    """CLOUD_FORGET deletes the named bots at boot (a Telegram bot and a WhatsApp agent) and keeps the rest."""
     tg = FakeTG(); d = tempfile.mkdtemp()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
     env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=d,
@@ -469,7 +469,7 @@ def _run_forget():
                    "tokens": {"h1": {"bot": "3001"}, "h2": {"bot": "3002"}, "h3": {"bot": "wa77"}}}, f)
     app.boot()
     try:
-        assert set(app.TENANTS) == {"3002"} and set(app._registry()) == {"3002"}
+        assert set(app.BOTS) == {"3002"} and set(app._registry()) == {"3002"}
         assert app._wa_agents() == {"78": "wa78"}
         assert app.AUTH.creator("3001") is None and app.AUTH.creator("3002") == "6"
         # tokens from before grants were migrated: each now has a grant holding its bot, and only 3002's is left
@@ -477,7 +477,7 @@ def _run_forget():
         assert {b for t in d_["tokens"].values() for b in d_["grants"][t["grant"]]["bots"]} == {"3002"}
         assert not os.path.exists(os.path.join(app.BASE, "bots", "3001")) and not os.path.exists(os.path.join(app.BASE, "bots", "wa77"))
     finally:
-        for t in app.TENANTS.values(): t.stop()
+        for t in app.BOTS.values(): t.stop()
 
 
 if __name__ == "__main__":

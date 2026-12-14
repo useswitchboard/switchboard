@@ -1,6 +1,6 @@
 # The relay (`relay/`)
 
-Switchboard's messaging core, shared by every platform: all the Telegram (and WhatsApp) logic, the reply tools, and the Claude router's planner. Switchboard Cloud runs one copy of it per bot ([cloud/tenant.py](../cloud/tenant.py)) and exposes its tools through the cloud's MCP connector ([cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md)). Stdlib only; never prints or logs the bot token. Each platform's own event sink and helpers live in `platforms/<id>/run/`.
+Switchboard's messaging core, shared by every platform: all the Telegram (and WhatsApp) logic, the reply tools, and the Claude router's planner. Switchboard Cloud runs one copy of it per bot ([cloud/bot.py](../cloud/bot.py)) and exposes its tools through the cloud's MCP connector ([cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md)). Stdlib only; never prints or logs the bot token. Each platform's own event sink and helpers live in `platforms/<id>/run/`.
 
 | Module | What it does |
 |---|---|
@@ -21,7 +21,7 @@ How each platform uses it: see [platforms/README.md](../platforms/README.md).
 
 ## The tools (`server.py`)
 
-Each bot's copy of `server.py` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The cloud lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `cloud/tenant.py`). It adds `next_events` and the account's `bots` and `add_bot` (`cloud/bots.py`), gives every bot's tool an optional `bot` argument (one connector may run several bots), and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. A Grok Bot gets only the reply tools, plus its own routing tools (`cloud/grokbot.py`); a Muse reaches the same code through `POST /muse/<command>` (`cloud/muse.py`).
+Each bot's copy of `server.py` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The cloud lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `cloud/bot.py`). It adds `next_events` and the account's `bots` and `add_bot` (`cloud/bots.py`), gives every bot's tool an optional `bot` argument (one connector may run several bots), and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. A Grok Bot gets only the reply tools, plus its own routing tools (`cloud/grokbot.py`); a Muse reaches the same code through `POST /muse/<command>` (`cloud/muse.py`).
 
 Events reach the router through `inbox.jsonl`: `event_sink` appends each event as one JSON line, and the cloud's `next_events` turns new ones into the router's tool calls with `platforms/claude/run/wait.py`.
 

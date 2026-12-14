@@ -1,8 +1,8 @@
-"""Where events go. Each bot's sink is set by the cloud (cloud/tenant.py); relay code calls emit()."""
+"""Where events go. Each bot's sink is set by the cloud (cloud/bot.py); relay code calls emit()."""
 import json, sys
 
 EMIT_SINK = None
-OBSERVER = None   # the cloud's analytics (cloud/tenant.py): observe(kind, d) for each event, never changes delivery
+OBSERVER = None   # the cloud's analytics (cloud/bot.py): observe(kind, d) for each event, never changes delivery
 
 
 def observe(kind, d):

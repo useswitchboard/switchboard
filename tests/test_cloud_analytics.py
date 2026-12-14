@@ -55,7 +55,7 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         return [e for e in self.an.sent if name is None or e["event"] == name]
 
     def group_msg(self, uid, text):
-        t = self.app.TENANTS[BOT]; self.n += 1
+        t = self.app.BOTS[BOT]; self.n += 1
         T._post(f"{self.base}/tg/{BOT}/{t.webhook_path}", json.dumps({"update_id": self.n, "message": {
             "message_id": self.n, "date": int(time.time()), "chat": {"id": GROUP, "type": "supergroup", "title": "Shop staff"},
             "from": {"id": uid, "first_name": "Staff"}, "text": text}}).encode(),

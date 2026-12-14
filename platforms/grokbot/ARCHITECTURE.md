@@ -29,7 +29,7 @@ The bookkeeping is code, not prompt: the cloud handles system events, `/status`,
 
 | Component | Where it runs | Role |
 |---|---|---|
-| `cloud/tenant.py` | the cloud | One bot: its Telegram webhook and its own copy of `relay/`, with the same access rules, typing indicator, Thinking…, loop guards and owner commands as on Claude. |
+| `cloud/bot.py` | the cloud | One bot: its Telegram webhook and its own copy of `relay/`, with the same access rules, typing indicator, Thinking…, loop guards and owner commands as on Claude. |
 | `cloud/grokbot.py` | the cloud | GrokBot's side of a bot: loads `run/sink.py` as the event sink once the routine's webhook is set, signs every POST, and offers the setup tools (below). Until then, a DM gets "⏳ Connecting Grok Bot to me…". |
 | `run/sink.py` (the bot's copy) | the cloud | Answers `/status` itself, and POSTs `{"bot": "@<bot>", "answer": "<ANSWER block>"}` for every message and group task. System events, `/new` and `/stop` only update the chats and their history (`relay/router.py`), with no wake. If the POST fails 3 times, the cloud answers Telegram with an error, so Telegram sends the update again. |
 | The connector | the cloud | The reply tools (`send`, `progress`, `skip`, `claim`, `edit`, `react`, `fetch_image`, `fetch_file`, `set_group_description`) and the setup tools (`prompt`, `webhook_key`, `set_router_webhook`). Every tool takes an optional `bot`, so one connector can run several bots. A reply can only go to a chat that reached the bot. `webhook_key` returns a key once, when it issues it; no tool returns a webhook URL. |

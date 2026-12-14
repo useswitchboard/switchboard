@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Turns the bot's new inbox.jsonl events into the ANSWER block for its one session. Used by the cloud's next_events
-(cloud/tenant.py), which waits for new lines and then calls collect, items_for and output:
+(cloud/bot.py), which waits for new lines and then calls collect, items_for and output:
 - collect batches a burst: after the first new line it keeps waiting while more arrive, and closes the batch after a
   quiet gap of RELAY_BATCH_SECS (default 4), or RELAY_UNFINISHED_SECS (default 9) when the last message looks
   unfinished, capped at RELAY_BATCH_MAX seconds (default 25);

@@ -25,7 +25,7 @@ the /muse endpoints (cloud/muse.py). A refreshed token keeps its agent.
 
 Log in with WhatsApp (Claude and Grok Bot; Muse is built into WhatsApp): WhatsApp has no manager bot, so the page also
 shows an 8-digit code. Sent to your agent in WhatsApp, the agent names the app and its host, and the owner's "yes" reply
-is the approval (cloud/wa_tenant.py). It binds the token to that agent's tenant.
+is the approval (cloud/wa_bot.py). It binds the token to that agent's tenant.
 Only an agent's creator can write to it, so the code's sender owns the agent. A tenant gets a few wrong codes per
 10 minutes (approve_code); the code works once and for 10 minutes.
 
@@ -64,10 +64,10 @@ ASSET_V = hashlib.sha256(b"".join(open(os.path.join(_STATIC, f), "rb").read() fo
 
 
 class OAuth:
-    def __init__(self, state_dir, public_url, tenants_fn, log, manager_token=None, default_bot=None, on_new_bot=None, on_connected=None,
+    def __init__(self, state_dir, public_url, bots_fn, log, manager_token=None, default_bot=None, on_new_bot=None, on_connected=None,
                  whatsapp=False, manage=None):
         self.file = os.path.join(state_dir, "oauth.json")
-        self.public, self.tenants_fn, self.log = public_url, tenants_fn, log
+        self.public, self.bots_fn, self.log = public_url, bots_fn, log
         self.default_bot = str(default_bot) if default_bot else None   # for tokens issued before tokens named a bot
         self.on_new_bot = on_new_bot
         self.on_connected = on_connected
@@ -135,7 +135,7 @@ class OAuth:
     def bots_for(self, uid):
         """(bot_id, username) of the bots this Telegram user may connect."""
         out = []
-        for bid, t in self.tenants_fn().items():
+        for bid, t in self.bots_fn().items():
             owner = t.owner()
             if owner == uid or (not owner and self.creator(bid) == uid): out.append((bid, t.username or bid))
         return out
@@ -727,7 +727,7 @@ class OAuth:
 </div>
 <script src="/assets/wa-guide.js?v={ASSET_V}" defer></script>"""
 
-    def approve_tenant(self, nonce, page, bot_id, user):
+    def approve_bot(self, nonce, page, bot_id, user):
         """The sign-in page's WhatsApp key was pasted and its agent connected: approve that sign-in for this tenant
         (holding the key is full control of the agent). Returns the agent, or None (expired, or another agent's)."""
         lg = self.logins.get(nonce or "")

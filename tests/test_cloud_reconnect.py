@@ -50,7 +50,7 @@ class TestReconnect(unittest.TestCase):
                                                              "message": {"chat": {"id": U}, "message_id": 9}}})
         else:
             self.mgr({"update_id": 3, "managed_bot": {"user": {"id": U}, "bot": {"id": 3001, "username": "bot3001"}}})
-            T._until(lambda: "3001" in self.app.TENANTS)
+            T._until(lambda: "3001" in self.app.BOTS)
         poll = lambda: json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())
         got = {}
         T._until(lambda: got.update(poll()) or got.get("go"))   # the page gets its redirect once
@@ -63,7 +63,7 @@ class TestReconnect(unittest.TestCase):
         return T._mcp(self.base, tok, "tools/call", {"name": name, "arguments": a})["result"]["content"][0]["text"]
 
     def dm(self, text):
-        t = self.app.TENANTS["3001"]; self.n += 1
+        t = self.app.BOTS["3001"]; self.n += 1
         T._post(f"{self.base}/tg/3001/{t.webhook_path}", json.dumps({"update_id": self.n, "message": {
             "message_id": self.n, "date": int(time.time()), "chat": {"id": U, "type": "private"},
             "from": {"id": U, "first_name": "Ann"}, "text": text}}).encode(),
@@ -78,7 +78,7 @@ class TestReconnect(unittest.TestCase):
         self.call(tok, "router_setup", session_id="session_A")
         self.dm("hello")
         self.assertIn("ANSWER", self.call(tok, "next_events", wait_s=2, mcp_tool_timeout="2400000"))
-        t = self.app.TENANTS["3001"]
+        t = self.app.BOTS["3001"]
         self.assertEqual(self.bot_says().count("🟢 I'm ready. Claude is listening: say hi!"), 1)
         return t
 

@@ -1,7 +1,7 @@
 """A WhatsApp tenant: one WhatsApp agent in the shared Switchboard Cloud process. One agent is one bot, like a
 Telegram bot: each is answered by its own agent session.
 
-The same relay copy as a Telegram tenant (cloud/tenant.py), loaded with RELAY_MESSENGER=whatsapp, so the tools and the
+The same relay copy as a Telegram tenant (cloud/bot.py), loaded with RELAY_MESSENGER=whatsapp, so the tools and the
 bot's session don't change. What differs:
 * No webhook: WhatsApp has none. Each agent key gets a poll thread here (relay/wa_handler.loop).
 * The keys are stored, sealed with cloud/keybox.py, in <state dir>/wa_keys.sealed.json: WhatsApp has no way to fetch an
@@ -16,7 +16,7 @@ Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new ke
 import json, os, re, threading, time, traceback
 
 from cloud import keybox, persist
-from cloud.tenant import READY_FILE, Tenant, load_relay
+from cloud.bot import READY_FILE, Bot, load_relay
 
 KEYS_FILE = "wa_keys.sealed.json"
 CODE = re.compile(r"\d{4} ?\d{4}")
@@ -32,7 +32,7 @@ def load_keys(state_dir):
     return [k for k in (keybox.open_(b) for b in boxes) if k]
 
 
-class WATenant(Tenant):
+class WABot(Bot):
     messenger = "whatsapp"
 
     def __init__(self, tid, keys, state_dir, log, since=None):
@@ -165,7 +165,7 @@ class WATenant(Tenant):
     # ------------------------------------------------------------ the agent this tenant answers to
     def set_agent(self, agent):
         """Only the platform: WhatsApp has no API for the agent's name or picture (the user sets them in WhatsApp)."""
-        from cloud.tenant import AGENT_PLATFORM
+        from cloud.bot import AGENT_PLATFORM
         plat = AGENT_PLATFORM.get(agent)
         if not plat: return
         self.agent = agent

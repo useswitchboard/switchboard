@@ -7,7 +7,7 @@ All Telegram behaviour is the relay package's own code (handler, telegram, acces
 * The event sink: every event is appended to $RELAY_STATE_DIR/inbox.jsonl as one JSON line, which the cloud's
   next_events turns into the session's ANSWER blocks (platforms/claude/run/wait.py, relay/router.py).
 
-Switchboard Cloud loads one copy of this module per bot (cloud/tenant.py) and serves its FUNCS and TOOLS on its
+Switchboard Cloud loads one copy of this module per bot (cloud/bot.py) and serves its FUNCS and TOOLS on its
 connector. The tests also drive it through a stdio MCP server (tests/harness/server.py).
 
 Stdlib only. Never prints or logs the bot token.

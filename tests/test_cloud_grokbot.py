@@ -74,8 +74,8 @@ class TestCloudGrokBot(unittest.TestCase):
         # Ann (52) creates a bot through the manager bot
         upd = {"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}}
         _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(upd).encode(), mh)
-        wait_for(lambda: "3001" in app.TENANTS and app.TENANTS["3001"].username, "the tenant")
-        t = app.TENANTS["3001"]
+        wait_for(lambda: "3001" in app.BOTS and app.BOTS["3001"].username, "the tenant")
+        t = app.BOTS["3001"]
         hook_hdr = {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"}
 
         def to_bot(u): return _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(u).encode(), hook_hdr)[0]
@@ -128,11 +128,13 @@ class TestCloudGrokBot(unittest.TestCase):
         tools = _mcp(base, tok, "tools/list")["result"]["tools"]; names = {x["name"] for x in tools}
         self.assertTrue(all(x.get("title") and "readOnlyHint" in x["annotations"] for x in tools))
         self.assertEqual(names, {"send", "progress", "skip", "claim", "edit", "react", "fetch_image", "fetch_file",
-                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook"})
-        self.assertTrue(all("bot" in x["inputSchema"]["properties"] for x in tools))   # one connector, any number of bots
+                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook", "bots", "add_bot"})
+        self.assertTrue(all("bot" in x["inputSchema"]["properties"] for x in tools if x["name"] not in ("bots", "add_bot")))
+        # setup starts by picking this Bot's bot: the connector's one bot, free (no routine answers it yet)
+        self.assertEqual(call(base, tok, "bots")[0], 'BOT {"bot": "@bot3001", "state": "free", "session": "Grok Bot", "connected": true}')
         self.assertTrue(call(base, tok, "next_events")[1])   # not a Grok Bot tool
         setup = call(base, tok, "prompt", name="setup")[0]
-        self.assertIn("@bot3001", setup); self.assertIn("set_router_webhook", setup); self.assertNotIn("cli.py", setup)
+        self.assertIn("Switchboard bots", setup); self.assertIn("add_bot", setup); self.assertIn("set_router_webhook", setup); self.assertNotIn("cli.py", setup)
         routine = call(base, tok, "prompt", name="routine")[0]
         self.assertNotIn("{{", routine); self.assertIn('"bot": "@bot3001"', routine); self.assertIn("OWNER", routine)
 
@@ -147,6 +149,11 @@ class TestCloudGrokBot(unittest.TestCase):
         ready = [m for m in tg.by("3001", "sendMessage") if m["text"] == "🟢 I'm ready. Grok Bot is listening: say hi!"]
         self.assertEqual(len(ready), 1)
         self.assertNotIn(key, json.dumps(_mcp(base, tok, "tools/list")))
+
+        # a second Grok Bot on the same connector sees the bot live, so it gets a new one instead of taking it over
+        self.assertIn('"state": "live"', call(base, tok, "bots")[0])
+        out = call(base, tok, "add_bot")[0]
+        self.assertTrue(out.startswith("CREATE "), out); self.assertIn("t.me/newbot/", out)
 
         # Ann created the bot, so it's hers before she writes (no claim step to spend her first DM on). /start gets the
         # help text (handled in code, no wake); "hello" wakes the router, signed

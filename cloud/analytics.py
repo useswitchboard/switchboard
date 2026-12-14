@@ -31,7 +31,7 @@ _thread = [None]
 _lock = threading.Lock()
 sent = None                # tests: set to a list to keep a copy of every batch sent
 
-# onboarding step texts (cloud/oauth.py step, cloud/tenant.py _first_steps, cloud/app.py on_ready) -> a fixed key
+# onboarding step texts (cloud/oauth.py step, cloud/bot.py _first_steps, cloud/app.py on_ready) -> a fixed key
 _STEPS = (("bot created", "bot_created"), ("picked an existing bot", "picked_existing_bot"),
           ("confirmed the existing bot", "confirmed_existing_bot"), ("opened /mybots", "opened_mybots"),
           ("opened a sign-in link that already went through", "signin_link_reused"),

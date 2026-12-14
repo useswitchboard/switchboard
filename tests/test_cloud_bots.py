@@ -35,7 +35,7 @@ class TestBots(unittest.TestCase):
     def create(self, bot):
         """The person creates a bot through the manager bot (from a link)."""
         self.mgr({"update_id": 3, "managed_bot": {"user": {"id": U}, "bot": {"id": int(bot), "username": f"bot{bot}"}}})
-        T._until(lambda: bot in self.app.TENANTS and self.app.TENANTS[bot].username)
+        T._until(lambda: bot in self.app.BOTS and self.app.BOTS[bot].username)
 
     def login(self):
         """A sign-in from claude.ai that creates bot 5001. Returns the token response."""
@@ -110,9 +110,9 @@ class TestBots(unittest.TestCase):
         self.create("5002")
         out = self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]})
         self.assertEqual(out, 'RUNNING @bot5002\nTITLE "Telegram Claude (@bot5002)"')
-        self.assertEqual(self.app.TENANTS["5002"].agent, "Claude")   # it answers to Claude, as a sign-in's bot would
+        self.assertEqual(self.app.BOTS["5002"].agent, "Claude")   # it answers to Claude, as a sign-in's bot would
         self.assertEqual(self.app.AUTH.grant(f"Bearer {tok}")["bots"], ["5001", "5002"])
-        self.assertEqual(self.app.TENANTS["5001"].R.router.config_()["session_id"], "session_A")
+        self.assertEqual(self.app.BOTS["5001"].R.router.config_()["session_id"], "session_A")
         # the same request again (a wait cut after the tap, say) just finds the bot running here
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]}).splitlines()[0], "ALREADY_RUNNING @bot5002")
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_B", "request": "p_nope"}), "EXPIRED")
@@ -128,14 +128,14 @@ class TestBots(unittest.TestCase):
         self.mgr({"update_id": 6, "callback_query": {"id": "w", "data": rows[0]["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 3}}})
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_C", "request": req["request"]}).splitlines()[0], "RUNNING @bot5001")
         self.assertTrue(self.tg.by("1000", "editMessageText")[-1]["text"].startswith("✅ @bot5001 now runs in that Claude session."))
-        self.assertEqual(self.app.TENANTS["5001"].R.router.config_()["session_id"], "session_C")
+        self.assertEqual(self.app.BOTS["5001"].R.router.config_()["session_id"], "session_C")
         self.assertTrue(self.call(tok, "next_events", {}).startswith("WHICH_BOT"))
         self.assertTrue(self.call(tok, "next_events", {"bot": "@bot5002"}).startswith("CHECK_TIMEOUT"))
         self.assertTrue(self.call(tok, "next_events", {"bot": "bot5001"}).startswith("CHECK_TIMEOUT"))   # "@" optional
         # an MCP session that named its bot keeps it for calls that don't
         self.call(tok, "next_events", {"bot": "@bot5002", "mcp_tool_timeout": "0", "wait_s": 1}, sid="mcp-B")
         self.assertIn(self.call(tok, "next_events", {"wait_s": 1}, sid="mcp-B"), ("NO ACTIONS", "CHECK_TIMEOUT"))
-        self.assertEqual(self.app.TENANTS["5002"].last_poll > 0, True)
+        self.assertEqual(self.app.BOTS["5002"].last_poll > 0, True)
 
         # a bot of theirs this connector can't use yet: listed, but needs their confirmation in Telegram
         self.create("5003")
@@ -161,7 +161,7 @@ class TestBots(unittest.TestCase):
         self.assertEqual(self.app.AUTH.grant(f"Bearer {tok2}")["bots"], ["5001", "5002", "5003"])
 
         # deleting one bot's data takes it out of the grant; the token keeps working for the others
-        self.app.forget_tenant("5003")
+        self.app.forget_bot("5003")
         self.assertEqual(self.app.AUTH.grant(f"Bearer {tok2}")["bots"], ["5001", "5002"])
         self.assertTrue(self.call(tok2, "next_events", {"bot": "@bot5001", "wait_s": 1}))
 
@@ -170,7 +170,7 @@ class TestBots(unittest.TestCase):
         req = json.loads(self.call(tok, "add_bot", {})[7:])
         # another person creating a bot at the same time doesn't land in this connector
         self.mgr({"update_id": 4, "managed_bot": {"user": {"id": U + 5}, "bot": {"id": 5009, "username": "bot5009"}}})
-        T._until(lambda: "5009" in self.app.TENANTS)
+        T._until(lambda: "5009" in self.app.BOTS)
         self.assertTrue(self.call(tok, "add_bot", {"request": req["request"]}).startswith("WAITING"))
         self.assertNotIn("5009", self.app.AUTH.grant(f"Bearer {tok}")["bots"])
         # a request id from another grant is unknown here

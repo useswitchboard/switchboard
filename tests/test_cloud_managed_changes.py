@@ -55,7 +55,7 @@ class TestManagedBotChanges(unittest.TestCase):
         self.n = 100
 
     def tearDown(self):
-        for t in self.app.TENANTS.values(): t.stopped = True
+        for t in self.app.BOTS.values(): t.stopped = True
         self.srv.shutdown(); os.environ.clear(); os.environ.update(self.saved)
 
     # ------------------------------------------------------------ helpers
@@ -93,7 +93,7 @@ class TestManagedBotChanges(unittest.TestCase):
         return T._mcp(self.base, tok, "tools/call", {"name": name, "arguments": a})["result"]["content"][0]["text"]
 
     def dm(self, uid, text):
-        t = self.app.TENANTS[BOT]; self.n += 1
+        t = self.app.BOTS[BOT]; self.n += 1
         T._post(f"{self.base}/tg/{BOT}/{t.webhook_path}", json.dumps({"update_id": self.n, "message": {
             "message_id": self.n, "date": int(time.time()), "chat": {"id": uid, "type": "private"},
             "from": {"id": uid, "first_name": "U"}, "text": text}}).encode(),
@@ -102,12 +102,12 @@ class TestManagedBotChanges(unittest.TestCase):
     def set_up(self):
         """The bot is created (the new-bot path, as before), signed in, claimed by its owner and its router set up."""
         self.managed_bot(OWNER)
-        T._until(lambda: BOT in self.app.TENANTS and self.app.TENANTS[BOT].username)
+        T._until(lambda: BOT in self.app.BOTS and self.app.BOTS[BOT].username)
         T._until(lambda: any("is created" in m for m in self.to_manager(OWNER)))
         tok = self.login(OWNER)
         self.call(tok, "router_setup", session_id="session_A")
         self.dm(OWNER, "/start")   # the owner claims the bot (once it's set up)
-        t = self.app.TENANTS[BOT]
+        t = self.app.BOTS[BOT]
         self.assertEqual(t.owner(), str(OWNER)); self.assertTrue(t.ready())
         return t, tok
 
@@ -133,7 +133,7 @@ class TestManagedBotChanges(unittest.TestCase):
         self.assertEqual(hook["url"], f"https://cloud.test/tg/{BOT}/{t.webhook_path}")
         self.assertEqual(hook["secret_token"], t.webhook_secret)
         T._until(lambda: any(m.startswith("🔑") for m in self.to_manager(OWNER)))
-        self.assertIs(self.app.TENANTS[BOT], t)                                   # the same tenant, state kept
+        self.assertIs(self.app.BOTS[BOT], t)                                   # the same tenant, state kept
         self.assertEqual(len([m for m in self.to_manager(OWNER) if "is created" in m]), 1)   # no second "created"
         # the bot works again: its calls go out with the new token
         before = len(self.tg.with_token(new, "sendMessage"))
@@ -161,7 +161,7 @@ class TestManagedBotChanges(unittest.TestCase):
         self.assertIsNone(self.app.AUTH.agent_of(BOT))
         # a fresh tenant for the new owner, with the new token: theirs from the start (its creator), nobody else allowed,
         # no router or routes
-        t2 = self.app.TENANTS[BOT]
+        t2 = self.app.BOTS[BOT]
         self.assertIsNot(t2, t)
         self.assertEqual(self.app.AUTH.creator(BOT), str(NEW_OWNER))
         a2 = t2.R.access.load()
@@ -175,8 +175,8 @@ class TestManagedBotChanges(unittest.TestCase):
         # the new owner signs in and gets the bot
         tok2 = self.login(NEW_OWNER)
         self.assertEqual(self.app.AUTH.check(f"Bearer {tok2}"), (str(NEW_OWNER), BOT))
-        self.assertEqual(self.call(tok2, "router_setup", session_id="session_N").splitlines()[0], "RUNNING @" + self.app.TENANTS[BOT].username)
-        self.assertEqual(self.app.TENANTS[BOT].R.state.route(str(NEW_OWNER))["id"], "session_N")   # the new owner's DM
+        self.assertEqual(self.call(tok2, "router_setup", session_id="session_N").splitlines()[0], "RUNNING @" + self.app.BOTS[BOT].username)
+        self.assertEqual(self.app.BOTS[BOT].R.state.route(str(NEW_OWNER))["id"], "session_N")   # the new owner's DM
 
 if __name__ == "__main__":
     unittest.main()

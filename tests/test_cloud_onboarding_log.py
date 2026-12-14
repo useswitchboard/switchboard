@@ -36,7 +36,7 @@ class TestOnboardingLog(MC.TestManagedBotChanges):
         self.tg.RequestHandlerClass = RefusingH; self.tg.refuse = {}
         self.logs = []
         cap = lambda *a: self.logs.append(" ".join(str(x) for x in a))
-        self.app.log = cap; self.app.AUTH.log = cap   # tenants get app.log when they start
+        self.app.log = cap; self.app.AUTH.log = cap   # bots get app.log when they start
 
     def lines(self, prefix): return [l for l in self.logs if l.startswith(prefix)]
 
@@ -65,7 +65,7 @@ class TestOnboardingLog(MC.TestManagedBotChanges):
         why = "Forbidden: bot can't initiate conversation with a user"
         self.tg.refuse[(BOT, str(OWNER))] = why   # the creator never started their new bot
         self.managed_bot(OWNER)
-        T._until(lambda: BOT in self.app.TENANTS and self.app.TENANTS[BOT].username)
+        T._until(lambda: BOT in self.app.BOTS and self.app.BOTS[BOT].username)
         tok = self.login(OWNER)
         self.call(tok, "router_setup", session_id="session_A")
         T._until(lambda: self.lines(f"manager → {OWNER} bot ready"))

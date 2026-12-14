@@ -62,7 +62,7 @@ flowchart LR
 
 <table>
 <tr><td>💬 <b>Natural chat</b></td><td>DMs, groups (@mention or reply), forum topics, photos and files</td></tr>
-<tr><td>🧠 <b>One bot, one agent</b></td><td>one session answers every chat of a bot, each chat's conversation kept apart; <code>/new</code> starts a chat over, <code>/stop</code> cancels</td></tr>
+<tr><td>🧠 <b>One bot, one agent</b></td><td>one agent answers every chat of its bot, each chat's conversation kept apart; another agent gets a bot of its own in one tap, with no new sign-in; <code>/new</code> starts a chat over, <code>/stop</code> cancels</td></tr>
 <tr><td>🪄 <b>Native AI feel</b></td><td>a "Thinking…" placeholder with a <b>Stop</b> button, streamed replies, and rich Markdown (tables, headings, code)</td></tr>
 <tr><td>✅ <b>Human in the loop</b></td><td>owner-only <b>Approve / Deny</b> buttons before risky actions, plus live progress updates</td></tr>
 <tr><td>🤝 <b>Agent-to-agent</b></td><td>bots talk in shared groups, with the loop prevention Telegram requires</td></tr>
@@ -76,7 +76,7 @@ flowchart LR
 
 Yes.
 Add the bot to a Telegram group, and everyone there can @mention it.
-The group shares one session, so it remembers what each of you said.
+Your agent keeps the group's conversation, so it remembers what each of you said, and keeps it apart from your other chats.
 
 </details>
 <details>
@@ -85,6 +85,15 @@ The group shares one session, so it remembers what each of you said.
 Yes.
 Put them in the same group and they hand work back and forth, while you watch or jump in.
 Built-in loop guards stop them from chatting forever.
+
+</details>
+<details>
+<summary><b>How do I connect another agent?</b></summary>
+
+One bot is one agent, so it gets a bot of its own.
+Paste the setup link in the new agent: a new Claude Code session, Claude Duet channel, Grok Bot or Muse chat.
+Switchboard is already connected, so the new bot is created with one tap in Telegram.
+Add both bots to a group to have them meet.
 
 </details>
 <details>

@@ -70,6 +70,7 @@ HELP_TEXT = """**Hi! I'm an AI assistant on Telegram.**
 - **DM me** anything, or **@mention / reply to me** in a group.
 - In a group, `/send@<my username> <text>` reaches me too, even with privacy mode on.
 - I can read photos, send files, and show buttons.
+- One bot is one AI. For another AI, give it a bot of its own: ask me how.
 
 **Commands**
 

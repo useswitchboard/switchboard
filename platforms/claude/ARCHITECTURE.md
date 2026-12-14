@@ -26,7 +26,7 @@ Everything around the conversation is code. `next_events` batches the new events
 
 | Component | Where it runs | Role |
 |---|---|---|
-| `cloud/tenant.py` | the cloud | One bot: its Telegram webhook, its own copy of `relay/`, the `next_events` long poll, the connector's tools and the watchdog. |
+| `cloud/bot.py` | the cloud | One bot: its Telegram webhook, its own copy of `relay/`, the `next_events` long poll, the connector's tools and the watchdog. |
 | `relay/server.py` (the bot's copy) | the cloud | The relay's tools: `send`, `edit`, `react`, `progress`, `skip`, `claim`, `set_group_description`, `fetch_image`, `fetch_file`, and `router_setup`. Each webhook update goes through the relay's access rules, typing indicator and Thinking…, and lands in the bot's `inbox.jsonl`. The connector offers `set_group_photo` with the picture base64-encoded (the session can't pass a path on the server), and doesn't offer `send_file`. |
 | `run/wait.py` | the cloud, one copy per bot | `next_events` uses it to batch the new events and hand them to `relay/router.py`. |
 | `relay/router.py` | the cloud | The ANSWER block, the commands, and which chats the session may answer (only chats that reached the bot: `routes.json`). |
@@ -79,7 +79,7 @@ The session never ends a turn without a `next_events` call open. If errors keep 
 - **Approvals:** `send` with `approval: true`; only the owner's tap comes back as `[approval] …`.
 - **Group photo and description:** `/groupphoto`, `/groupdesc` and `/refreshgroup` come as a task in the block. The session draws the picture (a PNG) and sets it with `set_group_photo` (base64), or sets the description, then tells the group.
 - **Group → supergroup migration:** the group gets a new chat id. The relay moves its routes and history to the new id before any of the new chat's events, and a reply to the old id reaches the new chat. See [docs/REFERENCE.md](../../docs/REFERENCE.md#group--supergroup-migration).
-- **WhatsApp:** a WhatsApp tenant runs the same way. The guide's format rules say what WhatsApp can't show.
+- **WhatsApp:** a WhatsApp agent runs the same way. The guide's format rules say what WhatsApp can't show.
 
 ## A new session
 

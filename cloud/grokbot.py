@@ -1,7 +1,7 @@
 """Grok Bot on Switchboard Cloud: the same bot, woken through a Grok Bot webhook routine instead of a Claude session.
 
 One bot is one agent: the Bot the owner set Switchboard up in answers every chat of the bot through its one webhook
-routine. The cloud holds the bot (Telegram webhooks, cloud/tenant.py), and each tenant gets its own copy of
+routine. The cloud holds the bot (Telegram webhooks, cloud/bot.py), and each tenant gets its own copy of
 platforms/grokbot/run/sink.py as its event sink, which POSTs the routine the same ANSWER block a Claude session gets.
 
 How a Grok Bot is woken:
@@ -132,7 +132,7 @@ class Grok:
 
     def t_prompt(self, name):
         if name not in PROMPTS: raise ValueError(f"unknown prompt {name!r}: one of {', '.join(PROMPTS)}")
-        return self.P.prompts.render(PROMPTS[name], BOT=self._handle())
+        return self.P.prompts.render(PROMPTS[name], **({"BOT": self._handle()} if name == "routine" else {}))
 
     def funcs(self):
         return {"webhook_key": self.t_webhook_key, "set_router_webhook": self.t_set_router_webhook, "prompt": self.t_prompt}
@@ -153,6 +153,17 @@ TOOLS = [
     {"name": "set_router_webhook", "description": "The Switchboard routine's webhook URL, after creating it with the key "
      "from webhook_key. From then on every Telegram event wakes that routine.",
      "inputSchema": dict(_S(url=_str), required=["url"])},
+]
+
+# The account's tools (cloud/bots.py), described for Grok Bot: what to do with their results is in the setup prompt.
+ACCOUNT_TOOLS = [
+    {"name": "bots", "description": "Your Telegram bots on this connector: BOT {\"bot\", \"state\", \"connected\"} lines "
+     "(state \"live\": a Grok Bot's routine answers it; \"free\": none yet), or NO_BOT.", "inputSchema": _S(),
+     "title": "List your bots", "annotations": {"title": "List your bots", "readOnlyHint": True}},
+    {"name": "add_bot", "description": "A new Telegram bot for this Grok Bot, without signing in again. No arguments: CREATE "
+     "{\"link\", \"request\"} (the person taps the link in Telegram). Then call it with request to wait: ADDED @bot, "
+     "WAITING (call again) or EXPIRED.", "inputSchema": _S(request=_str),
+     "title": "Add a bot", "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False}},
 ]
 
 _W, _O, _R = (False, False), (False, True), (True, False)   # write, overwrite, read-only (see relay/server.py ANNOTATIONS)

@@ -1,4 +1,4 @@
-"""The connector's operating guides, as fixed text in tool descriptions (cloud/tenant.py and cloud/bots.py put them there).
+"""The connector's operating guides, as fixed text in tool descriptions (cloud/bot.py and cloud/bots.py put them there).
 
 The connector's instructions stay short (cloud/app.py INSTRUCTIONS). Each session reads only its own guide, when it
 loads the tool: the session that runs a bot reads next_events' (ANSWER), Claude Duet also reads router_setup's (DUET),

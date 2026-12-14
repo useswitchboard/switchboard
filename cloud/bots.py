@@ -55,14 +55,14 @@ def _name(t, bid):
     return t.handle() if t else bid
 
 
-def lines(auth, grant, tenants, session_id=None, agent="Claude"):
+def lines(auth, grant, running, session_id=None, agent="Claude"):
     """BOT lines: the grant's bots first (connected), then the person's other bots this agent could run."""
     out, seen = [], set()
     others = [b for b, _ in auth.bots_for(str(grant["user"])) if not str(b).startswith("wa") and auth.agent_of(b) in (None, agent)]
     for bid in list(grant["bots"]) + others:
         if bid in seen: continue
         seen.add(bid)
-        t = tenants.get(bid)
+        t = running.get(bid)
         state, where = t.router_state(session_id) if t else ("free", None)
         d = {"bot": _name(t, bid), "state": state}
         if where: d["session"] = where
@@ -71,50 +71,50 @@ def lines(auth, grant, tenants, session_id=None, agent="Claude"):
     return out
 
 
-def list_bots(auth, grant, tenants, session_id=None, agent="Claude"):
-    ls = lines(auth, grant, tenants, session_id, agent)
+def list_bots(auth, grant, running, session_id=None, agent="Claude"):
+    ls = lines(auth, grant, running, session_id, agent)
     return "\n".join(ls) if ls else "NO_BOT"
 
 
-def _find(want, ids, tenants):
+def _find(want, ids, running):
     w = str(want or "").strip().lstrip("@").lower()
     for bid in ids:
-        t = tenants.get(bid)
+        t = running.get(bid)
         if w == str(bid).lower() or (t and t.username and w == t.username.lower()): return bid
     return None
 
 
-def add_bot(auth, grant, tenants, ping, bot=None, request=None, agent=None):
+def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
     if request:
         end, last = time.time() + WAIT, time.time()
         while True:
             st = auth.add_state(request, grant["id"])
             if not st: return "EXPIRED"
-            if st["status"] == "done": return "ADDED " + _name(tenants.get(st["bot"]), st["bot"])
+            if st["status"] == "done": return "ADDED " + _name(running.get(st["bot"]), st["bot"])
             if st["status"] != "waiting": return "EXPIRED"
             if time.time() >= end: return "WAITING " + json.dumps({"request": request})
             if time.time() - last >= PING: ping(); last = time.time()
             time.sleep(1)
     if bot:
         mine = [b for b, _ in auth.bots_for(str(grant["user"]))]
-        bid = _find(bot, mine, tenants)
+        bid = _find(bot, mine, running)
         if not bid: raise ValueError(f"{bot} isn't one of your bots")
-        if bid in grant["bots"]: return "ADDED " + _name(tenants.get(bid), bid)
+        if bid in grant["bots"]: return "ADDED " + _name(running.get(bid), bid)
         r = auth.start_add(grant, bot=bid)
-        return "CONFIRM " + json.dumps({"bot": _name(tenants.get(bid), bid), "request": r["id"]})
+        return "CONFIRM " + json.dumps({"bot": _name(running.get(bid), bid), "request": r["id"]})
     r = auth.start_add(grant, duet=str(agent or "").lower() == "duet")
     return "CREATE " + json.dumps({"link": r["link"], "request": r["id"]})
 
 
-def resolve(grant, args, bound, tenants, name=None):
+def resolve(grant, args, bound, running, name=None):
     """(bot id, None) for the bot this call is for, or (None, the result to return instead). Pops `bot` from args."""
     want, bots = args.pop("bot", None), grant["bots"]
     if want:
-        bid = _find(want, bots, tenants)
+        bid = _find(want, bots, running)
         if bid: return bid, None
         return None, "NOT_CONNECTED " + json.dumps({"bot": str(want)})
     if name == "router_setup" and args.get("session_id"):   # the bot this session already runs, if any
-        mine = [b for b in bots if tenants.get(b) and tenants[b].router_state(args["session_id"])[0] == "this"]
+        mine = [b for b in bots if running.get(b) and running[b].router_state(args["session_id"])[0] == "this"]
         if len(mine) == 1: return mine[0], None
     if bound in bots: return bound, None
     if len(bots) == 1: return bots[0], None
@@ -122,13 +122,13 @@ def resolve(grant, args, bound, tenants, name=None):
     return None, None   # several: the caller lists them (WHICH_BOT)
 
 
-def choose(auth, grant, tenants, session_id, duet=False):
+def choose(auth, grant, running, session_id, duet=False):
     """Ask the person in Telegram which bot this session runs. "CHOOSE {link, request}", or None without Telegram."""
     options = []
-    for line in lines(auth, grant, tenants, session_id):
+    for line in lines(auth, grant, running, session_id):
         d = json.loads(line[4:])
         if d["state"] == "this": continue
-        bid = _find(d["bot"], [b for b, _ in auth.bots_for(str(grant["user"]))], tenants)
+        bid = _find(d["bot"], [b for b, _ in auth.bots_for(str(grant["user"]))], running)
         if bid: options.append((bid, d["bot"].lstrip("@"), "move" if d["state"] == "live" else "use"))
     where = "Claude Duet" if duet else f"https://claude.ai/code/{session_id}"
     try: r = auth.start_pick(grant, where, options, duet=duet)
@@ -136,17 +136,17 @@ def choose(auth, grant, tenants, session_id, duet=False):
     return "CHOOSE " + json.dumps({"link": r["link"], "request": r["id"]})
 
 
-def picked(auth, grant, tenants, ping, request, session_id):
+def picked(auth, grant, running, ping, request, session_id):
     """Wait for the person's choice: (bot id, None) once it's made and the bot runs, else (None, WAITING or EXPIRED).
     A choice sets its bot up once: asked again (a wait cut after the tap), it only counts while the bot runs here."""
     end, last = time.time() + WAIT, time.time()
     while True:
         st = auth.add_state(request, grant["id"])
         if st and st["status"] == "used":
-            t = tenants().get(st["bot"])
+            t = running().get(st["bot"])
             return (st["bot"], None) if t and t.router_state(session_id)[0] == "this" else (None, "EXPIRED")
         if not st or st["status"] not in ("waiting", "done"): return None, "EXPIRED"
-        if st["status"] == "done" and tenants().get(st["bot"]) and tenants()[st["bot"]].username: return st["bot"], None
+        if st["status"] == "done" and running().get(st["bot"]) and running()[st["bot"]].username: return st["bot"], None
         if time.time() >= end: return None, "WAITING " + json.dumps({"request": request})
         if time.time() - last >= PING: ping(); last = time.time()
         time.sleep(1)

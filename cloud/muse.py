@@ -1,6 +1,6 @@
 """Muse on Switchboard Cloud: the same bot, answered by a Muse's hook workers.
 
-The cloud holds the bot (Telegram webhooks, cloud/tenant.py). Each tenant gets its own copy of
+The cloud holds the bot (Telegram webhooks, cloud/bot.py). Each tenant gets its own copy of
 platforms/muse/run/sink.py as its event sink, which writes each event to its chat's lane (platforms/muse/run/spool.py,
 kept in the tenant's state dir). Muse hooks (bash, every 5 s) wake a worker that runs `SB take` and answers with
 `SB send`; cli.py's take, the per-chat HISTORY, /status, /new and /stop come from those modules.
@@ -28,7 +28,7 @@ MUSE_FILE = "muse.json"
 STILL_WAITING = 300   # wake again when events have waited this long since the last wake
 MAX_UPLOAD = 20 * 1024 * 1024
 # Commands whose change a restart must not lose (setup done, a chat dropped, the bot's name and picture): saved to the
-# database before they return, like the routing tools (cloud/tenant.py SAVE_NOW). The rest keep the throttled save.
+# database before they return, like the routing tools (cloud/bot.py SAVE_NOW). The rest keep the throttled save.
 SAVE_NOW = {"hooks", "forget", "identity"}
 
 

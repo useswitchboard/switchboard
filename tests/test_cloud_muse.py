@@ -37,9 +37,9 @@ class TestCloudMuse(unittest.TestCase):
         app = load_app("cloud_app_muse_test")
         os.makedirs(app.CLOUD_DIR, exist_ok=True)
         app.boot()
-        slow = app.Tenant._privacy_off   # the setup after the webhook takes seconds in Telegram: as long here
-        app.Tenant._privacy_off = lambda t: (time.sleep(1.5), slow(t))[1]
-        self.addCleanup(setattr, app.Tenant, "_privacy_off", slow)
+        slow = app.Bot._privacy_off   # the setup after the webhook takes seconds in Telegram: as long here
+        app.Bot._privacy_off = lambda t: (time.sleep(1.5), slow(t))[1]
+        self.addCleanup(setattr, app.Bot, "_privacy_off", slow)
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_address[1]}"
         mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
@@ -68,8 +68,8 @@ class TestCloudMuse(unittest.TestCase):
         self.assertTrue(ask["text"].startswith("Let's create a new Telegram bot for Muse"))
         self.assertIn("/muse_", json.loads(ask["reply_markup"])["inline_keyboard"][0][0]["url"])
         mgr(3, managed_bot={"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}})
-        wait_for(lambda: "3001" in app.TENANTS, "the new bot")
-        t = app.TENANTS["3001"]
+        wait_for(lambda: "3001" in app.BOTS, "the new bot")
+        t = app.BOTS["3001"]
         wait_for(lambda: tg.by("3001", "setWebhook"), "the webhook")
         self.assertTrue(t.muse.active())   # on once the webhook is: the events of the setup's seconds go to the Muse too
         self.assertFalse(any(m["text"].startswith("✅") for m in tg.by("1000", "sendMessage")))   # the bot says what's next

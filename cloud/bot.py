@@ -131,7 +131,7 @@ def update_line(u, ready, now=None):
             + ("" if ready else ", agent not set up yet"))
 
 
-class Tenant:
+class Bot:
     def __init__(self, bot_id, token, state_dir, log):
         self.id, self.dir = str(bot_id), state_dir
         os.makedirs(state_dir, exist_ok=True)
@@ -724,7 +724,9 @@ class Tenant:
     def tools(self, platform="claude"):
         """The tools the agent sees. Each bot's tool takes an optional `bot` (a connector may run several bots); Claude
         also gets the account's bots and add_bot (cloud/bots.py)."""
-        if platform == "grokbot": return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS]
+        if platform == "grokbot":
+            from cloud.grokbot import ACCOUNT_TOOLS as GROK_ACCOUNT
+            return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS] + GROK_ACCOUNT
         own = [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL, WAKE_DUET_TOOL]
         return [_with_bot(t) for t in own] + [bots.BOTS_TOOL, bots.ADD_BOT_TOOL]
 

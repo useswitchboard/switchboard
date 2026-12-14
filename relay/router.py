@@ -1,7 +1,7 @@
 """The bot's one agent session: what next_events hands it, decided in code.
 
 One Telegram bot is one agent. A single session (a Claude Code session, or Claude Duet) answers every chat of its bot
-itself: the DM, every group and every topic. next_events (platforms/claude/run/wait.py, cloud/tenant.py) turns the
+itself: the DM, every group and every topic. next_events (platforms/claude/run/wait.py, cloud/bot.py) turns the
 inbox's events into an ANSWER block: per chat, a CHAT line, its recent conversation (relay/history.py) and the new
 events. Commands (/new, /stop, /status) and group join/leave events are handled here, in code. The rules for reading
 and answering an ANSWER block are fixed text in next_events' description (cloud/guides.py ANSWER).

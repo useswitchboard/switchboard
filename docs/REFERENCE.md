@@ -74,7 +74,7 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR` (on Switchbo
 
 ## Environment variables
 
-The relay's own settings, read from its environment. You don't set any of them: on Switchboard Cloud, the service gives each bot's copy of the relay its token or WhatsApp keys, `RELAY_STATE_DIR` and `RELAY_MESSENGER` (see `cloud/tenant.py`), and the rest keep their defaults. The service's own variables are in [cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md#running-it).
+The relay's own settings, read from its environment. You don't set any of them: on Switchboard Cloud, the service gives each bot's copy of the relay its token or WhatsApp keys, `RELAY_STATE_DIR` and `RELAY_MESSENGER` (see `cloud/bot.py`), and the rest keep their defaults. The service's own variables are in [cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md#running-it).
 
 | variable | meaning |
 |---|---|
@@ -99,7 +99,7 @@ The relay's own settings, read from its environment. You don't set any of them: 
 | `RELAY_CA_BUNDLE` | CA file for proxied environments. Default: `/root/.ccr/ca-bundle.crt` if it exists. |
 | `TELEGRAM_API_BASE` | Bot API base URL. Default `https://api.telegram.org`. Only the tests change it, to point at a fake API. |
 
-Telegram sends each bot's updates to the server by webhook (`cloud/tenant.py`).
+Telegram sends each bot's updates to the server by webhook (`cloud/bot.py`).
 
 ## Group → supergroup migration
 

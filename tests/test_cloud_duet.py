@@ -45,7 +45,7 @@ class TestDuet(unittest.TestCase):
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
         self.mgr({"update_id": 1, "message": {"chat": {"id": U, "type": "private"}, "from": {"id": U}, "text": f"/start login_{nonce}"}})
         self.mgr({"update_id": 3, "managed_bot": {"user": {"id": U}, "bot": {"id": 4001, "username": "bot4001"}}})
-        T._until(lambda: "4001" in self.app.TENANTS)
+        T._until(lambda: "4001" in self.app.BOTS)
         poll = lambda: json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())
         got = {}
         T._until(lambda: got.update(poll()) or got.get("go"))
@@ -65,7 +65,7 @@ class TestDuet(unittest.TestCase):
         self.assertEqual(code, 200)
 
     def test_duet_answers_the_owner_itself_with_history(self):
-        tok = self.login(); t = self.app.TENANTS["4001"]
+        tok = self.login(); t = self.app.BOTS["4001"]
         out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
         self.assertTrue(out.startswith("RUNNING @bot4001\nDuet mode is on"), out)
         self.assertNotIn("You are Claude Duet", out)   # the rules are in router_setup's description, not its result
@@ -96,7 +96,7 @@ class TestDuet(unittest.TestCase):
         self.assertIn("Claude Duet listening", t.status())
 
     def test_the_waker_wakes_duet_once_per_batch_and_never_sees_messages(self):
-        tok = self.login(); t = self.app.TENANTS["4001"]
+        tok = self.login(); t = self.app.BOTS["4001"]
         self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))   # Duet doesn't run this bot yet
         self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
         self.assertTrue(self.call(tok, "wake_duet", {"project": "chan_D"}).startswith("CHECK_TIMEOUT"))
@@ -130,7 +130,7 @@ class TestDuet(unittest.TestCase):
 
     def test_a_name_its_owner_chose_stays(self):
         self.tg.names = {"4001": "Jarvis"}   # renamed in Telegram's Create Bot dialog
-        tok = self.login(); t = self.app.TENANTS["4001"]
+        tok = self.login(); t = self.app.BOTS["4001"]
         self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
         self.assertEqual(t.agent, "Claude Duet")
         self.assertEqual(self.tg.by("4001", "setMyName"), [])   # neither Claude nor Claude Duet replaced it
@@ -148,7 +148,7 @@ class TestDuet(unittest.TestCase):
         return menu, self.call(tok, "router_setup", {"session_id": sid, "request": req})
 
     def test_a_claude_code_router_takes_over_from_duet(self):
-        tok = self.login(); t = self.app.TENANTS["4001"]
+        tok = self.login(); t = self.app.BOTS["4001"]
         self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
         # Duet is listening: a Claude Code session gets the bot only once the person moves it, in Telegram
         menu, out = self.move_here(tok, "session_B")
@@ -170,7 +170,7 @@ class TestDuet(unittest.TestCase):
         self.assertTrue(rows[-1]["url"].endswith("?name=Claude%20Duet"), rows[-1])   # a new bot is named for Duet
 
     def test_a_tap_during_the_wait_sets_the_bot_up_and_a_session_that_never_waited_gets_it_too(self):
-        tok = self.login(); t = self.app.TENANTS["4001"]
+        tok = self.login(); t = self.app.BOTS["4001"]
         self.call(tok, "router_setup", {"session_id": "session_A"})
         menus = lambda: [m for m in self.tg.by("1000", "sendMessage") if "needs a bot" in m["text"]]
         # session B: router_setup sends the menu and waits; the tap comes during that wait, so it returns RUNNING
@@ -196,7 +196,7 @@ class TestDuet(unittest.TestCase):
         self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_B"}).startswith("CHOOSE "))
 
     def test_status_is_answered_at_once_even_with_no_session_listening(self):
-        tok = self.login(); t = self.app.TENANTS["4001"]
+        tok = self.login(); t = self.app.BOTS["4001"]
         self.call(tok, "router_setup", {"session_id": "session_A"})
         self.dm(t, 1, "/status")
         sent = lambda: [str(m.get("text") or m.get("rich_message")) for m in self.tg.by("4001", "sendMessage") + self.tg.by("4001", "sendRichMessage")]
@@ -218,7 +218,7 @@ class TestDuet(unittest.TestCase):
 
 
     def test_the_session_sets_a_group_photo_from_base64_and_answers_only_its_chats(self):
-        tok = self.login(); t = self.app.TENANTS["4001"]
+        tok = self.login(); t = self.app.BOTS["4001"]
         self.call(tok, "router_setup", {"session_id": "session_A"})
         png = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
         r = self.call(tok, "set_group_photo", {"chat": "-5", "png_base64": png})

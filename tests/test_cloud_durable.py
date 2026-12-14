@@ -70,8 +70,8 @@ class TestCloudDurable(unittest.TestCase):
         mh = {"X-Telegram-Bot-Api-Secret-Token": app1.AUTH.mhook_header, "Content-Type": "application/json"}
         upd = {"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}}
         _post(f"{base1}/tg-manager/{app1.AUTH.mhook}", json.dumps(upd).encode(), mh)
-        wait_for(lambda: "3001" in app1.TENANTS and app1.TENANTS["3001"].username, "the tenant")
-        t = app1.TENANTS["3001"]
+        wait_for(lambda: "3001" in app1.BOTS and app1.BOTS["3001"].username, "the tenant")
+        t = app1.BOTS["3001"]
         tlogs = []
         t._log = lambda *a: tlogs.append(" ".join(str(x) for x in a))
         call = lambda name, **a: t.call_tool(name, a, None, "grokbot")
@@ -99,7 +99,7 @@ class TestCloudDurable(unittest.TestCase):
         app2 = self._boot("cloud_app_durable_2", tg, db, base1, logs2)
         self.assertTrue(any(l.startswith("handover: the previous server saved its state") for l in logs2), logs2)
         self.assertTrue(app1.HANDED_OVER.is_set())
-        t2 = app2.TENANTS["3001"]
+        t2 = app2.BOTS["3001"]
         self.assertTrue(os.path.exists(os.path.join(t2.dir, "unsaved-marker.json")))
         self.assertEqual((t2.grok.P.WEBHOOK, t2.grok.P.SECRET), (router.url, key))
 
