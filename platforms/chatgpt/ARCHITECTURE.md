@@ -62,6 +62,6 @@ The same as Claude's: one chat runs a bot and answers every chat of it. The diff
 
 ## Limits
 
-- **The bot answers only while the chat's turn runs.** A long turn is fine (a loop ran 40+ minutes in a test), but ChatGPT can still end it; the owner then gets the watchdog's DM.
+- **The bot answers only while the chat's turn runs.** A long turn is fine, but ChatGPT ends it eventually: in a test, a Work chat looped about 2 hours (165 calls) before ChatGPT ended the turn on its own. The owner then gets the watchdog's DM, and "continue" in that chat restarts it.
 - **Models.** Use a model that keeps tool-calling in a long turn. Tests used GPT-6.2 Sol.
 - **WhatsApp.** The sign-in offers WhatsApp too, as for Claude; tests so far used Telegram.
