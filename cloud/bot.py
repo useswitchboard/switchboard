@@ -826,7 +826,9 @@ SET_GROUP_PHOTO_TOOL = {
 
 def _with_guide(t):
     """router_setup carries Claude Duet's guide (Duet reads it at setup); set_group_photo takes the picture itself."""
-    if t["name"] == "router_setup": return dict(t, description=t["description"] + "\n\n" + guides.DUET)
+    if t["name"] == "router_setup":
+        return dict(t, description=t["description"] + " In Claude Code, its result also gives a title for this session, "
+                    "which the session sets as its own name.\n\n" + guides.DUET)
     if t["name"] == "set_group_photo": return SET_GROUP_PHOTO_TOOL
     return t
 
