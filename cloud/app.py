@@ -704,13 +704,23 @@ class H(BaseHTTPRequestHandler):
     def muse_call(self, cmd, body):
         """One SB command from a Muse: {"args": [...], "stdin": "...", "file": {"name", "data"}} -> JSON."""
         auth = self.headers.get("Authorization")
-        who = AUTH.check(auth)
-        if not who or AUTH.platform(auth) != "muse":
+        grant = AUTH.grant(auth)
+        if not grant or AUTH.platform(auth) != "muse":
             return self._send(401, b'{"error":"NEEDS_LOGIN"}', extra={"WWW-Authenticate": AUTH.www_authenticate()})
-        t = TENANTS.get(who[1])
-        if not t: return self._send(503, b'{"error":"bot not running"}')
         try: req = json.loads(body or b"{}")
         except ValueError: return self._send(400, b'{"error":"bad request"}')
+        if cmd in ("bots", "new-bot"):   # the account's bots, and a new one in one tap (cloud/bots.py)
+            args = [str(a) for a in req.get("args") or []]
+            try:
+                if cmd == "bots": out = {"out": bots.list_bots(AUTH, grant, dict(TENANTS), agent="Muse")}
+                else: out = {"out": bots.add_bot(AUTH, grant, dict(TENANTS), lambda: None, request=args[0] if args else None)}
+            except ValueError as e: out = {"error": str(e)}
+            return self._send(200, json.dumps(out).encode(), extra={"Cache-Control": "no-store"})
+        bid = bots._find(req["bot"], grant["bots"], TENANTS) if req.get("bot") else (grant["bots"] or [None])[0]
+        if req.get("bot") and not bid:
+            return self._send(200, json.dumps({"error": "NOT_CONNECTED " + json.dumps({"bot": str(req["bot"])})}).encode())
+        t = TENANTS.get(bid)
+        if not t: return self._send(503, b'{"error":"bot not running"}')
         try:
             t.agent_seen = time.time()   # the Muse is at work: no setup nudge
             out = t.muse.command(cmd, req.get("args") or [], req.get("stdin") or "", req.get("file"))

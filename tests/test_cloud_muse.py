@@ -107,7 +107,7 @@ class TestCloudMuse(unittest.TestCase):
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{base}{gone}")
         self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertIn("You are my Muse", prompt); self.assertNotIn("{{", setup)
-        self.assertIn("SB means ~/switchboard-cloud/sb", prompt); self.assertNotIn("~/switchboard/platforms/muse/run/sb", prompt)
+        self.assertIn("SB means  ~/switchboard-cloud/sb BOT", prompt); self.assertIn("1. Run  SB take . It prints", prompt); self.assertNotIn("~/switchboard/platforms/muse/run/sb", prompt)
         self.assertNotIn("POLLER DOWN", prompt); self.assertIn("   - NOTHING: you're done.", prompt)
         self.assertEqual(urllib.request.urlopen(f"{base}/muse/sb").read(), open(CLI, "rb").read())
 
@@ -124,11 +124,18 @@ class TestCloudMuse(unittest.TestCase):
         code, out, err = sb("status")
         self.assertEqual(out.splitlines()[0], 'BOT {"username": "bot3001"}', err)
 
-        # hooks: one stub per lane that asks the bell; the stub holds no key
-        code, out, err = sb("hooks")
+        # the account's bots; @bot names which one a command is for
+        self.assertEqual(sb("bots")[1], 'BOT {"bot": "@bot3001", "state": "free", "session": "Muse", "connected": true}')
+        self.assertEqual(sb("@bot3001", "status")[1].splitlines()[0], 'BOT {"username": "bot3001"}')
+        code, out, err = sb("@nobody", "status")
+        self.assertEqual(code, 1); self.assertIn('NOT_CONNECTED {"bot": "@nobody"}', err)
+
+        # hooks: one per bot, named after it, asking the bell about the bot's one lane; the stub holds no key
+        code, out, err = sb("@bot3001", "hooks")
         self.assertEqual(code, 0, err)
         lines = [json.loads(l[5:]) for l in out.splitlines()]
-        self.assertEqual([h["hook"] for h in lines], ["switchboard-1", "switchboard-2", "switchboard-3"])
+        self.assertEqual([h["hook"] for h in lines], ["switchboard-bot3001"])
+        self.assertTrue(lines[0]["script_path"].endswith("/switchboard-bot3001.sh"))
         self.assertTrue(t.ready())
         wait_for(lambda: any(m["text"] == "🟢 I'm ready. Muse is listening: say hi!" for m in tg.by("3001", "sendMessage")), "the ready note")
         self.assertFalse(any("is ready" in m["text"] for m in tg.by("1000", "sendMessage")))   # from the bot, not the manager
@@ -158,7 +165,7 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(_post(f"{base}/muse-bell/wrong/switchboard-1", method="GET")[0], 404)
 
         # the worker takes it (no POLLER DOWN: the cloud is the poller) and answers
-        code, out, err = sb("take", "switchboard-1")
+        code, out, err = sb("@bot3001", "take")
         self.assertEqual(code, 0, err)
         self.assertNotIn("POLLER DOWN", out)
         self.assertEqual(json.loads(out.splitlines()[0][5:])["chat"], "52")
@@ -169,9 +176,15 @@ class TestCloudMuse(unittest.TestCase):
         code, out, err = sb("send", "52", stdin="**Hi Ann**\n\nYes!")
         self.assertTrue(out.startswith("sent"), (out, err))
         self.assertTrue(any(p.get("chat_id") == "52" for p in tg.by("3001", "sendRichMessage") + tg.by("3001", "sendMessage")))
-        code, out, err = sb("take", "switchboard-1")
+        code, out, err = sb("take", "switchboard-1")   # a worker set up before one lane per bot still works
         self.assertIn('"you there?"', out); self.assertIn("HISTORY", out); self.assertIn("Hi Ann", out)
-        self.assertEqual(sb("take", "switchboard-1")[1], "NOTHING")
+        self.assertEqual(sb("@bot3001", "take")[1], "NOTHING")
+        self.assertEqual(sb("bots")[1], 'BOT {"bot": "@bot3001", "state": "live", "session": "Muse", "connected": true}')
+
+        # another Muse chat gets a bot of its own, in one tap: no sign-in again
+        code, out, err = sb("new-bot")
+        self.assertTrue(out.startswith("CREATE "), (out, err))
+        req = json.loads(out[7:]); self.assertIn("t.me/newbot/", req["link"])
 
         # files go up in the request
         f = os.path.join(home, "note.txt"); open(f, "w").write("hi")
@@ -189,8 +202,11 @@ class TestCloudMuse(unittest.TestCase):
         st = _post(f"{base}/muse/status", b"{}", {"Authorization": "Bearer nope"})[0]
         self.assertEqual(st, 401)
 
-        # after a restart the bot still spools for Muse
+        # after a restart the bot still spools for Muse; events left in an old lane move to the bot's one lane
+        t.muse.S.put("switchboard-2", {"event": {"chat_id": 52, "text": "late"}})
         t.R.events.set_emit(None); t.muse.start()
+        self.assertEqual(t.muse.S.pending("switchboard-2"), [])
+        self.assertIn('"late"', sb("@bot3001", "take")[1])
         self.assertIs(t.R.events.EMIT_SINK, t.muse.P.deliver)
         srv.shutdown(); tg.shutdown()
 

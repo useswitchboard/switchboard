@@ -71,8 +71,11 @@ class Muse:
         return self.on and bool(self._state().get("hooks_at"))
 
     def start(self):
-        """At boot: a tenant a Muse answers gets its events spooled again."""
-        if self.active(): self.R.events.set_emit(self.P.deliver)
+        """At boot: a tenant a Muse answers gets its events spooled again, all in its one lane."""
+        if not self.active(): return
+        moved = self.S.merge_old_lanes()
+        if moved: self.t.log(f"muse: {moved} waiting events moved to the bot's one lane")
+        self.R.events.set_emit(self.P.deliver)
 
     def activate(self):
         with self.R.state.editing(MUSE_FILE) as m:
@@ -126,18 +129,16 @@ class Muse:
     def _command(self, cmd, args, stdin="", upload=None):
         C, S, s, R = self.C, self.S, self.t.rs, self.R
         args = [str(a) for a in (args or [])]; stdin = stdin or ""; n = len(args)
-        if cmd == "take" and n == 1: return {"out": C.take(args[0])}
+        if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None)}
         if cmd == "hooks":
             with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())
             self.t.became_ready()
-            return {"bell": self.bell, "lanes": S.LANES}
+            hook = "switchboard-" + re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
+            return {"bell": self.bell, "lane": S.LANE, "hook": hook}
         if cmd == "status":
-            m = S.lanes()
-            lines = ["BOT " + json.dumps({"username": self.t.username})]
-            lines += [f"{l}: chats {', '.join(c for c, x in sorted(m.items()) if x == l) or '-'}; {len(S.pending(l))} waiting" for l in S.LANES]
-            return {"out": "\n".join(lines)}
+            return {"out": "BOT " + json.dumps({"username": self.t.username}) + f"\n{len(S.pending(S.LANE))} waiting"}
         if cmd == "forget" and n == 1:
-            chat = args[0]; R.state.forget_chat(chat); S.drop_chat(chat); S.forget_history(chat); S.forget_lane(chat)
+            chat = args[0]; R.state.forget_chat(chat); S.drop_chat(chat); S.forget_history(chat)
             return {"out": f"forgot {chat}"}
         if cmd == "send" and n >= 1:
             reply = None

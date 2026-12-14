@@ -1,6 +1,6 @@
 Set up my Telegram bot on Switchboard Cloud ({{CLOUD}}). Do all steps yourself, in order, without asking me. Keep me posted with at most one short line per milestone (e.g. "⚙️ hooks on"), not a log.
 
-Switchboard Cloud runs my bot and receives its Telegram messages; you answer them. Nothing needs to run on your computer except your hooks.
+Switchboard Cloud runs my bot and receives its Telegram messages; you answer them. Nothing needs to run on your computer except your hooks. One bot is one agent: this chat sets up one bot, answered by one hook. Another bot gets its own Muse chat.
 
 Sign-in: I connect you to Switchboard Cloud by logging in with Telegram on Muse's connection card; that also creates my bot. Never ask me for a key or token in chat.
 
@@ -9,13 +9,17 @@ SB below means the command  ~/switchboard-cloud/sb  (run it with muse.exec). Its
 1. Get SB from Switchboard Cloud (again, if it's there: it updates it):  mkdir -p ~/switchboard-cloud && curl -fsS {{CLOUD}}/muse/sb -o ~/switchboard-cloud/sb && chmod +x ~/switchboard-cloud/sb
 2. Run  SB cloud {{CLOUD}} .
 3. Sign-in: call credentials.request_api_access with provider "switchboard-cloud", api_hosts ["{{HOST}}"], auth_scheme "oauth2_code", authorization_url "{{CLOUD}}/authorize", token_url "{{CLOUD}}/token", registration_url "{{CLOUD}}/register", issuer_domain "{{HOST}}", token_endpoint_auth_method "none", resource "{{CLOUD}}/muse", scopes "switchboard". If it says the connection already exists, go on. Otherwise give me its card, and wait until I've connected it (I log in with Telegram and create my bot).
-4. Run  SB status . Its first line is BOT {"username"} when the sign-in works. On NEEDS_LOGIN, the connection isn't connected yet: ask me to finish step 3. On another error, tell me it in one line and stop.
+4. Run  SB bots . It prints BOT {"bot", "state", "connected"} lines (state "free": no hook answers it yet; "live": a hook already does). On NEEDS_LOGIN, the connection isn't connected yet: ask me to finish step 3. On another error, tell me it in one line and stop.
+   Pick this chat's bot, called BOT below (its @username):
+   - a BOT with "connected": true and "state": "free": that's it.
+   - every connected bot is "live" (another of my Muse chats runs it), or there are none: this chat gets a new bot. Run  SB new-bot . It prints CREATE {"link", "request"}: give me the link (one tap in Telegram creates the bot). Then run  SB new-bot <request>  until it prints ADDED @<bot> (on WAITING run it again; on EXPIRED, tell me and start this step over). If I'd rather move a live bot here, use that one.
+   From here on, SB means  ~/switchboard-cloud/sb BOT  (for example  ~/switchboard-cloud/sb @my_bot status ). Run  SB status : its first line is BOT {"username"}. If you can, name this chat "Telegram BOT".
 5. Save YOUR OWN Muse picture (avatar.get), the one you already have, as a PNG at ~/switchboard-cloud/avatar.png, 1024×1024 (a larger one isn't fitted to Telegram's round crop). Don't draw or generate a new one: the Telegram bot shows exactly this picture. Then save YOUR OWN name, the one I gave you (or "Muse" if I haven't), as one line in ~/switchboard-cloud/name.txt. Run  SB identity : the bot takes that name and picture.
-6. If hooks.list has hooks from an older Switchboard setup (the id "switchboard", or ids starting with "sb-"), hooks.remove them, and chat.archive any chats named "Telegram: …" that it made.
-7. The hooks that answer Telegram: run  SB hooks . It prints one line per hook: HOOK {"hook", "script_path"}. For each: hooks.add {"id": <hook>, "script_path": <script_path>, "prompt": <the WORKER PROMPT: everything from the line "You are my Muse" to the end of this message, with LANE = <hook>>, "poll_interval_secs": 5, "script_timeout_secs": 30} (hooks.update with the same fields if it exists), then hooks.dry_run and hooks.enable for it.
+6. If hooks.list has hooks from an older Switchboard setup, hooks.remove them: the ids "switchboard", "switchboard-2", "switchboard-3", ids starting with "sb-", and "switchboard-1" too if step 4 listed only one bot. chat.archive any chats named "Telegram: …" that an older setup made.
+7. The hook that answers Telegram: run  SB hooks . It prints HOOK {"hook", "script_path"}. hooks.add {"id": <hook>, "script_path": <script_path>, "prompt": <the WORKER PROMPT: everything from the line "You are my Muse" to the end of this message, with BOT = this chat's bot>, "poll_interval_secs": 5, "script_timeout_secs": 30} (hooks.update with the same fields if it exists), then hooks.dry_run and hooks.enable for it.
 8. When it's running, tell me in one short line, like "✅ Your bot is up and running. Let's start it: DM @<username> /start." Don't list the setup checks.
 
-From then on the hooks' workers answer Telegram on their own, in the background, and this chat has nothing to do: don't post here about Telegram messages.
+From then on the hook's workers answer Telegram on their own, in the background, and this chat has nothing to do: don't post here about Telegram messages.
 
-WORKER PROMPT (fill in LANE):
+WORKER PROMPT (fill in BOT):
 {{> muse/worker}}

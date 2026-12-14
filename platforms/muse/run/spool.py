@@ -3,9 +3,9 @@ conversation.
 
 Muse has no inbound webhook. A hook (a bash script Muse polls every 5 s) starts a worker agent when its queue has new
 files, and the worker answers on Telegram itself, then ends silently (nothing is posted in the user's Muse chats).
-The hooks are a fixed set of lanes, made once at setup, so a new Telegram chat needs no agent to set it up:
+One bot is one agent: the bot has one lane (LANE), watched by one hook, and its worker answers every chat of the bot.
+A new Telegram chat needs no agent to set it up:
 
-    <state dir>/muse/lanes.json                    {chat id: lane}: each chat keeps one lane (fewest chats first)
     <state dir>/muse/q/<lane>/<ns time>.json       one event: {"event": {...}}
     <state dir>/muse/done/<lane>/                  the last events taken (kept for debugging, capped)
     <state dir>/muse/busy/<lane>                   a worker is answering this lane: the hook doesn't start another
@@ -20,7 +20,8 @@ Nothing here talks to Telegram.
 import json, os, re, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-LANES = [f"switchboard-{i}" for i in range(1, max(1, int(os.environ.get("RELAY_MUSE_LANES", "3"))) + 1)]
+LANE = "switchboard-1"   # the bot's one lane (its hook's bell asks about it). Setups before one lane per bot had
+LANES = [LANE]           # switchboard-2 and -3 too: their hooks now hear "no such lane", and old events move here
 KEEP_DONE = 50
 KEEP_HISTORY = 40          # entries kept per chat
 SHOW_HISTORY = 20          # entries `take` shows
@@ -56,30 +57,27 @@ def _write_json(path, value):
     os.replace(tmp, path)
 
 
-# ---------------------------------------------------------------- lanes
-
-def lanes():
-    try:
-        with open(base("lanes.json"), encoding="utf-8") as f: v = json.load(f)
-        return v if isinstance(v, dict) else {}
-    except (OSError, ValueError): return {}
-
+# ---------------------------------------------------------------- the lane
 
 def lane_of(chat):
-    """The lane that answers a chat: the one it already has, else the lane with the fewest chats."""
-    chat = chat_key(chat); m = lanes()
-    if m.get(chat) in LANES: return m[chat]
-    load = {l: 0 for l in LANES}
-    for l in m.values():
-        if l in load: load[l] += 1
-    m[chat] = min(LANES, key=lambda l: (load[l], LANES.index(l)))
-    _write_json(base("lanes.json"), m)
-    return m[chat]
+    """The lane that answers a chat: the bot's one lane."""
+    chat_key(chat)
+    return LANE
 
 
-def forget_lane(chat):
-    m = lanes()
-    if m.pop(chat_key(chat), None) is not None: _write_json(base("lanes.json"), m)
+def merge_old_lanes():
+    """Events still waiting in a lane from before one lane per bot move to LANE. Returns how many."""
+    n = 0
+    try: old = [d for d in os.listdir(base("q")) if d != LANE and HOOK_ID.match(d)]
+    except FileNotFoundError: return 0
+    for d in old:
+        for name, rec in pending(d):
+            put(LANE, rec)
+            try: os.remove(base("q", d, name)); n += 1
+            except FileNotFoundError: pass
+    try: os.remove(base("lanes.json"))
+    except FileNotFoundError: pass
+    return n
 
 
 # ---------------------------------------------------------------- queues

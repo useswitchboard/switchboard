@@ -79,7 +79,6 @@ The relay's own settings, read from its environment. You don't set any of them: 
 | variable | meaning |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | The bot's token. Switchboard Cloud fetches it from Telegram (`getManagedBotToken`) and never stores it. Never print or commit it. |
-| `RELAY_MUSE_LANES` | Muse only. How many hooks (lanes) answer Telegram at once (default 3). |
 | `RELAY_MESSENGER` | `telegram` (default) or `whatsapp`: the messenger the relay talks to. WhatsApp uses the [Agent Platform](WHATSAPP.md), with `WHATSAPP_AGENT_KEYS` instead of `TELEGRAM_BOT_TOKEN`. |
 | `WHATSAPP_AGENT_KEYS`, `WHATSAPP_AGENT_KEY` | WhatsApp only. The API keys of your WhatsApp agents (the ones you paste on the sign-in page), comma-separated, up to 5. `WHATSAPP_AGENT_KEY` takes a single one. Never print or commit them. |
 | `WHATSAPP_API_BASE` | WhatsApp only, tests: the API's base URL. Default `https://api.whatsapp.com`. |

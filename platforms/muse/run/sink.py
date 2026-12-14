@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Muse's event sink: each bot gets its own copy of this module (cloud/muse.py). It writes each event to its chat's
+"""Muse's event sink: each bot gets its own copy of this module (cloud/muse.py). It writes each event to the bot's
 lane, a spool queue that a Muse hook watches (run/spool.py), because nothing outside a Muse can wake it directly. The
 hook's worker answers on Telegram itself and ends silently, so nothing is posted in the user's Muse chats.
 
 Handled here, with no agent: system events (owner_claimed, group_added, group_migrated, pairing_request); the bot
-leaving a chat (its lane, history and waiting events are forgotten); /status; /new (the chat's history is cleared, so
+leaving a chat (its history and waiting events are forgotten); /status; /new (the chat's history is cleared, so
 the next worker starts fresh); /stop (the chat's waiting events are dropped; relay/handler.py drops late replies).
-Everything else goes to the chat's lane as {"event": ...}. An edited message carries "edited": true.
+Everything else goes to the lane as {"event": ...}. An edited message carries "edited": true.
 """
 import sys
 
@@ -47,7 +47,7 @@ def handled_here(d):
         chat = str(d["group_removed"])
         try: state.forget_chat(chat)
         except Exception as e: _log(f"forgetting {chat} failed: {e}")
-        spool.drop_chat(chat); spool.forget_history(chat); spool.forget_lane(chat)
+        spool.drop_chat(chat); spool.forget_history(chat)
         return True
     if any(k in d for k in SYSTEM): return True
     cmd = d.get("command")

@@ -55,9 +55,8 @@ def _name(t, bid):
     return t.handle() if t else bid
 
 
-def lines(auth, grant, tenants, session_id=None):
+def lines(auth, grant, tenants, session_id=None, agent="Claude"):
     """BOT lines: the grant's bots first (connected), then the person's other bots this agent could run."""
-    agent = "Claude"
     out, seen = [], set()
     others = [b for b, _ in auth.bots_for(str(grant["user"])) if not str(b).startswith("wa") and auth.agent_of(b) in (None, agent)]
     for bid in list(grant["bots"]) + others:
@@ -72,8 +71,8 @@ def lines(auth, grant, tenants, session_id=None):
     return out
 
 
-def list_bots(auth, grant, tenants, session_id=None):
-    ls = lines(auth, grant, tenants, session_id)
+def list_bots(auth, grant, tenants, session_id=None, agent="Claude"):
+    ls = lines(auth, grant, tenants, session_id, agent)
     return "\n".join(ls) if ls else "NO_BOT"
 
 
