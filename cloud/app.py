@@ -375,9 +375,11 @@ def on_ready(t, told=()):
     reach its creator (they never started it), the manager bot tells them instead."""
     who = AUTH.creator(t.id)
     if who: AUTH.step(who, f"{t.agent or 'agent'} set up, bot ready" + (", the bot told them" if str(who) in told else ""), t.id)
-    if not who or not t.username or str(who) in told: return
-    AUTH.tell(who, f"🟢 @{t.username} is ready. {t.agent or 'Your agent'} is listening: say hi!", what="bot ready",
-              reply_markup={"inline_keyboard": [[{"text": f"💬 Open @{t.username}", "url": f"https://t.me/{t.username}"}]]})
+    if not who: return
+    if t.username and str(who) not in told:
+        AUTH.tell(who, f"🟢 @{t.username} is ready. {t.agent or 'Your agent'} is listening: say hi!", what="bot ready",
+                  reply_markup={"inline_keyboard": [[{"text": f"💬 Open @{t.username}", "url": f"https://t.me/{t.username}"}]]})
+    AUTH.ask_heard_from(who)
 
 
 def _bell_bot(bell):
@@ -552,6 +554,7 @@ class H(BaseHTTPRequestHandler):
             text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
                 "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC)
             text = text.replace("{{MUSE_SETUP}}", muse_prompt())
+            analytics.setup_fetched(self.headers, query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/muse/sb": return self._send(200, MUSE_SB, "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         parts = path.split("/")

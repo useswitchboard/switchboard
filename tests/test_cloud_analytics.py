@@ -2,7 +2,7 @@
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
-import json, os, sys, time, unittest
+import json, os, sys, time, unittest, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_cloud as T   # noqa: E402
@@ -27,6 +27,16 @@ class TestStepKeys(unittest.TestCase):
         self.assertEqual(k("Grok Bot set up, bot ready, the bot told them"), ("bot_ready", "grokbot", {"bot_told_them": True}))
         self.assertEqual(k("opened an expired sign-in link"), ("signin_link_expired", None, {}))
         self.assertEqual(k("something new"), ("other", None, {}))
+
+    def test_fetchers_are_named_from_their_user_agent(self):
+        f = analytics.fetcher_of
+        self.assertEqual(f("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot"), "chatgpt")
+        self.assertEqual(f("Claude-User (claude-code/2.1; +https://support.anthropic.com/)"), "claude")
+        self.assertEqual(f("Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"), "anthropic_crawler")
+        self.assertEqual(f("Mozilla/5.0 (compatible; Perplexity-User/1.0)"), "perplexity")
+        self.assertEqual(f("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131 Safari/537.36"), "browser")
+        self.assertEqual(f("python-requests/2.32"), "other")
+        self.assertEqual(f(None), "other")
 
     def test_off_without_a_token(self):
         saved, analytics.TOKEN = analytics.TOKEN, ""
@@ -100,6 +110,30 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         for err in (None, "cancelled", "internal"):
             self.an.tool_call("tg:1", {}, "next_events", None, time.time(), err)
         self.assertEqual([e["properties"]["$mcp_error_type"] for e in self.events("$mcp_tool_call")], ["internal"])
+
+    def test_setup_page_fetch_is_reported_without_a_person(self):
+        req = urllib.request.Request(f"{self.base}/setup.md?utm_source=llms.txt", headers={
+            "User-Agent": "Claude-User (claude-code/2.1; +https://support.anthropic.com/)", "Referer": "https://claude.ai/chat/x"})
+        urllib.request.urlopen(req).read()
+        T._until(lambda: self.events("sb_setup_fetched")); e = self.events("sb_setup_fetched")[0]
+        self.assertEqual({k: e["properties"][k] for k in ("fetcher", "referrer_host", "utm_source")},
+                         {"fetcher": "claude", "referrer_host": "claude.ai", "utm_source": "llms.txt"})
+        self.assertFalse(e["properties"]["$process_person_profile"])
+        self.assertTrue(e["distinct_id"].startswith("setup_"))
+
+    def test_heard_from_is_asked_once_and_the_answer_reported(self):
+        self.set_up()
+        asks = lambda: [p for p in self.tg.by("1000", "sendMessage") if p["chat_id"] == str(OWNER) and "how did you hear" in p["text"]]
+        T._until(asks)
+        self.app.on_ready(self.app.BOTS[BOT])   # ready again (a reconnect): not asked again
+        self.mgr({"callback_query": {"id": "h", "data": "heard:ai", "from": {"id": OWNER},
+                                     "message": {"chat": {"id": OWNER}, "message_id": 9}}})
+        T._until(lambda: self.events("sb_heard_from")); e = self.events("sb_heard_from")[0]
+        self.assertEqual((e["distinct_id"], e["properties"]["source"]), (f"tg:{OWNER}", "ai"))
+        self.assertEqual(len(asks()), 1)
+        self.mgr({"callback_query": {"id": "h2", "data": "heard:<script>", "from": {"id": OWNER},
+                                     "message": {"chat": {"id": OWNER}, "message_id": 9}}})
+        self.assertEqual(len(self.events("sb_heard_from")), 1)
 
     def test_ready_notice_is_reported(self):
         self.set_up()

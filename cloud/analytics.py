@@ -13,6 +13,10 @@ What is sent, and only this:
 * sb_message           a message reached a bot: delivered to the agent, or skipped (a group message that didn't
                        address the bot). Chat type, whether the sender is the bot's owner, the agent platform.
 * sb_ready_notice      whether the bot could tell its creator "I'm ready" (they may never have started it).
+* sb_setup_fetched     someone, or their agent, read /setup.md: which AI assistant fetched it (from its User-Agent),
+                       the User-Agent itself, the referring site's host and any utm_source on the link. Anonymous: a
+                       fresh id each time and no person profile.
+* sb_heard_from        how someone heard about Switchboard, their answer to the manager bot's one-time question.
 * $mcp_initialize, $mcp_tool_call   PostHog MCP Analytics' events, in its documented shape: tool name, duration,
                        error type, client name and version. No arguments, no results, no error text, no intent.
                        Not for next_events, unless it failed: a router calls it all day long to wait for messages,
@@ -21,7 +25,7 @@ What is sent, and only this:
 People are "tg:<Telegram user id>": the bot's owner for bot events, the person onboarding for steps. No names,
 usernames, message text, chat titles or file contents are ever sent.
 """
-import hashlib, json, os, queue, re, threading, time, urllib.request
+import hashlib, json, os, queue, re, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 TOKEN = os.environ.get("POSTHOG_PROJECT_TOKEN", "").strip()
@@ -43,6 +47,16 @@ _STEPS = (("bot created", "bot_created"), ("picked an existing bot", "picked_exi
           ("added the bot to a group", "first_group"))
 _PLATFORMS = {"claude": "claude", "claude duet": "duet", "duet": "duet", "grok bot": "grokbot", "grokbot": "grokbot",
               "muse": "muse", "whatsapp": "whatsapp"}
+
+
+# AI assistants' fetchers, by the name in their User-Agent (most specific first) -> one key each
+_FETCHERS = (("chatgpt-user", "chatgpt"), ("oai-searchbot", "chatgpt_search"), ("gptbot", "openai_crawler"),
+             ("claude-user", "claude"), ("claude-searchbot", "claude_search"), ("claudebot", "anthropic_crawler"),
+             ("claude-code", "claude"), ("perplexity-user", "perplexity"), ("perplexitybot", "perplexity_search"),
+             ("meta-externalfetcher", "meta"), ("meta-externalagent", "meta_crawler"), ("mistralai-user", "mistral"),
+             ("duckassistbot", "duckduckgo"), ("grok", "grok"))
+HEARD = (("ai", "🤖 An AI assistant"), ("search", "🔎 A search engine"), ("github", "🐙 GitHub"),
+         ("social", "💬 X, Reddit or a forum"), ("friend", "👋 A friend"), ("other", "Something else"))
 
 
 def enabled():
@@ -98,6 +112,33 @@ def onboard_step(uid, what, bot=None):
     if plat: props["platform"] = plat
     if bot: props["bot_id"] = str(bot)
     capture("sb_onboard_step", person(uid), props)
+
+
+def fetcher_of(ua):
+    """A User-Agent -> which AI assistant's fetcher it is, "browser" for a person's browser, or "other"."""
+    u = str(ua or "").lower()
+    for name, key in _FETCHERS:
+        if name in u: return key
+    return "browser" if u.startswith("mozilla/") and "bot" not in u else "other"
+
+
+def setup_fetched(headers, query=""):
+    """Someone, or their agent, read /setup.md. No person: a fresh id each time."""
+    ua, ref = headers.get("User-Agent"), headers.get("Referer")
+    p = {"fetcher": fetcher_of(ua)}
+    if ua: p["user_agent"] = _clip(ua)
+    try:
+        host = urllib.parse.urlsplit(ref).hostname if ref else None
+        if host: p["referrer_host"] = _clip(host)
+        src = urllib.parse.parse_qs(query or "").get("utm_source")
+        if src: p["utm_source"] = _clip(src[0], 64)
+    except Exception:
+        pass
+    capture("sb_setup_fetched", "setup_" + os.urandom(8).hex(), p, person_profile=False)
+
+
+def heard_from(uid, answer):
+    if answer in dict(HEARD): capture("sb_heard_from", person(uid), {"source": answer})
 
 
 def session_id(mcp_session_header):
