@@ -118,8 +118,8 @@ class TestPrompts(unittest.TestCase):
     def test_cli_prints_and_lists_variables(self):
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "relay", "prompts.py"), "grokbot/cloud_routine", "--vars"],
                            capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stdout.split(), ["BOT"])
-        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "relay", "prompts.py"), "grokbot/cloud_routine", "BOT=@bot_s1"],
+        self.assertEqual(r.stdout.split(), ["BOT", "SETUP"])
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "relay", "prompts.py"), "grokbot/cloud_routine", "BOT=@bot_s1", "SETUP=https://x.test/setup.md"],
                            capture_output=True, text=True, timeout=20)
         self.assertIn("@bot_s1", r.stdout)
 

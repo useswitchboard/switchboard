@@ -1,6 +1,6 @@
 # End-to-end: Claude Code (cloud session)
 
-Read [README.md](README.md) first. Runner: Claude, in the user's browser (claude.ai/code) or the Claude desktop app. Codex can't run this one.
+Read [README.md](README.md) first. Runner: Claude or Codex, driving claude.ai/code in the user's browser (Claude can also use the desktop app).
 
 | Scenario | Telegram | WhatsApp |
 |---|---|---|

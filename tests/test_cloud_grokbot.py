@@ -136,6 +136,8 @@ class TestCloudGrokBot(unittest.TestCase):
         setup = call(base, tok, "prompt", name="setup")[0]
         self.assertIn("Switchboard bots", setup); self.assertIn("add_bot", setup); self.assertIn("set_router_webhook", setup); self.assertNotIn("cli.py", setup)
         routine = call(base, tok, "prompt", name="routine")[0]
+        another = next(l for l in routine.splitlines() if "connect another agent" in l)   # this server's link, not production's
+        self.assertIn("https://cloud.test/setup.md", another); self.assertNotIn("mcp.useswitchboard.chat", another)
         self.assertNotIn("{{", routine); self.assertIn('"bot": "@bot3001"', routine); self.assertIn("OWNER", routine)
 
         # the router routine: the server issues the key, the Bot sends back only the URL
@@ -209,7 +211,7 @@ class TestCloudGrokBot(unittest.TestCase):
         n = len(tg.by("3001", "sendRichMessage"))
         t.grok.start(); t.grok.start()
         sent = tg.by("3001", "sendRichMessage")[n:]
-        self.assertEqual(len(sent), 1); self.assertIn("mcp.useswitchboard.chat/setup.md", sent[0]["rich_message"])
+        self.assertEqual(len(sent), 1); self.assertIn("https://cloud.test/setup.md", sent[0]["rich_message"])
         self.assertEqual(sent[0]["chat_id"], "52")
         self.assertEqual(call(base, tok, "webhook_key")[1], False)
         self.assertEqual(call(base, tok, "set_router_webhook", url=router.url)[1], False)

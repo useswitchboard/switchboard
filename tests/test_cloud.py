@@ -236,6 +236,9 @@ def _run():
     assert {"next_events", "send", "skip", "claim", "set_group_photo", "router_setup"} <= names
     assert not names & {"forward_worker_message", "route_set", "route_replace", "worker_lost", "size_check"}
     assert all(t.get("title") and "readOnlyHint" in t["annotations"] for t in tools), "every tool needs a title and annotations"
+    guide = next(t["description"] for t in tools if t["name"] == "next_events")   # "connect another agent": this server's link
+    another = next(l for l in guide.splitlines() if "connect another agent" in l)
+    assert "https://cloud.test/setup.md" in another and "mcp.useswitchboard.chat" not in another
 
     # the list-only token (directory health checks): initialize and the same tool list, nothing else
     info = _mcp(base, "list-only-test", "initialize", {"protocolVersion": "2025-11-25"})["result"]["serverInfo"]

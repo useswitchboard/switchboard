@@ -4,7 +4,13 @@ The connector's instructions stay short (cloud/app.py INSTRUCTIONS). Each sessio
 loads the tool: the session that runs a bot reads next_events' (ANSWER), Claude Duet also reads router_setup's (DUET),
 and Duet's waker (a SWITCHBOARD WAKER card) reads wake_duet's. Choosing, adding and explaining bots (one bot per agent
 session) is the bots tool's guide (BOTS). Results from the server only pick steps from these guides and fill in values.
+The setup link in them is this server's own (CLOUD_PUBLIC_URL), so a test server never sends people to production.
 """
+import os
+
+HOSTED_SETUP = "https://mcp.useswitchboard.chat/setup.md"
+SETUP_LINK = ((os.environ.get("CLOUD_PUBLIC_URL") or "").strip().rstrip("/") + "/setup.md") \
+    if (os.environ.get("CLOUD_PUBLIC_URL") or "").strip() else HOSTED_SETUP
 
 ANSWER = """How you run this Telegram bot. One bot is one agent: you are this bot's one session, and you answer every chat of it yourself (its DM with the owner, every group and every forum topic). Switchboard waits for Telegram, hands you each chat's new messages with its recent conversation, and handles the commands (/new, /stop, /status) and the group's comings and goings in code.
 Setup (Claude Code): call get_session with no session_id, then this connector's router_setup with its session id. router_setup starts with `RUNNING @<bot>` (or `ALREADY_RUNNING @<bot>`): that is your bot. Its `TITLE "<title>"` line is this session's name: call set_session_title with your session id and that title (skip it if you don't have that tool), without telling the person. Then start the loop. Any other answer (CHOOSE, NO_BOT, WHICH_BOT, LIVE_ELSEWHERE, NOT_CONNECTED): load this connector's bots tool (ToolSearch "Switchboard bots") and do as its description says. Claude Duet: router_setup's description has your setup, and when to call next_events; you never loop.
@@ -85,3 +91,6 @@ What add_bot returns:
 - EXPIRED: say "That timed out. Want to try again?" and on yes, start over with add_bot.
 - An error: say it in one line.
 If the person asks how to connect another agent, session or AI to Telegram, these are the steps: "Start a new Claude Code session (claude.ai/code) and paste https://mcp.useswitchboard.chat/setup.md there. Switchboard is already connected, so it creates the new bot in one tap in Telegram. (Claude Duet: a new channel; Grok Bot: a new Bot; Muse: a new side chat.)" Never move a bot that's running in another session unless they chose to."""
+
+
+ANSWER, WAKER, DUET, BOTS = (g.replace(HOSTED_SETUP, SETUP_LINK) for g in (ANSWER, WAKER, DUET, BOTS))

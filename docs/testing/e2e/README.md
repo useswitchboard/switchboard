@@ -4,8 +4,8 @@ One run tests one agent on one messenger, on real apps, the way a first-time use
 
 | Agent | File | Telegram | WhatsApp | Who can run it |
 |---|---|---|---|---|
-| Claude Code (cloud session) | [claude-code.md](claude-code.md) | ✓ | ✓ | Claude (needs claude.ai or the Claude desktop app, signed in as the user) |
-| Claude Duet | [duet.md](duet.md) | ✓ | ✓ | Claude, with the user's taps in the Duet app |
+| Claude Code (cloud session) | [claude-code.md](claude-code.md) | ✓ | ✓ | Claude or Codex (drives claude.ai/code in the user's browser) |
+| Claude Duet | [duet.md](duet.md) | ✓ | ✓ | Claude (Duet has no web version), with the user's taps in the Duet app |
 | Grok Bot | [grokbot.md](grokbot.md) | ✓ | ✓ | Claude or Codex (needs a browser or computer use) |
 | Muse | [muse.md](muse.md) | ✓ | n/a (Muse signs in with Telegram only) | Claude or Codex (needs computer use on the Muse app) |
 

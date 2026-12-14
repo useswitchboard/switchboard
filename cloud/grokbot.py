@@ -16,6 +16,8 @@ State, in the tenant's state dir (saved with the rest of it): grok.json = {"rout
 """
 import hashlib, hmac, importlib.util, os, secrets, threading, time, urllib.parse
 
+from cloud import guides
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SINK_PY = os.path.join(ROOT, "platforms", "grokbot", "run", "sink.py")
 GROK_FILE = "grok.json"
@@ -24,7 +26,7 @@ HOSTS = tuple(h.strip().lower() for h in os.environ.get("CLOUD_WEBHOOK_HOSTS", "
 PROMPTS = {"setup": "grokbot/cloud_setup", "routine": "grokbot/cloud_routine"}
 VERSION = 2   # 2: one routine answers every chat (the ANSWER block). A routine set up before that gets the owner a DM
 UPDATE = ("🔄 Switchboard updated how Grok Bot answers this bot: one Bot now answers every chat, the DM and every group.\n\n"
-          "To finish, paste this in the Grok Bot you set Switchboard up in:\nSet up https://mcp.useswitchboard.chat/setup.md\n\n"
+          "To finish, paste this in the Grok Bot you set Switchboard up in:\nSet up " + guides.SETUP_LINK + "\n\n"
           "The Bots Switchboard made for each group aren't used anymore: you can delete them in the Grok Bot app.")
 _lock = threading.Lock()
 # What a Bot must set on a routine we sign for. Without it a Bot guesses the header (one picked X-Switchboard-Signature,
@@ -132,7 +134,7 @@ class Grok:
 
     def t_prompt(self, name):
         if name not in PROMPTS: raise ValueError(f"unknown prompt {name!r}: one of {', '.join(PROMPTS)}")
-        return self.P.prompts.render(PROMPTS[name], **({"BOT": self._handle()} if name == "routine" else {}))
+        return self.P.prompts.render(PROMPTS[name], **({"BOT": self._handle(), "SETUP": guides.SETUP_LINK} if name == "routine" else {}))
 
     def funcs(self):
         return {"webhook_key": self.t_webhook_key, "set_router_webhook": self.t_set_router_webhook, "prompt": self.t_prompt}
