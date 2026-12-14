@@ -255,10 +255,20 @@ class TestCloudGrokBot(unittest.TestCase):
         t.grok.start(); t.grok.start()
         sent = tg.by("3001", "sendRichMessage")[n:]
         self.assertEqual(len(sent), 1); self.assertIn("https://cloud.test/setup.md", sent[0]["rich_message"])
-        self.assertEqual(sent[0]["chat_id"], "52")
-        self.assertEqual(call(base, tok, "webhook_key")[1], False)
+        self.assertEqual(sent[0]["chat_id"], "52"); self.assertIn("messages to the bot wait", sent[0]["rich_message"])
+        # its old routine can't read today's events: they wait, and go to the new routine once it's set up
+        self.assertIsNot(t.R.events.EMIT_SINK, P.deliver)
+        n = len(router.posts)
+        self.assertEqual(to_bot({"update_id": 40, "message": {"message_id": 40, "date": int(time.time()), "chat": {"id": 52, "type": "private"},
+                                                            "from": {"id": 52, "first_name": "Ann"}, "text": "are you there?"}}), 200)
+        time.sleep(0.3); self.assertEqual(len(router.posts), n)
+        key2 = call(base, tok, "webhook_key")[0].split()[1]
         self.assertEqual(call(base, tok, "set_router_webhook", url=router.url)[1], False)
-        self.assertEqual(t.grok._load()["v"], 2)
+        self.assertEqual(t.grok._load()["v"], 2); self.assertNotIn("held_from", t.grok._load())
+        wait_for(lambda: len(router.posts) > n, "the held message")
+        auth, body = router.posts[-1]
+        self.assertTrue(signed_ok(auth, body, key2)); self.assertIn("are you there?", json.loads(body)["answer"])
+        self.assertIs(t.R.events.EMIT_SINK, P.deliver)
         srv.shutdown(); tg.shutdown(); router.shutdown()
 
 

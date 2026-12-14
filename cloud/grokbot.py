@@ -18,7 +18,7 @@ as a Muse's are (cloud/muse.py identity). Without a picture the bot keeps Grok B
 State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at"},
 "pending": {"router": key}, "v": VERSION, "update_sent": bool}.
 """
-import hashlib, hmac, importlib.util, os, secrets, threading, time, urllib.parse
+import hashlib, hmac, importlib.util, json, os, secrets, threading, time, urllib.parse
 
 from cloud import guides
 from relay import avatar
@@ -32,6 +32,7 @@ PROMPTS = {"setup": "grokbot/cloud_setup", "routine": "grokbot/cloud_routine"}
 VERSION = 2   # 2: one routine answers every chat (the ANSWER block). A routine set up before that gets the owner a DM
 UPDATE = ("🔄 Switchboard updated how Grok Bot answers this bot: one Bot now answers every chat, the DM and every group.\n\n"
           "To finish, paste this in the Grok Bot you set Switchboard up in:\nSet up " + guides.SETUP_LINK + "\n\n"
+          "Until then, messages to the bot wait, and it answers them once it's set up.\n\n"
           "The Bots Switchboard made for each group aren't used anymore: you can delete them in the Grok Bot app.")
 _lock = threading.Lock()
 UPLOAD_TTL = 600            # the picture link works once, for 10 minutes
@@ -98,11 +99,20 @@ class Grok:
 
     def start(self):
         """At boot: a tenant whose routine webhook is set gets its events pushed to Grok Bot again. A routine set up
-        before one routine answered every chat gets its owner one DM: paste the setup link again."""
+        before one routine answered every chat can't read today's events: they wait in the inbox until the owner sets
+        up again (set_router_webhook sends them on), and the owner gets one DM saying so."""
         if not self.active(): return
-        self._activate()
         g = self._load()
-        if g.get("v", 1) < VERSION and not g.get("update_sent"):
+        if g.get("v", 1) >= VERSION: self._activate(); return
+        self.R.events.set_emit(self.R.server.event_sink)   # the inbox: nothing wakes the old routine
+        if not g.get("held_from"):   # what was in the inbox before is old: only what comes from now on waits
+            W = self.t.W
+            with self.t.inbox_lock:
+                open(W.INBOX, "a").close()
+                open(W.DONE, "w").write(str(len(W._lines())))
+            with _lock, self._edit() as w: w["held_from"] = int(time.time())
+        self.t.log("grokbot: routine from before one routine per bot: messages wait until it's set up again")
+        if not g.get("update_sent"):
             owner = self.t.owner()
             if not owner: return
             try: self.R.telegram.send(owner, UPDATE, claim_pending=False)
@@ -115,6 +125,15 @@ class Grok:
         self.P.WEBHOOK, self.P.SECRET = r["url"], r["key"]
         self.R.router.setup_webhook()
         self.R.events.set_emit(self.P.deliver)
+
+    def _send_held(self):
+        """The messages that waited for this setup (see start), in one ANSWER block for the new routine."""
+        try: text = self.t._take_batch()
+        except Exception as e: self.t.log("grokbot: held messages not sent:", type(e).__name__); return
+        if not text or not any(ln.startswith(self.P.WORK) for ln in text.splitlines()): return
+        try: self.P._post(self.P.WEBHOOK, self.P.SECRET, json.dumps({"bot": self._handle(), "answer": text}, ensure_ascii=False).encode())
+        except Exception: return   # logged by _logged_post; they stay answered as read, like any failed wake
+        self.t.log("grokbot: held messages sent to the routine")
 
     def _handle(self):
         return ("@" if self.R.config.MESSENGER == "telegram" and self.t.username else "") + (self.t.username or self.t.id)
@@ -134,9 +153,10 @@ class Grok:
             key = (g.get("pending") or {}).pop("router", None) or (g.get("router") or {}).get("key")
             if not key: raise ValueError("call webhook_key first, and create the routine with that key")
             g["router"] = {"url": url, "key": key, "at": int(time.time())}
-            g["v"] = VERSION; g.pop("update_sent", None)
+            g["v"] = VERSION; held = g.pop("held_from", None); g.pop("update_sent", None)
         self._activate()
         self.t.log("grokbot: routine webhook set")
+        if held: self._send_held()
         self.t.became_ready()
         return "ok: Telegram events now wake that routine"
 

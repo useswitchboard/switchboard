@@ -758,10 +758,47 @@ class Bot:
             if "chat" in args and name in CHAT_TOOLS: self.R.router.check_target(str(args["chat"]))   # only chats that reached it
             return self.funcs[name](**args)
         if name == "wake_duet": return self.wake_duet(ping, **args)
+        if name == "forward_worker_message": return self._ours(self.legacy_worker_message(**args))
         if name == "next_events": return self._ours(self.next_events(ping, **args))
         if name not in self.funcs: raise ValueError(f"unknown tool {name}")
         if "chat" in args and name in CHAT_TOOLS: self.R.router.check_target(str(args["chat"]))   # only chats that reached it
         return self._ours(self.funcs[name](**args))
+
+    LEGACY_KINDS = ("REPLY", "PROGRESS", "SKIP", "CLAIM", "GROUPPHOTO", "GROUPDESC", "SUMMARY")
+
+    def legacy_worker_message(self, text=""):
+        """forward_worker_message, for sessions set up before one session answered every chat (Claude Duet and Claude
+        Code routers whose tool list is older than this server): "REPLY <chat>\n<text>" and the rest, done with
+        today's tools. It isn't listed: a new session never sees it."""
+        text = str(text or "").lstrip("\n")
+        head, _, body = text.partition("\n")
+        words = head.strip().split(None, 2)
+        kind = words[0].upper() if words else ""
+        if kind not in self.LEGACY_KINDS:
+            raise ValueError("the first line must start with REPLY, PROGRESS, SKIP or CLAIM and the chat. Nothing was sent.")
+        if kind == "SUMMARY": return "ok"   # a router's hand-over to a successor: one session answers every chat now
+        if kind == "SKIP" and len(words) < 2: return "skipped"
+        if len(words) < 2: raise ValueError(f"{kind} needs the chat on its first line. Nothing was sent.")
+        chat = words[1]
+        if len(words) > 2: body = words[2] + ("\n" + body if body else "")   # "REPLY 123 Hello" keeps "Hello"
+        self.R.router.check_target(chat)   # only chats that reached it
+        f = self.rs.FUNCS
+        if kind == "SKIP": return f["skip"](chat)
+        if kind == "PROGRESS": return f["progress"](chat, body.strip() or "working…")
+        if kind == "CLAIM": return f["claim"](chat, (body.split() or [None])[0])
+        if kind == "REPLY":
+            m = re.match(r"claim=(\d+)[ \t]*(?:\n|$)", body)   # "REPLY <chat> claim=<id>": also claims that message
+            mid, body = (m.group(1), body[m.end():]) if m else (None, body)
+            if not body.strip(): raise ValueError("the REPLY has no text. Nothing was sent.")
+            return f["send"](chat, body, reply_to_message_id=mid)
+        group = self.R.state.chat_of(chat)
+        if kind == "GROUPDESC":
+            if not body.strip(): raise ValueError("no description text")
+            return f["set_group_description"](group, body.strip())
+        _, files = self.R.telegram.extract_files(body)
+        pic = next((d for n, d in files if n.lower().endswith((".png", ".jpg", ".jpeg"))), None)
+        if not pic: raise ValueError("no FILE: photo.png base64 block (the photo must be a PNG or JPEG)")
+        return self.t_set_group_photo(group, base64.b64encode(pic).decode())
 
     def _ours(self, out):
         """ours(), and every Switchboard call in ACTIONS names this bot ("bot": "@x"), so it reaches this bot even from
