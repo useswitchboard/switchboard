@@ -691,8 +691,9 @@ class OAuth:
         agent that's already connected), as two cards. Either one finishes the same sign-in; the page's poll takes them
         back. WhatsApp opens a step-by-step guide with a phone that acts out each step (static/wa-guide.js)."""
         c = lg.get("wa_code")
-        # shown a few seconds after the Telegram button if the sign-in hasn't reached the bot (no app?): Telegram Web A
-        again = (f'<p class="hint" data-tg-web hidden>Didn\'t work? <a href="{html.escape(self.web_link(link))}" target="_blank" '
+        # shown a few seconds after the Telegram button while no bot is picked or created (no app, or Telegram Web K,
+        # which can't create bots): the same sign-in, straight in Telegram Web A. signin.js words the question per stage.
+        again = (f'<p class="hint" data-tg-web hidden><span data-tg-q>Didn\'t work?</span> <a href="{html.escape(self.web_link(link))}" target="_blank" '
                  f'rel="noopener">Open again</a></p>') if self.manager_username else ""
         if not c:
             return (f'<a class="btn" data-plug href="{html.escape(link)}" target="_blank" rel="noopener">'
