@@ -196,27 +196,6 @@ class OAuth:
         self.log(f"manager → {chat_id} {what}: " + ("sent" if r.get("ok") else f"failed: {r.get('description', 'no answer')}"))
         return r
 
-    def ask_heard_from(self, uid):
-        """Once per person, after their first bot is ready: how did you hear about Switchboard? One tap answers."""
-        with _lock:
-            if str(uid) in self._load().get("heard_asked", []): return
-        rows = [[{"text": t, "callback_data": f"heard:{k}"}] for k, t in analytics.HEARD]
-        r = self.tell(uid, "One quick question, so we know what's working: how did you hear about Switchboard?",
-                      what="heard-from question", reply_markup={"inline_keyboard": rows})
-        if r.get("ok"):
-            with _lock:
-                d = self._load(); asked = d.setdefault("heard_asked", [])
-                if str(uid) not in asked: asked.append(str(uid)); self._save(d)
-
-    def _heard(self, cq, uid, answer):
-        msg = cq.get("message") or {}
-        self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="Thanks!")
-        if answer not in dict(analytics.HEARD): return
-        analytics.heard_from(uid, answer)
-        self.log(f"onboard {uid}: heard from {answer}")
-        self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
-                 text=f"How you heard about Switchboard: {dict(analytics.HEARD)[answer]}. Thanks! 🙏")
-
     def step(self, uid, what, bot=None):
         """One line per onboarding step, so the log shows where each person got to: "onboard <user> [<bot>]: <step>".
         Ids and step names only, never anything they wrote."""
@@ -262,7 +241,6 @@ class OAuth:
             return
         if "callback_query" in u:
             cq = u["callback_query"]; data = cq.get("data") or ""; uid = str(cq["from"]["id"])
-            if data.startswith("heard:"): return self._heard(cq, uid, data[6:])
             if data.startswith("m:"): return self._manage(cq, uid, data)
             if data.startswith("add:"): return self._confirm_add(cq, uid, data[4:])
             if data.startswith("pick:"): return self._picked(cq, uid, data[5:])

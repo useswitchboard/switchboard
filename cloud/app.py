@@ -375,11 +375,9 @@ def on_ready(t, told=()):
     reach its creator (they never started it), the manager bot tells them instead."""
     who = AUTH.creator(t.id)
     if who: AUTH.step(who, f"{t.agent or 'agent'} set up, bot ready" + (", the bot told them" if str(who) in told else ""), t.id)
-    if not who: return
-    if t.username and str(who) not in told:
-        AUTH.tell(who, f"🟢 @{t.username} is ready. {t.agent or 'Your agent'} is listening: say hi!", what="bot ready",
-                  reply_markup={"inline_keyboard": [[{"text": f"💬 Open @{t.username}", "url": f"https://t.me/{t.username}"}]]})
-    AUTH.ask_heard_from(who)
+    if not who or not t.username or str(who) in told: return
+    AUTH.tell(who, f"🟢 @{t.username} is ready. {t.agent or 'Your agent'} is listening: say hi!", what="bot ready",
+              reply_markup={"inline_keyboard": [[{"text": f"💬 Open @{t.username}", "url": f"https://t.me/{t.username}"}]]})
 
 
 def _bell_bot(bell):

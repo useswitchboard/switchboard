@@ -16,7 +16,6 @@ What is sent, and only this:
 * sb_setup_fetched     someone, or their agent, read /setup.md: which AI assistant fetched it (from its User-Agent),
                        the User-Agent itself, the referring site's host and any utm_source on the link. Anonymous: a
                        fresh id each time and no person profile.
-* sb_heard_from        how someone heard about Switchboard, their answer to the manager bot's one-time question.
 * $mcp_initialize, $mcp_tool_call   PostHog MCP Analytics' events, in its documented shape: tool name, duration,
                        error type, client name and version. No arguments, no results, no error text, no intent.
                        Not for next_events, unless it failed: a router calls it all day long to wait for messages,
@@ -55,8 +54,6 @@ _FETCHERS = (("chatgpt-user", "chatgpt"), ("oai-searchbot", "chatgpt_search"), (
              ("claude-code", "claude"), ("perplexity-user", "perplexity"), ("perplexitybot", "perplexity_search"),
              ("meta-externalfetcher", "meta"), ("meta-externalagent", "meta_crawler"), ("mistralai-user", "mistral"),
              ("duckassistbot", "duckduckgo"), ("grok", "grok"))
-HEARD = (("ai", "🤖 An AI assistant"), ("search", "🔎 A search engine"), ("github", "🐙 GitHub"),
-         ("social", "💬 X, Reddit or a forum"), ("friend", "👋 A friend"), ("other", "Something else"))
 
 
 def enabled():
@@ -135,10 +132,6 @@ def setup_fetched(headers, query=""):
     except Exception:
         pass
     capture("sb_setup_fetched", "setup_" + os.urandom(8).hex(), p, person_profile=False)
-
-
-def heard_from(uid, answer):
-    if answer in dict(HEARD): capture("sb_heard_from", person(uid), {"source": answer})
 
 
 def session_id(mcp_session_header):
