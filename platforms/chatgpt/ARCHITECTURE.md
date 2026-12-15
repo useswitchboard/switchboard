@@ -34,9 +34,26 @@ flowchart TB
 | Codex (Work chat) | Codex | the Codex mark on white (`cloud/static/codex-avatar.png`) |
 | Dot | Dot's own name: `router_setup` takes `name` from Dot only (its profile name; ChatGPT lets the user rename a Dot); "Dot" without one | Blossie, Dot's default look, from ChatGPT's own assets (`cloud/static/dot-avatar.png`) |
 
-Dot's picture can be changed in ChatGPT (a set of characters, or a custom one), but Dot can't see which one it has, or get the image, so the bot always shows the default. A bot whose loop started before this (agent still "ChatGPT") takes the right one at its chat's next `next_events` call (`chatgpt_seen` in `cloud/bot.py`). Never a generated picture.
+**Dot's own picture.** Dot's private profile tool returns its look as a PNG preview, and Dot's workspace can send it out with `curl`. So `router_setup` (Dot only) returns a PICTURE link, `POST /dot-avatar/<bot>/<token>`, which is one-time and good for 10 minutes. Dot saves its PNG and uploads it there. The server takes PNG or JPEG up to 1 MB, puts it on Dot's soft blue background (`framed` in `cloud/bot.py`) and makes it the bot's picture, which wins over the default. Dot asks the owner before it sends to a new address; if the owner says no, the bot keeps Blossie. Tested 2026-12-15: a 512×512 PNG; Telegram showed it on the bot. A bot whose loop started before this (agent still "ChatGPT") takes the right one at its chat's next `next_events` call (`chatgpt_seen` in `cloud/bot.py`). Never a generated picture.
 
-**Nothing wakes a ChatGPT chat.** ChatGPT has no hooks, no background commands and no channels, so the chat must hold the loop inside its own turn: call `next_events`, handle the ANSWER block, call it again at once. While its turn runs, the bot answers; when the turn ends, it doesn't. The guide in `next_events`' description (`Loop (ChatGPT)` in `cloud/guides.py`) tells it never to end the turn, and the watchdog DMs the owner when the loop stops, with how to restart it (send "continue" in that chat).
+**Dot: a waiter task wakes it.** Dot can start background tasks: Codex-style chats that show in Activity. When one finishes, Dot is woken with its result. So Dot never polls in its own chat, which would keep it busy and stuck while the loop runs. `router_setup` gives it a WAITER block (`DOT_WAITER` in `cloud/bot.py`). Dot starts that as a new background task, and the task calls `wait_dot` again and again:
+
+- `wait_dot` waits up to 90 s, like `next_events`.
+- When Telegram messages come, the server holds the batch, exactly as for Claude Duet's waker (`_held_answer`), and returns `WAKE` plus that batch. The task finishes with it word for word.
+- Dot wakes, calls `next_events`, which returns the held batch at once, and answers. As the last step of its turn, it starts a new waiter.
+- A newer waiter makes the older one get `SUPERSEDED` (`waker_gen`). If Dot isn't woken, the same batch is offered again after `REWAKE_S`.
+
+What we learned on staging, 2026-12-15:
+
+- **A WAKE that holds the messages wakes Dot; a bare WAKE line didn't always.** Dot calls completion wakes best effort. With a one-line WAKE result, 2 of 4 finishes didn't wake it. Since the result carries the batch, every finish woke it: 3 of 3, 37 s to 2 min 20 s from the Telegram message to the reply. Dot still answers from `next_events`, so nothing is answered twice.
+- **A waiter can't wake Dot while Dot's own turn still runs.** So `wait_dot` never returns WAKE in a new waiter's first 20 s (`DOT_SETTLE_S`), and the guide tells Dot to start the waiter as the last step of its turn.
+- **Background tasks run with Auto-review.** A task reused after Dot was told to stop it gets its calls turned down. So the WAITER text says "a new task each time, never an old one reused".
+- **When no waiter runs, Dot is told.** `next_events` adds `NO_WAITER` (`self.waiters` counts open `wait_dot` calls), so Dot starts one. If Dot stops altogether, the watchdog DMs the owner, as for Codex: send "continue" to Dot.
+- **ChatGPT caches a connector's tools.** After a server change, open Settings → Plugins → the connector → Settings → **Refresh tools**.
+
+The cost: Dot's answer comes 30 s to 2 min after the message, not at once. Its chat stays free the whole time.
+
+**Nothing wakes a Codex chat.** ChatGPT has no hooks, no background commands and no channels for Codex, so the chat must hold the loop inside its own turn: call `next_events`, handle the ANSWER block, call it again at once. While its turn runs, the bot answers; when the turn ends, it doesn't. The guide in `next_events`' description (`Loop (Codex)` in `cloud/guides.py`) tells it never to end the turn, and the watchdog DMs the owner when the loop stops, with how to restart it (send "continue" in that chat).
 
 **Waits.** ChatGPT ends a connector call after about 120 s, whether or not the server sends SSE pings (the call fails with "MCP request timed out"). There's no `MCP_TOOL_TIMEOUT` to ask about, so a ChatGPT token never gets `CHECK_TIMEOUT`: each `next_events` call waits up to `CLOUD_CHATGPT_WAIT` (default 90 s).
 
@@ -47,7 +64,8 @@ Dot's picture can be changed in ChatGPT (a set of characters, or a custom one), 
 | `cloud/oauth.py` | the cloud | `_platform_of`: a chatgpt.com callback makes a `chatgpt` token; the sign-in page shows ChatGPT's mark (`cloud/static/chatgpt-mark.svg`). |
 | `cloud/app.py` | the cloud | A `chatgpt` token gets the session tools (`router_setup`, `next_events`, the reply tools) and the account tools (`bots`, `add_bot`), with its `session_id` stored as `chatgpt:<id>`. |
 | `cloud/bot.py` | the cloud | `next_events(chatgpt=True)`: waits of `CHATGPT_WAIT`, no `CHECK_TIMEOUT`. The watchdog's DM tells the owner how to restart a ChatGPT chat. |
-| `cloud/guides.py` | the cloud | `Setup (ChatGPT)` and `Loop (ChatGPT)` in the ANSWER guide (`next_events`' description). |
+| `cloud/guides.py` | the cloud | `Setup (ChatGPT)`, `Loop (Codex)` and `Loop (Dot)` in the ANSWER guide (`next_events`' description). |
+| `cloud/bot.py` `wait_dot`, `take_dot_avatar` | the cloud | Dot's waiter (WAKE with the held batch) and its one-time picture upload (`POST /dot-avatar/<bot>/<token>` in `cloud/app.py`). |
 
 ## Session model
 
@@ -55,7 +73,7 @@ The same as Claude's: one chat runs a bot and answers every chat of it. The diff
 
 | | Claude Code | ChatGPT |
 |---|---|---|
-| Waking | `next_events` moved to the background wakes the session | nothing: the loop runs inside one turn |
+| Waking | `next_events` moved to the background wakes the session | Codex: nothing, the loop runs inside one turn. Dot: its waiter task finishing |
 | Wait per call | up to 270 s, set from `MCP_TOOL_TIMEOUT` | up to 90 s (ChatGPT ends a call at ~120 s) |
 | Session id | `get_session`'s id | an id the chat makes up, stored as `chatgpt:<id>` |
 | When the loop stops | Claude Code resumes it from the alarm | the owner sends "continue" in that chat |

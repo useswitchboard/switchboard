@@ -41,7 +41,7 @@ class TestChatGPTPieces(unittest.TestCase):
 
     def test_the_guide_tells_chatgpt_to_keep_its_loop_in_the_turn(self):
         self.assertIn("Setup (ChatGPT", guides.ANSWER)
-        self.assertIn("Loop (ChatGPT)", guides.ANSWER)
+        self.assertIn("Loop (Codex)", guides.ANSWER); self.assertIn("Loop (Dot)", guides.ANSWER)
         self.assertIn("Never end your turn yourself", guides.ANSWER)
         self.assertIn("ChatGPT: a new Work chat", guides.BOTS)
 
@@ -58,7 +58,7 @@ class TestCloudChatGPT(unittest.TestCase):
         d = tempfile.mkdtemp()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
         env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=d,
-                   CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
+                   CLOUD_PUBLIC_URL="https://cloud.test", CLOUD_DOT_SETTLE_S="3", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
         os.environ.clear(); os.environ.update(env)
         app = load_app("cloud_app_chatgpt_test")
         os.makedirs(app.CLOUD_DIR, exist_ok=True)
@@ -147,6 +147,50 @@ class TestCloudChatGPT(unittest.TestCase):
         out = t.t_router_setup("chatgpt:dot", agent="dot", take_over=True, name="Pip")   # as their Move tap does
         self.assertTrue(out.startswith("RUNNING @bot3001"), out)
         self.assertEqual(t.chatgpt_kind(), "dot"); self.assertEqual(t.agent, "Dot")
+        # Dot doesn't loop in its own chat: router_setup gives it the instructions for its waiter (a background task)
+        self.assertIn("\nWAITER\nSwitchboard waiter for @bot3001.", out); self.assertIn("wait_dot", out)
+        self.assertIn("wait_dot", {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]})
+        # and a one-time link for its own look: uploaded, framed for the round crop, and the bot's picture
+        url = [l for l in out.splitlines() if l.startswith("PICTURE ")][0][8:]
+        self.assertTrue(url.startswith("https://cloud.test/dot-avatar/3001/"), url)
+        path = url[len("https://cloud.test"):]
+        from relay import avatar as A
+        png = A._png(4, 4, [[200, 200, 0] * 4] * 4)
+        photos = len(tg.by("3001", "setMyProfilePhoto"))
+        code, _, body = _post(base + path, png, {"Content-Type": "application/octet-stream"})
+        self.assertEqual((code, body.strip()), (200, b"picture set"))
+        wait_for(lambda: len(tg.by("3001", "setMyProfilePhoto")) > photos, "Dot's own picture")
+        with open(os.path.join(t.dir, "avatar.png"), "rb") as f: self.assertEqual(A._decode_png(f.read())[0], 6)   # 4 px, with room around it
+        self.assertEqual(_post(base + path, png, {})[0], 404)   # the link works once
+
+        # the waiter waits; a DM wakes it (never the message itself), and Dot's next_events then has it at once
+        hook = {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"}
+        def dm(n, text):
+            u = {"update_id": 500 + n, "message": {"message_id": n, "date": int(time.time()), "chat": {"id": 52, "type": "private"},
+                                                   "from": {"id": 52, "first_name": "Ann"}, "text": text}}
+            self.assertEqual(_post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(u).encode(), hook)[0], 200)
+        got = {}
+        waiter = threading.Thread(target=lambda: got.update(out=ucall(base, tok, CODEX_UA, "wait_dot", bot="@bot3001")[0]))
+        t_w = time.time(); waiter.start(); time.sleep(0.5)
+        dm(1, "hello waiter PEAR-11")
+        waiter.join(20)
+        self.assertTrue(got.get("out", "").startswith("WAKE @bot3001"), got)
+        self.assertGreaterEqual(time.time() - t_w, 3)   # never in a new waiter's first seconds: Dot's turn may still run
+        self.assertIn("PEAR-11", got["out"])   # the finished task carries the messages: that is what wakes Dot
+        t0 = time.time()
+        out, err = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
+        self.assertFalse(err, out); self.assertIn("PEAR-11", out); self.assertLess(time.time() - t0, 5)
+        self.assertIn("NO_WAITER", out)   # that waiter finished: Dot is told to start another
+        out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")   # nothing new: Dot isn't held up
+        self.assertTrue(out.startswith("NO ACTIONS"), out); self.assertLess(time.time() - t0, 10)
+        self.assertGreater(t.seen(), t0 - 30)   # the waiter's calls count as listening (the watchdog stays quiet)
+        # a newer waiter supersedes an older one
+        first = {}
+        w1 = threading.Thread(target=lambda: first.update(out=ucall(base, tok, CODEX_UA, "wait_dot", bot="@bot3001")[0]))
+        w1.start(); time.sleep(1.5)
+        w2 = threading.Thread(target=lambda: ucall(base, tok, CODEX_UA, "wait_dot", bot="@bot3001")); w2.daemon = True; w2.start()
+        w1.join(10)
+        self.assertTrue(first.get("out", "").startswith("SUPERSEDED"), first)
         wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "Pip", "Dot's own name")
         wait_for(lambda: len(tg.by("3001", "setMyProfilePhoto")) > photos, "Dot's picture")
         self.assertIn("Dot answers every chat", t.R.router.status_text())

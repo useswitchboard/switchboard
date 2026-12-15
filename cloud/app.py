@@ -604,6 +604,10 @@ class H(BaseHTTPRequestHandler):
             t = BOTS.get(parts[2])
             code, msg = t.grok.take_avatar(parts[3], body) if t and hasattr(t, "grok") else (404, "unknown link")
             return self._send(code, (msg + "\n").encode(), "text/plain; charset=utf-8")
+        if len(parts) == 4 and parts[1] == "dot-avatar":   # Dot's own look, from the link its router_setup gave it
+            t = BOTS.get(parts[2])
+            code, msg = t.take_dot_avatar(parts[3], body) if t and hasattr(t, "take_dot_avatar") else (404, "unknown link")
+            return self._send(code, (msg + "\n").encode(), "text/plain; charset=utf-8")
         if len(parts) == 4 and parts[1] == "tg":
             t = BOTS.get(parts[2])
             if not t or not secrets.compare_digest(parts[3], t.webhook_path): return self._send(404)
@@ -787,7 +791,7 @@ class H(BaseHTTPRequestHandler):
         line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": res})
         try:
             with lk: self.wfile.write(b"event: message\ndata: " + tenant.redact(line).encode() + b"\n\n"); self.wfile.flush()
-            tenant.log(f"tool {name} done in {time.time() - t0:.0f}s" + (f": {_result_kind(res)}" if name in ("next_events", "wake_duet") else ""))
+            tenant.log(f"tool {name} done in {time.time() - t0:.0f}s" + (f": {_result_kind(res)}" if name in ("next_events", "wake_duet", "wait_dot") else ""))
         except (BrokenPipeError, ConnectionResetError):
             tenant.log(f"tool {name}: client went away before the result ({time.time() - t0:.0f}s)")
 
