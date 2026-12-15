@@ -13,6 +13,10 @@ What is sent, and only this:
 * sb_message           a message reached a bot: delivered to the agent, or skipped (a group message that didn't
                        address the bot). Chat type, whether the sender is the bot's owner, the agent platform.
 * sb_ready_notice      whether the bot could tell its creator "I'm ready" (they may never have started it).
+* sb_setup_fetched     someone, or their agent, read /setup.md: the User-Agent as $raw_user_agent, so PostHog's bot
+                       detection names the fetcher ($virt_bot_operator, $virt_traffic_category: ai_assistant,
+                       ai_search, ai_crawler...), the referring site's host and any utm_source on the link. Anonymous:
+                       a fresh id each time and no person profile.
 * $mcp_initialize, $mcp_tool_call   PostHog MCP Analytics' events, in its documented shape: tool name, duration,
                        error type, client name and version. No arguments, no results, no error text, no intent.
                        Not for next_events or wake_duet, unless it failed: a router (or Claude Duet's waker) calls
@@ -22,7 +26,7 @@ What is sent, and only this:
 People are "tg:<Telegram user id>": the bot's owner for bot events, the person onboarding for steps. No names,
 usernames, message text, chat titles or file contents are ever sent.
 """
-import hashlib, json, os, queue, re, threading, time, urllib.request
+import hashlib, json, os, queue, re, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 TOKEN = os.environ.get("POSTHOG_PROJECT_TOKEN", "").strip()
@@ -99,6 +103,21 @@ def onboard_step(uid, what, bot=None):
     if plat: props["platform"] = plat
     if bot: props["bot_id"] = str(bot)
     capture("sb_onboard_step", person(uid), props)
+
+
+def setup_fetched(headers, query=""):
+    """Someone, or their agent, read /setup.md. No person: a fresh id each time."""
+    ua, ref = headers.get("User-Agent"), headers.get("Referer")
+    p = {}
+    if ua: p["$raw_user_agent"] = _clip(ua)  # PostHog classifies the fetcher from it at query time
+    try:
+        host = urllib.parse.urlsplit(ref).hostname if ref else None
+        if host: p["referrer_host"] = _clip(host)
+        src = urllib.parse.parse_qs(query or "").get("utm_source")
+        if src: p["utm_source"] = _clip(src[0], 64)
+    except Exception:
+        pass
+    capture("sb_setup_fetched", "setup_" + os.urandom(8).hex(), p, person_profile=False)
 
 
 def session_id(mcp_session_header):

@@ -2,7 +2,7 @@
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
-import json, os, sys, time, unittest
+import json, os, sys, time, unittest, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_cloud as T   # noqa: E402
@@ -102,6 +102,16 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
                 self.an.tool_call("tg:1", {}, tool, None, time.time(), err)
         calls = [(e["properties"]["$mcp_tool_name"], e["properties"]["$mcp_error_type"]) for e in self.events("$mcp_tool_call")]
         self.assertEqual(sorted(calls), [("next_events", "internal"), ("wake_duet", "internal")])
+
+    def test_setup_page_fetch_is_reported_without_a_person(self):
+        req = urllib.request.Request(f"{self.base}/setup.md?utm_source=llms.txt", headers={
+            "User-Agent": "Claude-User (claude-code/2.1; +https://support.anthropic.com/)", "Referer": "https://claude.ai/chat/x"})
+        urllib.request.urlopen(req).read()
+        T._until(lambda: self.events("sb_setup_fetched")); e = self.events("sb_setup_fetched")[0]
+        self.assertEqual({k: e["properties"][k] for k in ("$raw_user_agent", "referrer_host", "utm_source")},
+                         {"$raw_user_agent": "Claude-User (claude-code/2.1; +https://support.anthropic.com/)", "referrer_host": "claude.ai", "utm_source": "llms.txt"})
+        self.assertFalse(e["properties"]["$process_person_profile"])
+        self.assertTrue(e["distinct_id"].startswith("setup_"))
 
     def test_ready_notice_is_reported(self):
         self.set_up()
