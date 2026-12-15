@@ -11,7 +11,7 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on ch
 ## Things to know
 
 - The chat is a ChatGPT **Work** chat with the Switchboard connector on. Pick a model that keeps calling tools in a long turn (GPT-6.2 Sol worked), and record which one you used.
-- Nothing wakes a ChatGPT chat: the bot is answered only while the chat's turn runs its `next_events` loop. Record whether it kept looping without being told, and for how long.
+- The chat subscribes to the connector's `bot.message` event, and each event starts a new turn in it (server log: `events: subscribed`, then `events: delivered` per batch). Without events, the bot is answered only while the chat's turn runs its `next_events` loop: then record whether it kept looping without being told, and for how long.
 - ChatGPT ends a connector call at about 120 s, so expect `next_events` calls of up to 90 s.
 - ChatGPT can't add the connector itself: the user adds it (below).
 - In ChatGPT's composer, "@" opens a mention picker: name a bot without it (`chatgpt_x_bot`, not `@chatgpt_x_bot`).
@@ -25,7 +25,7 @@ In ChatGPT's Plugins, remove custom MCP servers that point at the test server (o
 
 1. The user adds the connector: **Plugins → Add → Add custom MCP server**, the test server's `/mcp` URL, OAuth. The sign-in page opens: it must say **Connect ChatGPT to your Switchboard bot**, with ChatGPT's mark. Log in with Telegram as in [claude-code.md](claude-code.md) S1 step 5; the manager bot must name ChatGPT and chatgpt.com.
 2. In a new Work chat with the connector on, send only: `Start Switchboard`.
-3. Pass: the chat calls `router_setup` with an id it made up, says the bot is running, and keeps looping on `next_events` without being told to; the bot says it's ready and is named Codex, with the Codex mark as its picture.
+3. Pass: the chat calls `router_setup` with an id it made up, says the bot is running, and subscribes to `bot.message` without being asked (or, without events, keeps looping on `next_events`); the bot says it's ready and is named Codex, with the Codex mark as its picture.
 
 ## S5
 

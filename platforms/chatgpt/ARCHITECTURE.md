@@ -60,7 +60,9 @@ What we learned on staging, 2026-12-15:
 
 The cost: Dot's answer comes 30 s to 2 min after the message, not at once. Its chat stays free the whole time.
 
-**Nothing wakes a Codex chat.** ChatGPT has no hooks, no background commands and no channels for Codex, so the chat must hold the loop inside its own turn: call `next_events`, handle the ANSWER block, call it again at once. While its turn runs, the bot answers; when the turn ends, it doesn't. The guide in `next_events`' description (`Loop (Codex)` in `cloud/guides.py`) tells it never to end the turn, and the watchdog DMs the owner when the loop stops, with how to restart it (send "continue" in that chat).
+**Codex: MCP events wake it too.** A Work chat has a subscribe tool for the connector's events (`mcp__codex_apps__<connector>_subscribe_to_events`: a title, a prompt, and triggers `{event: "bot.message", params: {bot}}`); each event runs that prompt as a new turn in the same chat. `router_setup` gives a Codex chat a LISTEN line with the prompt ("call next_events … and handle what it returns"), and the chat may end its turn. While it's subscribed, the server does the event tick for it as for Dot: `next_events` returns at once, the tick counts as listening, and a missed event DMs the owner ("Codex didn't pick up new messages…"). Tested on staging, 2026-12-15 (GPT-6.2 Sol Light): "Start Switchboard" in a new Work chat set up the bot, subscribed 5 s later and ended its turn; DMs were answered in 31-41 s, each in a new turn of that chat.
+
+**Without events, nothing wakes a Codex chat.** ChatGPT has no hooks, no background commands and no channels for Codex, so the chat must hold the loop inside its own turn: call `next_events`, handle the ANSWER block, call it again at once. While its turn runs, the bot answers; when the turn ends, it doesn't. The guide in `next_events`' description (`Loop (Codex)` in `cloud/guides.py`) tells it never to end the turn, and the watchdog DMs the owner when the loop stops, with how to restart it (send "continue" in that chat).
 
 **Waits.** ChatGPT ends a connector call after about 120 s, whether or not the server sends SSE pings (the call fails with "MCP request timed out"). There's no `MCP_TOOL_TIMEOUT` to ask about, so a ChatGPT token never gets `CHECK_TIMEOUT`: each `next_events` call waits up to `CLOUD_CHATGPT_WAIT` (default 90 s).
 
@@ -80,7 +82,7 @@ The same as Claude's: one chat runs a bot and answers every chat of it. The diff
 
 | | Claude Code | ChatGPT |
 |---|---|---|
-| Waking | `next_events` moved to the background wakes the session | Codex: nothing, the loop runs inside one turn. Dot: its waiter task finishing |
+| Waking | `next_events` moved to the background wakes the session | MCP events (Codex and Dot). Without them, Codex: nothing, the loop runs inside one turn; Dot: its waiter task finishing |
 | Wait per call | up to 270 s, set from `MCP_TOOL_TIMEOUT` | up to 90 s (ChatGPT ends a call at ~120 s) |
 | Session id | `get_session`'s id | an id the chat makes up, stored as `chatgpt:<id>` |
 | When the loop stops | Claude Code resumes it from the alarm | the owner sends "continue" in that chat |
