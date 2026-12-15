@@ -53,7 +53,7 @@ Settings: none are needed. All of them are in [docs/REFERENCE.md](../docs/REFERE
 ## Tests
 
 ```bash
-env -u TELEGRAM_BOT_TOKEN python3 -m unittest discover -s tests -v
+python3 tests/run.py   # the test files in parallel; or: env -u TELEGRAM_BOT_TOKEN python3 -m unittest discover -s tests -v
 ```
 
 The tests never use a real token. They run against a fake Telegram HTTP server (`TELEGRAM_API_BASE`), with a fake token.

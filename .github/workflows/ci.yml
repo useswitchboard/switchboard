@@ -32,5 +32,5 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r tests/requirements-dev.txt
       - name: Run tests
-        # Tests talk to a fake Telegram API; never give them a real token.
-        run: env -u TELEGRAM_BOT_TOKEN python -m unittest discover -s tests -v
+        # Tests talk to a fake Telegram API; never give them a real token (run.py removes it). Files run in parallel.
+        run: env -u TELEGRAM_BOT_TOKEN python tests/run.py -j 4

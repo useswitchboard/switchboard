@@ -19,8 +19,10 @@ Switchboard is plain Python with no runtime dependencies. The tests talk to a fa
 
 ```sh
 python -m pip install -r tests/requirements-dev.txt
-env -u TELEGRAM_BOT_TOKEN python -m unittest discover -s tests -v
+python tests/run.py
 ```
+
+`tests/run.py` runs the test files in parallel (about 40 s; `-j` sets how many at once, and file names run only those). One process for everything still works, just slower: `env -u TELEGRAM_BOT_TOKEN python -m unittest discover -s tests -v`.
 
 CI runs the same tests on Python 3.10 to 3.13 on each pull request.
 
