@@ -179,7 +179,7 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertIn("PEAR-11", got["out"])   # the finished task carries the messages: that is what wakes Dot
         # Dot wasn't woken (best effort): the owner hears so, once for this wake
         def missed(): return [m for m in tg.by("3001", "sendMessage") if "didn't pick up new messages" in m["text"]]
-        t._watchdog_tick(); self.assertEqual(missed(), [])   # not yet
+        t._watchdog_tick(); self.assertEqual(missed(), [], (time.time() - t.wake_at, t.dot_missed, t.wake_at))   # not yet
         t.wake_at -= sys.modules[type(t).__module__].DOT_MISSED_S + 1; t.waker_poll -= 20
         t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])

@@ -50,7 +50,8 @@ WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: i
 DOT_WAITER = ("Switchboard waiter for <bot>. Using the Switchboard connector, call wait_dot with {\"bot\": \"<bot>\"} "
               "again and again. NO WAKE, a timeout or an error: call it again at once (after 3 errors in a row, wait 30 s "
               "first). WAKE: finish this task at once with everything it returned, word for word, as your whole answer. SUPERSEDED: "
-              "finish this task with SUPERSEDED. NOT_DOT: finish this task with NOT_DOT. Do nothing else: don't read or answer messages, don't call other tools.")
+              "finish this task with SUPERSEDED. NOT_DOT: finish this task with NOT_DOT. Do nothing else: don't read or answer messages, don't call other tools. "
+              "Whenever you're sent \"wait again\" in this task, do all of this again from the start.")
 DOT_SETTLE_S = int(os.environ.get("CLOUD_DOT_SETTLE_S", "20"))   # a waiter wakes Dot only once its call is this old
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
 PING = 15
@@ -598,8 +599,9 @@ class Bot:
         if chatgpt and self.chatgpt_kind() == "dot":   # Dot's waiter waits; Dot itself only fetches what woke it
             out = self._next_events(ping, 2)
             if self.waiters or time.time() - self.waker_poll < 15: return out
-            return out + ("\nNO_WAITER: no waiter runs for " + self.handle() + ". When you've handled this, start one as the "
-                          "last step of your turn: a new background task with the WAITER instructions router_setup gave you.")
+            return out + ("\nNO_WAITER: no waiter runs for " + self.handle() + ". When you've handled this, as the last step of your turn, "
+                          "send your waiter task a follow-up \"wait again\" (if it's gone, archived or turned down: start a new one with the "
+                          "WAITER instructions router_setup gave you).")
         if chatgpt:
             return self._next_events(ping, min(int(wait_s or CHATGPT_WAIT), CHATGPT_WAIT))
         if mcp_tool_timeout is not None: self.set_client_timeout(mcp_tool_timeout)
@@ -859,8 +861,10 @@ class Bot:
         if kind == "dot":   # Dot doesn't loop in its chat: a background task of its own waits, and its finishing wakes Dot
             token = secrets.token_urlsafe(24); self.dot_upload = (token, time.time() + UPLOAD_TTL)
             url = f"{self.public}/dot-avatar/{self.id}/{token}"
-            return (head + "\nStart the waiter as the last step of this turn: a new background task of yours (not this chat, and never an old task reused) with exactly these "
-                    "instructions, as next_events' description says (Loop (Dot)).\nRemember this: start every turn of yours with one next_events call "
+            return (head + "\nStart the waiter as the last step of this turn: one background task of yours (not this chat) with exactly these "
+                    "instructions, as next_events' description says (Loop (Dot)). Keep that one task: after each WAKE, send it a follow-up "
+                    "\"wait again\" as the last step of your turn, instead of starting another. Start a new one only if it's gone, archived, "
+                    "or its run was turned down.\nRemember this: start every turn of yours with one next_events call "
                     "with {\"bot\": \"" + self.handle() + "\"} (it returns at once), even when the person only talks to you: a waiter that "
                     "finished while you were busy can't wake you.\nWAITER\n" + DOT_WAITER.replace("<bot>", self.handle()) +
                     "\nPICTURE " + url + "\nThen give the bot your look: get your saved Dot profile with its image (its PNG "

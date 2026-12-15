@@ -40,14 +40,14 @@ flowchart TB
 
 - `wait_dot` waits up to 90 s, like `next_events`.
 - When Telegram messages come, the server holds the batch, exactly as for Claude Duet's waker (`_held_answer`), and returns `WAKE` plus that batch. The task finishes with it word for word.
-- Dot wakes, calls `next_events`, which returns the held batch at once, and answers. As the last step of its turn, it starts a new waiter.
+- Dot wakes, calls `next_events`, which returns the held batch at once, and answers. As the last step of its turn, it sends the same waiter task a follow-up, "wait again". So the sidebar holds one "Switchboard waiter", not one per wake. Dot starts a new task only if that one is gone, archived or turned down.
 - A newer waiter makes the older one get `SUPERSEDED` (`waker_gen`). If Dot isn't woken, the same batch is offered again after `REWAKE_S`.
 
 What we learned on staging, 2026-12-15:
 
 - **A WAKE that holds the messages wakes Dot; a bare WAKE line didn't always.** Dot calls completion wakes best effort. With a one-line WAKE result, 2 of 4 finishes didn't wake it. Since the result carries the batch, every finish woke it: 3 of 3, 37 s to 2 min 20 s from the Telegram message to the reply. Dot still answers from `next_events`, so nothing is answered twice.
 - **A waiter can't wake Dot while Dot's own turn still runs.** So `wait_dot` never returns WAKE in a new waiter's first 20 s (`DOT_SETTLE_S`), and the guide tells Dot to start the waiter as the last step of its turn.
-- **Background tasks run with Auto-review.** A task reused after Dot was told to stop it gets its calls turned down. So the WAITER text says "a new task each time, never an old one reused".
+- **Background tasks run with Auto-review.** A task gets its calls turned down when they go against its own earlier instructions: we once reused a task that Dot had been told to stop. The WAITER text never tells it to stop, so the same task can wait again. A follow-up run woke Dot as a new task does (the KIWI test).
 - **A wake can still be missed** when the waiter finishes while Dot is busy, for example talking to the owner in ChatGPT (seen 03:04 on 2026-12-15). Two things catch it:
   - Every turn of Dot's starts with one `next_events` call, which returns at once, so any chat with Dot picks up held messages. The guide and `router_setup`'s answer both say so.
   - If a WAKE's batch is still unfetched after `DOT_MISSED_S` (150 s), the bot DMs the owner "Dot didn't pick up new messages… send: continue". It sends this for every missed wake, not once per session.
