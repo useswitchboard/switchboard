@@ -28,16 +28,6 @@ class TestStepKeys(unittest.TestCase):
         self.assertEqual(k("opened an expired sign-in link"), ("signin_link_expired", None, {}))
         self.assertEqual(k("something new"), ("other", None, {}))
 
-    def test_fetchers_are_named_from_their_user_agent(self):
-        f = analytics.fetcher_of
-        self.assertEqual(f("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot"), "chatgpt")
-        self.assertEqual(f("Claude-User (claude-code/2.1; +https://support.anthropic.com/)"), "claude")
-        self.assertEqual(f("Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"), "anthropic_crawler")
-        self.assertEqual(f("Mozilla/5.0 (compatible; Perplexity-User/1.0)"), "perplexity")
-        self.assertEqual(f("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131 Safari/537.36"), "browser")
-        self.assertEqual(f("python-requests/2.32"), "other")
-        self.assertEqual(f(None), "other")
-
     def test_off_without_a_token(self):
         saved, analytics.TOKEN = analytics.TOKEN, ""
         try:
@@ -116,8 +106,8 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
             "User-Agent": "Claude-User (claude-code/2.1; +https://support.anthropic.com/)", "Referer": "https://claude.ai/chat/x"})
         urllib.request.urlopen(req).read()
         T._until(lambda: self.events("sb_setup_fetched")); e = self.events("sb_setup_fetched")[0]
-        self.assertEqual({k: e["properties"][k] for k in ("fetcher", "referrer_host", "utm_source")},
-                         {"fetcher": "claude", "referrer_host": "claude.ai", "utm_source": "llms.txt"})
+        self.assertEqual({k: e["properties"][k] for k in ("$raw_user_agent", "referrer_host", "utm_source")},
+                         {"$raw_user_agent": "Claude-User (claude-code/2.1; +https://support.anthropic.com/)", "referrer_host": "claude.ai", "utm_source": "llms.txt"})
         self.assertFalse(e["properties"]["$process_person_profile"])
         self.assertTrue(e["distinct_id"].startswith("setup_"))
 
