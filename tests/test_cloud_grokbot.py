@@ -98,7 +98,7 @@ class TestCloudGrokBot(unittest.TestCase):
         q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": GROK_CB, "code_challenge": ch,
                                     "code_challenge_method": "S256", "state": "s"})
         page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-        self.assertIn("Connect Grok Bot to your Switchboard bot", page)
+        self.assertIn("Plug the cord into <b>Telegram</b> to connect Grok Bot.", page)
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
         _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 2, "message": {"chat": {"id": 52, "type": "private"},
               "from": {"id": 52}, "text": f"/start login_{nonce}"}}).encode(), mh)

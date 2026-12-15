@@ -354,3 +354,22 @@ body.guide-open main:has(#pick) > .scene { order: -1; margin: -6px auto 2px; }
 #wa-steps .note.ok { color: var(--on); }
 #wa-steps .note.ok::before { content: "✓"; font-weight: 700; }
 #wa-f input.bad { border-color: color-mix(in srgb, var(--red) 60%, var(--line)); }
+
+/* Telegram alone, no button: Telegram in the scene is the way in. The cord's plug dangles under the board and follows the
+   mouse; Telegram's jack blinks until the plug's in. The scene keeps clipping, so the cord never reaches the text. */
+main:has(#tg-link) > h1, main:has(#tg-link) > .lede, main:has(#tg-link) > .hint { text-align: center; }
+main:has(#tg-link) > .lede { margin-bottom: 4px; text-wrap: balance; }
+main:has(#tg-link) > .scene { margin-bottom: 30px; }
+.lede b { color: var(--ink); font-weight: 600; }
+.scene.offer { -webkit-mask-image: none; mask-image: none; }
+.scene .grab { fill: transparent; cursor: grab; touch-action: none; }
+.scene.dragging .grab { cursor: grabbing; }
+.scene.following .grab { pointer-events: none; }   /* the mouse carries the plug: clicks go through to Telegram */
+.scene.snap { cursor: pointer; }
+#tg-link { cursor: pointer; outline: none; }
+#tg-link .hitbox { fill: transparent; }
+#tg-link:hover .avbg, #tg-link:focus-visible .avbg { stroke: var(--neon); }
+#tg-link:focus-visible .avbg { stroke-width: 3; }
+@media (prefers-reduced-motion: no-preference) { .scene.offer:not(.snap) .mjack .ring { animation: waitjack 1.4s ease-in-out infinite; } }
+.scene.offer.snap .mjack .ring { stroke: var(--neon); stroke-width: 4; filter: drop-shadow(0 0 8px var(--neon)); }
+@keyframes waitjack { 50% { stroke: var(--neon); stroke-width: 3; filter: drop-shadow(0 0 6px var(--neon)); } }
