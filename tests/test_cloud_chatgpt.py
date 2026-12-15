@@ -81,7 +81,7 @@ class TestCloudChatGPT(unittest.TestCase):
         q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": CHATGPT_CB, "code_challenge": ch,
                                     "code_challenge_method": "S256", "state": "s"})
         page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-        self.assertIn("Connect ChatGPT to your Switchboard bot", page)
+        self.assertIn("to connect ChatGPT.", page)
         self.assertIn("chatgpt-mark.svg", page)
         self.assertEqual(urllib.request.urlopen(f"{base}/assets/chatgpt-mark.svg").status, 200)
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]

@@ -574,6 +574,7 @@ class H(BaseHTTPRequestHandler):
             text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
                 "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC)
             text = text.replace("{{MUSE_SETUP}}", muse_prompt())
+            analytics.setup_fetched(self.headers, query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/muse/sb": return self._send(200, MUSE_SB, "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         parts = path.split("/")
@@ -674,7 +675,7 @@ class H(BaseHTTPRequestHandler):
         if method == "tools/list":
             t = _any_bot()
             if not t: return self._send(503, b'{"error":"no bot running"}')
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": t.tools(platform)}})
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": analytics.with_model_arg(t.tools(platform))}})
         if method == "tools/call": return self.call(grant, mid, p, platform)
         if platform == "chatgpt" and method in ("events/list", "events/subscribe", "events/unsubscribe"):
             try: result = getattr(EVENTS, method.split("/")[1])(grant, p) if method != "events/list" else EVENTS.list(p)
@@ -687,7 +688,9 @@ class H(BaseHTTPRequestHandler):
 
     def call(self, grant, mid, p, platform):
         """A tool call: the account's own tools (bots, add_bot), or one bot's, picked by cloud/bots.py resolve."""
-        name, args = p.get("name"), dict(p.get("arguments") or {})
+        p = dict(p, arguments=dict(p.get("arguments") or {}))
+        self.model = analytics.take_model(p)   # llm_model leaves the arguments here, before any tool sees them
+        name, args = p.get("name"), p["arguments"]
         key = (grant["id"], self.headers.get("Mcp-Session-Id") or "")
         if platform == "chatgpt" and ("session_id" in args or name == "router_setup"):
             args["session_id"] = chatgpt_session(args.get("session_id"))
@@ -748,7 +751,7 @@ class H(BaseHTTPRequestHandler):
         if method == "tools/list":
             t = _any_bot()
             if not t: return self._send(503, b'{"error":"no bot running"}')
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": t.tools("claude")}})
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": analytics.with_model_arg(t.tools("claude"))}})
         return self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": -32001, "message": "this token can only list tools"}})
 
     def muse_call(self, cmd, body):
@@ -791,7 +794,8 @@ class H(BaseHTTPRequestHandler):
                 if not tool: return
                 props = analytics.mcp_props(analytics.session_id(self.headers.get("Mcp-Session-Id")), platform,
                                             self.headers, VERSION, protocol=self.headers.get("MCP-Protocol-Version"))
-                analytics.tool_call(analytics.person(who[0]), props, name, tool.get("description"), t0, error_type, who[1])
+                analytics.tool_call(analytics.person(who[0]), props, name, tool.get("description"), t0, error_type, who[1],
+                                   getattr(self, "model", None))
             except Exception: pass
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")

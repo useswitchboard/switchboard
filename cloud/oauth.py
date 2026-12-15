@@ -669,15 +669,19 @@ class OAuth:
         link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
         agent = self.logins[nonce]["agent"]
         mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg"}.get(agent, "claude-mark.svg")
-        SCENE = f"""<svg class="scene" id="scene" viewBox="0 0 380 180" aria-hidden="true">
-  <circle class="avbg" cx="44" cy="56" r="26"/><image href="/assets/{mark}" x="28" y="40" width="32" height="32"/>
-  <g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/telegram.svg" x="309" y="29" width="54" height="54"/></g>
-  <g class="panel"><svg id="kg" x="135" y="4" width="110" height="110" viewBox="0 0 120 120"></svg></g>
+        mg = '<g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/telegram.svg" x="309" y="29" width="54" height="54"/></g>'
+        if not wa:   # Telegram alone: Telegram in the scene is the way in (plug the cord into it, or tap it), so it's a link
+            mg = (f'<a id="tg-link" data-plug href="{html.escape(link)}" target="_blank" rel="noopener" aria-label="Open Telegram">{mg}'
+                  f'<rect class="hitbox" x="300" y="22" width="72" height="104" rx="14"/></a>')
+        SCENE = f"""<svg class="scene" id="scene" viewBox="0 0 380 180"{' aria-hidden="true"' if wa else ''}>
+  <g aria-hidden="true"><circle class="avbg" cx="44" cy="56" r="26"/><image href="/assets/{mark}" x="28" y="40" width="32" height="32"/></g>
+  {mg}
+  <g class="panel" aria-hidden="true"><svg id="kg" x="135" y="4" width="110" height="110" viewBox="0 0 120 120"></svg></g>
 </svg>
 """
         body = f"""
 {"" if wa else SCENE}<h1>{"Where do you want to chat?" if wa else "Log in with Telegram"}</h1>
-<p class="lede" id="s">{"" if wa else f"Connect {agent} to your Switchboard bot."}</p>
+<p class="lede" id="s">{"" if wa else f"Plug the cord into <b>Telegram</b> to connect {html.escape(agent)}."}</p>
 {SCENE if wa else ""}{self._choices(link, self.logins[nonce], agent)}
 <script>const n={json.dumps(nonce)}, p={json.dumps(page)}; var SB={{nonce: n, page: p, agent: {json.dumps(agent)}}};</script>
 <script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
@@ -699,9 +703,8 @@ class OAuth:
         # which can't create bots): the same sign-in, straight in Telegram Web A. signin.js words the question per stage.
         again = (f'<p class="hint" data-tg-web hidden><span data-tg-q>Didn\'t work?</span> <a href="{html.escape(self.web_link(link))}" target="_blank" '
                  f'rel="noopener">Open again</a></p>') if self.manager_username else ""
-        if not c:
-            return (f'<a class="btn" data-plug href="{html.escape(link)}" target="_blank" rel="noopener">'
-                    f'<img src="/assets/telegram.svg" alt="">Open Telegram</a>' + again) if self.manager_username else ""
+        if not c:   # Telegram alone: no button, Telegram in the scene opens it (signin.js)
+            return again
         a = html.escape(agent)
         tg_card = f"""
 <a class="card tg" id="tg-pick" href="{html.escape(link)}" target="_blank" rel="noopener">

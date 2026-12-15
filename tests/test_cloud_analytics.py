@@ -2,7 +2,7 @@
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
-import json, os, sys, time, unittest
+import json, os, sys, time, unittest, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_cloud as T   # noqa: E402
@@ -96,10 +96,41 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         for leak in ("4321", "chairs", "Shop staff", "Staff"):
             self.assertNotIn(leak, everything)
 
-    def test_next_events_is_reported_only_when_it_fails(self):
-        for err in (None, "cancelled", "internal"):
-            self.an.tool_call("tg:1", {}, "next_events", None, time.time(), err)
-        self.assertEqual([e["properties"]["$mcp_error_type"] for e in self.events("$mcp_tool_call")], ["internal"])
+    def test_calling_model_is_captured_and_never_reaches_a_tool(self):
+        t, tok = self.set_up()
+        tools = T._mcp(self.base, tok, "tools/list")["result"]["tools"]
+        for x in tools:   # every tool lists an optional llm_model, as PostHog's SDK adds it
+            self.assertEqual(x["inputSchema"]["properties"]["llm_model"]["type"], "string", x["name"])
+            self.assertNotIn("llm_model", x["inputSchema"].get("required", []))
+        seen, orig = [], self.app.Account.call_tool
+        self.app.Account.call_tool = lambda me, name, args, *a: (seen.append(dict(args)), orig(me, name, args, *a))[1]
+        try:
+            T._mcp(self.base, tok, "tools/call", {"name": "bots", "arguments": {"llm_model": "claude-opus-5-5"}})
+            T._mcp(self.base, tok, "tools/call", {"name": "bots", "arguments": {"llm_model": "gpt-5.2"},
+                                                  "_meta": {"x-codex-turn-metadata": {"model": "gpt-5.5-codex"}}})
+            T._mcp(self.base, tok, "tools/call", {"name": "bots", "arguments": {"llm_model": " unknown "}})
+        finally: self.app.Account.call_tool = orig
+        self.assertEqual(len(seen), 3); self.assertTrue(all("llm_model" not in a for a in seen))
+        got = [(e["properties"].get("$mcp_llm_model"), e["properties"].get("$mcp_llm_model_source"))
+               for e in self.events("$mcp_tool_call") if e["properties"]["$mcp_tool_name"] == "bots"]
+        self.assertEqual(got, [("claude-opus-5-5", "self_reported"), ("gpt-5.5-codex", "client_metadata"), (None, None)])
+
+    def test_long_polls_are_reported_only_when_they_fail(self):
+        for tool in ("next_events", "wake_duet"):
+            for err in (None, "cancelled", "internal"):
+                self.an.tool_call("tg:1", {}, tool, None, time.time(), err)
+        calls = [(e["properties"]["$mcp_tool_name"], e["properties"]["$mcp_error_type"]) for e in self.events("$mcp_tool_call")]
+        self.assertEqual(sorted(calls), [("next_events", "internal"), ("wake_duet", "internal")])
+
+    def test_setup_page_fetch_is_reported_without_a_person(self):
+        req = urllib.request.Request(f"{self.base}/setup.md?utm_source=llms.txt", headers={
+            "User-Agent": "Claude-User (claude-code/2.1; +https://support.anthropic.com/)", "Referer": "https://claude.ai/chat/x"})
+        urllib.request.urlopen(req).read()
+        T._until(lambda: self.events("sb_setup_fetched")); e = self.events("sb_setup_fetched")[0]
+        self.assertEqual({k: e["properties"][k] for k in ("$raw_user_agent", "referrer_host", "utm_source")},
+                         {"$raw_user_agent": "Claude-User (claude-code/2.1; +https://support.anthropic.com/)", "referrer_host": "claude.ai", "utm_source": "llms.txt"})
+        self.assertFalse(e["properties"]["$process_person_profile"])
+        self.assertTrue(e["distinct_id"].startswith("setup_"))
 
     def test_ready_notice_is_reported(self):
         self.set_up()
