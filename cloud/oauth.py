@@ -845,6 +845,10 @@ class OAuth:
         return {"id": t["grant"], "user": t["user"], "bots": list(g.get("bots") or []),
                 "platform": t.get("platform") or "claude", "host": host or "an unknown address"}
 
+    def grant_bots(self, grant_id):
+        """The bots a grant may drive now ([] once it's gone: disconnected, or its sign-in replaced)."""
+        return list((self._load().get("grants", {}).get(grant_id) or {}).get("bots") or [])
+
     def platform(self, auth_header):
         """"grokbot", "muse" or "chatgpt" when the token went to that agent, else "claude"."""
         t = self._load()["tokens"].get(self._h((auth_header or "")[7:].strip()))

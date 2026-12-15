@@ -53,6 +53,7 @@ DOT_WAITER = ("Switchboard waiter for <bot>. Using the Switchboard connector, ca
               "finish this task with SUPERSEDED. NOT_DOT: finish this task with NOT_DOT. Do nothing else: don't read or answer messages, don't call other tools. "
               "Whenever you're sent \"wait again\" in this task, do all of this again from the start.")
 DOT_SETTLE_S = int(os.environ.get("CLOUD_DOT_SETTLE_S", "20"))   # a waiter wakes Dot only once its call is this old
+EVENTS = None   # cloud/events.py Events, set by app.py: ChatGPT subscribes to a bot's messages (MCP events)
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
 PING = 15
 DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dot hasn't fetched this long after = missed
@@ -599,7 +600,7 @@ class Bot:
         ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
         if chatgpt and self.chatgpt_kind() == "dot":   # Dot's waiter waits; Dot itself only fetches what woke it
             out = self._next_events(ping, 2)
-            if self.waiters or time.time() - self.waker_poll < 15: return out
+            if self.waiters or time.time() - self.waker_poll < 15 or (EVENTS and EVENTS.has(self.id)): return out
             return out + ("\nNO_WAITER: no waiter runs for " + self.handle() + ". When you've handled this, as the last step of your turn, "
                           "send your waiter task a follow-up \"wait again\" (if it's gone, archived or turned down: start a new one with the "
                           "WAITER instructions router_setup gave you).")
@@ -711,6 +712,24 @@ class Bot:
             time.sleep(1)
         return "NO WAKE"
 
+    def event_tick(self):
+        """MCP events (ChatGPT subscribed to this bot): the waiter's work, done here, every second. A new batch is held
+        for Dot and delivered as bot.message; one Dot hasn't fetched is delivered again after REWAKE_S. Also counts as
+        Dot listening (the watchdog), as a waiter's calls do."""
+        if not (EVENTS and EVENTS.has(self.id)) or self.chatgpt_kind() != "dot": return
+        now = self.waker_poll = time.time()
+        held = self._held_answer()
+        if held:
+            if now - self.wake_at >= REWAKE_S: self.wake_at = now; EVENTS.fire(self.id, self.handle(), held)
+            return
+        for p in (self.W.INBOX, self.W.DONE):
+            if not os.path.exists(p): open(p, "a").close()
+        try: text = self._take_batch()
+        except self.R.router.NotSetUp: return
+        if text:
+            with self.inbox_lock, open(self._held_path(), "w") as f: f.write(text)
+            self.wake_at = now; EVENTS.fire(self.id, self.handle(), text)
+
     def take_dot_avatar(self, token, data):
         """Dot's own look, uploaded from the link router_setup gave it -> (HTTP code, one line). Framed for Telegram's
         round crop: on a soft background, with room around it (Dot's pictures are transparent and fill their square)."""
@@ -731,6 +750,8 @@ class Bot:
         Dot fetches it, a batch that needs nothing never wakes Dot, a newer call supersedes an older one, and a batch Dot
         still hasn't fetched wakes it again after REWAKE_S."""
         if self.chatgpt_kind() != "dot": return "NOT_DOT " + json.dumps({"bot": self.handle()})
+        if EVENTS and EVENTS.has(self.id):
+            return "EVENTS: " + self.handle() + "'s messages come as events now. Finish this task with EVENTS, and don't start another."
         W = self.W
         with self.gen_lock:
             self.waker_gen += 1; me = self.waker_gen
@@ -865,7 +886,12 @@ class Bot:
         if kind == "dot":   # Dot doesn't loop in its chat: a background task of its own waits, and its finishing wakes Dot
             token = secrets.token_urlsafe(24); self.dot_upload = (token, time.time() + UPLOAD_TTL)
             url = f"{self.public}/dot-avatar/{self.id}/{token}"
-            return (head + "\nThe person asked for this: \"start listening\" (or \"Start Switchboard\") means start the waiter task and give the bot your picture, so do both now, without asking them again.\nStart the waiter as the last step of this turn: one background task of yours (not this chat) with exactly these "
+            listen = ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it with {\"bot\": \"" + self.handle() + "\"}, "
+                      "and as what to do each time it fires: call next_events with {\"bot\": \"" + self.handle() + "\"} and answer every "
+                      "message in it, as next_events' description says. That's how new messages reach you: no waiter is needed. "
+                      "Only if you can't subscribe to this connector's events, start the waiter below instead."
+                      if EVENTS else "")
+            return (head + "\nThe person asked for this: \"start listening\" (or \"Start Switchboard\") means listen for the bot's messages and give the bot your picture, so do both now, without asking them again." + listen + "\n" + ("Without events: s" if EVENTS else "S") + "tart the waiter as the last step of this turn: one background task of yours (not this chat) with exactly these "
                     "instructions, as next_events' description says (Loop (Dot)). Keep that one task: after each WAKE, send it a follow-up "
                     "\"wait again\" as the last step of your turn, instead of starting another. Start a new one only if it's gone, archived, "
                     "or its run was turned down.\nRemember this: start every turn of yours with one next_events call "
@@ -1093,6 +1119,11 @@ SET_GROUP_PHOTO_TOOL = {
         "png_base64": {"type": "string", "description": "the image file, base64-encoded (512×512 is plenty)"}}},
     "title": "Set the group photo",
     "annotations": {"title": "Set the group photo", "readOnlyHint": False, "destructiveHint": True}}
+
+
+def events_name():
+    from cloud import events
+    return events.NAME
 
 
 def _with_guide(t):

@@ -198,6 +198,48 @@ class TestCloudChatGPT(unittest.TestCase):
         w2 = threading.Thread(target=lambda: ucall(base, tok, CODEX_UA, "wait_dot", bot="@bot3001")); w2.daemon = True; w2.start()
         w1.join(10)
         self.assertTrue(first.get("out", "").startswith("SUPERSEDED"), first)
+
+        # MCP events: ChatGPT subscribes to the bot's messages, and each new batch is a signed webhook (no waiter)
+        import hmac as _h
+        posts, echo = [], {"ok": True}
+        def poster(url, secret, sid, msg_id, body, timeout=10):
+            b = json.loads(body); posts.append((url, secret, sid, msg_id, body, b))
+            if b.get("type") == "verification":
+                return 200, json.dumps({"challenge": b["challenge"] if echo["ok"] else "nope"}).encode()
+            return 200, b"{}"
+        app.EVENTS.post = poster
+        init = _mcp(base, tok, "initialize", {"protocolVersion": "2025-03-26"})["result"]
+        self.assertIn("events", init["capabilities"])
+        self.assertEqual([e["name"] for e in _mcp(base, tok, "events/list")["result"]["events"]], ["bot.message"])
+        sec = "whsec_" + base64.b64encode(os.urandom(32)).decode()
+        sub = {"name": "bot.message", "arguments": {"bot": "@bot3001"},
+               "delivery": {"mode": "webhook", "url": "https://8.8.8.8/hook", "secret": sec}, "cursor": None}
+        r = _mcp(base, tok, "events/subscribe", sub)["result"]
+        self.assertTrue(r["id"].startswith("sub_"), r); self.assertIsNone(r["cursor"]); self.assertTrue(r["refreshBefore"].endswith("Z"))
+        self.assertEqual(len([x for x in posts if x[5].get("type") == "verification"]), 1)
+        self.assertEqual(_mcp(base, tok, "events/subscribe", sub)["result"]["id"], r["id"])   # a refresh: same subscription
+        self.assertEqual(len([x for x in posts if x[5].get("type") == "verification"]), 1)   # its callback was verified already
+        bad = _mcp(base, tok, "events/subscribe", dict(sub, arguments={"bot": "@someone_else"}))
+        self.assertEqual(bad["error"]["code"], -32602)   # only the account's own bots
+        echo["ok"] = False
+        bad = _mcp(base, tok, "events/subscribe", dict(sub, delivery=dict(sub["delivery"], url="https://8.8.4.4/hook")))
+        self.assertEqual((bad["error"]["code"], bad["error"]["data"]["reason"]), (-32015, "challenge_failed"))
+        echo["ok"] = True
+        self.assertTrue(ucall(base, tok, CODEX_UA, "wait_dot", bot="@bot3001")[0].startswith("EVENTS"))   # the waiter retires
+        dm(2, "event me FIG-9")
+        wait_for(lambda: any(x[5].get("name") == "bot.message" for x in posts), "the event")
+        url, secret, sid, msg_id, body, ev = [x for x in posts if x[5].get("name") == "bot.message"][0]
+        self.assertEqual((url, sid, msg_id, ev["data"]["bot"]), ("https://8.8.8.8/hook", r["id"], ev["eventId"], "@bot3001"))
+        self.assertIn("FIG-9", ev["data"]["preview"]); self.assertIsNone(ev["cursor"])
+        from cloud import events as E   # Standard Webhooks: HMAC-SHA256 of "<id>.<ts>.<body>" with the key after whsec_
+        mac = _h.new(base64.b64decode(sec[6:]), f"{msg_id}.123.".encode() + body, hashlib.sha256).digest()
+        self.assertEqual(E.sign(sec, msg_id, "123", body), "v1," + base64.b64encode(mac).decode())
+        out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
+        self.assertIn("FIG-9", out); self.assertNotIn("NO_WAITER", out)
+        n = len(posts); time.sleep(2); self.assertEqual(len(posts), n)   # fetched: not sent again
+        self.assertEqual(_mcp(base, tok, "events/unsubscribe", {k: sub[k] for k in ("name", "arguments")} |
+                              {"delivery": {"mode": "webhook", "url": "https://8.8.8.8/hook"}})["result"], {})
+        self.assertFalse(app.EVENTS.has("3001"))
         wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "Pip", "Dot's own name")
         wait_for(lambda: len(tg.by("3001", "setMyProfilePhoto")) > photos, "Dot's picture")
         self.assertIn("Dot answers every chat", t.R.router.status_text())

@@ -11,7 +11,7 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on ch
 ## Things to know
 
 - Dot uses the account's connectors: add the Switchboard connector as in [codex.md](codex.md) S1 step 1. Several connectors to the same server work side by side, each signed in to its own Telegram account; name the one to use when you start.
-- Dot doesn't loop in its own chat. A background task of Dot's, "Switchboard waiter", calls `wait_dot`; when it finishes with WAKE, Dot wakes, calls `next_events`, answers, and sends that same task "wait again". Pass: the sidebar keeps one "Switchboard waiter" task. Expect 30 s to 2 min from a message to the reply. Record each message's time and the reply's, and any message that got no reply until the owner sent "continue".
+- Dot doesn't loop in its own chat. It subscribes to the connector's `bot.message` event, and each event wakes it in its own chat (check the server log: `events: subscribed`, then `events: delivered` per batch). Pass: no waiter task, each reply within 1 min. Without events, a background task of Dot's, "Switchboard waiter", calls `wait_dot`; when it finishes with WAKE, Dot wakes, calls `next_events`, answers, and sends that same task "wait again". Pass: the sidebar keeps one "Switchboard waiter" task. Expect 30 s to 2 min from a message to the reply. Record each message's time and the reply's, and any message that got no reply until the owner sent "continue".
 - After a server change, refresh the connector's tools: Settings → Plugins → the connector → Settings → **Refresh tools**.
 
 ## Clean state

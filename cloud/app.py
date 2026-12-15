@@ -36,6 +36,7 @@ from cloud import bots, grokbot  # noqa: E402
 from cloud.oauth import OAuth  # noqa: E402
 from cloud.bot import Bot  # noqa: E402
 from cloud import keybox, wa_onboard  # noqa: E402
+from cloud import bot as bot_mod, events  # noqa: E402
 from cloud.wa_bot import WABot, load_keys  # noqa: E402
 
 BASE = os.environ.get("CLOUD_STATE_DIR", "/tmp/switchboard-state")
@@ -415,6 +416,9 @@ class Manage:
 AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, default_bot=LEGACY_ID, on_new_bot=on_new_bot,
              on_connected=on_connected, whatsapp=keybox.enabled(), manage=Manage)
 ONBOARD = wa_onboard.Onboarding(wa_attach, OAuth._page, log, _wa_has_key, wa_login) if keybox.enabled() else None
+EVENTS = events.Events(os.path.join(CLOUD_DIR, "events.json"), BOTS, log,
+                       still=lambda s: s["bot"] in AUTH.grant_bots(s.get("grant")), save=lambda: persist.save_now("cloud"))
+bot_mod.EVENTS = EVENTS
 
 
 def take_over():
@@ -466,6 +470,21 @@ def boot():
     for bid in sorted(ids): start_bot(bid)
     persist.start()
     threading.Thread(target=_gone_loop, daemon=True).start()
+    threading.Thread(target=_events_loop, daemon=True).start()
+
+
+def _events_loop():
+    """MCP events: every second, each bot ChatGPT subscribed to turns its new messages into a delivery."""
+    while True:
+        try:
+            for bid in {s["bot"] for s in list(EVENTS.subs.values())}:
+                t = BOTS.get(bid)
+                if t and hasattr(t, "event_tick"): t.event_tick()
+        except Exception as e: log("events loop:", type(e).__name__, str(e)[:200])
+        _TICK.wait(1)   # not time.sleep: a test that patches it out must not turn this into a busy loop
+
+
+_TICK = threading.Event()
 
 
 # ---------------------------------------------------------------- HTTP
@@ -637,6 +656,8 @@ class H(BaseHTTPRequestHandler):
         except ValueError: return self._send(400)
         if isinstance(msg, list) or msg.get("id") is None: return self._send(202)   # notifications, responses
         method, mid, p = msg.get("method"), msg.get("id"), msg.get("params") or {}
+        if platform == "chatgpt" and method not in ("tools/call", "ping"):   # what ChatGPT asks besides tools (events)
+            log(f"[account] mcp {method} from ChatGPT ({(self.headers.get('User-Agent') or '')[:40]})")
         if method == "initialize":
             pv = p.get("protocolVersion")
             sid = secrets.token_hex(8)
@@ -645,7 +666,7 @@ class H(BaseHTTPRequestHandler):
                 **analytics.mcp_props(analytics.session_id(sid), platform, self.headers, VERSION, p.get("clientInfo"), pv_out),
                 "bot_id": str((grant["bots"] or [""])[0])})
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
-                "protocolVersion": pv_out, "capabilities": {"tools": {}},
+                "protocolVersion": pv_out, "capabilities": {"tools": {}, **({"events": {}} if platform == "chatgpt" else {})},
                 "serverInfo": server_info(),
                 "instructions": grokbot.INSTRUCTIONS if platform == "grokbot" else INSTRUCTIONS}},
                 {"Mcp-Session-Id": sid})
@@ -655,6 +676,13 @@ class H(BaseHTTPRequestHandler):
             if not t: return self._send(503, b'{"error":"no bot running"}')
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": t.tools(platform)}})
         if method == "tools/call": return self.call(grant, mid, p, platform)
+        if platform == "chatgpt" and method in ("events/list", "events/subscribe", "events/unsubscribe"):
+            try: result = getattr(EVENTS, method.split("/")[1])(grant, p) if method != "events/list" else EVENTS.list(p)
+            except events.Error as e:
+                err = {"code": e.code, "message": str(e), **({"data": e.data} if e.data else {})}
+                log(f"[account] {method} for user {grant['user']}: {e}")
+                return self._json({"jsonrpc": "2.0", "id": mid, "error": err})
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": result})
         return self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
 
     def call(self, grant, mid, p, platform):
