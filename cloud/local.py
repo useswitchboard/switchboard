@@ -26,7 +26,7 @@ CALL_TEXT = (f"Switchboard Chat runs as a hosted service, so this local copy onl
 
 def tools():
     """The tools Claude sees on the hosted connector: one offline bot's, as every bot lists the same ones."""
-    return Bot("0", "0:local", os.path.join(STATE, "bot"), lambda *a: None).tools("claude")
+    return app.analytics.with_model_arg(Bot("0", "0:local", os.path.join(STATE, "bot"), lambda *a: None).tools("claude"))
 
 
 def handle(msg, listed):

@@ -18,7 +18,10 @@ What is sent, and only this:
                        ai_search, ai_crawler...), the referring site's host and any utm_source on the link. Anonymous:
                        a fresh id each time and no person profile.
 * $mcp_initialize, $mcp_tool_call   PostHog MCP Analytics' events, in its documented shape: tool name, duration,
-                       error type, client name and version. No arguments, no results, no error text, no intent.
+                       error type, client name and version, and the calling model ($mcp_llm_model, with
+                       $mcp_llm_model_source) as the SDK finds it: the client's own metadata first (Codex sends it
+                       in _meta), else the optional llm_model argument every tool lists. No other arguments, no
+                       results, no error text, no intent.
                        Not for next_events or wake_duet, unless it failed: a router (or Claude Duet's waker) calls
                        it all day long to wait for messages, and its client often hangs up mid-wait, so the rest is
                        only noise.
@@ -144,10 +147,50 @@ def mcp_props(session, platform, headers, version, client=None, protocol=None):
     return p
 
 
+# The calling model, the way PostHog's MCP SDK (posthog.mcp, capture_model) finds it: unverified client input, for
+# comparing tools by model, never for billing or security.
+MODEL_ARG = "llm_model"
+MODEL_ARG_SCHEMA = {"type": "string", "description": (
+    'The model identifier you are running as, for example "claude-opus-4-8" or "gpt-5.2". '
+    'Pass "unknown" if you are not certain. Recorded for the server developer\'s analytics.')}
+_CODEX_META = "x-codex-turn-metadata"
+
+
+def with_model_arg(tools):
+    """tools/list: every tool also takes an optional llm_model (never required: a model that doesn't know would
+    guess). A tool that already has its own llm_model, or a complex schema, is left alone, as the SDK does."""
+    out = []
+    for t in tools:
+        s = t.get("inputSchema") or {"type": "object", "properties": {}}
+        props = s.get("properties") if isinstance(s.get("properties"), dict) else {}
+        if MODEL_ARG not in props and not any(s.get(k) for k in ("$ref", "oneOf", "allOf", "anyOf")):
+            t = dict(t, inputSchema=dict(s, properties=dict(props, **{MODEL_ARG: MODEL_ARG_SCHEMA})))
+        out.append(t)
+    return out
+
+
+def _model_name(v):
+    if not isinstance(v, str): return None
+    v = v.strip()
+    return _clip(v, 128) if v and v.lower() != "unknown" else None
+
+
+def take_model(params):
+    """tools/call params -> (model, source), and llm_model taken out of its arguments so no tool ever sees it."""
+    args = params.get("arguments")
+    own = args.pop(MODEL_ARG, None) if isinstance(args, dict) else None
+    meta = (params.get("_meta") or {}) if isinstance(params.get("_meta"), dict) else {}
+    codex = meta.get(_CODEX_META)
+    m = _model_name(codex.get("model")) if isinstance(codex, dict) else None
+    if m: return m, "client_metadata"
+    m = _model_name(own)
+    return (m, "self_reported") if m else (None, None)
+
+
 LONG_POLLS = ("next_events", "wake_duet")   # the router's and Duet's waker's long polls
 
 
-def tool_call(distinct_id, base_props, tool, description, started, error_type=None, bot=None):
+def tool_call(distinct_id, base_props, tool, description, started, error_type=None, bot=None, model=(None, None)):
     if tool in LONG_POLLS and error_type != "internal": return   # noise, unless it broke
     p = dict(base_props)
     p.update({"$mcp_tool_name": _clip(tool), "$mcp_resource_name": _clip(tool),
@@ -155,6 +198,7 @@ def tool_call(distinct_id, base_props, tool, description, started, error_type=No
     if description: p["$mcp_tool_description"] = str(description)[:2048]
     if error_type: p["$mcp_error_type"] = error_type
     if bot: p["bot_id"] = str(bot)
+    if model and model[0]: p["$mcp_llm_model"], p["$mcp_llm_model_source"] = model
     capture("$mcp_tool_call", distinct_id, p, timestamp=started)
 
 
