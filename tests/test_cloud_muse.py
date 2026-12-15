@@ -57,7 +57,7 @@ class TestCloudMuse(unittest.TestCase):
                                     "code_challenge_method": "S256", "state": "s", "resource": "https://cloud.test/muse",
                                     "scope": "switchboard"})
         page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-        self.assertIn("Connect Muse to your Switchboard bot", page)
+        self.assertIn("Plug the cord into <b>Telegram</b> to connect Muse.", page)
         self.assertIn('href="/assets/muse-mark.svg"', page)
         self.assertIn(b"<title>Muse</title>", urllib.request.urlopen(f"{base}/assets/muse-mark.svg").read())
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]

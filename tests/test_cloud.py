@@ -434,7 +434,9 @@ def _run_entry():
     q = urllib.parse.urlencode({"response_type": "code", "client_id": json.loads(reg)["client_id"], "redirect_uri": GROK_CB,
                                 "code_challenge": ch, "code_challenge_method": "S256", "state": "s"})
     page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-    assert "Connect Grok Bot to your Switchboard bot" in page
+    assert "Plug the cord into <b>Telegram</b> to connect Grok Bot." in page
+    # no button: Telegram in the scene is the link (plug the cord into it, or tap it)
+    assert '<a id="tg-link" data-plug href="https://t.me/bot1000?start=login_' in page and 'class="btn"' not in page
     nonce = page.split("start=login_")[1].split('"')[0]
     # no app, or t.me's "Open in Web" picked Web K (it can't create bots): a hidden "Open again" for Telegram Web A
     web = "https://web.telegram.org/a/#?tgaddr=tg%3A%2F%2Fresolve%3Fdomain%3Dbot1000%26start%3Dlogin_" + nonce

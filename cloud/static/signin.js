@@ -138,8 +138,62 @@
     main.addEventListener('pointerleave', function () { follow.mouse = null; });
     var c1 = cords[1], r0 = rest(); c1.x = r0.x; c1.y = r0.y; c1.o = 0; draw(c1);
     follow.on = true; requestAnimationFrame(track);
-  } else {   // one way in (Telegram): the agent is patched into the board from the start; Telegram's cord waits for the button
+  } else {   // one way in (Telegram): the agent is patched into the board from the start; Telegram's cord is the button
     setTimeout(function () { var c = cords[0]; if (c.seated || c.moving) return; move(c, { x: c.x, y: c.y }, c.to, 850, 0, function () { c.seated = true; hit(c.to); }); }, reduce ? 0 : 450);
+    offer(document.getElementById('tg-link'));
+  }
+  // Telegram alone, no button: its plug dangles under the board, offered up, while Telegram's jack blinks. Over the board
+  // it follows the mouse; near the jack, or over Telegram, it snaps in and a click opens Telegram. Without a mouse,
+  // drag the plug into the jack, or tap Telegram. Left alone, it hops toward the jack now and then to show the way.
+  // It stays inside the scene (which clips it), so it never crosses the text below.
+  function offer(tg) {
+    if (!tg) return;
+    var c = cords[1], home = { x: 262, y: 116 }, drag = false, overTg = false, idle = performance.now(), SNAP = 30;
+    scene.classList.add('offer');
+    c.x = home.x; c.y = home.y; c.o = 1; draw(c);   // already dangling in place: nothing rises through the text
+    var grab = el('circle', { class: 'grab', r: 18, cx: c.x, cy: c.y + R }, scene);
+    function near(p) { return Math.hypot(p.x - c.to.x, p.y - (c.to.y + R)) < SNAP; }
+    function go() { if (!plugged) tg.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })); }
+    function snapTo(p, snap, ease) {
+      scene.classList.toggle('snap', snap); if (snap) { p = { x: c.to.x, y: c.to.y }; ease = 0.35; }
+      c.x += (p.x - c.x) * (reduce ? 1 : ease); c.y += (p.y - c.y) * (reduce ? 1 : ease); c.o += (1 - c.o) * 0.2; draw(c);
+    }
+    function dangle(now) {
+      if (plugged) { grab.remove(); scene.classList.remove('offer', 'following', 'snap', 'dragging'); return; }
+      var m = !drag && follow.mouse && svgPt(follow.mouse.x, follow.mouse.y);
+      if (m && m.y > 180) m = null;   // the pointer is below the board, over the text: just dangle
+      scene.classList.toggle('following', !!m);
+      if (m) { var p = { x: Math.max(8, Math.min(372, m.x)), y: Math.max(20, Math.min(home.y, m.y - R)) }; snapTo(p, overTg || near(p), 0.18); idle = now; }
+      else if (!drag) {
+        var t = (now - idle) / 1000, hop = 0;
+        if (!reduce && t > 3) { var ph = (t - 3) % 4.5; if (ph < 0.9) hop = Math.sin(Math.PI * ph / 0.9); }   // the hint
+        snapTo({ x: home.x + Math.sin(now / 1100) * 4 + (c.to.x - home.x) * 0.28 * hop,
+                 y: home.y + Math.sin(now / 700) * 2 + (c.to.y + 26 - home.y) * 0.28 * hop }, false, 0.1);
+      }
+      grab.setAttribute('cx', c.x); grab.setAttribute('cy', c.y + R);
+      requestAnimationFrame(dangle);
+    }
+    main.addEventListener('pointermove', function (e) { follow.mouse = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : null; });
+    main.addEventListener('pointerleave', function () { follow.mouse = null; });
+    tg.addEventListener('pointerenter', function (e) { overTg = e.pointerType === 'mouse'; });
+    tg.addEventListener('pointerleave', function () { overTg = false; });
+    scene.addEventListener('click', function (e) {   // snapped in: a click anywhere on the board opens Telegram
+      if (scene.classList.contains('snap') && !e.target.closest('#tg-link')) go();
+    });
+    grab.addEventListener('pointerdown', function (e) {   // touch and pen: drag the plug
+      if (plugged) return; e.preventDefault(); try { grab.setPointerCapture(e.pointerId); } catch (x) {}
+      drag = true; scene.classList.add('dragging');
+    });
+    grab.addEventListener('pointermove', function (e) {
+      if (!drag) return; var p = svgPt(e.clientX, e.clientY); if (!p) return;
+      p = { x: Math.max(8, Math.min(372, p.x)), y: Math.max(20, Math.min(home.y + 20, p.y - R)) }; snapTo(p, near(p), 0.5);
+    });
+    function drop() {
+      if (!drag) return; drag = false; idle = performance.now(); scene.classList.remove('dragging');
+      if (scene.classList.contains('snap')) go(); else scene.classList.remove('snap');
+    }
+    grab.addEventListener('pointerup', drop); grab.addEventListener('pointercancel', drop);
+    setTimeout(function () { requestAnimationFrame(dangle); }, reduce ? 0 : 700);
   }
   window.SBCords = {
     choose: function (card, icon) {   // seat the plug in the card's socket; later() runs once it's in
