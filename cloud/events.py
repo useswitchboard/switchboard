@@ -1,4 +1,4 @@
-"""MCP events (ChatGPT): instead of a waiter task, ChatGPT subscribes to a bot's Telegram messages and this server
+"""MCP events (ChatGPT): instead of a waiter task, ChatGPT subscribes to a bot's messages (Telegram or WhatsApp) and this server
 POSTs it a signed webhook when some arrive, which runs Dot (https://developers.openai.com/plugins/build/mcp-events).
 
 One event, bot.message, with {"bot": "@<bot>"}. Its data says how many messages wait and a short preview: Dot fetches
@@ -17,11 +17,11 @@ PREVIEW = 1500
 
 EVENT = {
     "name": NAME,
-    "description": "New Telegram messages to one of your Switchboard bots (DMs and groups). When it fires: call this "
+    "description": "New messages to one of your Switchboard bots or agents (Telegram or WhatsApp; DMs and groups). When it fires: call this "
                    "connector's next_events with {\"bot\": \"<bot>\"} and answer every message in it, as next_events' "
                    "description says. The preview is only a hint: answer from next_events.",
     "delivery": ["webhook"],
-    "inputSchema": {"type": "object", "properties": {"bot": {"type": "string", "description": "The bot's @username, as router_setup gave it."}},
+    "inputSchema": {"type": "object", "properties": {"bot": {"type": "string", "description": "The bot (or WhatsApp agent), as router_setup named it."}},
                     "required": ["bot"], "additionalProperties": False},
     "payloadSchema": {"type": "object", "properties": {
         "bot": {"type": "string"}, "summary": {"type": "string"}, "preview": {"type": "string"}},
@@ -163,7 +163,7 @@ class Events:
 
     def fire(self, bid, handle, held):
         """Deliver bot.message to each live subscription of bid, each in its own thread (retries with backoff)."""
-        data = {"bot": handle, "summary": f"New Telegram messages to {handle}: call next_events with {{\"bot\": \"{handle}\"}} and answer them.",
+        data = {"bot": handle, "summary": f"New messages to {handle}: call next_events with {{\"bot\": \"{handle}\"}} and answer them.",
                 "preview": held[:PREVIEW]}
         for sid, s in self.live(bid):
             ev = "evt_" + secrets.token_hex(12)
