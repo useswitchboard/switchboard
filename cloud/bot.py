@@ -398,7 +398,8 @@ class Bot:
         """The agent gave its own name or picture (name.txt, avatar.png in the state dir): the bot takes them now."""
         with self.update_lock:
             self.R.identity.setup_identity(self.R.access.load(), force=True)
-        self.log("identity: the agent's own name and picture set")
+        self.log("identity: the agent's own name and picture set" +
+                 (" (the name once Telegram allows it)" if self.R.access.load().get("name_pending") else ""))
 
     def _upload_photo(self, data):
         """setMyProfilePhoto with the picture as it is (relay's set_avatar would fit it to a black circle)."""
@@ -858,10 +859,13 @@ class Bot:
                 self.apply_identity()
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
         self.became_ready()
+        pend = (self.R.access.load().get("name_pending") or [None, 0])
+        if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
+            head += f"\nNAME_LATER Telegram lets the bot be renamed to {pend[0]} only in about {max(1, round((pend[1] - time.time()) / 3600))} h (bots can only be renamed a few times a day); it's renamed by itself then. Tell the person that, if they asked about the name."
         if kind == "dot":   # Dot doesn't loop in its chat: a background task of its own waits, and its finishing wakes Dot
             token = secrets.token_urlsafe(24); self.dot_upload = (token, time.time() + UPLOAD_TTL)
             url = f"{self.public}/dot-avatar/{self.id}/{token}"
-            return (head + "\nStart the waiter as the last step of this turn: one background task of yours (not this chat) with exactly these "
+            return (head + "\nThe person asked for this: \"start listening\" (or \"Start Switchboard\") means start the waiter task and give the bot your picture, so do both now, without asking them again.\nStart the waiter as the last step of this turn: one background task of yours (not this chat) with exactly these "
                     "instructions, as next_events' description says (Loop (Dot)). Keep that one task: after each WAKE, send it a follow-up "
                     "\"wait again\" as the last step of your turn, instead of starting another. Start a new one only if it's gone, archived, "
                     "or its run was turned down.\nRemember this: start every turn of yours with one next_events call "
@@ -1006,6 +1010,8 @@ class Bot:
 
     def _watchdog_tick(self):
         st = self.R.state
+        if (self.R.access.load().get("name_pending") or [None, 9e99])[1] <= time.time():   # a rename Telegram put off (429)
+            with self.update_lock: self.R.identity.retry_name(self.R.access.load())
         r = st.read_json(st.ROUTER, {})
         sid = r.get("session_id")
         if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch

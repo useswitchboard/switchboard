@@ -1,5 +1,5 @@
 """The bot's name and avatar, set once on first setup. Each platform's avatar generator is platforms/<id>/avatar.py."""
-import json, os, random, sys, urllib.request
+import json, os, random, sys, time, urllib.error, urllib.request
 
 from . import avatar
 from .access import save
@@ -73,10 +73,36 @@ def setup_identity(a, force=False):
     name = own_name()
     try:
         if _named_by_owner(a.get("name_set", "")): print("keeping the name its owner gave the bot", file=sys.stderr, flush=True)
-        else: call("setMyName", name=name); a["name_set"] = name
+        else: _set_name(a, name)
     except Exception as e: print(f"setMyName failed: {e}", file=sys.stderr, flush=True)
     set_avatar()
     a["identity_set"] = True; save(a)
+
+
+def _set_name(a, name):
+    """setMyName. Telegram limits how often a bot is renamed: a 429 keeps the name in name_pending, with the time it may be
+    tried again, for retry_name. Other errors go up, as before."""
+    try: call("setMyName", name=name)
+    except urllib.error.HTTPError as e:
+        if e.code != 429: raise
+        try: wait = int(json.loads(e.read() or b"{}").get("parameters", {}).get("retry_after") or 60)
+        except Exception: wait = 60
+        a["name_pending"] = [name, time.time() + wait]
+        print(f"setMyName: Telegram asks to wait {wait}s; the name is set then", file=sys.stderr, flush=True)
+        return False
+    a["name_set"] = name; a.pop("name_pending", None)
+    return True
+
+def retry_name(a):
+    """A name Telegram turned down for now (429) is set once its wait is over. True when it was set now."""
+    p = a.get("name_pending")
+    if not p or time.time() < p[1]: return False
+    try: ok = _set_name(a, p[0])
+    except Exception as e:
+        print(f"setMyName failed: {e}", file=sys.stderr, flush=True); a.pop("name_pending", None); ok = False
+    save(a)
+    if ok: print(f"the bot's name is set now: {p[0]}", file=sys.stderr, flush=True)
+    return ok
 
 
 def track_bot(bot_id):

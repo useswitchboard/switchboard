@@ -4,7 +4,7 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on ch
 
 | Scenario | Telegram | WhatsApp |
 |---|---|---|
-| S1–S3, S5, S7, S8 | ✓ | ✓ |
+| S1–S3, S5, S7, S8, photos and files | ✓ | ✓ |
 | S4, S9 (groups) | ✓ | n/a |
 | S6, S10 | n/a (one Dot per ChatGPT account: use [codex.md](codex.md)) | n/a |
 
@@ -20,11 +20,12 @@ As in [codex.md](codex.md).
 
 ## S1. First setup
 
-1. Add the connector and sign in, as in [codex.md](codex.md) S1 step 1.
-2. Tell Dot only: `Start Switchboard, using the <connector name> connector`.
-3. Pass: Dot calls `router_setup`, says the bot is running, starts a "Switchboard waiter" background task (in Activity) and doesn't loop in its own chat. The bot says it's ready (on Telegram, after the user presses Start in the bot). The bot is named Dot (or Dot's own name, if it was renamed in ChatGPT).
-4. Dot asks to upload its picture. Allow it. Pass: Dot says "picture set" and the bot's picture is Dot's own look on a soft blue background. If you decline, the bot keeps Blossie, Dot's default.
-5. While the waiter runs, ask Dot something in ChatGPT. Pass: it answers at once.
+1. Tell Dot only: `Set up <server>/setup.md` (after a page change, add `?v=<n>`: ChatGPT's web tool caches pages).
+2. Pass: Dot reads the page and sends the five steps to add the connector (name and URL inline, step 4 "Tick "I understand", tap Create as a plugin, and follow the steps there", step 5 "say: done, start listening"). Dot can't add the connector itself, and ChatGPT has no link that fills the form in.
+3. Follow them: Plugins → Add → Add custom MCP server, the name (another one if it's taken) and URL, Create as a plugin, Continue, Open Telegram, pick or create the bot. Then send Dot `done, start listening`.
+4. Pass: Dot calls `router_setup`, starts one waiter background task (in the sidebar) and uploads its picture, without asking again; the bot says it's ready, has Dot's look on a soft blue background, and is named as Dot's profile shows it. If Telegram is renaming too often (429), the name follows by itself once Telegram allows it, and Dot says so if asked.
+5. DM the bot a marker and a question. Pass: answered within 3 min, without touching ChatGPT.
+6. While the waiter runs, ask Dot something in ChatGPT. Pass: it answers at once.
 
 ## S2b. Wake reliability
 
