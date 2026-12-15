@@ -177,12 +177,19 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertTrue(got.get("out", "").startswith("WAKE @bot3001"), got)
         self.assertGreaterEqual(time.time() - t_w, 3)   # never in a new waiter's first seconds: Dot's turn may still run
         self.assertIn("PEAR-11", got["out"])   # the finished task carries the messages: that is what wakes Dot
+        # Dot wasn't woken (best effort): the owner hears so, once for this wake
+        def missed(): return [m for m in tg.by("3001", "sendMessage") if "didn't pick up new messages" in m["text"]]
+        t._watchdog_tick(); self.assertEqual(missed(), [])   # not yet
+        t.wake_at -= sys.modules[type(t).__module__].DOT_MISSED_S + 1; t.waker_poll -= 20
+        t._watchdog_tick(); t._watchdog_tick()
+        self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])
         t0 = time.time()
         out, err = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
         self.assertFalse(err, out); self.assertIn("PEAR-11", out); self.assertLess(time.time() - t0, 5)
         self.assertIn("NO_WAITER", out)   # that waiter finished: Dot is told to start another
         out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")   # nothing new: Dot isn't held up
         self.assertTrue(out.startswith("NO ACTIONS"), out); self.assertLess(time.time() - t0, 10)
+        t._watchdog_tick(); self.assertEqual(len(missed()), 1)   # fetched: nothing more to say
         self.assertGreater(t.seen(), t0 - 30)   # the waiter's calls count as listening (the watchdog stays quiet)
         # a newer waiter supersedes an older one
         first = {}

@@ -54,6 +54,7 @@ DOT_WAITER = ("Switchboard waiter for <bot>. Using the Switchboard connector, ca
 DOT_SETTLE_S = int(os.environ.get("CLOUD_DOT_SETTLE_S", "20"))   # a waiter wakes Dot only once its call is this old
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
 PING = 15
+DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dot hasn't fetched this long after = missed
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
 WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
@@ -173,6 +174,7 @@ class Bot:
         self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet), Dot's (wait_dot)
         self.dot_upload = None   # (token, expires): the link router_setup gave Dot for its own picture
         self.waiters = 0; self.dot_nowake_at = 0.0   # wait_dot calls open now; when one last returned NO WAKE
+        self.dot_missed = 0.0   # the wake_at the owner was last told Dot missed
         self.inbox_lock = threading.Lock()   # next_events and wake_duet both read the inbox: one batch at a time
         self.watch = {"since": time.time()}
         self.stopped = False
@@ -595,7 +597,7 @@ class Bot:
         ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
         if chatgpt and self.chatgpt_kind() == "dot":   # Dot's waiter waits; Dot itself only fetches what woke it
             out = self._next_events(ping, 2)
-            if self.waiters: return out
+            if self.waiters or time.time() - self.waker_poll < 15: return out
             return out + ("\nNO_WAITER: no waiter runs for " + self.handle() + ". When you've handled this, start one as the "
                           "last step of your turn: a new background task with the WAITER instructions router_setup gave you.")
         if chatgpt:
@@ -858,11 +860,14 @@ class Bot:
             token = secrets.token_urlsafe(24); self.dot_upload = (token, time.time() + UPLOAD_TTL)
             url = f"{self.public}/dot-avatar/{self.id}/{token}"
             return (head + "\nStart the waiter as the last step of this turn: a new background task of yours (not this chat, and never an old task reused) with exactly these "
-                    "instructions, as next_events' description says (Loop (Dot)).\nWAITER\n" + DOT_WAITER.replace("<bot>", self.handle()) +
+                    "instructions, as next_events' description says (Loop (Dot)).\nRemember this: start every turn of yours with one next_events call "
+                    "with {\"bot\": \"" + self.handle() + "\"} (it returns at once), even when the person only talks to you: a waiter that "
+                    "finished while you were busy can't wake you.\nWAITER\n" + DOT_WAITER.replace("<bot>", self.handle()) +
                     "\nPICTURE " + url + "\nThen give the bot your look: get your saved Dot profile with its image (its PNG "
                     "preview), save that PNG as a file in your workspace, and upload it with: curl -sS --data-binary @<file> "
                     f"'{url}'\nIt answers \"picture set\". The link works once, for 10 minutes: router_setup again gives a new "
-                    "one. If you can't get your picture, skip this: the bot keeps Dot's default look.")
+                    "one. If you can't get your picture, skip this: the bot keeps Dot's default look.\nIf the person renames you or changes "
+                    "your look later, call router_setup again with your new name, and upload the new picture.")
         if str(sid).startswith(bots.CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         return head + (DUET_NEXT.replace("<bot>", self.handle()) if duet else "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False))
 
@@ -1001,6 +1006,15 @@ class Bot:
         sid = r.get("session_id")
         if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
+        if (str(sid).startswith(bots.CHATGPT_SESSION) and self.chatgpt_kind() == "dot" and self.wake_at
+                and self.dot_missed != self.wake_at and time.time() - self.wake_at > DOT_MISSED_S and self._held_answer()):
+            # Dot's wake is best effort: when it didn't come, say so every time, so the owner can send continue
+            self.dot_missed = self.wake_at
+            try: self._owner_alert("⚠️ Dot didn't pick up new messages to this bot.\n\n"
+                                   "To have them answered, open Dot in ChatGPT and send: continue")
+            except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
+            self.log("watchdog: Dot missed a wake, owner alerted")
+            return
         if down and r.get("down_alerted") != sid:
             try:
                 if self.duet():

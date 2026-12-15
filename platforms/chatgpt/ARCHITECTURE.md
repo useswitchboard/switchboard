@@ -32,7 +32,7 @@ flowchart TB
 | Chat | Bot name | Bot picture |
 |---|---|---|
 | Codex (Work chat) | Codex | the Codex mark on white (`cloud/static/codex-avatar.png`) |
-| Dot | Dot's own name: `router_setup` takes `name` from Dot only (its profile name; ChatGPT lets the user rename a Dot); "Dot" without one | Blossie, Dot's default look, from ChatGPT's own assets (`cloud/static/dot-avatar.png`) |
+| Dot | Dot's own name: `router_setup` takes `name` from Dot only. Dot reads it from its saved profile; ChatGPT lets the user rename a Dot, and after a rename Dot calls `router_setup` again. "Dot" without one. Tested: a Dot renamed "Habibibibi" named its bot that. | Blossie, Dot's default look, from ChatGPT's own assets (`cloud/static/dot-avatar.png`) |
 
 **Dot's own picture.** Dot's private profile tool returns its look as a PNG preview, and Dot's workspace can send it out with `curl`. So `router_setup` (Dot only) returns a PICTURE link, `POST /dot-avatar/<bot>/<token>`, which is one-time and good for 10 minutes. Dot saves its PNG and uploads it there. The server takes PNG or JPEG up to 1 MB, puts it on Dot's soft blue background (`framed` in `cloud/bot.py`) and makes it the bot's picture, which wins over the default. Dot asks the owner before it sends to a new address; if the owner says no, the bot keeps Blossie. Tested 2026-12-15: a 512×512 PNG; Telegram showed it on the bot. A bot whose loop started before this (agent still "ChatGPT") takes the right one at its chat's next `next_events` call (`chatgpt_seen` in `cloud/bot.py`). Never a generated picture.
 
@@ -48,7 +48,10 @@ What we learned on staging, 2026-12-15:
 - **A WAKE that holds the messages wakes Dot; a bare WAKE line didn't always.** Dot calls completion wakes best effort. With a one-line WAKE result, 2 of 4 finishes didn't wake it. Since the result carries the batch, every finish woke it: 3 of 3, 37 s to 2 min 20 s from the Telegram message to the reply. Dot still answers from `next_events`, so nothing is answered twice.
 - **A waiter can't wake Dot while Dot's own turn still runs.** So `wait_dot` never returns WAKE in a new waiter's first 20 s (`DOT_SETTLE_S`), and the guide tells Dot to start the waiter as the last step of its turn.
 - **Background tasks run with Auto-review.** A task reused after Dot was told to stop it gets its calls turned down. So the WAITER text says "a new task each time, never an old one reused".
-- **When no waiter runs, Dot is told.** `next_events` adds `NO_WAITER` (`self.waiters` counts open `wait_dot` calls), so Dot starts one. If Dot stops altogether, the watchdog DMs the owner, as for Codex: send "continue" to Dot.
+- **A wake can still be missed** when the waiter finishes while Dot is busy, for example talking to the owner in ChatGPT (seen 03:04 on 2026-12-15). Two things catch it:
+  - Every turn of Dot's starts with one `next_events` call, which returns at once, so any chat with Dot picks up held messages. The guide and `router_setup`'s answer both say so.
+  - If a WAKE's batch is still unfetched after `DOT_MISSED_S` (150 s), the bot DMs the owner "Dot didn't pick up new messages… send: continue". It sends this for every missed wake, not once per session.
+- **When no waiter runs, Dot is told.** `next_events` adds `NO_WAITER` when no `wait_dot` call is open or was made in the last 15 s, so Dot starts one. If Dot stops altogether, the watchdog DMs the owner, as for Codex: send "continue" to Dot.
 - **ChatGPT caches a connector's tools.** After a server change, open Settings → Plugins → the connector → Settings → **Refresh tools**.
 
 The cost: Dot's answer comes 30 s to 2 min after the message, not at once. Its chat stays free the whole time.
