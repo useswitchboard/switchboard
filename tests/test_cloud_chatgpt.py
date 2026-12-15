@@ -1,4 +1,4 @@
-"""Switchboard Cloud with ChatGPT (a Codex Work chat or Dot), offline: ChatGPT's custom connector signs in (it registers
+"""Switchboard Cloud with ChatGPT (a Work chat, a Codex thread or Dot), offline: ChatGPT's custom connector signs in (it registers
 a chatgpt.com callback), its token is ChatGPT's, a chat sets the bot up with an id it made up, and next_events never
 asks it for MCP_TOOL_TIMEOUT. Uses the fake Telegram API from test_cloud.py; never a real token."""
 import base64, hashlib, json, os, re, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request

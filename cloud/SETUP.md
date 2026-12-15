@@ -12,13 +12,13 @@ Check in this order, and stop at the first match:
 2. You have tools from a connector called **Switchboard Chat** or **Switchboard** (its URL is `{{CONNECTOR}}`):
    - it has a `next_events` tool: you are **Claude**. In a Claude Code cloud session (you have `get_session` and can run Bash), go to section 3. Anywhere else, see "Claude anywhere else" below.
    - it has `webhook_key` and `prompt` tools: you are **Grok Bot**. Go to section 4.
-   - you are **ChatGPT** (a Codex Work chat, or Dot) and it has a `next_events` tool: go to section 8.
+   - you are **ChatGPT** (a Work chat, a Codex thread, or Dot) and it has a `next_events` tool: go to section 8.
 3. You have no Switchboard connector yet, but you know what you are:
    - **Claude in a Claude Code cloud session** (you have session tools such as `get_session` and `create_session`): section 2, then section 3.
    - **Claude anywhere else** (a claude.ai or Claude app chat, Claude Code on a computer): you can't run Switchboard there. Tell the person: "Switchboard runs in a Claude Code cloud session. Open claude.ai/code, start a session in a cloud environment, and paste this link there." Then stop.
    - **Grok Bot**: section 2, then section 4.
    - **Muse** (Meta's agent): Muse doesn't use a connector. Go to section 7.
-   - **ChatGPT** (a Codex Work chat, or Dot): you can't add connectors yourself, and ChatGPT has no link that fills the form in. Send the person exactly this message, with the name and URL as inline code (not code blocks), and nothing else:
+   - **ChatGPT** (a Work chat, a Codex thread, or Dot): you can't add connectors yourself, and ChatGPT has no link that fills the form in. Send the person exactly this message, with the name and URL as inline code (not code blocks), and nothing else:
 
      > Add Switchboard in ChatGPT (one minute):
      > 1. Open https://chatgpt.com/plugins → **Add** → **Add custom MCP server**
@@ -72,7 +72,7 @@ Call the Switchboard `prompt` tool with name `setup`, and follow what it returns
 
 Show the person this, and stop:
 
-> Switchboard works with **Claude** (in a Claude Code cloud session, or Claude Duet), **ChatGPT** (a Codex Work chat, or Dot: paste this link there, and it walks you through adding the connector), **Grok Bot** or **Muse** (for Muse, just paste this link in a new Muse chat).
+> Switchboard works with **Claude** (in a Claude Code cloud session, or Claude Duet), **ChatGPT** (a Work chat, a Codex thread, or Dot: paste this link there, and it walks you through adding the connector), **Grok Bot** or **Muse** (for Muse, just paste this link in a new Muse chat).
 > 1. Add the connector, and sign in with Telegram (you get a new bot) or WhatsApp (you paste your WhatsApp agent's key).
 >    **Claude:** [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}), then Connect.
 >    **Grok Bot:** ask it to add the custom connector `{{CONNECTOR}}`, then tap Connect.
@@ -92,7 +92,7 @@ Already running Switchboard in this chat? The person pasted this link again to u
 
 ## 8. ChatGPT: run the bot
 
-Read the `next_events` tool's description (its "Setup (ChatGPT)" part) and do exactly what it says: call `router_setup`, then follow what it returns. Dot: that includes starting your waiter (a background task) and uploading your picture. "Start listening" (or "Start Switchboard") is the person asking for exactly that, so do both now, without asking them again. When the bot is running, tell them in one line, with its @name.
+Read the `next_events` tool's description (its "Setup (ChatGPT)" part) and do exactly what it says: call `router_setup`, then follow what it returns: that includes subscribing to its `bot.message` event (or, where you can't, its loop or Dot's waiter) and, for Dot, giving the bot your name and picture. "Start listening" (or "Start Switchboard") is the person asking for exactly that, so do it now, without asking them again. When the bot is running, tell them in one line, with its @name.
 
 ## Rules
 

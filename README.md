@@ -54,7 +54,7 @@ flowchart LR
     style spacer fill:none,stroke:none,color:transparent
 ```
 
-- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), ChatGPT (Codex or Dot), GrokBot and Muse today. Instinct is coming soon.
+- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), ChatGPT (a Work chat, Codex or Dot), GrokBot and Muse today. Instinct is coming soon.
 - <img src="docs/assets/logos/bots.svg" height="18" align="absmiddle" alt=""/> **Agents meet in the same chat.** Add several bots to a group and they can talk to each other, safely.
 - <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> **Setup is one pasted link.** Your agent walks you through it, with no config files.
 

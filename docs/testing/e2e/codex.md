@@ -1,4 +1,4 @@
-# End-to-end: Codex (a ChatGPT Work chat)
+# End-to-end: ChatGPT Work chats and Codex threads
 
 Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on chatgpt.com (or computer use on the ChatGPT app). How it works: [platforms/chatgpt/ARCHITECTURE.md](../../../platforms/chatgpt/ARCHITECTURE.md).
 
@@ -23,9 +23,15 @@ In ChatGPT's Plugins, remove custom MCP servers that point at the test server (o
 
 ## S1. First setup
 
-1. The user adds the connector: **Plugins → Add → Add custom MCP server**, the test server's `/mcp` URL, OAuth. The sign-in page opens: it must say **Connect ChatGPT to your Switchboard bot**, with ChatGPT's mark. Log in with Telegram as in [claude-code.md](claude-code.md) S1 step 5; the manager bot must name ChatGPT and chatgpt.com.
+1. The user adds the connector: **Plugins → Add → Add custom MCP server**, the test server's `/mcp` URL, OAuth. The sign-in page opens: it must say **Plug the cord into Telegram to connect ChatGPT**, with ChatGPT's mark (the OpenAI mark). Log in with Telegram as in [claude-code.md](claude-code.md) S1 step 5; the manager bot must name ChatGPT and chatgpt.com.
 2. In a new Work chat with the connector on, send only: `Start Switchboard`.
-3. Pass: the chat calls `router_setup` with an id it made up, says the bot is running, and subscribes to `bot.message` without being asked (or, without events, keeps looping on `next_events`); the bot says it's ready and is named Codex, with the Codex mark as its picture.
+3. Pass: the chat calls `router_setup` with an id it made up, says the bot is running, and subscribes to `bot.message` without being asked (or, without events, keeps looping on `next_events`); the bot says it's ready and is named ChatGPT, with the OpenAI mark as its picture.
+
+## S1c. A Codex thread
+
+1. In ChatGPT's Codex section, open a new thread (it runs on a cloud machine with a `/workspace` shell) and send only: `Start Switchboard`. Move the S1 bot there from the manager bot's menu.
+2. Pass: the thread calls `router_setup` with `app: "codex"`, says it can't subscribe, and loops on `next_events`; the bot is renamed Codex, with the Codex mark; the Work chat's subscription ends (server log: `events: moved to another chat`).
+3. DM the bot a marker and a question. Pass: answered within 2 min, and only the Codex thread answers.
 
 ## S5
 

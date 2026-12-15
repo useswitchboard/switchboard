@@ -23,9 +23,9 @@ As in [codex.md](codex.md).
 1. Tell Dot only: `Set up <server>/setup.md` (after a page change, add `?v=<n>`: ChatGPT's web tool caches pages).
 2. Pass: Dot reads the page and sends the five steps to add the connector (name and URL inline, step 4 "Tick "I understand", tap Create as a plugin, and follow the steps there", step 5 "say: done, start listening"). Dot can't add the connector itself, and ChatGPT has no link that fills the form in.
 3. Follow them: Plugins → Add → Add custom MCP server, the name (another one if it's taken) and URL, Create as a plugin, Continue, Open Telegram, pick or create the bot. Then send Dot `done, start listening`.
-4. Pass: Dot calls `router_setup`, starts one waiter background task (in the sidebar) and uploads its picture, without asking again; the bot says it's ready, has Dot's look on a soft blue background, and is named as Dot's profile shows it. If Telegram is renaming too often (429), the name follows by itself once Telegram allows it, and Dot says so if asked.
+4. Pass: Dot calls `router_setup`, subscribes to `bot.message` and gives the bot its picture by URL, without asking again (no waiter task in the sidebar); the bot says it's ready, has Dot's look on a soft blue background, and is named as Dot's profile shows it. If Telegram is renaming too often (429), the name follows by itself once Telegram allows it, and Dot says so if asked.
 5. DM the bot a marker and a question. Pass: answered within 3 min, without touching ChatGPT.
-6. While the waiter runs, ask Dot something in ChatGPT. Pass: it answers at once.
+6. Ask Dot something in ChatGPT. Pass: it answers at once.
 
 ## S2b. Wake reliability
 

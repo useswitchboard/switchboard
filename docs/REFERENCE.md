@@ -51,7 +51,7 @@ relay/              the relay, shared by every platform (see relay/README.md); S
   avatar.py         PNG helpers and the loader for each platform's avatar generator
 platforms/          one folder per platform (see platforms/README.md)
   claude/           ARCHITECTURE.md · prompts/ · avatar.py (pixel mascot) · run/wait.py
-  chatgpt/          ARCHITECTURE.md (Codex chats and Dot: Claude's loop, through the same connector)
+  chatgpt/          ARCHITECTURE.md (Work chats, Codex threads and Dot: woken by MCP events, or Claude's loop; the same connector)
   grokbot/          ARCHITECTURE.md · prompts/ · run/sink.py (avatar: the Bot's own picture)
   muse/             ARCHITECTURE.md · prompts/ · run/sink.py, spool.py, cli.py
 cloud/              Switchboard Cloud, the hosted relay for many bots (see cloud/ARCHITECTURE.md)
