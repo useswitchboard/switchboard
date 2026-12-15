@@ -604,6 +604,8 @@ class Bot:
     def next_events(self, ping, wait_s=None, mcp_tool_timeout=None, chatgpt=False):
         """Block until events need the session, then return its ANSWER block. A newer call supersedes an older one.
         ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
+        if chatgpt and self.events_on():   # an event woke the chat: it fetches what woke it, at once
+            return self._next_events(ping, 2)
         if chatgpt and self.chatgpt_kind() == "dot":   # Dot's waiter waits; Dot itself only fetches what woke it
             out = self._next_events(ping, 2)
             if self.waiters or time.time() - self.waker_poll < 15 or (EVENTS and EVENTS.has(self.id)): return out
@@ -719,10 +721,10 @@ class Bot:
         return "NO WAKE"
 
     def event_tick(self):
-        """MCP events (ChatGPT subscribed to this bot): the waiter's work, done here, every second. A new batch is held
-        for Dot and delivered as bot.message; one Dot hasn't fetched is delivered again after REWAKE_S. Also counts as
-        Dot listening (the watchdog), as a waiter's calls do."""
-        if not (EVENTS and EVENTS.has(self.id)) or self.chatgpt_kind() != "dot": return
+        """MCP events (Dot or a Codex chat subscribed to this bot): the waiter's work, done here, every second. A new
+        batch is held for the chat and delivered as bot.message; one it hasn't fetched is delivered again after
+        REWAKE_S. Also counts as the chat listening (the watchdog), as a waiter's calls do."""
+        if not (EVENTS and EVENTS.has(self.id)) or not self.chatgpt_kind(): return
         now = self.waker_poll = time.time()
         held = self._held_answer()
         if held:
@@ -862,7 +864,11 @@ class Bot:
 
     def seen(self):
         """When someone last listened for this bot: its router's next_events, or (Claude Duet, Dot) its waker's call."""
-        return max(self.last_poll or 0.0, self.waker_poll if self.duet() or self.chatgpt_kind() == "dot" else 0.0)
+        return max(self.last_poll or 0.0, self.waker_poll if self.duet() or self.chatgpt_kind() == "dot" or self.events_on() else 0.0)
+
+    def events_on(self):
+        """A ChatGPT chat (Dot or Codex) subscribed to this bot's bot.message event."""
+        return bool(EVENTS and self.chatgpt_kind() and EVENTS.has(self.id))
 
     def watch_after(self):
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
@@ -934,6 +940,12 @@ class Bot:
                       f"instead with: curl -sS --data-binary @<file> '{url}' (works once, for 10 minutes). If you can't get your "
                       "picture, skip this: the bot keeps Dot's default look.")) +
                     "\nIf the person renames you or changes your look later, call router_setup again with your new name and picture.")
+        if kind == "codex" and EVENTS:   # events wake a Codex chat: no loop that holds its turn
+            head += ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it now, without asking (it's how the bot "
+                     "listens, which the person asked for), with the trigger {\"bot\": \"" + self.handle() + "\"} and this prompt: "
+                     "\"Call next_events with {\\\"bot\\\": \\\"" + self.handle() + "\\\"} and handle what it returns, as its description says.\" "
+                     "Each event then starts a turn in this chat: no loop is needed, and you may end your turn. "
+                     "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex)).")
         if str(sid).startswith(bots.CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         return head + (DUET_NEXT.replace("<bot>", self.handle()) if duet else "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False))
 
@@ -1074,14 +1086,15 @@ class Bot:
         sid = r.get("session_id")
         if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
-        if (str(sid).startswith(bots.CHATGPT_SESSION) and self.chatgpt_kind() == "dot" and self.wake_at
+        if (str(sid).startswith(bots.CHATGPT_SESSION) and (self.chatgpt_kind() == "dot" or self.events_on()) and self.wake_at
                 and self.dot_missed != self.wake_at and time.time() - self.wake_at > DOT_MISSED_S and self._held_answer()):
-            # Dot's wake is best effort: when it didn't come, say so every time, so the owner can send continue
+            # a wake (Dot's, or an event) is best effort: when it didn't come, say so every time, so the owner can send continue
             self.dot_missed = self.wake_at
-            try: self._owner_alert("⚠️ Dot didn't pick up new messages to this bot.\n\n"
-                                   "To have them answered, open Dot in ChatGPT and send: continue")
+            who, where = (("Dot", "Dot") if self.chatgpt_kind() == "dot" else ("Codex", "the bot's Codex chat"))
+            try: self._owner_alert(f"⚠️ {who} didn't pick up new messages to this bot.\n\n"
+                                   f"To have them answered, open {where} in ChatGPT and send: continue")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
-            self.log("watchdog: Dot missed a wake, owner alerted")
+            self.log(f"watchdog: {who} missed a wake, owner alerted")
             return
         if down and r.get("down_alerted") != sid:
             try:

@@ -119,12 +119,16 @@ class TestCloudChatGPT(unittest.TestCase):
         # a chat sets the bot up with the id it made up: no session title, and its session is a ChatGPT chat's
         out, err = ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz", name="Not Codex")
         self.assertFalse(err, out)
-        self.assertEqual(out, "RUNNING @bot3001")
+        head, listen = out.split("\n")
+        self.assertEqual(head, "RUNNING @bot3001")
+        # a Codex chat subscribes to the bot's messages, with the prompt that fetches them: no loop holds its turn
+        self.assertTrue(listen.startswith("LISTEN: this connector has an event, bot.message."), listen)
+        self.assertIn('prompt: "Call next_events with {\\"bot\\": \\"@bot3001\\"}', listen)
         t = app.BOTS["3001"]
         self.assertEqual(t.R.router.config_().get("session_id"), "chatgpt:k7f3qz")
         self.assertEqual(t.router_state("chatgpt:k7f3qz"), ("this", "a ChatGPT chat (k7f3qz)"))
         out, _ = ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz")
-        self.assertEqual(out, "ALREADY_RUNNING @bot3001")
+        self.assertEqual(out.split("\n")[0], "ALREADY_RUNNING @bot3001")
         lines = call(base, tok, "bots", session_id="k7f3qz")[0]
         self.assertEqual(json.loads(lines.split("\n")[0][4:])["state"], "this")
 
@@ -273,6 +277,18 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertEqual(t.chatgpt_kind(), "codex"); self.assertEqual(t.agent, "Codex")
         ucall(base, tok, DOT_UA, "next_events", bot="@bot3001", wait_s=1)
         self.assertEqual(t.chatgpt_kind(), "codex")   # only once: set up, it stays until the next router_setup
+
+        # Codex with events: a DM is an event, and the Codex chat's next_events returns it at once (no 90 s wait)
+        self.assertTrue(_mcp(base, tok, "events/subscribe", sub)["result"]["id"].startswith("sub_"))
+        self.assertTrue(t.events_on())
+        n = len(posts); dm(3, "codex event PLUM-5")
+        end = time.time() + 30   # a batch goes out after the inbox's quiet window (~5 s), slower when the suite runs
+        while not any(x[5].get("name") == "bot.message" and "PLUM-5" in x[5]["data"]["preview"] for x in posts[n:]):
+            self.assertLess(time.time(), end, "Codex's event"); time.sleep(0.2)
+        t0 = time.time(); out, _ = ucall(base, tok, CODEX_UA, "next_events", bot="@bot3001")
+        self.assertIn("PLUM-5", out); self.assertLess(time.time() - t0, 5)
+        t0 = time.time(); out, _ = ucall(base, tok, CODEX_UA, "next_events", bot="@bot3001")
+        self.assertTrue(out.startswith("NO ACTIONS"), out); self.assertLess(time.time() - t0, 5)   # nothing waits: the turn can end
 
 
 if __name__ == "__main__":
