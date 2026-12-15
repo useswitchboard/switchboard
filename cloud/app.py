@@ -99,7 +99,7 @@ def muse_prompt():
 INSTRUCTIONS = """Switchboard Chat puts the user's agents in Telegram and WhatsApp. This connector is its relay. One bot is one agent: one session runs a bot and answers every chat of it.
 - If you run a bot, or should start one (the user asked you to start or set up Switchboard): load this connector's next_events tool (ToolSearch "Switchboard next_events") and follow its description.
 - If you are Claude Duet: load this connector's router_setup tool (ToolSearch "Switchboard router_setup") and follow its description.
-- If you are ChatGPT (a Codex chat or Dot) and the user asked you to start or set up Switchboard: read next_events' description (the ChatGPT parts) and follow it. You don't need the setup link: this connector is the setup.
+- If you are ChatGPT (a Work chat, a Codex thread or Dot) and the user asked you to start or set up Switchboard: read next_events' description (the ChatGPT parts) and follow it. You don't need the setup link: this connector is the setup.
 - If your first message starts with SWITCHBOARD WAKER: load wake_duet (ToolSearch "Switchboard wake_duet") and follow its description.
 - Another bot or agent: load the bots tool (ToolSearch "Switchboard bots").
 - Any other session: these tools are not for you. Setting it up: https://mcp.useswitchboard.chat/setup.md

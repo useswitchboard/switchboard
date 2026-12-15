@@ -139,12 +139,19 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertTrue(out.startswith("NO ACTIONS"), out)
         self.assertLess(time.time() - t0, 10)
         self.assertLess(app.Bot.__init__.__globals__["CHATGPT_WAIT"], 120)
-        # a Work chat makes the bot Codex's: its name (a name passed in is Dot's only) and the Codex mark
-        self.assertEqual(t.chatgpt_kind(), "codex"); self.assertEqual(t.agent, "Codex")
-        wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "Codex", "the Codex name")
-        self.assertIn("Codex", t.status())
+        # a Work chat makes the bot ChatGPT's: its name (a name passed in is Dot's only) and the ChatGPT mark
+        self.assertEqual(t.chatgpt_kind(), "codex"); self.assertEqual(t.agent, "ChatGPT")
+        wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "ChatGPT", "the ChatGPT name")
+        self.assertIn("ChatGPT", t.status())
         st = t.R.router.status_text()
-        self.assertIn("Codex Work chat (k7f3qz)", st); self.assertNotIn("claude.ai", st)
+        self.assertIn("ChatGPT Work chat (k7f3qz)", st)
+        # a Codex thread says so (the server can't tell it from a Work chat): the bot becomes Codex, with the Codex mark
+        ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz", app="codex")
+        self.assertEqual(t.agent, "Codex"); self.assertIn("Codex thread (k7f3qz)", t.R.router.status_text())
+        wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "Codex", "the Codex name")
+        ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz")   # a Work chat again: ChatGPT
+        self.assertEqual(t.agent, "ChatGPT")
+        wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "ChatGPT", "the ChatGPT name again"); self.assertNotIn("claude.ai", st)
 
         # Dot takes the bot over: Dot's own name and picture, and /status says Dot
         photos = len(tg.by("3001", "setMyProfilePhoto"))
@@ -274,7 +281,7 @@ class TestCloudChatGPT(unittest.TestCase):
         # a loop set up before Codex and Dot were told apart: its next poll names the bot after the chat that runs it
         with t.R.state.editing(t.R.state.ROUTER) as r: r.pop("chatgpt", None)
         ucall(base, tok, CODEX_UA, "next_events", bot="@bot3001", wait_s=1)
-        self.assertEqual(t.chatgpt_kind(), "codex"); self.assertEqual(t.agent, "Codex")
+        self.assertEqual(t.chatgpt_kind(), "codex"); self.assertEqual(t.agent, "ChatGPT")
         ucall(base, tok, DOT_UA, "next_events", bot="@bot3001", wait_s=1)
         self.assertEqual(t.chatgpt_kind(), "codex")   # only once: set up, it stays until the next router_setup
 
@@ -289,6 +296,15 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertIn("PLUM-5", out); self.assertLess(time.time() - t0, 5)
         t0 = time.time(); out, _ = ucall(base, tok, CODEX_UA, "next_events", bot="@bot3001")
         self.assertTrue(out.startswith("NO ACTIONS"), out); self.assertLess(time.time() - t0, 5)   # nothing waits: the turn can end
+
+        # the bot moves to another chat: the old chat's subscription ends, and its refresh is refused; the new chat's works
+        t.t_router_setup("chatgpt:q7m4xk", agent="codex", take_over=True)
+        self.assertFalse(t.events_on())
+        self.assertIn("now runs in another chat", _mcp(base, tok, "events/subscribe", sub)["error"]["message"])
+        other = dict(sub, delivery=dict(sub["delivery"], url="https://8.8.8.8/hook2"))
+        self.assertTrue(_mcp(base, tok, "events/subscribe", other)["result"]["id"].startswith("sub_"))
+        self.assertTrue(t.events_on())
+        self.assertTrue(json.load(open(app.EVENTS.path))["_revoked"]["3001"])   # kept across restarts
 
 
 if __name__ == "__main__":

@@ -27,11 +27,12 @@ flowchart TB
 
 **Which agent.** ChatGPT's connector registers `https://chatgpt.com/connector/oauth/<id>` as its OAuth callback (client name "ChatGPT"), so its tokens are marked `chatgpt` (`_platform_of` in `cloud/oauth.py`). The sign-in page and the manager bot say ChatGPT. Codex chats and Dot share that callback, so the sign-in can't tell them apart: both are "ChatGPT".
 
-**Codex or Dot.** Their MCP clients differ: a Work chat's calls come with User-Agent `openai-mcp/1.0.0 (Codex)`, Dot's with plain `openai-mcp/1.0.0` (seen 2026-12-15). `router_setup` from a ChatGPT token gets `agent` "codex" or "dot" from that header (`chatgpt_kind` in `cloud/app.py`; the model can't pass it), and the bot takes that one's name and picture, as a Duet bot takes Claude Duet's:
+**Work chat, Codex thread or Dot.** A Work chat and a Codex thread (ChatGPT's Codex section, which runs on a Codex Cloud Linux machine) are the same MCP client: same User-Agent and the same `_meta` (an `exec-` call id, `sessionId`, `windowId`; seen 2026-12-16). So the server can't tell them apart: a Codex thread passes `app: "codex"` to `router_setup` (the guide says so), and the bot is named Codex; otherwise ChatGPT. Codex threads have no subscribe tool, so they run the in-turn loop. Dot's MCP client differs: a Work chat's calls come with User-Agent `openai-mcp/1.0.0 (Codex)`, Dot's with plain `openai-mcp/1.0.0` (seen 2026-12-15). `router_setup` from a ChatGPT token gets `agent` "codex" or "dot" from that header (`chatgpt_kind` in `cloud/app.py`; the model can't pass it), and the bot takes that one's name and picture, as a Duet bot takes Claude Duet's:
 
 | Chat | Bot name | Bot picture |
 |---|---|---|
-| Codex (Work chat) | Codex | the Codex mark on white (`cloud/static/codex-avatar.png`) |
+| ChatGPT Work chat | ChatGPT | the OpenAI mark on white (`cloud/static/chatgpt-avatar.png`) |
+| Codex thread (ChatGPT → Codex; it says so with `router_setup`'s `app: "codex"`) | Codex | the Codex mark on white (`cloud/static/codex-avatar.png`) |
 | Dot | Dot's own name: `router_setup` takes `name` from Dot only. Dot reads it from its saved profile; ChatGPT lets the user rename a Dot, and after a rename Dot calls `router_setup` again. "Dot" without one. Tested: a Dot renamed "Habibibibi" named its bot that. | Blossie, Dot's default look, from ChatGPT's own assets (`cloud/static/dot-avatar.png`) |
 
 **Dot's own picture.** Dot's private profile tool returns its look as a PNG preview, and Dot's workspace can send it out with `curl`. So `router_setup` (Dot only) returns a PICTURE link, `POST /dot-avatar/<bot>/<token>`, which is one-time and good for 10 minutes. Dot saves its PNG and uploads it there. The server takes PNG or JPEG up to 1 MB, puts it on Dot's soft blue background (`framed` in `cloud/bot.py`) and makes it the bot's picture, which wins over the default. Dot asks the owner before it sends to a new address; if the owner says no, the bot keeps Blossie. Tested 2026-12-15: a 512×512 PNG; Telegram showed it on the bot. A bot whose loop started before this (agent still "ChatGPT") takes the right one at its chat's next `next_events` call (`chatgpt_seen` in `cloud/bot.py`). Never a generated picture.
@@ -70,7 +71,7 @@ The cost: Dot's answer comes 30 s to 2 min after the message, not at once. Its c
 
 | Component | Where it runs | Role |
 |---|---|---|
-| `cloud/oauth.py` | the cloud | `_platform_of`: a chatgpt.com callback makes a `chatgpt` token; the sign-in page shows ChatGPT's mark (`cloud/static/chatgpt-mark.svg`). |
+| `cloud/oauth.py` | the cloud | `_platform_of`: a chatgpt.com callback makes a `chatgpt` token; the sign-in page shows ChatGPT's mark (`cloud/static/chatgpt-mark.svg`, the OpenAI mark). |
 | `cloud/app.py` | the cloud | A `chatgpt` token gets the session tools (`router_setup`, `next_events`, the reply tools) and the account tools (`bots`, `add_bot`), with its `session_id` stored as `chatgpt:<id>`. |
 | `cloud/bot.py` | the cloud | `next_events(chatgpt=True)`: waits of `CHATGPT_WAIT`, no `CHECK_TIMEOUT`. The watchdog's DM tells the owner how to restart a ChatGPT chat. |
 | `cloud/guides.py` | the cloud | `Setup (ChatGPT)`, `Loop (Codex)` and `Loop (Dot)` in the ANSWER guide (`next_events`' description). |

@@ -18,15 +18,17 @@ WAIT_PY = os.path.join(ROOT, "platforms", "claude", "run", "wait.py")
 GROK_AVATAR = os.path.join(ROOT, "cloud", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
 DUET_AVATAR = os.path.join(ROOT, "cloud", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
 CODEX_AVATAR = os.path.join(ROOT, "cloud", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
+CHATGPT_AVATAR = os.path.join(ROOT, "cloud", "static", "chatgpt-avatar.png")   # the OpenAI mark (LobeHub Icons, MIT) on white
 DOT_AVATAR = os.path.join(ROOT, "cloud", "static", "dot-avatar.png")   # Dot's default look (Blossie), from ChatGPT's own assets
 DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com").split(",") if h}   # where Dot's profile pictures live
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k): return None
-# A ChatGPT sign-in is "ChatGPT"; the chat that sets the bot up makes it Codex (a Work chat) or Dot (cloud/app.py tells
-# them apart by User-Agent), like Claude Duet does for Claude.
-CHATGPT_KINDS = {"codex": "Codex", "dot": "Dot"}
+# A ChatGPT sign-in is "ChatGPT"; the chat that sets the bot up is a Codex client (a ChatGPT Work chat, or a Codex
+# thread) or Dot: cloud/app.py tells those two apart by User-Agent. A Codex client's bot is named ChatGPT, or Codex when
+# the chat says it's a Codex thread (router_setup's app: the two look alike to the server). Like Duet does for Claude.
+CHATGPT_KINDS = {"codex": "ChatGPT", "dot": "Dot"}
 AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Muse": "muse", "ChatGPT": "chatgpt",
                   "Codex": "codex", "Dot": "dot"}   # Muse: no generated picture (its own comes with SB identity)
 READY_FILE = "cloud_ready.json"
@@ -371,13 +373,13 @@ class Bot:
         agent: the relay's own owner-claim setup then leaves them alone). Grok Bot, Duet and ChatGPT use their own
         mark, never a generated picture; Claude gets the relay's generated Claude avatar."""
         if agent == "Claude" and self.duet(): agent = DUET   # Duet signs in as Claude; its router_setup says it's Duet
-        if agent == "ChatGPT" and self.chatgpt_kind(): agent = CHATGPT_KINDS[self.chatgpt_kind()]   # likewise Codex, Dot
+        if agent == "ChatGPT" and self.chatgpt_kind(): agent = self.chatgpt_name()   # likewise ChatGPT (Work), Codex, Dot
         plat = AGENT_PLATFORM.get(agent)
         if not plat: return
         self.agent = agent
         I = self.R.identity
         I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
-        own = {"duet": DUET_AVATAR, "chatgpt": CODEX_AVATAR, "codex": CODEX_AVATAR, "dot": DOT_AVATAR}.get(plat)
+        own = {"duet": DUET_AVATAR, "chatgpt": CHATGPT_AVATAR, "codex": CODEX_AVATAR, "dot": DOT_AVATAR}.get(plat)
         if plat in ("grokbot", "dot"):   # its own picture (uploaded from a one-time link), else the platform's
             fallback = GROK_AVATAR if plat == "grokbot" else DOT_AVATAR
             I.own_avatar = lambda: self._own_avatar() or fallback
@@ -780,9 +782,11 @@ class Bot:
         arrive; its finishing wakes Dot, which fetches them with next_events. Like wake_duet: the batch is held until
         Dot fetches it, a batch that needs nothing never wakes Dot, a newer call supersedes an older one, and a batch Dot
         still hasn't fetched wakes it again after REWAKE_S."""
-        if self.chatgpt_kind() != "dot": return "NOT_DOT " + json.dumps({"bot": self.handle()})
-        if EVENTS and EVENTS.has(self.id):
-            return "EVENTS: " + self.handle() + "'s messages come as events now. Finish this task with EVENTS, and don't start another."
+        def retired():   # checked again while it waits: the bot moved away from Dot, or events took over
+            if self.chatgpt_kind() != "dot": return "NOT_DOT " + json.dumps({"bot": self.handle()})
+            if EVENTS and EVENTS.has(self.id):
+                return "EVENTS: " + self.handle() + "'s messages come as events now. Finish this task with EVENTS, and don't start another."
+        if retired(): return retired()
         W = self.W
         with self.gen_lock:
             self.waker_gen += 1; me = self.waker_gen
@@ -802,6 +806,8 @@ class Bot:
             while time.time() < end:
                 now = self.waker_poll = time.time()
                 if self.waker_gen != me: return "SUPERSEDED: a newer waiter runs. Finish this task with SUPERSEDED."
+                gone = retired()
+                if gone: return gone
                 ok = settled or now - t0 >= DOT_SETTLE_S
                 if self._held_answer():   # Dot was woken and hasn't fetched it yet: wake it again after REWAKE_S
                     if ok and now - self.wake_at >= REWAKE_S:
@@ -850,6 +856,16 @@ class Bot:
         k = self.R.router.config_().get("chatgpt")
         return k if k in CHATGPT_KINDS else None
 
+    def chatgpt_name(self):
+        """The bot's name for the ChatGPT chat that runs it: Dot, Codex (a Codex thread), else ChatGPT (a Work chat)."""
+        k = self.chatgpt_kind()
+        if k == "dot": return "Dot"
+        return "Codex" if k and self.R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT"
+
+    def chatgpt_where(self):
+        """Where the owner finds the ChatGPT chat that runs this bot, for "open … and send: continue"."""
+        return {"Dot": "Dot", "Codex": "the bot's Codex thread"}.get(self.chatgpt_name(), "the bot's ChatGPT Work chat")
+
     def chatgpt_seen(self, kind):
         """The ChatGPT chat that runs this bot polled: once, a bot set up before Codex and Dot were told apart takes
         the name and picture of the one that runs it."""
@@ -873,7 +889,7 @@ class Bot:
     def watch_after(self):
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
 
-    def t_router_setup(self, session_id, agent=None, take_over=False, name=None, picture=None):
+    def t_router_setup(self, session_id, agent=None, take_over=False, name=None, picture=None, app=None):
         R = self.R
         kind = str(agent or "").lower() if str(agent or "").lower() in CHATGPT_KINDS else None   # set by cloud/app.py only
         duet = str(agent or "").lower() == "duet"
@@ -890,6 +906,7 @@ class Bot:
         head = ("ALREADY_RUNNING " if again else "RUNNING ") + self.handle()
         if current != sid:
             if current: self.moved = (time.time(), bots.session_where(sid, duet))
+            if current and EVENTS: EVENTS.moved(self.id)   # the old chat's events stop waking it
             # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
             # the old one's "back" is moot
             self.last_poll = 0.0; self.watch = {"since": time.time()}
@@ -904,7 +921,10 @@ class Bot:
             self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
             with R.state.editing(LEGACY_FILE) as w: w["waker_setup"] = int(time.time())   # set up with the waker's card
         elif kind:
-            with R.state.editing(R.state.ROUTER) as r: r["chatgpt"] = kind
+            with R.state.editing(R.state.ROUTER) as r:
+                r["chatgpt"] = kind
+                if kind == "codex" and str(app or "").lower() == "codex": r["chatgpt_app"] = "codex"   # a Codex thread
+                else: r.pop("chatgpt_app", None)   # a ChatGPT Work chat (or Dot)
             self.set_agent("ChatGPT")   # the bot's name and picture become Codex's or Dot's
             own = " ".join(str(name or "").split())[:64] if kind == "dot" else ""   # Dot's own name, as its profile shows it
             path = os.path.join(self.dir, "name.txt")
@@ -1090,7 +1110,7 @@ class Bot:
                 and self.dot_missed != self.wake_at and time.time() - self.wake_at > DOT_MISSED_S and self._held_answer()):
             # a wake (Dot's, or an event) is best effort: when it didn't come, say so every time, so the owner can send continue
             self.dot_missed = self.wake_at
-            who, where = (("Dot", "Dot") if self.chatgpt_kind() == "dot" else ("Codex", "the bot's Codex chat"))
+            who, where = self.chatgpt_name(), self.chatgpt_where()
             try: self._owner_alert(f"⚠️ {who} didn't pick up new messages to this bot.\n\n"
                                    f"To have them answered, open {where} in ChatGPT and send: continue")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
@@ -1102,8 +1122,8 @@ class Bot:
                     self._owner_alert("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       "To restart it, tell Claude Duet: restart Switchboard")
                 elif str(sid).startswith(bots.CHATGPT_SESSION):
-                    who, where = {"dot": ("Dot", "open Dot in ChatGPT"), "codex": ("Codex", "open the ChatGPT Work chat that runs it")}.get(
-                        self.chatgpt_kind(), ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, or Dot)"))
+                    who, where = ((self.chatgpt_name(), f"open {self.chatgpt_where()} in ChatGPT") if self.chatgpt_kind() else
+                                  ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dot)"))
                     self._owner_alert(f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, {where} and send: continue")
                 else:

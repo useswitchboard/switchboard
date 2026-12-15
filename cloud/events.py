@@ -89,10 +89,11 @@ class Events:
         self.lock = threading.Lock(); self.verified = {}
         try: self.subs = json.load(open(path))
         except (OSError, ValueError): self.subs = {}
+        self.revoked = self.subs.pop("_revoked", {})   # bot -> callbacks of the chat it moved away from
 
     def _write(self):
         tmp = self.path + ".tmp"
-        with open(tmp, "w") as f: json.dump(self.subs, f)
+        with open(tmp, "w") as f: json.dump({**self.subs, "_revoked": self.revoked}, f)
         os.chmod(tmp, 0o600); os.replace(tmp, self.path); self.save()
 
     # ------------------------------------------------------------ JSON-RPC
@@ -112,6 +113,8 @@ class Events:
         _key(secret)
         if not _public_https(url): raise Error(-32602, "delivery.url must be a public https URL")
         bid = self._bot(grant, args)
+        if url in self.revoked.get(bid, []):   # the chat this bot moved away from, refreshing its old subscription
+            raise Error(-32602, f"@{self.bots[bid].handle().lstrip('@')} now runs in another chat: only that chat subscribes to it")
         sid = sub_id(grant["user"], url, NAME, args)
         self._verify(grant["user"], url, secret, sid)
         ttl = p.get("ttlMs", "default")
@@ -123,6 +126,15 @@ class Events:
             self._write()
         self.log(f"[{bid}] events: {'subscribed' if new else 'refreshed'} {sid}" + (f" until {_iso(exp)}" if exp else ""))
         return {"id": sid, "refreshBefore": _iso(exp) if exp else None, "cursor": None, "truncated": False}
+
+    def moved(self, bid):
+        """bid now runs in another chat: the old chat's subscriptions end, and their callbacks can't subscribe to it
+        again (ChatGPT refreshes them on its own). The chat it moved to can; moving again forgets the older ones."""
+        with self.lock:
+            gone = [sid for sid, s in self.subs.items() if s["bot"] == bid]
+            self.revoked[bid] = [self.subs.pop(sid)["url"] for sid in gone]
+            self._write()
+        if gone: self.log(f"[{bid}] events: moved to another chat, ended {', '.join(gone)}")
 
     def unsubscribe(self, grant, p):
         url = (p.get("delivery") or {}).get("url") or ""
