@@ -116,7 +116,7 @@ It is stdlib only, like `relay/`. It holds connections open for minutes, so it n
 | `CLOUD_WAIT_MAX`, `CLOUD_WAIT_SHORT`, `CLOUD_WATCHDOG_S` | The long poll's longest and short waits, and when a silent session counts as down. Defaults 270, 50, 360 s. |
 | `CLOUD_REWAKE_S` | How long Duet's waker waits before waking Duet again for an ANSWER block it hasn't fetched. Default 300 s. |
 | `CLOUD_WATCHDOG_DUET_S` | When a silent Claude Duet bot counts as down, if neither its waker (`wake_duet`) nor Duet itself has called in. Default 4500 s. |
-| `POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST` | Optional: product analytics in PostHog (`cloud/analytics.py`): onboarding steps, messages delivered or skipped, and MCP tool calls in MCP Analytics' shape. Ids, flags and timings only, never message text, names or tool arguments. Unset = nothing is sent. Host default `https://eu.i.posthog.com`. |
+| `POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST` | Optional: product analytics in PostHog (`cloud/analytics.py`): onboarding steps, messages delivered or skipped, and MCP tool calls in MCP Analytics' shape, with the calling model when the client gives it (Codex `_meta`, or the optional `llm_model` argument every tool lists, which no tool ever sees). Ids, flags and timings only, never message text, names or other tool arguments. Unset = nothing is sent. Host default `https://eu.i.posthog.com`. |
 | `CLOUD_WEBHOOK_HOSTS` | Hosts Grok Bot webhook routines may point to. Default `cursor.sh,cursor.com`. |
 
 Every bot runs in this one process: each `next_events` call holds a connection (counted against `CLOUD_MAX_CONNECTIONS`), and each bot has its own relay copy and a few threads. Size the host for the number of bots with a router listening at once.

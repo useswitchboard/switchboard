@@ -96,6 +96,25 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         for leak in ("4321", "chairs", "Shop staff", "Staff"):
             self.assertNotIn(leak, everything)
 
+    def test_calling_model_is_captured_and_never_reaches_a_tool(self):
+        t, tok = self.set_up()
+        tools = T._mcp(self.base, tok, "tools/list")["result"]["tools"]
+        for x in tools:   # every tool lists an optional llm_model, as PostHog's SDK adds it
+            self.assertEqual(x["inputSchema"]["properties"]["llm_model"]["type"], "string", x["name"])
+            self.assertNotIn("llm_model", x["inputSchema"].get("required", []))
+        seen, orig = [], self.app.Account.call_tool
+        self.app.Account.call_tool = lambda me, name, args, *a: (seen.append(dict(args)), orig(me, name, args, *a))[1]
+        try:
+            T._mcp(self.base, tok, "tools/call", {"name": "bots", "arguments": {"llm_model": "claude-opus-5-5"}})
+            T._mcp(self.base, tok, "tools/call", {"name": "bots", "arguments": {"llm_model": "gpt-5.2"},
+                                                  "_meta": {"x-codex-turn-metadata": {"model": "gpt-5.5-codex"}}})
+            T._mcp(self.base, tok, "tools/call", {"name": "bots", "arguments": {"llm_model": " unknown "}})
+        finally: self.app.Account.call_tool = orig
+        self.assertEqual(len(seen), 3); self.assertTrue(all("llm_model" not in a for a in seen))
+        got = [(e["properties"].get("$mcp_llm_model"), e["properties"].get("$mcp_llm_model_source"))
+               for e in self.events("$mcp_tool_call") if e["properties"]["$mcp_tool_name"] == "bots"]
+        self.assertEqual(got, [("claude-opus-5-5", "self_reported"), ("gpt-5.5-codex", "client_metadata"), (None, None)])
+
     def test_long_polls_are_reported_only_when_they_fail(self):
         for tool in ("next_events", "wake_duet"):
             for err in (None, "cancelled", "internal"):
