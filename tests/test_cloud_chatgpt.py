@@ -1,8 +1,9 @@
 """Switchboard Cloud with ChatGPT (a Codex Work chat or Dot), offline: ChatGPT's custom connector signs in (it registers
 a chatgpt.com callback), its token is ChatGPT's, a chat sets the bot up with an id it made up, and next_events never
 asks it for MCP_TOOL_TIMEOUT. Uses the fake Telegram API from test_cloud.py; never a real token."""
-import base64, hashlib, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
+import base64, hashlib, json, os, re, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer
+from unittest import mock
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -151,8 +152,9 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertIn("\nWAITER\nSwitchboard waiter for @bot3001.", out); self.assertIn("wait_dot", out)
         self.assertIn("wait_dot", {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]})
         # and a one-time link for its own look: uploaded, framed for the round crop, and the bot's picture
-        url = [l for l in out.splitlines() if l.startswith("PICTURE ")][0][8:]
-        self.assertTrue(url.startswith("https://cloud.test/dot-avatar/3001/"), url)
+        line = [l for l in out.splitlines() if l.startswith("PICTURE ")][0]
+        self.assertIn('"picture"', line)   # its profile picture's URL, first; the upload link only with a file
+        url = re.search(r"'(https://cloud\.test/dot-avatar/3001/[^']+)'", line).group(1)
         path = url[len("https://cloud.test"):]
         from relay import avatar as A
         png = A._png(4, 4, [[200, 200, 0] * 4] * 4)
@@ -162,6 +164,26 @@ class TestCloudChatGPT(unittest.TestCase):
         wait_for(lambda: len(tg.by("3001", "setMyProfilePhoto")) > photos, "Dot's own picture")
         with open(os.path.join(t.dir, "avatar.png"), "rb") as f: self.assertEqual(A._decode_png(f.read())[0], 6)   # 4 px, with room around it
         self.assertEqual(_post(base + path, png, {})[0], 404)   # the link works once
+
+        # or its profile picture's URL in router_setup: fetched from OpenAI's image host only, once per URL
+        out = t.t_router_setup("chatgpt:dot", agent="dot", picture="https://evil.example/p.png")
+        self.assertIn("PICTURE (not set: the URL must be https on persistent.oaistatic.com)", out)
+        got = []
+        class R:
+            def __init__(s, d): s.d = d
+            def read(s, n=-1): return s.d
+            def __enter__(s): return s
+            def __exit__(s, *a): return False
+        class O:
+            def open(s, req, timeout=None): got.append(req.full_url); return R(png)
+        photos = len(tg.by("3001", "setMyProfilePhoto"))
+        pic = "https://persistent.oaistatic.com/dot/p1.png"
+        with mock.patch("urllib.request.build_opener", lambda *a: O()):
+            out = t.t_router_setup("chatgpt:dot", agent="dot", picture=pic)
+            self.assertIn("\nPICTURE_SET ", out); self.assertNotIn("dot-avatar", out)
+            self.assertIn("PICTURE_SET", t.t_router_setup("chatgpt:dot", agent="dot", picture=pic))
+        self.assertEqual(got, [pic])   # the same URL again isn't fetched again
+        wait_for(lambda: len(tg.by("3001", "setMyProfilePhoto")) > photos, "Dot's picture from its URL")
 
         # the waiter waits; a DM wakes it (never the message itself), and Dot's next_events then has it at once
         hook = {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"}

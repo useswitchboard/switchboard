@@ -72,7 +72,7 @@ The cost: Dot's answer comes 30 s to 2 min after the message, not at once. Its c
 | `cloud/app.py` | the cloud | A `chatgpt` token gets the session tools (`router_setup`, `next_events`, the reply tools) and the account tools (`bots`, `add_bot`), with its `session_id` stored as `chatgpt:<id>`. |
 | `cloud/bot.py` | the cloud | `next_events(chatgpt=True)`: waits of `CHATGPT_WAIT`, no `CHECK_TIMEOUT`. The watchdog's DM tells the owner how to restart a ChatGPT chat. |
 | `cloud/guides.py` | the cloud | `Setup (ChatGPT)`, `Loop (Codex)` and `Loop (Dot)` in the ANSWER guide (`next_events`' description). |
-| `cloud/bot.py` `wait_dot`, `take_dot_avatar` | the cloud | Dot's waiter (WAKE with the held batch) and its one-time picture upload (`POST /dot-avatar/<bot>/<token>` in `cloud/app.py`). |
+| `cloud/bot.py` `wait_dot`, `take_dot_avatar` | the cloud | Dot's waiter (WAKE with the held batch) and its picture: `router_setup` takes `picture`, its profile picture's URL, fetched from `persistent.oaistatic.com` only (`dot_picture`); with only a file, a one-time upload (`POST /dot-avatar/<bot>/<token>` in `cloud/app.py`). |
 
 ## Session model
 

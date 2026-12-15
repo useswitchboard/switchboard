@@ -149,7 +149,7 @@ def t_skip(chat):
     return "skipped"
 
 
-def t_router_setup(session_id, agent=None, take_over=False, name=None):   # name: ChatGPT Dot's, used by the cloud only
+def t_router_setup(session_id, agent=None, take_over=False, name=None, picture=None):   # name, picture: ChatGPT Dot's, used by the cloud only
     router.setup(session_id, duet=str(agent or "").lower() == "duet")
     return "router set up"
 
@@ -202,6 +202,7 @@ TOOLS = [
          "session_id": {"type": "string"},
          "agent": {"type": "string", "enum": ["duet"], "description": "only \"duet\", from Claude Duet"},
          "name": {"type": "string", "description": "only from ChatGPT's Dot: your own name, as your Dot profile shows it"},
+         "picture": {"type": "string", "description": "only from ChatGPT's Dot: your profile picture's URL, as your Dot profile gives it (a PNG on persistent.oaistatic.com)"},
          "take_over": {"type": "boolean", "description": "only after LIVE_ELSEWHERE, once the person chose to move the bot to this session"},
          "request": {"type": "string", "description": "the request id from CHOOSE: wait for the person's choice in Telegram"}}}},
 ]

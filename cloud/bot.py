@@ -6,6 +6,7 @@ the name relay_t<bot_id> by a loader that rewrites the few absolute `relay` impo
 nothing but the interpreter, and relay/ itself is unchanged. A copy costs a few MB, not a process.
 """
 import base64, hashlib, importlib.abc, importlib.machinery, importlib.util, json, mimetypes, os, re, secrets, sys, threading, time, traceback
+import urllib.parse, urllib.request
 
 from cloud import analytics, bots, guides, persist
 from cloud.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
@@ -18,6 +19,11 @@ GROK_AVATAR = os.path.join(ROOT, "cloud", "static", "grokbot-avatar.png")   # Gr
 DUET_AVATAR = os.path.join(ROOT, "cloud", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
 CODEX_AVATAR = os.path.join(ROOT, "cloud", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
 DOT_AVATAR = os.path.join(ROOT, "cloud", "static", "dot-avatar.png")   # Dot's default look (Blossie), from ChatGPT's own assets
+DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com").split(",") if h}   # where Dot's profile pictures live
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k): return None
 # A ChatGPT sign-in is "ChatGPT"; the chat that sets the bot up makes it Codex (a Work chat) or Dot (cloud/app.py tells
 # them apart by User-Agent), like Claude Duet does for Claude.
 CHATGPT_KINDS = {"codex": "Codex", "dot": "Dot"}
@@ -730,6 +736,29 @@ class Bot:
             with self.inbox_lock, open(self._held_path(), "w") as f: f.write(text)
             self.wake_at = now; EVENTS.fire(self.id, self.handle(), text)
 
+    def dot_picture(self, url):
+        """Dot's own look from its profile picture's URL -> "set", or what went wrong. Only from OpenAI's image host,
+        so the connector never fetches anything else; the same URL again changes nothing."""
+        url = str(url or "").strip()
+        p = urllib.parse.urlsplit(url)
+        if p.scheme != "https" or (p.hostname or "").lower() not in DOT_PICTURE_HOSTS:
+            return "(not set: the URL must be https on " + " or ".join(sorted(DOT_PICTURE_HOSTS)) + ")"
+        mark = os.path.join(self.dir, "picture_url.txt")
+        try:
+            if open(mark, encoding="utf-8").read().strip() == url: return "set"
+        except OSError: pass
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Switchboard"})
+            with urllib.request.build_opener(_NoRedirect).open(req, timeout=15) as r: data = r.read(MAX_PICTURE + 1)
+        except Exception as e: return f"(not set: couldn't fetch it: {str(e)[:80]})"
+        if len(data) > MAX_PICTURE: return "(not set: over 1 MB)"
+        if data[:8] != b"\x89PNG\r\n\x1a\n" and data[:3] != b"\xff\xd8\xff": return "(not set: not a PNG or JPEG)"
+        with open(os.path.join(self.dir, "avatar.png"), "wb") as f: f.write(framed(data))
+        with open(mark, "w", encoding="utf-8") as f: f.write(url + "\n")
+        self.apply_identity()
+        self.log("dot: Dot's own picture set (from its profile URL)")
+        return "set"
+
     def take_dot_avatar(self, token, data):
         """Dot's own look, uploaded from the link router_setup gave it -> (HTTP code, one line). Framed for Telegram's
         round crop: on a soft background, with room around it (Dot's pictures are transparent and fill their square)."""
@@ -838,7 +867,7 @@ class Bot:
     def watch_after(self):
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
 
-    def t_router_setup(self, session_id, agent=None, take_over=False, name=None):
+    def t_router_setup(self, session_id, agent=None, take_over=False, name=None, picture=None):
         R = self.R
         kind = str(agent or "").lower() if str(agent or "").lower() in CHATGPT_KINDS else None   # set by cloud/app.py only
         duet = str(agent or "").lower() == "duet"
@@ -878,6 +907,7 @@ class Bot:
             if own and own != had:
                 with open(path, "w", encoding="utf-8") as f: f.write(own + "\n")
                 self.apply_identity()
+            pic = self.dot_picture(picture) if kind == "dot" and picture else None
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
         self.became_ready()
         pend = (self.R.access.load().get("name_pending") or [None, 0])
@@ -897,11 +927,13 @@ class Bot:
                     "or its run was turned down.\nRemember this: start every turn of yours with one next_events call "
                     "with {\"bot\": \"" + self.handle() + "\"} (it returns at once), even when the person only talks to you: a waiter that "
                     "finished while you were busy can't wake you.\nWAITER\n" + DOT_WAITER.replace("<bot>", self.handle()) +
-                    "\nPICTURE " + url + "\nThen give the bot your look: get your saved Dot profile with its image (its PNG "
-                    "preview), save that PNG as a file in your workspace, and upload it with: curl -sS --data-binary @<file> "
-                    f"'{url}'\nIt answers \"picture set\". The link works once, for 10 minutes: router_setup again gives a new "
-                    "one. If you can't get your picture, skip this: the bot keeps Dot's default look.\nIf the person renames you or changes "
-                    "your look later, call router_setup again with your new name, and upload the new picture.")
+                    ("\nPICTURE_SET the bot has your picture now." if pic == "set" else
+                     ("\nPICTURE " + (pic + " " if pic else "") + "Give the bot your look: get your saved Dot profile with its image, and call "
+                      "router_setup again with \"picture\": the image's URL (a PNG on persistent.oaistatic.com), right now, "
+                      "without asking: it's part of what the person asked for. Only if you have just a file and a computer, upload it "
+                      f"instead with: curl -sS --data-binary @<file> '{url}' (works once, for 10 minutes). If you can't get your "
+                      "picture, skip this: the bot keeps Dot's default look.")) +
+                    "\nIf the person renames you or changes your look later, call router_setup again with your new name and picture.")
         if str(sid).startswith(bots.CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         return head + (DUET_NEXT.replace("<bot>", self.handle()) if duet else "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False))
 
