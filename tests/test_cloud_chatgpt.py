@@ -43,7 +43,7 @@ class TestChatGPTPieces(unittest.TestCase):
     def test_the_guide_tells_chatgpt_to_keep_its_loop_in_the_turn(self):
         self.assertIn("Setup (ChatGPT", guides.ANSWER)
         self.assertIn("Loop (Codex)", guides.ANSWER); self.assertIn("Loop (Dot)", guides.ANSWER)
-        self.assertIn("Never end your turn yourself", guides.ANSWER)
+        self.assertIn("keep the loop going after an answer or NO ACTIONS", guides.ANSWER)
         self.assertIn("ChatGPT: a new Work chat", guides.BOTS)
 
 

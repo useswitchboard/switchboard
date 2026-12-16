@@ -18,7 +18,7 @@ Check in this order, and stop at the first match:
    - **Claude anywhere else** (a claude.ai or Claude app chat, Claude Code on a computer): you can't run Switchboard there. Tell the person: "Switchboard runs in a Claude Code cloud session. Open claude.ai/code, start a session in a cloud environment, and paste this link there." Then stop.
    - **Grok Bot**: section 2, then section 4.
    - **Muse** (Meta's agent): Muse doesn't use a connector. Go to section 7.
-   - **ChatGPT** (a Work chat, a Codex thread, or Dot): you can't add connectors yourself, and ChatGPT has no link that fills the form in. Send the person exactly this message, with the name and URL as inline code (not code blocks), and nothing else:
+   - **ChatGPT** (a Work chat, a Codex thread, or Dot): you can't add connectors yourself, and ChatGPT has no link that fills the form in. Send the person this as your whole message, with the name and URL as inline code (not code blocks):
 
      > Add Switchboard in ChatGPT (one minute):
      > 1. Open https://chatgpt.com/plugins → **Add** → **Add custom MCP server**
@@ -94,7 +94,7 @@ Already running Switchboard in this chat? The person pasted this link again to u
 
 ## 8. ChatGPT: run the bot
 
-Read the `next_events` tool's description (its "Setup (ChatGPT)" part) and do exactly what it says: call `router_setup`, then follow what it returns: that includes subscribing to its `bot.message` event (or, where you can't, its loop or Dot's waiter) and, for Dot, giving the bot your name and picture. "Start listening" (or "Start Switchboard") is the person asking for exactly that, so do it now, without asking them again. When the bot is running, tell them in one line, with its @name.
+Read the `next_events` tool's description (its "Setup (ChatGPT)" part) and do exactly what it says: call `router_setup`, then follow what it returns: that includes subscribing to its `bot.message` event (or, where you can't, its loop or Dot's waiter) and, for Dot, giving the bot your name and picture. "Start listening" (or "Start Switchboard") is the person asking for exactly that, so go ahead with it. When the bot is running, tell them in one line, with its @name.
 
 ## Rules
 

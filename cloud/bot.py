@@ -58,7 +58,7 @@ WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: i
 DOT_WAITER = ("Switchboard waiter for <bot>. Using the Switchboard connector, call wait_dot with {\"bot\": \"<bot>\"} "
               "again and again. NO WAKE, a timeout or an error: call it again at once (after 3 errors in a row, wait 30 s "
               "first). WAKE: finish this task at once with everything it returned, word for word, as your whole answer. SUPERSEDED: "
-              "finish this task with SUPERSEDED. NOT_DOT: finish this task with NOT_DOT. Do nothing else: don't read or answer messages, don't call other tools. "
+              "finish this task with SUPERSEDED. NOT_DOT: finish this task with NOT_DOT. This task only waits: it doesn't read or answer messages, or call other tools. "
               "Whenever you're sent \"wait again\" in this task, do all of this again from the start.")
 DOT_SETTLE_S = int(os.environ.get("CLOUD_DOT_SETTLE_S", "20"))   # a waiter wakes Dot only once its call is this old
 EVENTS = None   # cloud/events.py Events, set by app.py: ChatGPT subscribes to a bot's messages (MCP events)
