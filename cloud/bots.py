@@ -51,6 +51,12 @@ BOTS_TOOL = {
     "title": "List your bots",
     "annotations": {"title": "List your bots", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}}
 
+def bots_tool(agent=None, app=None):
+    """The bots tool with layers on (cloud/guides.py): its guide for one agent, and the sign-in's messaging app."""
+    return dict(BOTS_TOOL, description="Your bots, and which agent session runs each. Returns BOT lines or NO_BOT, as "
+                "the guide below says.\n\n" + guides.build(guides.BOTS_PARTS, agent, app, layered=True))
+
+
 ADD_BOT_TOOL = {
     "name": "add_bot",
     "description": "Add a Telegram bot to this connector, for this session to run, without signing in again. No arguments: "

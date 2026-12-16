@@ -38,11 +38,76 @@ class Part:
                (app is None or self.apps is None or app in self.apps)
 
 
-def build(parts, agent=None, app=None):
-    """The guide for one agent and one messaging app; None for either means all of them."""
+def build(parts, agent=None, app=None, layered=False):
+    """The guide for one agent and one messaging app; None for either means all of them. layered: the text a session
+    reads once layers are on (CLOUD_LAYERS): with no app, app parts are left out (they come with each bot's
+    router_setup result, app_rules), and the core lines that named an app are reworded (LAYERED_EDITS)."""
     assert agent is None or agent in AGENTS, agent
     assert app is None or app in APPS, app
-    return "".join(p.text for p in parts if p.fits(agent, app)).replace(HOSTED_SETUP, SETUP_LINK)
+    text = "".join(p.text for p in parts if p.fits(agent, app) and not (layered and app is None and p.apps))
+    if layered:
+        for old, new in LAYERED_EDITS:
+            if old in text: text = text.replace(old, new, 1)
+    return text.replace(HOSTED_SETUP, SETUP_LINK)
+
+
+# Core lines that named an app, as they read when the app's rules come separately (app_rules). Each applies where its
+# old text is in the guide being built.
+LAYERED_EDITS = [
+    ("How you run this Telegram bot. ", "How you run this bot. "),
+    ("(its DM with the owner, every group and every forum topic). Switchboard waits for Telegram, ",
+     "(its DM with the owner, and every group it is in). Switchboard waits for the messaging app (router_setup's APP "
+     "block names it, with what it can do), "),
+    ("your earlier reply no longer fits. - `NEW", "your earlier reply no longer fits.\n- `NEW"),
+    ("give these steps, and no others:\n", "give the steps in your bot's APP block (router_setup's result), and no others.\n"),
+    ("connect another agent, session or AI to Telegram:", "connect another agent, session or AI:"),
+    ("easy to read on a phone. - Format", "easy to read on a phone.\n- Format"),
+    ("so it creates the new bot in one tap in Telegram.", "so the new bot takes a tap or two."),
+    ("Switchboard tells the bot's owner in Telegram,", "Switchboard tells the bot's owner where they chat with it,"),
+]
+
+
+def layers_on(user):
+    """CLOUD_LAYERS turns layers on: "all", or a comma-separated list of user ids (a Telegram user's numeric id)."""
+    v = (os.environ.get("CLOUD_LAYERS") or "").strip()
+    if not v or v == "off": return False
+    return v == "all" or str(user or "") in {x.strip() for x in v.split(",") if x.strip()}
+
+
+def app_of(user):
+    """The messaging app a sign-in is in: a Telegram user's id is numeric, a WhatsApp sign-in's isn't."""
+    return "telegram" if str(user or "").isdigit() else "whatsapp"
+
+
+_APP_LEADS = {"- Telegram: ": "- To disconnect you: ", "- WhatsApp: ": "- To disconnect you: ",
+              "On WhatsApp they become a bold line and a monospace block, so there prefer":
+                  "- Markdown headings, tables and code blocks become a bold line and a monospace block, so prefer"}
+APP_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
+
+
+def app_rules(app):
+    """What one messaging app can do, for the session that runs a bot there: router_setup's APP block."""
+    lines = []
+    for p in ANSWER_PARTS:
+        if not p.apps or app not in p.apps: continue
+        t = p.text.strip()
+        for lead, to in _APP_LEADS.items():
+            if t.startswith(lead): t = to + t[len(lead):]
+        lines.append(t if t.startswith("- ") else "- " + t)
+    return ("APP " + app + ": this bot is in " + APP_NAMES[app] + ". Its rules, for every chat of it (next_events' guide "
+            "has the rest):\n" + "\n".join(lines)).replace(HOSTED_SETUP, SETUP_LINK)
+
+
+APP_REMINDERS = {
+    "telegram": "APP telegram: DMs, groups and forum topics; edits, reactions, effects and smart mode work.",
+    "whatsapp": "APP whatsapp: 1:1 chats only; no groups, edits, reactions or effects; buttons and approval show as a "
+                "numbered list and a yes/no question.",
+}
+
+
+def app_reminder(app):
+    """One line at the top of every ANSWER block: the bot's app, in case its APP block is out of the session's view."""
+    return APP_REMINDERS[app]
 
 
 ANSWER_PARTS = [

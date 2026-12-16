@@ -655,6 +655,7 @@ class Bot:
             n = done + len(new)
             text = W.output(W.items_for(new))   # NotSetUp: the events stay unread
             open(W.DONE, "w").write(str(n))
+            if text and self.layers_on(): text = guides.app_reminder(self.app()) + "\n" + text
             return text or ""
 
     def _held_path(self):
@@ -923,6 +924,9 @@ class Bot:
     def call_tool(self, name, args, ping, platform="claude"):
         self.agent_seen = time.time()
         out = self._call_tool(name, args, ping, platform)
+        if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
+                and platform != "grokbot" and self.layers_on():
+            out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
         if name in SAVE_NOW: persist.save_now(f"bot:{self.id}")   # routing state: saved before the tool returns
         return out
 
@@ -1009,14 +1013,29 @@ class Bot:
         b = json.dumps(self.handle())
         return re.sub(r'(Switchboard \w+ )\{(\s*\})?', lambda m: m.group(1) + '{"bot": ' + b + ("}" if m.group(2) else ", "), out)
 
-    def tools(self, platform="claude"):
+    def tools(self, platform="claude", agent=None, layered=False, app=None):
         """The tools the agent sees. Each bot's tool takes an optional `bot` (a connector may run several bots); Claude
-        also gets the account's bots and add_bot (cloud/bots.py)."""
+        also gets the account's bots and add_bot (cloud/bots.py). layered (CLOUD_LAYERS): the guides for this agent
+        only (None: every agent), with no messaging app's rules (each bot's router_setup gives its own); the bots
+        guide for the sign-in's app; wake_duet only for Claude Duet's side."""
         if platform == "grokbot":
             from cloud.grokbot import ACCOUNT_TOOLS as GROK_ACCOUNT
             return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS] + GROK_ACCOUNT
-        own = [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL, WAKE_DUET_TOOL]
-        return [_with_bot(t) for t in own] + [bots.BOTS_TOOL, bots.ADD_BOT_TOOL]
+        if not layered:
+            own = [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL, WAKE_DUET_TOOL]
+            return [_with_bot(t) for t in own] + [bots.BOTS_TOOL, bots.ADD_BOT_TOOL]
+        duet = agent in (None, "duet")
+        own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
+            ([WAKE_DUET_TOOL] if duet else [])
+        return [_with_bot(t) for t in own] + [bots.bots_tool(agent, app), bots.ADD_BOT_TOOL]
+
+    def app(self):
+        """The messaging app this bot is in: "telegram" or "whatsapp" (cloud/wa_bot.py)."""
+        return getattr(self, "messenger", "telegram")
+
+    def layers_on(self):
+        """CLOUD_LAYERS covers this bot's owner (cloud/guides.py)."""
+        return guides.layers_on(self.owner() or self.creator_fn())
 
     def describe(self, e):
         return self.rs.describe(e)
@@ -1121,8 +1140,19 @@ def events_name():
     return events.NAME
 
 
-def _with_guide(t):
-    """router_setup carries Claude Duet's guide (Duet reads it at setup); set_group_photo takes the picture itself."""
+def next_events_tool(agent=None):
+    """next_events with layers on: the guide for one agent (None: every agent), and no messaging app's rules."""
+    return dict(NEXT_EVENTS_TOOL, description="For the session that runs this bot. Waits for the bot's messages (up to "
+                "~270 s) and returns ANSWER, NO ACTIONS, CHECK_TIMEOUT, ROUTER_NOT_SET_UP, SUPERSEDED or MOVED, as the "
+                "guide below says.\n\n" + guides.build(guides.ANSWER_PARTS, agent, layered=True))
+
+
+def _with_guide(t, duet=True):
+    """router_setup carries Claude Duet's guide (Duet reads it at setup; duet=False: a session that isn't Duet's
+    gets none); set_group_photo takes the picture itself."""
+    if t["name"] == "router_setup" and not duet:
+        return dict(t, description=t["description"] + " In Claude Code, its result also gives a title for this session, "
+                    "which the session sets as its own name.")
     if t["name"] == "router_setup":
         return dict(t, description=t["description"] + " In Claude Code, its result also gives a title for this session, "
                     "which the session sets as its own name.\n\n" + guides.DUET)
