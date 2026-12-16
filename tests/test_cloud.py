@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fake_telegram import is_reply, reply_text  # noqa: E402,F401 (reply_text: for the tests that import it from here)
 MGR = "1000:manager-token"
 CB = "https://claude.ai/api/mcp/auth_callback"
 
@@ -18,7 +20,9 @@ class FakeTG(ThreadingHTTPServer):
 
     def handle_error(self, *a): pass
 
-    def by(self, bot, method): return [p for b, m, p in self.calls if b == str(bot) and m == method]
+    def by(self, bot, method):
+        """Calls of method to bot; "reply" is an agent's reply, rich or plain (see fake_telegram.is_reply)."""
+        return [p for b, m, p in self.calls if b == str(bot) and (m == method or method == "reply" and is_reply(m, p))]
 
 
 class FakeH(BaseHTTPRequestHandler):

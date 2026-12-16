@@ -7,6 +7,7 @@ from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_cloud as T   # noqa: E402
+from fake_telegram import reply_text   # noqa: E402
 
 U = 60
 
@@ -88,7 +89,7 @@ class TestDuet(unittest.TestCase):
 
         sent = self.call(tok, "send", {"chat": str(U), "text": "4"})
         self.assertTrue(sent.startswith("sent"), sent)
-        self.assertEqual(json.loads(self.tg.by("4001", "sendRichMessage")[-1]["rich_message"])["markdown"], "4")
+        self.assertEqual(reply_text(self.tg.by("4001", "reply")[-1]), "4")
 
         self.dm(t, 2, "double it")
         second = self.call(tok, "next_events", {"wait_s": 20})
@@ -98,19 +99,19 @@ class TestDuet(unittest.TestCase):
         tools = {x["name"] for x in T._mcp(self.base, tok, "tools/list")["result"]["tools"]}
         self.assertNotIn("forward_worker_message", tools)
         self.assertTrue(self.call(tok, "forward_worker_message", {"text": f"REPLY {U}\n8"}).startswith("sent"))
-        self.assertEqual(json.loads(self.tg.by("4001", "sendRichMessage")[-1]["rich_message"])["markdown"], "8")
-        ups = lambda: [m for m in self.tg.by("4001", "sendRichMessage") if "Switchboard update" in m["rich_message"]]
+        self.assertEqual(reply_text(self.tg.by("4001", "reply")[-1]), "8")
+        ups = lambda: [m for m in self.tg.by("4001", "reply") if "Switchboard update" in reply_text(m)]
         self.assertEqual(ups(), [])   # set up with today's router_setup: never asked to set up again
         # a Duet set up before the waker: at boot its owner is asked, once, to paste the setup link again
         os.remove(t.R.state.path("legacy_update.json")); t._legacy_update(); t._legacy_update()
         ups = ups()
-        self.assertEqual(len(ups), 1); self.assertIn("#switchboard-router", ups[0]["rich_message"])
-        self.assertIn("```\nSet up https://cloud.test/setup.md\n```", json.loads(ups[0]["rich_message"])["markdown"])
+        self.assertEqual(len(ups), 1); self.assertIn("#switchboard-router", reply_text(ups[0]))
+        self.assertIn("```\nSet up https://cloud.test/setup.md\n```", reply_text(ups[0]))
         self.assertTrue(self.call(tok, "forward_worker_message", {"text": f"PROGRESS {U}\nthinking"}))
         self.assertEqual(self.call(tok, "forward_worker_message", {"text": f"SKIP {U}"}), self.call(tok, "skip", {"chat": str(U)}))
         self.assertIn("Nothing was sent", self.call(tok, "forward_worker_message", {"text": "REPLY -100999\nhi"}))   # a chat that never reached it
         self.assertIn("Nothing was sent", self.call(tok, "forward_worker_message", {"text": "hello"}))
-        self.assertEqual(len([m for m in self.tg.by("4001", "sendRichMessage") if "Switchboard update" in m["rich_message"]]), 1)
+        self.assertEqual(len([m for m in self.tg.by("4001", "reply") if "Switchboard update" in reply_text(m)]), 1)
 
     def test_the_waker_wakes_duet_once_per_batch_and_never_sees_messages(self):
         tok = self.login(); t = self.app.BOTS["4001"]

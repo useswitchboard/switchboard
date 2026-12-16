@@ -75,6 +75,18 @@ _BLOCK = re.compile(r"\s*([-*+]\s|\d+[.)]\s|#{1,6}(\s|$)|>|\||<|(\*{3,}|_{3,}|=+
 _TABLE_DELIM = re.compile(r"\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$")   # a table's |---|:--:| row, with or without outer pipes
 
 
+_MARKUP = re.compile(r"[*_`~\\\[\]<>&|#$]|^\s*([-+]\s|\d+[.)]\s|-{3,}\s*$|={3,}\s*$)", re.M)
+
+
+def has_markdown(text):
+    """Whether text has anything Rich Markdown would render: emphasis, code, links, headings, lists, quotes,
+    tables, rules, math, escapes, HTML or entities. A reply with none of it is sent as a plain message instead,
+    which reads the same but which Telegram lays out like any chat message: a rich message is drawn as a block,
+    with its time on a line of its own under the text. Only the characters are checked, so a stray "*" or "_"
+    (snake_case) just keeps the reply rich, as every reply was before."""
+    return bool(text) and bool(_MARKUP.search(text))
+
+
 def hard_breaks(text):
     """Rich Markdown (sendRichMessage) follows CommonMark, where a single newline inside a paragraph is a soft
     break and renders as a space: "line one\\nline two" shows as "line one line two". This ends such lines with

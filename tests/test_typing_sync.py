@@ -30,7 +30,7 @@ class TestTypingSync(unittest.TestCase):   # a TestCase, so `unittest discover` 
         T.mark_typing("42")
         T._REFRESHED["42"] = [0, 0]   # the loop last sent "typing" long ago, so it is due now
         T.send("42", "Three European rivers: the Danube, the Rhine and the Seine.")
-        sent = calls.index("sendRichMessage")
+        sent = calls.index("sendMessage")   # the reply: plain, as it has no Markdown
         assert "sendChatAction" not in calls[sent:], calls
         assert not os.path.exists(os.path.join(T.TYP, "42"))   # nothing pending: indicators off
 
@@ -40,7 +40,7 @@ class TestTypingSync(unittest.TestCase):   # a TestCase, so `unittest discover` 
         T.mark_typing("42"); T.mark_typing("42")   # two requests, one answer
         T._REFRESHED["42"] = [0, 0]
         T.send("42", "First answer, the second one is still being worked on.")
-        assert "sendChatAction" not in calls[calls.index("sendRichMessage"):]
+        assert "sendChatAction" not in calls[calls.index("sendMessage"):]
         calls.clear()
         T._REFRESHED["42"][0] -= T.TYPING_EVERY   # TYPING_EVERY later
         T.activity_tick("42")

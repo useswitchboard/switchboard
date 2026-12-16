@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_cloud import MGR, FakeTG, _mcp, _post, load_app  # noqa: E402
+from test_cloud import MGR, FakeTG, _mcp, _post, load_app, reply_text  # noqa: E402
 
 GROK_CB = "https://www.cursor.com/agents/mcp/oauth/callback"
 
@@ -203,7 +203,7 @@ class TestCloudGrokBot(unittest.TestCase):
         # Ann created the bot, so it's hers before she writes (no claim step to spend her first DM on). /start gets the
         # help text (handled in code, no wake); "hello" wakes the router, signed
         self.assertEqual(t.owner(), "52")
-        self.assertFalse(any("You're now this bot's owner" in json.dumps(m) for m in tg.by("3001", "sendRichMessage")))
+        self.assertFalse(any("You're now this bot's owner" in json.dumps(m) for m in tg.by("3001", "reply")))
         dm = {"update_id": 5, "message": {"message_id": 1, "date": int(time.time()), "chat": {"id": 52, "type": "private"},
                                           "from": {"id": 52, "first_name": "Ann"}, "text": "/start"}}
         self.assertEqual(to_bot(dm), 200); self.assertEqual(t.owner(), "52"); self.assertEqual(router.posts, [])
@@ -237,7 +237,7 @@ class TestCloudGrokBot(unittest.TestCase):
         n = len(router.posts)
         self.assertIsNone(P.deliver({"group_added": "-2002", "group": "Ops", "added_by": "Ann"}, {"update_id": 10}))
         self.assertTrue(P.deliver({"chat_id": "-1009", "group": "Team", "command": "status"}, {"update_id": 11}))
-        self.assertIn("One Grok Bot answers every chat", tg.by("3001", "sendRichMessage")[-1]["rich_message"])
+        self.assertIn("One Grok Bot answers every chat", reply_text(tg.by("3001", "reply")[-1]))
         P.deliver({"chat_id": "-1009", "group": "Team", "command": "new"}, {"update_id": 12})
         P.deliver({"chat_id": "-1009", "group": "Team", "command": "stop"}, {"update_id": 13})
         P.deliver({"group_removed": "-1009"}, {"update_id": 14})
@@ -251,11 +251,11 @@ class TestCloudGrokBot(unittest.TestCase):
 
         # a routine set up before one routine answered every chat: its owner is asked once to paste the setup link again
         with t.grok._edit() as g: g["v"] = 1
-        n = len(tg.by("3001", "sendRichMessage"))
+        n = len(tg.by("3001", "reply"))
         t.grok.start(); t.grok.start()
-        sent = tg.by("3001", "sendRichMessage")[n:]
-        self.assertEqual(len(sent), 1); self.assertIn("https://cloud.test/setup.md", sent[0]["rich_message"])
-        self.assertEqual(sent[0]["chat_id"], "52"); self.assertIn("Messages wait", sent[0]["rich_message"]); self.assertIn("```", sent[0]["rich_message"])
+        sent = tg.by("3001", "reply")[n:]
+        self.assertEqual(len(sent), 1); self.assertIn("https://cloud.test/setup.md", reply_text(sent[0]))
+        self.assertEqual(sent[0]["chat_id"], "52"); self.assertIn("Messages wait", reply_text(sent[0])); self.assertIn("```", reply_text(sent[0]))
         # its old routine can't read today's events: they wait, and go to the new routine once it's set up
         self.assertIsNot(t.R.events.EMIT_SINK, P.deliver)
         n = len(router.posts)

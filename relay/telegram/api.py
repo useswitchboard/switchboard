@@ -3,7 +3,7 @@ images, forum topics, and the typing indicator / Thinking… placeholder."""
 import json, os, random, re, sys, time, urllib.parse, urllib.request
 
 from ..config import API, BASE, CTX, EFFECTS, STATE, TIME_SCALE, TOKEN, TYP
-from ..format import hard_breaks, normalize
+from ..format import has_markdown, hard_breaks, normalize
 from ..replies import (QUOTE, STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401 (shared by every app)
                        extract_files, late, mark_stopped, queue_quote, square_image, stopped_at, take_quote)
 
@@ -225,13 +225,15 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
         _maybe_sent(chat, th)
         quote = take_quote(key, reply_to)   # the message this reply answers: reply_to, else the oldest waiting one
     if reply_to: quote = str(reply_to)
-    rich = not parse_mode   # Rich Markdown unless the caller asks for a classic parse_mode
-    pm = "HTML" if not parse_mode else (None if parse_mode.lower() in ("none", "plain") else parse_mode)
+    # Rich Markdown unless the caller asks for a classic parse_mode, or the reply has no Markdown at all: that goes
+    # out as a plain message, so Telegram draws it like any chat message (a rich one shows its time under the text)
+    rich = not parse_mode and has_markdown(text)
+    pm = ("HTML" if rich else None) if not parse_mode else (None if parse_mode.lower() in ("none", "plain") else parse_mode)
     base = {"message_thread_id": th} if th else {}; ids = []
     if text.strip() or not files:
-        size = 30000 if rich else 4000
+        size = 30000 if not parse_mode else 4000   # rich, or plain (send_classic splits it at line and word ends)
         chunks = [text[i:i+size] for i in range(0, max(len(text),1), size)]
-        if claim_pending: stream_draft(chat, chunks[0], markdown=rich)
+        if claim_pending: stream_draft(chat, chunks[0], markdown=not parse_mode)
         for n, c in enumerate(chunks):
             extra = dict(base)
             if btns and n == len(chunks)-1: extra["reply_markup"] = btns

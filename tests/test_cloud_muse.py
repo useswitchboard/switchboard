@@ -193,7 +193,7 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(hook(), 'SILENT worker busy {"waiting": 1}')
         code, out, err = sb("send", "52", stdin="**Hi Ann**\n\nYes!")
         self.assertTrue(out.startswith("sent"), (out, err))
-        self.assertTrue(any(p.get("chat_id") == "52" for p in tg.by("3001", "sendRichMessage") + tg.by("3001", "sendMessage")))
+        self.assertTrue(any(p.get("chat_id") == "52" for p in tg.by("3001", "reply") + tg.by("3001", "sendMessage")))
         code, out, err = sb("take", "switchboard-1")   # a worker set up before one lane per bot still works
         self.assertIn('"you there?"', out); self.assertIn("HISTORY", out); self.assertIn("Hi Ann", out)
         self.assertEqual(sb("@bot3001", "take")[1], "NOTHING")

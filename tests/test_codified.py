@@ -5,7 +5,7 @@ Never uses a real token.
 import ast, glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
-from fake_telegram import ROOT, FakeTelegram, clean_env
+from fake_telegram import ROOT, FakeTelegram, clean_env, reply_text
 
 sys.path.insert(0, ROOT)
 from relay import config, format as fmt, prompts, router, state  # noqa: E402
@@ -394,7 +394,7 @@ class TestWait(unittest.TestCase):
         self.inbox({"command": "status", "chat_id": OWNER, "from": "Ann"})
         r = self.wait(RELAY_WAIT_MAX_SECS="1")
         self.assertEqual(r.stdout.strip(), "NO ACTIONS")   # /status was answered in code; nothing for the session
-        self.assertIn("session_R", self.tg.find("sendRichMessage")[0]["rich_message"])
+        self.assertIn("session_R", reply_text(self.tg.find("reply")[0]))
 
     def test_not_set_up_does_not_consume_events(self):
         self.inbox({"chat_id": OWNER, "text": "hi"})
