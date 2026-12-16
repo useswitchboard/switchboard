@@ -823,7 +823,7 @@ class H(BaseHTTPRequestHandler):
         line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": res})
         try:
             with lk: self.wfile.write(b"event: message\ndata: " + tenant.redact(line).encode() + b"\n\n"); self.wfile.flush()
-            tenant.log(f"tool {name} done in {time.time() - t0:.0f}s" + (f": {_result_kind(res)}" if name in ("next_events", "wake_duet", "wait_dot") else ""))
+            tenant.log(f"tool {name} done in {time.time() - t0:.0f}s" + (f": {_result_kind(res)}" if name in ("next_events", "wake_duet") else ""))
         except (BrokenPipeError, ConnectionResetError):
             tenant.log(f"tool {name}: client went away before the result ({time.time() - t0:.0f}s)")
 

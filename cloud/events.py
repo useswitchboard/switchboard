@@ -1,8 +1,8 @@
-"""MCP events (ChatGPT): instead of a waiter task, ChatGPT subscribes to a bot's messages (Telegram or WhatsApp) and this server
+"""MCP events (ChatGPT): ChatGPT subscribes to a bot's messages (Telegram or WhatsApp) and this server
 POSTs it a signed webhook when some arrive, which runs Dot (https://developers.openai.com/plugins/build/mcp-events).
 
 One event, bot.message, with {"bot": "@<bot>"}. Its data says how many messages wait and a short preview: Dot fetches
-them with next_events (the batch is held for it, as for the waiter). A batch Dot hasn't fetched is sent again after
+them with next_events (the batch is held for it). A batch Dot hasn't fetched is sent again after
 REWAKE_S. Subscriptions are kept in _cloud/events.json (persisted, so they outlive a restart), keyed by the spec's
 identity: who subscribed, the callback URL, the event name and its arguments."""
 import base64, hashlib, hmac, ipaddress, json, os, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request

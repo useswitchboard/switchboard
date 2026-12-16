@@ -55,12 +55,6 @@ DUET_NEXT = ("\nDuet mode is on. Duet doesn't loop on next_events: the waker wak
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it
-DOT_WAITER = ("Switchboard waiter for <bot>. Using the Switchboard connector, call wait_dot with {\"bot\": \"<bot>\"} "
-              "again and again. NO WAKE, a timeout or an error: call it again at once (after 3 errors in a row, wait 30 s "
-              "first). WAKE: finish this task at once with everything it returned, word for word, as your whole answer. SUPERSEDED: "
-              "finish this task with SUPERSEDED. NOT_DOT: finish this task with NOT_DOT. This task only waits: it doesn't read or answer messages, or call other tools. "
-              "Whenever you're sent \"wait again\" in this task, do all of this again from the start.")
-DOT_SETTLE_S = int(os.environ.get("CLOUD_DOT_SETTLE_S", "20"))   # a waiter wakes Dot only once its call is this old
 EVENTS = None   # cloud/events.py Events, set by app.py: ChatGPT subscribes to a bot's messages (MCP events)
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
 PING = 15
@@ -181,9 +175,8 @@ class Bot:
         self.update_lock = threading.Lock()
         self.gen_lock = threading.Lock(); self.gen = 0
         self.last_poll = 0.0
-        self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet), Dot's (wait_dot)
+        self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet), and MCP events
         self.dot_upload = None   # (token, expires): the link router_setup gave Dot for its own picture
-        self.waiters = 0; self.dot_nowake_at = 0.0   # wait_dot calls open now; when one last returned NO WAKE
         self.dot_missed = 0.0   # the wake_at the owner was last told Dot missed
         self.inbox_lock = threading.Lock()   # next_events and wake_duet both read the inbox: one batch at a time
         self.watch = {"since": time.time()}
@@ -608,12 +601,9 @@ class Bot:
         ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
         if chatgpt and self.events_on():   # an event woke the chat: it fetches what woke it, at once
             return self._next_events(ping, 2)
-        if chatgpt and self.chatgpt_kind() == "dot":   # Dot's waiter waits; Dot itself only fetches what woke it
-            out = self._next_events(ping, 2)
-            if self.waiters or time.time() - self.waker_poll < 15 or (EVENTS and EVENTS.has(self.id)): return out
-            return out + ("\nNO_WAITER: no waiter runs for " + self.handle() + ". When you've handled this, as the last step of your turn, "
-                          "send your waiter task a follow-up \"wait again\" (if it's gone, archived or turned down: start a new one with the "
-                          "WAITER instructions router_setup gave you).")
+        if chatgpt and self.chatgpt_kind() == "dot":   # Dot never waits in its own chat: events wake it
+            return self._next_events(ping, 2) + ("\nNOT_SUBSCRIBED: nothing wakes you when messages to " + self.handle() +
+                " arrive. Subscribe to this connector's " + events_name() + " event with {\"bot\": \"" + self.handle() + "\"} now.")
         if chatgpt:
             return self._next_events(ping, min(int(wait_s or CHATGPT_WAIT), CHATGPT_WAIT))
         if mcp_tool_timeout is not None: self.set_client_timeout(mcp_tool_timeout)
@@ -723,9 +713,9 @@ class Bot:
         return "NO WAKE"
 
     def event_tick(self):
-        """MCP events (Dot or a Codex chat subscribed to this bot): the waiter's work, done here, every second. A new
-        batch is held for the chat and delivered as bot.message; one it hasn't fetched is delivered again after
-        REWAKE_S. Also counts as the chat listening (the watchdog), as a waiter's calls do."""
+        """MCP events (Dot or a ChatGPT chat subscribed to this bot), every second: a new batch is held for the chat
+        and delivered as bot.message; one it hasn't fetched is delivered again after REWAKE_S. Also counts as the chat
+        listening (the watchdog)."""
         if not (EVENTS and EVENTS.has(self.id)) or not self.chatgpt_kind(): return
         now = self.waker_poll = time.time()
         held = self._held_answer()
@@ -776,54 +766,6 @@ class Bot:
         self.apply_identity()
         self.log("dot: Dot's own picture set")
         return 200, "picture set"
-
-    def wait_dot(self, ping):
-        """Dot's waiter: a background task of Dot's waits here (up to CHATGPT_WAIT) and finishes with WAKE when messages
-        arrive; its finishing wakes Dot, which fetches them with next_events. Like wake_duet: the batch is held until
-        Dot fetches it, a batch that needs nothing never wakes Dot, a newer call supersedes an older one, and a batch Dot
-        still hasn't fetched wakes it again after REWAKE_S."""
-        def retired():   # checked again while it waits: the bot moved away from Dot, or events took over
-            if self.chatgpt_kind() != "dot": return "NOT_DOT " + json.dumps({"bot": self.handle()})
-            if EVENTS and EVENTS.has(self.id):
-                return "EVENTS: " + self.handle() + "'s messages come as events now. Finish this task with EVENTS, and don't start another."
-        if retired(): return retired()
-        W = self.W
-        with self.gen_lock:
-            self.waker_gen += 1; me = self.waker_gen
-        for p in (W.INBOX, W.DONE):
-            if not os.path.exists(p): open(p, "a").close()
-        # The finished task carries the messages (as data): a completion with real content is what wakes Dot; Dot still
-        # answers from its own next_events, which returns the same held batch, so nothing is answered twice.
-        def wake():
-            return ("WAKE " + self.handle() + ": Telegram messages arrived. Finish this task now with this whole result "
-                    "as your answer.\n\n" + self._held_answer())
-        # A waiter that finishes while Dot's own turn still runs (Dot just started it) doesn't wake Dot: so never in the
-        # call's first DOT_SETTLE_S, unless it follows a NO WAKE at once (the same waiter, which has run a while).
-        t0 = time.time(); settled = t0 - self.dot_nowake_at < 15
-        end, last_ping = t0 + CHATGPT_WAIT, t0
-        self.waiters += 1
-        try:
-            while time.time() < end:
-                now = self.waker_poll = time.time()
-                if self.waker_gen != me: return "SUPERSEDED: a newer waiter runs. Finish this task with SUPERSEDED."
-                gone = retired()
-                if gone: return gone
-                ok = settled or now - t0 >= DOT_SETTLE_S
-                if self._held_answer():   # Dot was woken and hasn't fetched it yet: wake it again after REWAKE_S
-                    if ok and now - self.wake_at >= REWAKE_S:
-                        self.wake_at = now; return wake()
-                elif ok:
-                    try: text = self._take_batch()
-                    except self.R.router.NotSetUp: text = None
-                    if text:
-                        with self.inbox_lock: open(self._held_path(), "w").write(text)
-                        self.wake_at = now; return wake()
-                if now - last_ping >= PING: ping(); last_ping = now
-                time.sleep(1)
-            self.dot_nowake_at = time.time()
-            return "NO WAKE"
-        finally:
-            self.waiters -= 1
 
     # ------------------------------------------------------------ tools
     def t_fetch_image(self, file_id):
@@ -941,26 +883,21 @@ class Bot:
         pend = (self.R.access.load().get("name_pending") or [None, 0])
         if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
             head += f"\nNAME_LATER Telegram lets the bot be renamed to {pend[0]} only in about {max(1, round((pend[1] - time.time()) / 3600))} h (bots can only be renamed a few times a day); it's renamed by itself then. Tell the person that, if they asked about the name."
-        if kind == "dot":   # Dot doesn't loop in its chat: a background task of its own waits, and its finishing wakes Dot
+        if kind == "dot":   # Dot never waits in its own chat: the bot.message event wakes it
             token = secrets.token_urlsafe(24); self.dot_upload = (token, time.time() + UPLOAD_TTL)
             url = f"{self.public}/dot-avatar/{self.id}/{token}"
             listen = ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it with {\"bot\": \"" + self.handle() + "\"}, "
                       "and as what to do each time it fires: call next_events with {\"bot\": \"" + self.handle() + "\"} and answer every "
-                      "message in it, as next_events' description says. That's how new messages reach you: no waiter is needed. "
-                      "Only if you can't subscribe to this connector's events, start the waiter below instead."
-                      if EVENTS else "")
+                      "message in it, as next_events' description says. That's how new messages reach you.")
             picture_step = ("\nPICTURE_SET the bot has your picture now." if pic == "set" else
-                     ("\nPICTURE " + (pic + " " if pic else "") + "Do this first, before you subscribe or start a waiter: give the bot your look. Get your saved Dot profile with its image, and call "
+                     ("\nPICTURE " + (pic + " " if pic else "") + "Do this first, before you subscribe: give the bot your look. Get your saved Dot profile with its image, and call "
                       "router_setup again with \"picture\": the image's URL (a PNG on persistent.oaistatic.com), right now, "
                       "without asking: it's part of what the person asked for. Only if you have just a file and a computer, upload it "
                       f"instead with: curl -sS --data-binary @<file> '{url}' (works once, for 10 minutes). If you can't get your "
                       "picture, skip this: the bot keeps Dot's default look."))
-            return (head + picture_step + "\nThe person asked for this: \"start listening\" (or \"Start Switchboard\") means listen for the bot's messages and give the bot your picture, so do both now, without asking them again." + listen + "\n" + ("Without events: s" if EVENTS else "S") + "tart the waiter as the last step of this turn: one background task of yours (not this chat) with exactly these "
-                    "instructions, as next_events' description says (Loop (Dot)). Keep that one task: after each WAKE, send it a follow-up "
-                    "\"wait again\" as the last step of your turn, instead of starting another. Start a new one only if it's gone, archived, "
-                    "or its run was turned down.\nRemember this: start every turn of yours with one next_events call "
-                    "with {\"bot\": \"" + self.handle() + "\"} (it returns at once), even when the person only talks to you: a waiter that "
-                    "finished while you were busy can't wake you.\nWAITER\n" + DOT_WAITER.replace("<bot>", self.handle()) +
+            return (head + picture_step + "\nThe person asked for this: \"start listening\" (or \"Start Switchboard\") means listen for the bot's messages and give the bot your picture, so do both now, without asking them again." + listen +
+                    "\nRemember this: start every turn of yours with one next_events call with {\"bot\": \"" + self.handle() + "\"} (it returns "
+                    "at once), even when the person only talks to you: an event that came while you were busy may not have woken you."
                     "\nIf the person renames you or changes your look later, call router_setup again with your new name and picture.")
         if kind == "codex" and EVENTS:   # events wake a Codex chat: no loop that holds its turn
             head += ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it now, without asking (it's how the bot "
@@ -996,7 +933,8 @@ class Bot:
             if "chat" in args and name in CHAT_TOOLS: self.R.router.check_target(str(args["chat"]))   # only chats that reached it
             return self.funcs[name](**args)
         if name == "wake_duet": return self.wake_duet(ping, **args)
-        if name == "wait_dot": return self.wait_dot(ping)
+        if name == "wait_dot":   # a Dot waiter task from before events (no longer listed): it retires
+            return "EVENTS: " + self.handle() + "'s messages come as events now. Finish this task with EVENTS, and don't start another."
         if name == "forward_worker_message": return self._ours(self.legacy_worker_message(**args))
         if name == "next_events": return self._ours(self.next_events(ping, chatgpt=platform == "chatgpt", **args))
         if name not in self.funcs: raise ValueError(f"unknown tool {name}")
@@ -1077,7 +1015,7 @@ class Bot:
         if platform == "grokbot":
             from cloud.grokbot import ACCOUNT_TOOLS as GROK_ACCOUNT
             return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS] + GROK_ACCOUNT
-        own = [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL, WAKE_DUET_TOOL, WAIT_DOT_TOOL]
+        own = [_with_guide(t) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [NEXT_EVENTS_TOOL, WAKE_DUET_TOOL]
         return [_with_bot(t) for t in own] + [bots.BOTS_TOOL, bots.ADD_BOT_TOOL]
 
     def describe(self, e):
@@ -1108,9 +1046,9 @@ class Bot:
         sid = r.get("session_id")
         if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
-        if (str(sid).startswith(bots.CHATGPT_SESSION) and (self.chatgpt_kind() == "dot" or self.events_on()) and self.wake_at
+        if (str(sid).startswith(bots.CHATGPT_SESSION) and self.events_on() and self.wake_at
                 and self.dot_missed != self.wake_at and time.time() - self.wake_at > DOT_MISSED_S and self._held_answer()):
-            # a wake (Dot's, or an event) is best effort: when it didn't come, say so every time, so the owner can send continue
+            # an event's wake is best effort: when it didn't come, say so every time, so the owner can send continue
             self.dot_missed = self.wake_at
             who, where = self.chatgpt_name(), self.chatgpt_where()
             try: self._owner_alert(f"⚠️ {who} didn't pick up new messages to this bot.\n\n"
@@ -1166,16 +1104,6 @@ WAKE_DUET_TOOL = {
         "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
     "title": "Wake Claude Duet",
     "annotations": {"title": "Wake Claude Duet", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
-
-WAIT_DOT_TOOL = {
-    "name": "wait_dot",
-    "description": "ChatGPT Dot's waiter only: a background task Dot started with the WAITER instructions router_setup gave "
-                   "it. Waits for Telegram messages to Dot's bot (up to 90 s) and returns NO WAKE (call it again), WAKE "
-                   "(finish your task at once with that line), SUPERSEDED (finish with SUPERSEDED) or NOT_DOT. Never the "
-                   "messages themselves: Dot fetches them with next_events once your task's finishing wakes it.",
-    "inputSchema": {"type": "object", "properties": {}},
-    "title": "Wait for Telegram (Dot's waiter)",
-    "annotations": {"title": "Wait for Telegram (Dot's waiter)", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
 SET_GROUP_PHOTO_TOOL = {
     "name": "set_group_photo",
