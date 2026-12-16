@@ -403,7 +403,8 @@ class OAuth:
         a = self.adds.get(rid or "")
         if not a or a["kind"] != "link" or a["status"] != "waiting" or a["exp"] < time.time() or a["user"] not in (None, uid):
             return self.tell(chat, "This request has expired. Ask your agent again.", what="link expired")
-        if not self._link_grant(a["grant"], uid):
+        linked = (self._load().get("grants", {}).get(a["grant"]) or {}).get("telegram")
+        if linked not in (None, uid):
             a["status"] = "expired"
             return self.tell(chat, "That sign-in is linked to another Telegram account.", what="link refused")
         a["user"], agent, have = uid, a["agent"], set(self.grant_bots(a["grant"]))
@@ -411,7 +412,6 @@ class OAuth:
         reuse = [(b, n) for b, n in self.bots_for(uid) if b not in have and self.agent_of(b) in (None, agent)]
         rows = [[{"text": f"✅ Use @{n}", "callback_data": f"lk:{rid}:{b}"}] for b, n in reuse]
         rows.append([{"text": "🤖 Create a new bot", "url": new}])
-        self.step(uid, f"linked Telegram to a WhatsApp sign-in of {agent}")
         return self.tell(chat, f"{agent} asked for a Telegram bot. Which one should it run?\n\nFor the {agent} app at "
                                f"{a['host']}. Only if you just asked for this yourself.", what="link menu",
                          reply_markup={"inline_keyboard": rows})
@@ -442,16 +442,16 @@ class OAuth:
         return {"id": rid, "link": f"{self.public}/whatsapp?add={rid}"}
 
     def wa_add_open(self, rid):
-        """The agent a /whatsapp?add= request is for, while it waits, else None."""
+        """(agent, app host) of a /whatsapp?add= request while it waits, else None."""
         a = self.adds.get(rid or "")
-        return a["agent"] if a and a["kind"] == "wa" and a["status"] == "waiting" and a["exp"] > time.time() else None
+        return (a["agent"], a["host"]) if a and a["kind"] == "wa" and a["status"] == "waiting" and a["exp"] > time.time() else None
 
     def finish_wa_add(self, rid, tenant):
         """The /whatsapp?add= page connected this agent's tenant: it joins the request's grant. Returns the agent, or
         None (expired, or the tenant answers another agent)."""
         if not self.wa_add_open(rid): return None
         a = self.adds[rid]
-        if self.agent_of(tenant) not in (None, a["agent"]): return None
+        if self.agent_of(tenant) not in (None, a["agent"]): return None   # holding the key is control, as at sign-in
         return a["agent"] if self._finish_add(a, str(tenant), str(tenant)) else None
 
     def add_state(self, rid, grant_id):
@@ -475,6 +475,9 @@ class OAuth:
         return max(done)[1] if done else None
 
     def _finish_add(self, a, bot_id, name):
+        if a["kind"] == "link":   # the Telegram user joins the WhatsApp sign-in only with a bot picked or created
+            if not self._link_grant(a["grant"], a["user"]): a["status"] = "expired"; return False
+            self.step(a["user"], f"linked Telegram to a WhatsApp sign-in of {a['agent']}")
         if not self.add_to_grant(a["grant"], bot_id, a["agent"]): a["status"] = "expired"; return False
         a.update(status="done", bot=str(bot_id), name=name)
         self.step(a["user"], f"added a bot to {a['agent']}", bot_id)

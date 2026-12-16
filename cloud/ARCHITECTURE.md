@@ -68,7 +68,7 @@ How the relay runs here:
 
 **Both apps, one sign-in.** A grant can hold Telegram bots and WhatsApp agents (tenants `wa<agent id>`), so one connector runs a Claude Code session on Telegram and another on WhatsApp. `add_bot` with `app`:
 - `whatsapp` returns `CONNECT_WHATSAPP`, a link to `/whatsapp?add=<request>`. There the person pastes the agent's API key (never in a chat) and says hi to it, as at sign-in: holding the key is control of the agent. The agent then joins the grant (`start_add_wa` / `finish_wa_add` in `cloud/oauth.py`).
-- `telegram` from a WhatsApp sign-in, with no Telegram linked yet, returns `LINK_TELEGRAM`, a link to the manager bot (`?start=link_<request>`). Its Start ties that Telegram user to the grant (`grants[…].telegram`, once, to one user). The person then picks one of their bots or creates one. From then on the grant adds and chooses Telegram bots in Telegram (`CHOOSE`), like a Telegram sign-in (`tg_user`).
+- `telegram` from a WhatsApp sign-in, with no Telegram linked yet, returns `LINK_TELEGRAM`, a link to the manager bot (`?start=link_<request>`). The person picks one of their bots or creates one there, and only then is that Telegram user tied to the grant (`grants[…].telegram`, once, to one user; a bare Start links nothing). From then on the grant adds and chooses Telegram bots in Telegram (`CHOOSE`), like a Telegram sign-in (`tg_user`).
 
 Each bot keeps its own app's owner. Old grants need no migration: a grant without `telegram` behaves as before. Once a grant has bots in both apps, `bots` names each one's `app`.
 4. **Start.** The agent reads `/setup.md` and sets itself up: a Claude session calls `router_setup` and starts its `next_events` loop.

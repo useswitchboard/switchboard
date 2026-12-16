@@ -614,8 +614,9 @@ class H(BaseHTTPRequestHandler):
         if path == "/authorize/poll": return self._json(AUTH.poll(query), {"Cache-Control": "no-store"})
         if path == "/whatsapp" and ONBOARD:
             add = urllib.parse.parse_qs(query).get("add", [""])[0]
-            agent = AUTH.wa_add_open(add) if add else None
-            return self._send(200, ONBOARD.page(PUBLIC, add=add if agent else None, agent=agent), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            req = AUTH.wa_add_open(add) if add else None
+            return self._send(200, ONBOARD.page(PUBLIC, add=add if req else None, agent=req and req[0], host=req and req[1]),
+                              "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/whatsapp/poll" and ONBOARD: return self._json(ONBOARD.poll(query), {"Cache-Control": "no-store"})
         self._send(405 if path == "/mcp" else 404)
 

@@ -324,7 +324,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         req = json.loads(out[len("CONNECT_WHATSAPP "):])
         self.assertTrue(req["link"].startswith("https://cloud.test/whatsapp?add=w_"), req)
         page = urllib.request.urlopen(f"{h.base}/whatsapp?add={req['request']}").read().decode()
-        self.assertIn("Add a WhatsApp agent for Claude", page)
+        self.assertIn("Add a WhatsApp agent for Claude", page); self.assertIn("the Claude app at <b>claude.ai</b>", page)
         self.assertIn("Switchboard on WhatsApp", urllib.request.urlopen(f"{h.base}/whatsapp?add=w_forged").read().decode())
 
         self.assertTrue(h.tool(tok, "add_bot", request=req["request"]).startswith("WAITING"))
@@ -356,10 +356,11 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.mgr({"update_id": 2, "message": {"chat": {"id": 62, "type": "private"}, "from": {"id": 62}, "text": f"/start link_{req['request']}"}})
         import test_cloud as T
         T._until(lambda: any("asked for a Telegram bot" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
-        self.assertEqual(h.app.AUTH.grant(f"Bearer {tok}")["telegram"], "62")
+        self.assertIsNone(h.app.AUTH.grant(f"Bearer {tok}")["telegram"])   # Start alone links nothing: a bot must be picked
         self.mgr({"update_id": 3, "managed_bot": {"user": {"id": 62}, "bot": {"id": 5002, "username": "bot5002"}}})
         T._until(lambda: "5002" in h.app.BOTS and h.app.BOTS["5002"].username)
         self.assertEqual(h.tool(tok, "add_bot", request=req["request"]), "ADDED @bot5002")
+        self.assertEqual(h.app.AUTH.grant(f"Bearer {tok}")["telegram"], "62")
         self.assertEqual(h.app.BOTS["5002"].owner(), "62")   # owner per bot: its own app's user
 
         tools = {t["name"]: t for t in T._mcp(h.base, tok, "tools/list")["result"]["tools"]}
@@ -375,10 +376,14 @@ class TestOneSignInBothApps(unittest.TestCase):
         rid = json.loads(h.tool(tok, "add_bot", app="telegram")[len("LINK_TELEGRAM "):])["request"]
         self.mgr({"update_id": 4, "message": {"chat": {"id": 63, "type": "private"}, "from": {"id": 63}, "text": f"/start link_{rid}"}})
         import test_cloud as T
-        T._until(lambda: h.app.AUTH.grant(f"Bearer {tok}")["telegram"] == "63")
+        T._until(lambda: any(str(m.get("chat_id")) == "63" for m in h.tg.by("1000", "sendMessage")))
         self.mgr({"update_id": 5, "message": {"chat": {"id": 64, "type": "private"}, "from": {"id": 64}, "text": f"/start link_{rid}"}})
         T._until(lambda: any("expired" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage") if str(m.get("chat_id")) == "64"))
-        self.assertEqual(h.app.AUTH.grant(f"Bearer {tok}")["telegram"], "63")
+        self.mgr({"update_id": 6, "managed_bot": {"user": {"id": 64}, "bot": {"id": 5003, "username": "bot5003"}}})   # not theirs to add
+        time.sleep(1); self.assertIsNone(h.app.AUTH.grant(f"Bearer {tok}")["telegram"])
+        self.mgr({"update_id": 7, "managed_bot": {"user": {"id": 63}, "bot": {"id": 5004, "username": "bot5004"}}})
+        T._until(lambda: h.app.AUTH.grant(f"Bearer {tok}")["telegram"] == "63")
+        self.assertEqual(h.tool(tok, "add_bot", request=rid), "ADDED @bot5004")
 
 
 def test_cloud_bots_user():

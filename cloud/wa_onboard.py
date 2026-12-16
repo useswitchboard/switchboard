@@ -111,10 +111,13 @@ class Onboarding:
         if not s: return {"status": "expired"}
         return {"status": s["status"]}
 
-    def page(self, public, add=None, agent=None):
-        """The page; with add (an agent's add_bot request, for `agent`), the agent connected here joins that agent."""
+    def page(self, public, add=None, agent=None, host=None):
+        """The page; with add (an agent's add_bot request, for `agent` at `host`), the agent connected here joins that
+        agent's connector. The page names the app and host, as a sign-in does: holding the key is control of the agent."""
+        warn = (f'<p class="lede">This connects your WhatsApp agent to the {html.escape(agent)} app at <b>{html.escape(host or "")}</b>, '
+                f'with full control of it. Only if you just asked {html.escape(agent)} for this yourself.</p>') if add else ""
         body = f"""
-<h1>{"Add a WhatsApp agent for " + html.escape(agent) if add else "Switchboard on WhatsApp"}</h1>
+<h1>{"Add a WhatsApp agent for " + html.escape(agent) if add else "Switchboard on WhatsApp"}</h1>{warn}
 <div id="step1">
 <p class="lede">1. In WhatsApp: <b>Settings → Agents → Create an agent</b>, and name it (for example "Claude").</p>
 <p class="lede">2. Open the agent's chat, then <b>Chat info → API key</b>, copy the key and paste it here. Never paste it in a chat.</p>
