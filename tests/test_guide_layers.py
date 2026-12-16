@@ -513,6 +513,25 @@ class TestCommandMenuRetries(unittest.TestCase):
         self.assertFalse(self.H.set_commands(private_only=True)); self.assertFalse(self.H.set_commands())
         self.assertEqual(self.calls, []); self.assertTrue(self.H.COMMANDS_PENDING[0])   # e.g. a group added meanwhile
 
+    def test_a_429_in_the_group_sweep_stops_it(self):
+        a = json.load(open(os.path.join(self.R.config.STATE, "access.json")))
+        a["groups"] = {"-100": {}, "-200": {}, "-300": {}}; json.dump(a, open(os.path.join(self.R.config.STATE, "access.json"), "w"))
+        self.answers["chat_member"] = 429
+        self.assertTrue(self.H.set_commands())
+        self.assertEqual(self.calls.count("chat_member"), 1)   # not one per group during Telegram's wait
+        self.assertTrue(self.H.COMMANDS_PENDING[0])
+
+
+class TestMenuRetryThread(unittest.TestCase):
+    def test_the_loop_retries_the_menu_on_its_own_thread_one_at_a_time(self):
+        from cloud.telegram.bot import TelegramBot
+        import threading
+        gate, runs = threading.Event(), []
+        t = TelegramBot.__new__(TelegramBot); t.username, t._menu_retry = "b", None
+        t._retry_menu = lambda: (runs.append(1), gate.wait(5))
+        t._housekeeping(); t._housekeeping()   # returns at once (the watchdog goes on), and no second one while it runs
+        self.assertEqual(len(runs), 1); gate.set(); t._menu_retry.join(2)
+
 
 class TestNoDefaults(unittest.TestCase):
     """No agent and no messaging app is the default: each sign-in and bot records its own."""

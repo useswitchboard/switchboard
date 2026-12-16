@@ -44,6 +44,7 @@ class TelegramBot(Bot):
         self.webhook_path = secrets.token_urlsafe(24)
         self.webhook_secret = secrets.token_urlsafe(24)
         self._menu_avatars = None   # whether the command menu last sent offered /newavatar (_refresh_menu)
+        self._menu_retry = None   # the thread of the loop's last menu retry (_housekeeping): one at a time
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
         super().__init__(bot_id, state_dir, log)
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/telegram/handler.py)
@@ -184,8 +185,13 @@ class TelegramBot(Bot):
         return agent, plat
 
     def _housekeeping(self):
-        if self.username:   # a menu Telegram turned down is sent again (all of it, if the groups' didn't go through); else no call
-            self._refresh_menu(force=self.R.handler.COMMANDS_PENDING[0])
+        """On its own thread, one at a time: a slow Bot API call never holds up the watchdog's router checks."""
+        if not self.username or (self._menu_retry and self._menu_retry.is_alive()): return
+        self._menu_retry = threading.Thread(target=self._retry_menu, daemon=True); self._menu_retry.start()
+
+    def _retry_menu(self):
+        """A menu Telegram turned down is sent again (all of it, if the groups' didn't go through); else no call."""
+        self._refresh_menu(force=self.R.handler.COMMANDS_PENDING[0])
 
     def _refresh_menu(self, force=False):
         """The command menu, sent again only when what it offers changed: /newavatar is there only while the agent's

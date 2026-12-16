@@ -199,16 +199,16 @@ def _run():
     # an agent change sends the menu in the background (never on the setup's path). Telegram turns it down once:
     tg.refuse = {"setMyCommands"}; k = len(last()); t1.set_agent("Claude Duet"); _until(lambda: len(last()) > k); time.sleep(0.2)
     tg.refuse = set()
-    n = len(dm_menu()); t1._housekeeping()   # so the 30-second loop sends it again, without another sign-in
+    n = len(dm_menu()); t1._retry_menu()   # so the 30-second loop sends it again, without another sign-in
     assert len(dm_menu()) > n, "a refused menu wasn't sent again"
     assert not any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]   # Duet's own picture: no /newavatar
-    n = len(dm_menu()); t1._housekeeping(); assert len(dm_menu()) == n   # taken: the loop makes no call
+    n = len(dm_menu()); t1._retry_menu(); assert len(dm_menu()) == n   # taken: the loop makes no call
     # a 429: nothing is sent until its retry_after is over, then the loop sends it
     tg.refuse, tg.retry_after = {"setMyCommands"}, 2
     k = len(last()); t1.set_agent("Claude"); _until(lambda: len(last()) > k); time.sleep(0.2)
     tg.refuse, tg.retry_after = set(), None
-    k = len(last()); t1._housekeeping(); assert len(last()) == k, "sent before Telegram's wait was over"
-    time.sleep(2.1); t1._housekeeping()   # back to Claude: there again, and only the private-chat menu is sent
+    k = len(last()); t1._retry_menu(); assert len(last()) == k, "sent before Telegram's wait was over"
+    time.sleep(2.1); t1._retry_menu()   # back to Claude: there again, and only the private-chat menu is sent
     assert dm_menu() and any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
     assert all("all_private_chats" in p.get("scope", "") for p in last()[k:])
     # a restart (a deploy): the first menu the bot sends is already its agent's, never one without /newavatar
@@ -216,7 +216,7 @@ def _run():
     tg.refuse = {"setMyCommands"}   # and Telegram turns its first menu down: the loop sends all of it, groups' too
     t1 = app.start_telegram_bot("2001")
     _until(lambda: len(dm_menu()) > n); tg.refuse = set()
-    k = len(last()); t1._housekeeping()
+    k = len(last()); t1._retry_menu()
     assert any("all_group_chats" in p.get("scope", "") for p in last()[k:]), last()[k:]
     assert all(any(c["command"] == "newavatar" for c in m) for m in dm_menu()[n:]), dm_menu()[n:]
     # approving the sign-in names the bot after its agent and sets its picture

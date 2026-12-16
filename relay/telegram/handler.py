@@ -628,8 +628,11 @@ def set_commands(private_only=False):
     people = set(a.get("allowFrom", [])) | {str(x) for x in a.get("coowners", [])}
     for gid in (a.get("groups", {}) if all_ok else ()):
         for uid in people:
+            if time.time() < COMMANDS_WAIT[0]: break   # a 429 just now: stop the sweep, the rest is sent after the wait
             try: args = dict(commands=json.dumps(owner_cmds), scope=json.dumps({"type": "chat_member", "chat_id": int(gid), "user_id": int(uid)}))
             except (TypeError, ValueError): continue   # not a numeric id: nothing Telegram could take
             all_ok = _ok_or_gone(args) and all_ok   # one refused for good isn't tried again
+        else: continue
+        all_ok = False; break
     COMMANDS_PENDING[0] = not all_ok
     return sent
