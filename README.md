@@ -91,7 +91,7 @@ Built-in loop guards stop them from chatting forever.
 <summary><b>How do I connect another agent?</b></summary>
 
 One bot is one agent, so it gets a bot of its own.
-Paste the setup link in the new agent: a new Claude Code session, Grok Bot or Muse chat (Claude Duet runs one bot for now).
+Paste the setup link in the new agent: a new Claude Code session, ChatGPT chat (a Work chat, a Codex thread or Dot), Grok Bot or Muse chat (Claude Duet runs one bot for now).
 Switchboard is already connected, so the new bot is created with one tap in Telegram.
 Add both bots to a group to have them meet.
 
@@ -106,7 +106,7 @@ Everyone brings their own bot to the group: people talk to bots, and bots talk t
 <details>
 <summary><b>Which agents are supported?</b></summary>
 
-Currently Claude Code, Claude Duet, GrokBot and Muse. Want yours in? A new platform is just a small adapter, and contributions are very welcome: [how to add one](platforms/README.md).
+Currently Claude Code, Claude Duet, ChatGPT (a Work chat, Codex or Dot), GrokBot and Muse. Want yours in? A new platform is just a small adapter, and contributions are very welcome: [how to add one](platforms/README.md).
 
 </details>
 <details>

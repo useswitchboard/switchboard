@@ -1,5 +1,5 @@
 """WhatsApp in: one long-poll loop per agent key (GET /updates), and each message turned into the same events
-the Telegram handler emits, so every platform (Claude, GrokBot, Muse) works unchanged.
+the Telegram handler emits, so every platform (Claude, ChatGPT, GrokBot, Muse) works unchanged.
 
 Event fields on WhatsApp: chat_id = the agent's numeric id, from = the person's profile name, text, message_id =
 the wamid, messenger = "whatsapp". Media: image_file_id (photos, stickers) or file_id + file_name + file_type +

@@ -193,7 +193,7 @@ class Bot:
                           set_group_photo=self.t_set_group_photo)
         self.grok = Grok(self, _RewritingLoader)
         self.grok_funcs = self.grok.funcs()
-        self.agent = None          # "Claude", "Grok Bot" or "Muse" once a sign-in approved this bot; see set_agent
+        self.agent = None          # "Claude", "ChatGPT", "Grok Bot" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dot); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
@@ -426,7 +426,7 @@ class Bot:
 
     # ------------------------------------------------------------ ready = the agent finished setting up
     def ready(self):
-        """Claude: router_setup was called. Grok Bot: its router routine's webhook is set. Muse: its hooks are set."""
+        """Claude and ChatGPT: router_setup was called. Grok Bot: its router routine's webhook is set. Muse: its hooks are set."""
         return bool(self.R.router.config_().get("session_id")) or self.grok.active() or self.muse.ready()
 
     def reconnect(self):
@@ -529,7 +529,7 @@ class Bot:
         if self.agent:
             return (f"⏳ Almost there: go back to Claude and say: done. "   # Claude Code or Duet: one sign-in for both
                     "I'll message you here when I'm ready.")
-        return ("⏳ I'm not set up yet. Connect me to Claude, Grok Bot or Muse first (the Switchboard manager bot has the steps); "
+        return ("⏳ I'm not set up yet. Connect me to Claude, ChatGPT, Grok Bot or Muse first (the Switchboard manager bot has the steps); "
                 "I'll message you here when I'm ready.")
 
     def _not_ready_reply(self, u):

@@ -165,7 +165,7 @@ def answer(items, send_text=None):
 
 
 def remember_reply(target, text):
-    """A reply joins its chat's history (Claude, Duet and Grok Bot; Muse keeps its own)."""
+    """A reply joins its chat's history (Claude, Duet, ChatGPT and Grok Bot; Muse keeps its own)."""
     if not agent_id(): return
     from relay import history
     try: history.remember(state.resolve(str(target)), "you", text)

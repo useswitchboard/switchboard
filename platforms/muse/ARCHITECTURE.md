@@ -59,18 +59,18 @@ A Muse has its own Linux computer, a shell (`muse.exec`) and **hooks**: bash scr
 
 ## Session model
 
-| | Claude | GrokBot | Muse |
-|---|---|---|---|
-| Router | none: the bot's one session gets every chat | none: the bot's one webhook routine gets every chat | none: the bot's one hook gets every chat; the bell wakes a worker |
-| Owner's DM | the bot's session | the routine, like any chat | a hook worker, like any chat |
-| One per chat | none: one session answers every chat, with each one's history | none: one routine answers every chat; a fresh run per wake, with the chat's history | none: one hook answers every chat; a fresh worker per wake, with each chat's history |
-| Event in | `next_events` → an `ANSWER` block | the cloud POSTs the `ANSWER` block to the routine | the cloud writes `muse/q/<lane>/`, the bell wakes a worker, which runs `SB take` |
-| New chat | nothing to set up | nothing to set up | nothing to set up |
-| Reply out | the connector's `send` tool | the connector's `send` tool | `SB send` (Muse has no MCP) |
-| `/new` | the cloud clears the chat's history | the cloud clears the chat's history | the cloud clears the chat's history. Muse's own memory still spans all its chats, so it may recall things |
-| `/stop` | a `STOP <key>` line; the relay drops what the session still sends there | the relay drops what a running wake still sends there | the cloud drops the chat's waiting events; the relay drops anything a running worker still sends for it |
-| `/status` | the relay answers | the cloud answers | the cloud answers |
-| Removed from a group | the cloud forgets its history | the cloud forgets its history | the cloud forgets its history and waiting events |
+| | Claude | ChatGPT | GrokBot | Muse |
+|---|---|---|---|---|
+| Router | none: the bot's one session gets every chat | none: the bot's one chat gets every chat | none: the bot's one webhook routine gets every chat | none: the bot's one hook gets every chat; the bell wakes a worker |
+| Owner's DM | the bot's session | the bot's chat | the routine, like any chat | a hook worker, like any chat |
+| One per chat | none: one session answers every chat, with each one's history | none: one chat answers every chat, with each one's history | none: one routine answers every chat; a fresh run per wake, with the chat's history | none: one hook answers every chat; a fresh worker per wake, with each chat's history |
+| Event in | `next_events` → an `ANSWER` block | a `bot.message` event wakes the chat (a Codex thread loops), then `next_events` → an `ANSWER` block | the cloud POSTs the `ANSWER` block to the routine | the cloud writes `muse/q/<lane>/`, the bell wakes a worker, which runs `SB take` |
+| New chat | nothing to set up | nothing to set up | nothing to set up | nothing to set up |
+| Reply out | the connector's `send` tool | the connector's `send` tool | the connector's `send` tool | `SB send` (Muse has no MCP) |
+| `/new` | the cloud clears the chat's history | the cloud clears the chat's history | the cloud clears the chat's history | the cloud clears the chat's history. Muse's own memory still spans all its chats, so it may recall things |
+| `/stop` | a `STOP <key>` line; the relay drops what the session still sends there | a `STOP <key>` line; the relay drops what the chat still sends there | the relay drops what a running wake still sends there | the cloud drops the chat's waiting events; the relay drops anything a running worker still sends for it |
+| `/status` | the relay answers | the relay answers | the cloud answers | the cloud answers |
+| Removed from a group | the cloud forgets its history | the cloud forgets its history | the cloud forgets its history | the cloud forgets its history and waiting events |
 
 Latency: the hooks poll every 5 s, a worker starts a few seconds after a wake, then it takes one agent turn. The relay's 👀 and typing indicator cover the wait.
 

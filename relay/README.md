@@ -7,7 +7,7 @@ Switchboard's messaging core, shared by every platform: all the Telegram (and Wh
 | `config.py` | Settings from the environment, and the state dir (`RELAY_STATE_DIR`, default: the repo; the cloud gives each bot its own). |
 | `telegram.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…. |
 | `access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
-| `identity.py` | The bot's name and avatar on first setup and when its agent changes. A name its owner chose always stays; an agent's own name (a Muse's, a Grok Bot's) replaces only ours. The generator is `platforms/<id>/avatar.py`, loaded through `avatar.py`. |
+| `identity.py` | The bot's name and avatar on first setup and when its agent changes. A name its owner chose always stays; an agent's own name (a Muse's, a Grok Bot's, Dot's) replaces only ours. The generator is `platforms/<id>/avatar.py`, loaded through `avatar.py`. |
 | `events.py` | Where events go: a sink the cloud sets for each bot. |
 | `share.py` | Get your own: says how to get a Switchboard agent where people meet one that isn't theirs (profile text, group welcome and `/help`, a stranger's DM). `RELAY_SHARE=0` turns it off. |
 | `handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |

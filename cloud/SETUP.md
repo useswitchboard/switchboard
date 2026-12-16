@@ -75,8 +75,10 @@ Show the person this, and stop:
 > Switchboard works with **Claude** (in a Claude Code cloud session, or Claude Duet), **ChatGPT** (a Work chat, a Codex thread, or Dot: paste this link there, and it walks you through adding the connector), **Grok Bot** or **Muse** (for Muse, just paste this link in a new Muse chat).
 > 1. Add the connector, and sign in with Telegram (you get a new bot) or WhatsApp (you paste your WhatsApp agent's key).
 >    **Claude:** [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}), then Connect.
+>    **ChatGPT:** open https://chatgpt.com/plugins → **Add** → **Add custom MCP server**, name `Switchboard Chat`, server URL `{{CONNECTOR}}`, tick "I understand", tap **Create as a plugin**, and follow the steps there.
 >    **Grok Bot:** ask it to add the custom connector `{{CONNECTOR}}`, then tap Connect.
 > 2. **Claude:** paste this link in a Claude Code cloud session (claude.ai/code). Claude will ask to add `MCP_TOOL_TIMEOUT=2400000` to the environment: tap **Update environment**, then start a new session and paste the link again.
+>    **ChatGPT:** in a Work chat or a Codex thread, say **@Switchboard Chat Start Switchboard**; in Dot, say **start listening**.
 >    **Grok Bot:** paste this link in Grok Bot.
 
 ## 6. Claude Duet: answer the bot yourself

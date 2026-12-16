@@ -19,7 +19,7 @@ def own_avatar():
 
 def own_name():
     """The bot's name: RELAY_BOT_NAME, else name.txt in the relay's state dir (an agent's own name, such as the one its
-    owner gave a Muse), else the platform's name ("Claude", "GrokBot", "Muse")."""
+    owner gave a Muse), else the platform's name ("Claude", "ChatGPT", "GrokBot", "Muse")."""
     name = os.environ.get("RELAY_BOT_NAME", "").strip()
     if not name:
         try:

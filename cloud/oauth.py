@@ -23,7 +23,7 @@ Which agent: Grok Bot's connector registers Cursor's callback, and ChatGPT's (Co
 dynamic registration; its setup prompt names the resource <public>/muse, so its tokens are marked "muse" and work on
 the /muse endpoints (cloud/muse.py). A refreshed token keeps its agent.
 
-Log in with WhatsApp (Claude and Grok Bot; Muse is built into WhatsApp): WhatsApp has no manager bot, so the page also
+Log in with WhatsApp (Claude, ChatGPT and Grok Bot; Muse is built into WhatsApp): WhatsApp has no manager bot, so the page also
 shows an 8-digit code. Sent to your agent in WhatsApp, the agent names the app and its host, and the owner's "yes" reply
 is the approval (cloud/wa_bot.py). It binds the token to that agent's tenant.
 Only an agent's creator can write to it, so the code's sender owns the agent. A tenant gets a few wrong codes per
@@ -772,7 +772,7 @@ class OAuth:
 
     def approve_code(self, code, bot_id, user):
         """A WhatsApp agent's creator sent a sign-in code to it: approve that sign-in for this tenant. Returns the agent
-        ("Claude", "Grok Bot", "Muse") the sign-in was for, or None (no such code, too many wrong ones, or this tenant
+        ("Claude", "ChatGPT", "Grok Bot", "Muse") the sign-in was for, or None (no such code, too many wrong ones, or this tenant
         already answers another agent)."""
         now, bot_id = time.time(), str(bot_id)
         tries = [t for t in self.wa_tries.get(bot_id, []) if t > now - LOGIN_TTL]
