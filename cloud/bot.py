@@ -1153,7 +1153,7 @@ NEXT_EVENTS_TOOL = {
         "wait_s": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX},
         "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
     "title": "Wait for Telegram events",
-    "annotations": {"title": "Wait for Telegram events", "readOnlyHint": False, "destructiveHint": False}}
+    "annotations": {"title": "Wait for Telegram events", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
 WAKE_DUET_TOOL = {
     "name": "wake_duet",
@@ -1165,7 +1165,7 @@ WAKE_DUET_TOOL = {
         "project": {"type": "string", "description": "Claude Duet's project id (chan_…), once you found it: remembered from then on"},
         "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
     "title": "Wake Claude Duet",
-    "annotations": {"title": "Wake Claude Duet", "readOnlyHint": False, "destructiveHint": False}}
+    "annotations": {"title": "Wake Claude Duet", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
 WAIT_DOT_TOOL = {
     "name": "wait_dot",
@@ -1175,7 +1175,7 @@ WAIT_DOT_TOOL = {
                    "messages themselves: Dot fetches them with next_events once your task's finishing wakes it.",
     "inputSchema": {"type": "object", "properties": {}},
     "title": "Wait for Telegram (Dot's waiter)",
-    "annotations": {"title": "Wait for Telegram (Dot's waiter)", "readOnlyHint": False, "destructiveHint": False}}
+    "annotations": {"title": "Wait for Telegram (Dot's waiter)", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
 SET_GROUP_PHOTO_TOOL = {
     "name": "set_group_photo",
@@ -1185,7 +1185,7 @@ SET_GROUP_PHOTO_TOOL = {
         "chat": {"type": ["string", "integer"], "description": "the group's chat id"},
         "png_base64": {"type": "string", "description": "the image file, base64-encoded (512×512 is plenty)"}}},
     "title": "Set the group photo",
-    "annotations": {"title": "Set the group photo", "readOnlyHint": False, "destructiveHint": True}}
+    "annotations": {"title": "Set the group photo", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True}}
 
 
 def events_name():

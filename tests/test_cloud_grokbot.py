@@ -136,7 +136,7 @@ class TestCloudGrokBot(unittest.TestCase):
         init = _mcp(base, tok, "initialize", {"protocolVersion": "2025-11-25"})["result"]["instructions"]
         self.assertIn("Grok Bot", init); self.assertNotIn("ROUTER:", init)
         tools = _mcp(base, tok, "tools/list")["result"]["tools"]; names = {x["name"] for x in tools}
-        self.assertTrue(all(x.get("title") and "readOnlyHint" in x["annotations"] for x in tools))
+        self.assertTrue(all(x.get("title") and all(h in x["annotations"] for h in ("readOnlyHint", "destructiveHint", "openWorldHint")) for x in tools))
         self.assertEqual(names, {"send", "progress", "skip", "claim", "edit", "react", "fetch_image", "fetch_file",
                                  "set_group_description", "prompt", "webhook_key", "set_router_webhook", "identity", "bots", "add_bot"})
         self.assertTrue(all("bot" in x["inputSchema"]["properties"] for x in tools if x["name"] not in ("bots", "add_bot")))

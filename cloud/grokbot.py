@@ -233,11 +233,11 @@ TOOLS = [
 ACCOUNT_TOOLS = [
     {"name": "bots", "description": "Your Telegram bots on this connector: BOT {\"bot\", \"state\", \"connected\"} lines "
      "(state \"live\": a Grok Bot's routine answers it; \"free\": none yet), or NO_BOT.", "inputSchema": _S(),
-     "title": "List your bots", "annotations": {"title": "List your bots", "readOnlyHint": True}},
+     "title": "List your bots", "annotations": {"title": "List your bots", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
     {"name": "add_bot", "description": "A new Telegram bot for this Grok Bot, without signing in again. No arguments: CREATE "
      "{\"link\", \"request\"} (the person taps the link in Telegram). Then call it with request to wait: ADDED @bot, "
      "WAITING (call again) or EXPIRED.", "inputSchema": _S(request=_str),
-     "title": "Add a bot", "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False}},
+     "title": "Add a bot", "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
 ]
 
 _W, _O, _R = (False, False), (False, True), (True, False)   # write, overwrite, read-only (see relay/server.py ANNOTATIONS)
@@ -247,7 +247,7 @@ for _t in TOOLS:
         "set_router_webhook": ("Set the routine's webhook", _O),
         "identity": ("Set the bot's name and picture", _O)}[_t["name"]]
     _t["title"] = _title
-    _t["annotations"] = {"title": _title, "readOnlyHint": True} if _ro else {"title": _title, "readOnlyHint": False, "destructiveHint": _dst}
+    _t["annotations"] = {"title": _title, "readOnlyHint": _ro, "destructiveHint": _dst, "openWorldHint": False}   # all within the user's own bot
 
 INSTRUCTIONS = """Switchboard connects a Telegram bot to Grok Bot. One bot is one agent: Switchboard Cloud receives every message to the bot and wakes your one webhook routine, which answers every chat of the bot through this connector's send tool.
 Setup: when the user asks to set up Switchboard, call this connector's prompt tool with name "setup" and follow what it returns.

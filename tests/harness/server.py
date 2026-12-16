@@ -116,7 +116,7 @@ TOOLS = list(TOOLS)
 TOOLS.insert(next(i for i, t in enumerate(TOOLS) if t["name"] == "claim"), annotate([
     {"name": "start_polling", "description": "Make this server the bot's single Telegram poller. The router calls it once at setup, and again when wait.py "
      "says the relay stopped. Returns 'polling' (started now), 'already polling', or why it can't poll. Never call it from any other session.",
-     "inputSchema": {"type": "object", "properties": {}}}], {"start_polling": ("Start receiving Telegram messages", (False, False))})[0])
+     "inputSchema": {"type": "object", "properties": {}}}], {"start_polling": ("Start receiving Telegram messages", (False, False), False)})[0])
 ROUTER_TOOLS = ("start_polling", "router_setup")
 FUNCS = dict(FUNCS, start_polling=lambda: start_poller(explicit=True))
 

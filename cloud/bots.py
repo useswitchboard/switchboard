@@ -49,7 +49,7 @@ BOTS_TOOL = {
     "inputSchema": {"type": "object", "properties": {
         "session_id": {"type": "string", "description": "this session's id (from get_session), so its own bot shows as \"this\""}}},
     "title": "List your bots",
-    "annotations": {"title": "List your bots", "readOnlyHint": True, "destructiveHint": False}}
+    "annotations": {"title": "List your bots", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}}
 
 ADD_BOT_TOOL = {
     "name": "add_bot",
@@ -62,7 +62,7 @@ ADD_BOT_TOOL = {
         "request": {"type": "string", "description": "the request id from CREATE or CONFIRM: wait for it"},
         "agent": {"type": "string", "description": "\"duet\" if you are Claude Duet: the new bot is named Claude Duet"}}},
     "title": "Add a bot",
-    "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False}}
+    "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
 ACCOUNT_TOOLS = ("bots", "add_bot")
 
