@@ -1,6 +1,6 @@
 # The relay (`relay/`)
 
-Switchboard's messaging core, shared by every platform: all the Telegram (and WhatsApp) logic, the reply tools, and the Claude router's planner. Switchboard Cloud runs one copy of it per bot ([cloud/bot.py](../cloud/bot.py)) and exposes its tools through the cloud's MCP connector ([cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md)). Stdlib only; never prints or logs the bot token. Each platform's own event sink and helpers live in `platforms/<id>/run/`.
+Switchboard's messaging core, shared by every platform: each messaging app's logic (Telegram, WhatsApp), the reply tools, and the Claude router's planner. Switchboard Cloud runs one copy of it per bot ([cloud/bot.py](../cloud/bot.py)) and exposes its tools through the cloud's MCP connector ([cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md)). Stdlib only; never prints or logs the bot token. Each platform's own event sink and helpers live in `platforms/<id>/run/`.
 
 | Module | What it does |
 |---|---|
@@ -115,7 +115,7 @@ The relay's own settings, read from its environment. You don't set any of them: 
 | `RELAY_CA_BUNDLE` | CA file for proxied environments. Default: `/root/.ccr/ca-bundle.crt` if it exists. |
 | `TELEGRAM_API_BASE` | Bot API base URL. Default `https://api.telegram.org`. Only the tests change it, to point at a fake API. |
 
-Telegram sends each bot's updates to the server by webhook (`cloud/bot.py`).
+Telegram sends each bot's updates to the server by webhook (`cloud/telegram_bot.py`).
 
 ## Event format
 

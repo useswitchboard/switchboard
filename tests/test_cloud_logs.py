@@ -32,7 +32,7 @@ class TestLogs(unittest.TestCase):
 
     def test_each_telegram_update_is_logged_by_kind_and_age_only(self):
         load_app("cloud_app_logs_updates")
-        from cloud.bot import update_line
+        from cloud.telegram_bot import update_line
         now = 1_000_000
         start = {"update_id": 7, "message": {"date": now - 95, "chat": {"id": 42, "type": "private"},
                                              "from": {"id": 42, "first_name": "Ann", "username": "ann"}, "text": "/start@bot x"}}

@@ -1,0 +1,328 @@
+"""A Telegram bot: one bot the person made in BotFather, in the shared Switchboard Cloud process (cloud/bot.py has
+what every app's bot shares). What only Telegram does:
+* Messages come by webhook (POST /tg/<bot>/<path>, checked against its secret token), one update at a time.
+* The bot sets itself up through the Bot API: its commands, group privacy off, its name and picture for its agent.
+* It can write first only to someone who started it, so its notes to its creator retry for a while.
+* Its token can change (BotFather): set_token points the webhook at the new one.
+"""
+import json, os, re, secrets, sys, threading, time, traceback
+
+from cloud import analytics
+from cloud.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR,
+                       GROK_AVATAR, READY_FILE, Bot, load_relay)
+
+_COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
+
+
+def _tg_error(e):
+    """Telegram's own reason for a refused call (e.g. "Forbidden: bot can't initiate conversation with a user")."""
+    try: return json.load(e).get("description") or type(e).__name__
+    except Exception: return f"{type(e).__name__}: {str(e)[:120]}"
+
+
+def update_line(u, ready, now=None):
+    """One log line per Telegram update: its kind, the chat type, the command if it is one, how long after it was sent
+    it reached us, and whether the agent was set up. Never the text or who sent it. A late update (say a /start that
+    Telegram held until our webhook was set) shows up as its age."""
+    kind = next((k for k in u if k != "update_id"), "?")
+    obj = u.get(kind) if isinstance(u.get(kind), dict) else {}
+    m = obj.get("message") if kind == "callback_query" else obj
+    m = m if isinstance(m, dict) else {}
+    parts = [x for x in ((m.get("chat") or {}).get("type"),) if x]
+    cmd = _COMMAND.match(m.get("text") or "") if kind == "message" else None
+    if cmd: parts.append(cmd.group(0))
+    sent = m.get("edit_date") or m.get("date") if kind != "callback_query" else None
+    age = f", {int((now if now is not None else time.time()) - sent)}s old" if isinstance(sent, (int, float)) else ""
+    return (f"update {u.get('update_id', '?')}: {kind}" + (f" ({', '.join(parts)})" if parts else "") + age
+            + ("" if ready else ", agent not set up yet"))
+
+class TelegramBot(Bot):
+    APP = "telegram"
+
+    def __init__(self, bot_id, token, state_dir, log):
+        self._token = token
+        self.webhook_path = secrets.token_urlsafe(24)
+        self.webhook_secret = secrets.token_urlsafe(24)
+        super().__init__(bot_id, state_dir, log)
+        self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/telegram_handler.py)
+
+    def _load_relay(self, state_dir):
+        return load_relay(self.id, self._token, state_dir)
+
+    def start(self, public):
+        R = self.R
+        self.public = public
+        os.makedirs(R.config.TYP, exist_ok=True)
+        threading.Thread(target=R.messenger.typing_loop, daemon=True).start()
+        # what a webhook update needs first: who we are (group @mentions) and where Grok Bot's or Muse's events go
+        R.handler.init_bot()
+        self._own_by_creator()
+        self.grok.start()
+        self.muse.start()
+        self._legacy_update()
+        self.username = (R.messenger.call("getMe").get("result") or {}).get("username")
+        # then the webhook, before the slow setup below: a new bot's first /start comes seconds after it's created
+        r = R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
+                            allowed_updates="[]")
+        self.log("started @", self.username, "setWebhook:", r.get("ok"), r.get("description", ""))
+        self._privacy_off()
+        R.handler.set_commands(); R.share.ensure_profile()
+        threading.Thread(target=self._joins_loop, daemon=True).start()
+        threading.Thread(target=self._watchdog_loop, daemon=True).start()
+
+    def _own_by_creator(self):
+        """A bot we created for someone is theirs from the start: no claim step, so their first DM (the /start Telegram
+        sends, or a "hi") goes to the agent instead of being spent on "You're now this bot's owner"."""
+        try:
+            creator = self.creator_fn()
+            if creator and not self.owner():
+                self.R.handler.make_owner(creator, commands=False); self.log("owner set to its creator")
+        except Exception as e:
+            self.log("setting the owner failed:", type(e).__name__, str(e)[:200])
+
+    def _privacy_off(self):
+        """Privacy mode off, so @mentions and smart mode work in groups, and Bot-to-Bot Communication Mode on, so it
+        hears other bots there (two agents in one group): the bot sets both on itself (setMySettings), no BotFather
+        needed. Privacy only when getMe says it's on; bot-to-bot once (getMe doesn't report it). Groups the bot was in
+        before keep the old privacy mode until it's re-added (Telegram's rule)."""
+        try:
+            me = self.R.messenger.call("getMe").get("result") or {}
+            talk = self.R.state.read_json("settings.json", {}).get("bots_talk")
+            params = {**({"can_read_all_group_messages": "true"} if me.get("can_read_all_group_messages") is False else {}),
+                      **({} if talk else {"can_communicate_with_bots": "true"})}
+            if params:
+                r = self.R.messenger.call("setMySettings", **params)
+                self.log("group settings", ", ".join(params), r.get("ok"), r.get("description", ""))
+                if r.get("ok") and not talk:
+                    with self.R.state.editing("settings.json") as st: st["bots_talk"] = True
+        except Exception as e:
+            self.log("group settings failed:", type(e).__name__, str(e)[:200])
+
+    def stop(self):
+        self.stopped = True
+        try: self.R.messenger.call("deleteWebhook")
+        except Exception: pass
+
+    def set_token(self, token, public):
+        """The owner made a new token (the old one stops working): use it from now on, and point the webhook here with
+        it. The relay copy keeps its state. True when the token was new."""
+        C = self.R.config
+        old, old_api = C.TOKEN, C.API
+        if not token or token == old: return False
+        new_api = f"{C.BASE}/bot{token}/"
+        # relay modules took the token by value (from .config import TOKEN, API): every copy of this bot's
+        for m in list(sys.modules.values()) + [self.W, self.grok.P]:
+            v = getattr(m, "__dict__", None) or {}
+            if v.get("TOKEN") == old: m.TOKEN = token
+            if v.get("API") == old_api: m.API = new_api
+        r = self.R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
+                                 allowed_updates="[]")
+        self.log("new token; setWebhook:", r.get("ok"), r.get("description", ""))
+        return True
+
+    def session_title(self):
+        """The title the bot's Claude Code session gives itself: "Telegram <the bot's name> (@bot)"."""
+        try: name = (self.R.messenger.call("getMe").get("result") or {}).get("first_name") or ""
+        except Exception: name = ""
+        return f"Telegram {name} ({self.handle()})" if name else f"Telegram {self.handle()}"
+
+    def _joins_loop(self):
+        while not self.stopped:
+            try:
+                with self.update_lock: self.R.handler.flush_joins()
+            except Exception:
+                self.log("flush_joins failed:", traceback.format_exc(limit=2))
+            time.sleep(5)
+
+    def set_agent(self, agent):
+        """Give this tenant's relay copy the agent's platform, and the bot that agent's name and picture (once per
+        agent: the relay's own owner-claim setup then leaves them alone). Grok Bot, Duet and ChatGPT use their own
+        mark, never a generated picture; Claude gets the relay's generated Claude avatar."""
+        if agent == "Claude" and self.duet(): agent = DUET   # Duet signs in as Claude; its router_setup says it's Duet
+        if agent == "ChatGPT" and self.chatgpt_kind(): agent = self.chatgpt_name()   # likewise ChatGPT (Work), Codex, Dot
+        plat = AGENT_PLATFORM.get(agent)
+        if not plat: return
+        self.agent = agent
+        I = self.R.identity
+        I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
+        own = {"duet": DUET_AVATAR, "chatgpt": CHATGPT_AVATAR, "codex": CODEX_AVATAR, "dot": DOT_AVATAR}.get(plat)
+        if plat in ("grokbot", "dot"):   # its own picture (uploaded from a one-time link), else the platform's
+            fallback = GROK_AVATAR if plat == "grokbot" else DOT_AVATAR
+            I.own_avatar = lambda: self._own_avatar() or fallback
+            I.set_avatar = lambda force_generate=False: self._upload_photo(open(I.own_avatar(), "rb").read())
+        elif own:   # its own picture, never a generated one
+            I.own_avatar = lambda: own
+            I.set_avatar = lambda force_generate=False: self._upload_photo(open(own, "rb").read())
+        elif plat == "muse":   # the Muse's own picture (SB identity saves it), as it is: never fitted, never generated
+            I.own_avatar = self._own_avatar
+            I.set_avatar = lambda force_generate=False: (lambda p: self._upload_photo(open(p, "rb").read()) if p else None)(self._own_avatar())
+        else:   # back from Duet to Claude: the relay's own (generated) avatar again
+            I.own_avatar, I.set_avatar = self._own_avatar, self._set_avatar
+        with self.update_lock:
+            a = self.R.access.load()
+            if a.get("identity_platform") == plat: return
+            if a.get("identity_platform"):   # another agent now: the last one's own name and picture aren't this one's
+                for f in ("name.txt", "avatar.png"):
+                    try: os.remove(os.path.join(self.dir, f))
+                    except OSError: pass
+            I.setup_identity(a, force=True)
+            a = self.R.access.load(); a["identity_platform"] = plat; self.R.access.save(a)
+        self.log("identity set for", agent)
+
+    def _upload_photo(self, data):
+        """setMyProfilePhoto with the picture as it is (relay's set_avatar would fit it to a black circle)."""
+        import urllib.request
+        b = "----sb" + secrets.token_hex(8)
+        body = (f'--{b}\r\nContent-Disposition: form-data; name="photo"\r\n\r\n' + json.dumps({"type": "static", "photo": "attach://pic"}) + "\r\n").encode()
+        ext, mime = ("jpg", "jpeg") if data[:3] == b"\xff\xd8\xff" else ("png", "png")
+        body += f'--{b}\r\nContent-Disposition: form-data; name="pic"; filename="avatar.{ext}"\r\nContent-Type: image/{mime}\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
+        try:
+            req = urllib.request.Request(self.R.config.API + "setMyProfilePhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
+            with urllib.request.urlopen(req, timeout=60, context=self.R.config.CTX) as r: r.read()
+            return data
+        except Exception as e:
+            self.log("setMyProfilePhoto failed:", type(e).__name__); return None
+
+    def became_ready(self):
+        """The agent just finished its setup: tell the creator, once (also across restarts)."""
+        st = self.R.state
+        with st.editing(READY_FILE) as r:
+            if r.get("notified"): return
+            r["notified"] = int(time.time())
+        self.log("agent set up: bot is ready")
+        told = set()   # said by the bot itself: to who wrote to it while connecting, and to its creator
+        creator = self.creator_fn()
+        for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
+            try:
+                self.R.messenger.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {DUET if self.duet() else (self.agent or 'Your agent')} is listening: say hi!")
+                told.add(str(chat)); self.log(f"ready notice to {chat}: sent")
+            except Exception as e:   # mostly "bot can't initiate conversation": they never started it (the manager tells them)
+                self.log(f"ready notice to {chat} failed: {_tg_error(e)}")
+            if creator and chat == str(creator):
+                analytics.capture("sb_ready_notice", analytics.person(creator), {"bot_id": str(self.id), "ok": chat in told,
+                                                                                 "platform": analytics.platform_of(self.agent)})
+        self.waiting.clear()
+        if self.on_ready:
+            try: self.on_ready(self, told)
+            except Exception: self.log("on_ready failed:", traceback.format_exc(limit=2))
+
+    def _first_steps(self, u):
+        """Onboarding steps the bot sees itself, logged once each like the manager bot's (oauth.py step): its owner's
+        first message once it's set up, and the first group it's added to. Ids only."""
+        if not self.ready(): return
+        m, mc = u.get("message") or {}, u.get("my_chat_member") or {}
+        uid = self.owner() or self.creator_fn()
+        if (m.get("chat") or {}).get("type") == "private" and uid and str((m.get("from") or {}).get("id")) == str(uid):
+            step, who = "first_dm", uid
+        elif (mc.get("chat") or {}).get("type") in ("group", "supergroup") and \
+                (mc.get("new_chat_member") or {}).get("status") in ("member", "administrator"):
+            step, who = "first_group", (mc.get("from") or {}).get("id")
+        else: return
+        with self.R.state.editing(READY_FILE) as r:
+            if r.get(step): return
+            r[step] = int(time.time())
+        what = "first message to the bot" if step == "first_dm" else "added the bot to a group"
+        self._log(f"onboard {who} [{self.id}]: {what}")
+        analytics.onboard_step(who, what, self.id)
+
+    def _private_dm(self, u):
+        m = u.get("message") or {}
+        if (m.get("chat") or {}).get("type") != "private" or (m.get("from") or {}).get("is_bot"): return None
+        return m
+
+    def _reconnecting_note(self, u):
+        """While reconnecting: the message is taken (the new router gets it); say once per chat what's going on."""
+        m = self._private_dm(u)
+        if not m: return
+        with self.gen_lock:   # webhooks run in parallel: check and note in one step
+            if m["chat"]["id"] in self.waiting: return
+            self.waiting.add(m["chat"]["id"])
+        self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=(
+            f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in Claude "
+            "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
+
+    def setting_up_note(self, tries=8, every=3):
+        """A new bot, connected from an agent's sign-in, that the agent is still setting up: it tells its creator so
+        itself, without waiting for their /start (one sent in the seconds before our webhook is set never reaches us).
+        Telegram lets it write only once they started it, so it tries for a short while."""
+        creator = str(self.creator_fn() or "")
+        if not creator: return
+        for i in range(tries):
+            if i: time.sleep(every)
+            with self.gen_lock:
+                if self.ready() or self.stopped or creator in self.noted: return
+            try: self.R.messenger.call("sendMessage", chat_id=creator, text=self._not_ready_text())
+            except Exception: continue   # mostly "bot can't initiate conversation": they haven't started it yet
+            with self.gen_lock: self.noted.add(creator); self.waiting.add(creator)
+            self.log("setting-up note sent"); return
+
+    def _not_ready_text(self):
+        if self.agent == "Grok Bot":
+            return "⏳ Grok Bot is setting me up. It takes about a minute: I'll message you here when I'm ready."
+        if self.agent == "Muse":
+            return ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
+                    "I'll message you here when I'm ready.")
+        if self.agent in CHATGPT_AGENTS:   # its sign-in ends in ChatGPT's Plugins page, not in a chat waiting for "done"
+            return ("⏳ Almost there: in ChatGPT, open a Work chat (or Dot) and say: Start Switchboard. "
+                    "I'll message you here when I'm ready.")
+        if self.agent:
+            return ("⏳ Almost there: go back to Claude and say: done. "   # Claude Code or Duet: one sign-in for both
+                    "I'll message you here when I'm ready.")
+        return ("⏳ I'm not set up yet. Connect me to Claude, ChatGPT, Grok Bot or Muse first (the Switchboard manager bot has the steps); "
+                "I'll message you here when I'm ready.")
+
+    def _not_ready_reply(self, u):
+        """Before the agent is set up, nothing would answer: say so in DMs instead of taking the message."""
+        m = self._private_dm(u)
+        if not m: return
+        with self.gen_lock:   # the bot already said so on its own (setting_up_note): once is enough
+            if str(m["chat"]["id"]) in self.noted: return
+        with self.gen_lock: self.noted.add(str(m["chat"]["id"]))   # so setting_up_note doesn't say it again
+        text = self._not_ready_text()
+        self.waiting.add(m["chat"]["id"])
+        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text)
+        self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
+
+    def webhook(self, headers, body):
+        if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403
+        try: u = json.loads(body)
+        except ValueError: return 400
+        try: self.log(update_line(u, self.ready()))
+        except Exception: pass   # a log line must never cost an update
+        try: self._first_steps(u)
+        except Exception: pass
+        if not self.ready():
+            try: self._not_ready_reply(u)
+            except Exception: self.log("not-ready reply failed:", traceback.format_exc(limit=2))
+            return 200
+        if self.reconnecting():
+            try: self._reconnecting_note(u)
+            except Exception: self.log("reconnecting note failed:", traceback.format_exc(limit=2))
+        try:
+            with self.update_lock:
+                self.R.handler.migrations_first([u])
+                self.R.handler.handle(u)
+        except self.R.events.DeliveryError as e:
+            self.log("event delivery failed, Telegram will retry:", e); return 500
+        except Exception:
+            self.log("update failed:", traceback.format_exc(limit=3))
+        return 200
+
+    def owner_chats(self):
+        """[(session key, title)] of the owner's own chats: their DM with the bot (known from the bot's creator before
+        they ever write)."""
+        uid = self.owner() or self.creator_fn()
+        return [(str(uid), "Owner")] if uid else []
+
+    def tell_owner(self, text):
+        """Say something to this bot's owner, in Telegram (the one thing every messaging app's bot offers for /add's
+        code). Returns whether it went."""
+        owner = self.owner() or self.creator_fn()
+        if not owner: return False
+        try: r = self.R.messenger.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        except Exception: return False
+        return bool(isinstance(r, dict) and r.get("ok"))
+
+    def _owner_alert(self, text):
+        owner = self.owner()
+        if owner: self.R.messenger.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))

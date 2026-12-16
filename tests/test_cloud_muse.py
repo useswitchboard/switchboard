@@ -37,9 +37,9 @@ class TestCloudMuse(unittest.TestCase):
         app = load_app("cloud_app_muse_test")
         os.makedirs(app.CLOUD_DIR, exist_ok=True)
         app.boot()
-        slow = app.Bot._privacy_off   # the setup after the webhook takes seconds in Telegram: as long here
-        app.Bot._privacy_off = lambda t: (time.sleep(1.5), slow(t))[1]
-        self.addCleanup(setattr, app.Bot, "_privacy_off", slow)
+        slow = app.TelegramBot._privacy_off   # the setup after the webhook takes seconds in Telegram: as long here
+        app.TelegramBot._privacy_off = lambda t: (time.sleep(1.5), slow(t))[1]
+        self.addCleanup(setattr, app.TelegramBot, "_privacy_off", slow)
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_address[1]}"
         mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}

@@ -1,7 +1,7 @@
 """A WhatsApp tenant: one WhatsApp agent in the shared Switchboard Cloud process. One agent is one bot, like a
 Telegram bot: each is answered by its own agent session.
 
-The same relay copy as a Telegram tenant (cloud/bot.py), loaded with RELAY_MESSENGER=whatsapp, so the tools and the
+What every app's bot shares is cloud/bot.py; this is its WhatsApp side, with a relay copy loaded with RELAY_MESSENGER=whatsapp, so the tools and the
 bot's session don't change. What differs:
 * No webhook: WhatsApp has none. Each agent key gets a poll thread here (relay/whatsapp_handler.loop).
 * The keys are stored, sealed with cloud/keybox.py, in <state dir>/wa_keys.sealed.json: WhatsApp has no way to fetch an
@@ -37,7 +37,7 @@ class WhatsAppBot(Bot):
 
     def __init__(self, tid, keys, state_dir, log, since=None):
         self._initial = list(keys)
-        super().__init__(tid, "", state_dir, log)
+        super().__init__(tid, state_dir, log)
         self.Wa, self.H = self.R.whatsapp, self.R.whatsapp_handler
         self.H.INTERCEPT = self._intercept
         self.on_code = None      # set by the app: (tenant, agent, user, code) -> agent name if a sign-in took it, else None
@@ -50,8 +50,8 @@ class WhatsAppBot(Bot):
         self._save_keys()
         for k in keys: self._prime(k, since)
 
-    def _load_relay(self, token, state_dir):
-        return load_relay(self.id, token, state_dir, whatsapp_keys=self._initial)
+    def _load_relay(self, state_dir):
+        return load_relay(self.id, "", state_dir, whatsapp_keys=self._initial)
 
     # ------------------------------------------------------------ keys
     @property

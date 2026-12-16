@@ -483,8 +483,10 @@ class TestNoDefaults(unittest.TestCase):
 
     def test_each_bot_kind_names_its_app(self):
         from cloud.bot import Bot
+        from cloud.telegram_bot import TelegramBot
         from cloud.whatsapp_bot import WhatsAppBot
-        self.assertEqual((Bot.APP, WhatsAppBot.APP), ("telegram", "whatsapp"))
+        self.assertIsNone(Bot.APP)   # the shared base is no app's
+        self.assertEqual((TelegramBot.APP, WhatsAppBot.APP), ("telegram", "whatsapp"))
 
     def test_an_unknown_app_is_no_agent(self):
         from cloud import bots

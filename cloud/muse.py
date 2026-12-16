@@ -1,6 +1,6 @@
 """Muse on Switchboard Cloud: the same bot, answered by a Muse's hook workers.
 
-The cloud holds the bot (Telegram webhooks, cloud/bot.py). Each tenant gets its own copy of
+The cloud holds the bot (cloud/bot.py, and each app's side: cloud/telegram_bot.py, cloud/whatsapp_bot.py). Each tenant gets its own copy of
 platforms/muse/run/sink.py as its event sink, which writes each event to its chat's lane (platforms/muse/run/spool.py,
 kept in the tenant's state dir). Muse hooks (bash, every 5 s) wake a worker that runs `SB take` and answers with
 `SB send`; cli.py's take, the per-chat HISTORY, /status, /new and /stop come from those modules.

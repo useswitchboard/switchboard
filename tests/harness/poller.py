@@ -1,5 +1,5 @@
 """Tests only: a Telegram poller (getUpdates -> handler.handle()) that drives the relay in the stdio test server
-(tests/harness/server.py). Switchboard Cloud gets updates by webhook (cloud/bot.py) and never polls Telegram.
+(tests/harness/server.py). Switchboard Cloud gets updates by webhook (cloud/telegram_bot.py) and never polls Telegram.
 
 One poller per bot token. It holds an exclusive flock on $RELAY_STATE_DIR/poll.lock for as long as it
 polls; Claude's wait.py reads that lock to tell whether the relay is up. After 3 consecutive

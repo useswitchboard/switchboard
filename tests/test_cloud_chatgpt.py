@@ -248,7 +248,7 @@ class TestCloudChatGPT(unittest.TestCase):
         # Dot wasn't woken (best effort): the owner hears so, once for this wake
         def missed(): return [m for m in tg.by("3001", "sendMessage") if "didn't pick up new messages" in m["text"]]
         t._watchdog_tick(); self.assertEqual(missed(), [])   # not yet
-        t.wake_at -= sys.modules[type(t).__module__].DOT_MISSED_S + 1
+        t.wake_at -= sys.modules["cloud.bot"].DOT_MISSED_S + 1
         t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])
         out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")

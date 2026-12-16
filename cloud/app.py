@@ -35,6 +35,7 @@ from cloud import analytics, persist  # noqa: E402
 from cloud import bots, grokbot, guides  # noqa: E402
 from cloud.oauth import OAuth  # noqa: E402
 from cloud.bot import Bot  # noqa: E402
+from cloud.telegram_bot import TelegramBot  # noqa: E402
 from cloud import keybox, whatsapp_onboard  # noqa: E402
 from cloud import bot as bot_mod, events  # noqa: E402
 from cloud.whatsapp_bot import WhatsAppBot, load_keys  # noqa: E402
@@ -184,10 +185,10 @@ def forget_gone(now=None):
             log(f"[{bid}] deleted-bot check failed:", traceback.format_exc(limit=2))
 
 
-def start_bot(bot_id):
+def start_telegram_bot(bot_id):
     """Restore the bot's state, load its relay copy and point its webhook here. Idempotent."""
     bot_id = str(bot_id)
-    if bot_id.startswith("wa"): return start_wa_bot(bot_id)
+    if bot_id.startswith("wa"): return start_whatsapp_bot(bot_id)
     with _bots_lock:
         if bot_id in BOTS: return BOTS[bot_id]
         token = LEGACY_TOKEN if bot_id == LEGACY_ID else AUTH.get_bot_token(bot_id)
@@ -195,7 +196,7 @@ def start_bot(bot_id):
         try: d = _bot_dir(bot_id)
         except ValueError as e: log(e); return None
         if not persist.restore(d, f"bot:{bot_id}"): return None   # its sealed snapshot doesn't open: left as it is
-        t = Bot(bot_id, token, d, log)
+        t = TelegramBot(bot_id, token, d, log)
         t.on_ready = on_ready
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
         t.grant_users_fn = lambda b=bot_id: AUTH.grant_users(b)
@@ -237,7 +238,7 @@ def _wa_unnote(drop):
         os.replace(tmp, os.path.join(CLOUD_DIR, "wa_agents.json"))
 
 
-def start_wa_bot(tid, keys=None, since=None, agent=None):
+def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
     """A WhatsApp tenant: restored with its sealed keys, or new with `keys`. Idempotent."""
     with _bots_lock:
         if tid in BOTS: return BOTS[tid]
@@ -264,7 +265,7 @@ def start_wa_bot(tid, keys=None, since=None, agent=None):
     return t
 
 
-APP_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}   # /add's apps, in the order AUTH.add_page offers them
+APP_NAMES = guides.APP_NAMES   # each messaging app's name (/add's apps come in the order AUTH.add_page offers them)
 
 
 def add_page(rid, wa_page=None):
@@ -364,7 +365,7 @@ def wa_attach(key, agent, since, login=None):
     adding = bool(login and login.get("add"))   # an /add request: named for its agent now, joins after the code
     req = AUTH.wa_add_open(str(login["add"])) if adding else None
     got = wa_login(tid, login) if login and not adding else None   # before it starts: its first reply names the agent
-    t = start_wa_bot(tid, keys=[key], since=since, agent=req[0] if req else None)
+    t = start_whatsapp_bot(tid, keys=[key], since=since, agent=req[0] if req else None)
     if adding: got = wa_login(tid, login)   # after it starts: the code message names this agent
     if got == "Muse" and t: t.muse.activate()
     persist.save_now(f"bot:{tid}")
@@ -401,9 +402,9 @@ def onboard(bot_id, user_id, username):
     _register(bot_id)
     # started from the connector: connect it first, so the bot knows its agent before its first /start arrives
     agent = AUTH.resume_login(user_id, bot_id, username) or AUTH.resume_add(user_id, bot_id, username)
-    t = start_bot(bot_id)   # also gives it the agent's name and picture
+    t = start_telegram_bot(bot_id)   # also gives it the agent's name and picture
     if not t: return
-    if agent == "Muse" and not t.muse.active(): t.muse.activate()   # started before (start_bot does it otherwise)
+    if agent == "Muse" and not t.muse.active(): t.muse.activate()   # started before (start_telegram_bot does it otherwise)
     name = t.username or username
     if agent:
         persist.save_now("cloud")   # its grant now holds it: a restart must keep that
@@ -443,7 +444,7 @@ def bot_changed(bot_id, user_id, username, before):
             onboard(bot_id, user_id, username)
             return
         if not t:   # known but not running (it didn't start): start it, with the token Telegram gives now
-            _register(bot_id); start_bot(bot_id); return
+            _register(bot_id); start_telegram_bot(bot_id); return
         token = AUTH.get_bot_token(bot_id)
         if not token: log(f"[{bot_id}] managed_bot update, but Telegram gave no token"); return
         if t.set_token(token, PUBLIC):
@@ -457,10 +458,10 @@ def on_connected(bot_id, agent):
     """A sign-in finished: the bot now answers to this agent. Give it the agent's name and picture; a Muse's bot
     starts spooling its events for the Muse's hooks (cloud/muse.py)."""
     def go():
-        t = BOTS.get(str(bot_id)) or start_bot(bot_id)
+        t = BOTS.get(str(bot_id)) or start_telegram_bot(bot_id)
         if not t: return
         if agent == "Muse": t.muse.activate()
-        if agent in ("Claude", "ChatGPT") and not isinstance(t, WhatsAppBot): t.reconnect()   # a router on record: a new one is on its way
+        if agent in ("Claude", "ChatGPT") and isinstance(t, TelegramBot): t.reconnect()   # a router on record: a new one is on its way
         t.set_agent(agent)
         persist.save_now("cloud")
     threading.Thread(target=go, daemon=True).start()
@@ -560,7 +561,7 @@ def boot():
         ids.discard(bid); forget_bot(bid, "named in CLOUD_FORGET")
     for bid in sorted(ids):
         if not bid.startswith("wa") and AUTH.bot_deleted(bid): ids.discard(bid); forget_bot(bid)
-    for bid in sorted(ids): start_bot(bid)
+    for bid in sorted(ids): start_telegram_bot(bid)
     persist.start()
     threading.Thread(target=_gone_loop, daemon=True).start()
     threading.Thread(target=_events_loop, daemon=True).start()
@@ -973,7 +974,7 @@ def chatgpt_session(session_id):
 
 def _any_bot():
     """Every Telegram bot lists the same tools: any running one answers tools/list."""
-    return next((t for t in list(BOTS.values()) if isinstance(t, Bot) and not isinstance(t, WhatsAppBot)), None) or \
+    return next((t for t in list(BOTS.values()) if isinstance(t, TelegramBot)), None) or \
         next((t for t in list(BOTS.values()) if isinstance(t, Bot)), None)
 
 

@@ -200,21 +200,21 @@ class TestCloudWhatsApp(unittest.TestCase):
     def test_deleted_agents_are_forgotten(self):
         """A key WhatsApp keeps rejecting (its agent deleted) is dropped after the grace period, and its tenant, left with
         no key, is forgotten with all its data, like a deleted Telegram bot."""
-        from cloud import whatsapp_bot as wa_bot
+        from cloud import whatsapp_bot
         app, wa = self.app, self.wa
         key = wa.agent(777, name="Ann"); self.connect(key)
         t = app.BOTS["wa777"]
 
         # nothing rejected: nothing goes, however late it is
-        app.forget_gone(time.time() + 10 * wa_bot.FORGET_AFTER_S)
+        app.forget_gone(time.time() + 10 * whatsapp_bot.FORGET_AFTER_S)
         self.assertEqual(t.keys, [key])
 
         # agent 777 deleted: its key is rejected and kept through the grace period, then the tenant is forgotten
         wa.rotate(key)
         self.assertTrue(wait(lambda: t.H.key_state(t.Wa.key_id(key)).get("rejected_at"), timeout=10))
-        app.forget_gone(time.time() + wa_bot.FORGET_AFTER_S - 60)
+        app.forget_gone(time.time() + whatsapp_bot.FORGET_AFTER_S - 60)
         self.assertIn(key, t.keys); self.assertIn("wa777", app.BOTS)
-        app.forget_gone(time.time() + wa_bot.FORGET_AFTER_S + 1)
+        app.forget_gone(time.time() + whatsapp_bot.FORGET_AFTER_S + 1)
         self.assertNotIn("wa777", app.BOTS)
         self.assertFalse(os.path.exists(t.dir))
         self.assertEqual(app._wa_agents(), {})
@@ -223,7 +223,7 @@ class TestCloudWhatsApp(unittest.TestCase):
 
     def test_a_key_accepted_again_is_kept(self):
         """WhatsApp rejects a key once, then takes it again after a restart: it is no longer dropped after the grace period."""
-        from cloud import whatsapp_bot as wa_bot
+        from cloud import whatsapp_bot
         app, wa = self.app, self.wa
         key = wa.agent(777, name="Ann"); self.connect(key)
         t = app.BOTS["wa777"]; kid = t.Wa.key_id(key)
@@ -232,7 +232,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         wait(lambda: not t.loops.get(kid) or not t.loops[kid].is_alive() or None, timeout=5)
         t._start_loop(key)   # what a restart does
         self.assertTrue(wait(lambda: not t.H.key_state(kid).get("rejected_at") or None, timeout=10))
-        app.forget_gone(time.time() + wa_bot.FORGET_AFTER_S + 1)
+        app.forget_gone(time.time() + whatsapp_bot.FORGET_AFTER_S + 1)
         self.assertEqual(t.keys, [key])
         self.assertIn("wa777", app.BOTS)
 

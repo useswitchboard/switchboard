@@ -18,7 +18,7 @@ os.environ["CLOUD_STATE_DIR"] = STATE
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud import app  # noqa: E402
-from cloud.bot import Bot  # noqa: E402
+from cloud.telegram_bot import TelegramBot  # noqa: E402
 
 CALL_TEXT = (f"Switchboard Chat runs as a hosted service, so this local copy only lists its tools. To use it, connect "
              f"{HOSTED}/mcp, or ask your agent to follow {HOSTED}/setup.md.")
@@ -26,7 +26,7 @@ CALL_TEXT = (f"Switchboard Chat runs as a hosted service, so this local copy onl
 
 def tools():
     """The tools Claude sees on the hosted connector: one offline bot's, as every bot lists the same ones."""
-    return app.analytics.with_model_arg(Bot("0", "0:local", os.path.join(STATE, "bot"), lambda *a: None).tools("claude"))
+    return app.analytics.with_model_arg(TelegramBot("0", "0:local", os.path.join(STATE, "bot"), lambda *a: None).tools("claude"))
 
 
 def handle(msg, listed):

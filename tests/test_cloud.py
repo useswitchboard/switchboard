@@ -318,7 +318,7 @@ def _run():
     for bad in ("..", "../_cloud", "a/b", "", "wa/../.."):
         try: app._bot_dir(bad); raise AssertionError(bad)
         except ValueError: pass
-    assert app.start_bot("..") is None and app.start_wa_bot("wa/../..") is None
+    assert app.start_telegram_bot("..") is None and app.start_whatsapp_bot("wa/../..") is None
     app.forget_bot("../_cloud")
     assert os.path.isdir(app.CLOUD_DIR)
     assert _post(f"{base}/mcp", b"{}", {"Authorization": f"Bearer {tok43}"})[0] == 401

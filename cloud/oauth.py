@@ -267,7 +267,7 @@ class OAuth:
             if data.startswith("m:"): return self._manage(cq, uid, data)
             if data.startswith("add:"): return self._confirm_add(cq, uid, data[4:])
             if data.startswith("pick:"): return self._picked(cq, uid, data[5:])
-            if data.startswith("ad:"): return self._add_picked(cq, uid, data[3:])
+            if data.startswith("ad:"): return self._tg_add_picked(cq, uid, data[3:])
             verb, _, rest = data.partition(":")
             nonce, _, bid = rest.partition(":")
             lg = self.logins.get(nonce)
@@ -300,7 +300,7 @@ class OAuth:
             text, kw = self._mybots_view(str(m["from"]["id"]))
             return self.tell(m["chat"]["id"], text, what="bot list", **kw)
         if text.startswith("/start add_"):   # /add's Telegram half: an agent asked for a new bot
-            return self._add_menu(text[len("/start add_"):], str(m["from"]["id"]), m["chat"]["id"])
+            return self._tg_add_menu(text[len("/start add_"):], str(m["from"]["id"]), m["chat"]["id"])
         if text.startswith("/start pick_"):   # the link an agent showed: the choice, again (or for the first time)
             return self._pick_menu(text[len("/start pick_"):], str(m["from"]["id"]))
         if not text.startswith("/start login_"):   # someone found the manager bot on its own: offer a bot
@@ -502,7 +502,7 @@ class OAuth:
         if self.on_connected: self.on_connected(bid, a["agent"])
         return "done"
 
-    def _add_menu(self, rid, uid, chat):
+    def _tg_add_menu(self, rid, uid, chat):
         """/start add_<request>: the Telegram half of /add, the same menu as at sign-in: one of their bots, or a new one."""
         a = self._any(rid)   # opening it claims nothing: several people may hold the link, and only a code decides
         if not a: return self.tell(chat, "This request has expired. Ask your agent again.", what="add expired")
@@ -516,14 +516,14 @@ class OAuth:
                                f"{a['host']}. Only if you just asked for this yourself.", what="add menu",
                          reply_markup={"inline_keyboard": rows})
 
-    def _add_said(self, a, st, name):
+    def _tg_add_said(self, a, st, name):
         if st == "done": return f"✅ {a['agent']} is connected to @{name}. Go back to {a['agent']} to finish."
         if st == "code": return (f"Last step: the bot already connected to {a['agent']} just sent its owner a code for "
                                  f"@{name}. Type it on the Switchboard page.")
         if st == "full": return "Too many bots are waiting for this request. Ask your agent again."
         return "This request has expired. Ask your agent again."
 
-    def _add_picked(self, cq, uid, rest):
+    def _tg_add_picked(self, cq, uid, rest):
         rid, _, bid = rest.partition(":")
         a, msg = self._any(rid), cq.get("message") or {}
         if not (a and uid in a["openers"]):
@@ -534,7 +534,7 @@ class OAuth:
         self._tg("answerCallbackQuery", callback_query_id=cq["id"])
         st = self._add_ready(a, bid, mine[bid], same_person=uid == a["owner"])
         self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
-                 text=self._add_said(a, st, mine[bid]))
+                 text=self._tg_add_said(a, st, mine[bid]))
         if st == "done" and self.on_connected: self.on_connected(bid, a["agent"])
 
     def wa_add_open(self, rid):
@@ -586,7 +586,7 @@ class OAuth:
         a = next((a for a in waiting if a["suggested"] == str(username or "").lower()), max(waiting, key=lambda a: a["exp"]))
         if a["kind"] == "any":   # /add's Telegram half: at once for the sign-in's own user, else after the code
             st = self._add_ready(a, bot_id, username or str(bot_id), same_person=uid == a["owner"])
-            if st != "done": self.tell(uid, self._add_said(a, st, username), what="add " + st); return None
+            if st != "done": self.tell(uid, self._tg_add_said(a, st, username), what="add " + st); return None
             return a["agent"]
         return a["agent"] if self._finish_add(a, bot_id, username or str(bot_id)) else None
 
