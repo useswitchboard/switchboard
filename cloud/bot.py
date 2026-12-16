@@ -465,9 +465,10 @@ class Bot:
             else:
                 try: text = self._take_batch()
                 except self.R.router.NotSetUp: text = None
-                if text:
+                if text:   # wake_at first: the watchdog must never see this batch held with the last wake's time
+                    self.wake_at = now
                     with self.inbox_lock: open(self._held_path(), "w").write(text)
-                    self.wake_at = now; return wake()
+                    return wake()
             if now - last_ping >= PING: ping(); last_ping = now
             time.sleep(1)
         return "NO WAKE"
@@ -486,9 +487,10 @@ class Bot:
             if not os.path.exists(p): open(p, "a").close()
         try: text = self._take_batch()
         except self.R.router.NotSetUp: return
-        if text:
+        if text:   # wake_at first: the watchdog must never see this batch held with the last wake's time
+            self.wake_at = now
             with self.inbox_lock, open(self._held_path(), "w") as f: f.write(text)
-            self.wake_at = now; EVENTS.fire(self.id, self.handle(), text)
+            EVENTS.fire(self.id, self.handle(), text)
 
     def dot_picture(self, url):
         """Dot's own look from its profile picture's URL -> "set", or what went wrong. Only from OpenAI's image host,
@@ -496,7 +498,8 @@ class Bot:
         url = str(url or "").strip()
         p = urllib.parse.urlsplit(url)
         if p.scheme != "https" or (p.hostname or "").lower() not in DOT_PICTURE_HOSTS:
-            return "(not set: the URL must be https on " + " or ".join(sorted(DOT_PICTURE_HOSTS)) + ")"
+            return ("(not set: the URL must be https on " + " or ".join(sorted(DOT_PICTURE_HOSTS))
+                    + f", not {p.scheme or '?'}://{(p.hostname or '?')[:60]})")
         mark = os.path.join(self.dir, "picture_url.txt")
         try:
             if open(mark, encoding="utf-8").read().strip() == url: return "set"
@@ -825,10 +828,13 @@ class Bot:
         sid = r.get("session_id")
         if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
-        if (str(sid).startswith(bots.CHATGPT_SESSION) and self.events_on() and self.wake_at
-                and self.dot_missed != self.wake_at and time.time() - self.wake_at > DOT_MISSED_S and self._held_answer()):
+        # the held batch before wake_at (event_tick sets them the other way round), so a batch held this moment is
+        # always seen with its own wake's time, never the last one's: that once alerted a second before the wake
+        chatgpt = str(sid).startswith(bots.CHATGPT_SESSION) and self.events_on()
+        held = chatgpt and self._held_answer(); woke = self.wake_at
+        if chatgpt and woke and self.dot_missed != woke and time.time() - woke > DOT_MISSED_S and held:
             # an event's wake is best effort: when it didn't come, say so every time, so the owner can send continue
-            self.dot_missed = self.wake_at
+            self.dot_missed = woke
             who, where = self.chatgpt_name(), self.chatgpt_where()
             try: self._owner_alert(f"⚠️ {who} didn't pick up new messages to this bot.\n\n"
                                    f"To have them answered, open {where} in ChatGPT and send: continue")

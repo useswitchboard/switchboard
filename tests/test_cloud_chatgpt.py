@@ -180,7 +180,7 @@ class TestCloudChatGPT(unittest.TestCase):
 
         # or its profile picture's URL in router_setup: fetched from OpenAI's image host only, once per URL
         out = t.t_router_setup("chatgpt:dot", agent="dot", picture="https://evil.example/p.png")
-        self.assertIn("PICTURE (not set: the URL must be https on persistent.oaistatic.com)", out)
+        self.assertIn("PICTURE (not set: the URL must be https on persistent.oaistatic.com, not https://evil.example)", out)
         got = []
         class R:
             def __init__(s, d): s.d = d
@@ -254,6 +254,21 @@ class TestCloudChatGPT(unittest.TestCase):
         out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
         self.assertIn("FIG-9", out); self.assertNotIn("NOT_SUBSCRIBED", out)
         t._watchdog_tick(); self.assertEqual(len(missed()), 1)   # fetched: nothing more to say
+        # a new batch is held with its own wake's time already set, so a watchdog looking in between never pairs it
+        # with the last wake's (stale) time: that once alerted a second before the event even went out
+        t.wake_at -= sys.modules["cloud.bot"].DOT_MISSED_S + 1
+        ages, real, batch = [], t.inbox_lock, ["held text"]
+        class Spy:   # inbox_lock: how old wake_at is each time the held batch is read or written
+            def __enter__(s): ages.append(time.time() - t.wake_at); return real.__enter__()
+            def __exit__(s, *a): return real.__exit__(*a)
+        with mock.patch.object(t, "_take_batch", lambda: batch.pop() if batch else None), \
+                mock.patch.object(app.EVENTS, "fire", lambda *a: None):
+            t.inbox_lock = Spy()
+            try: t.event_tick()
+            finally: t.inbox_lock = real
+        self.assertLess(ages[-1], 1)   # written: wake_at was already this wake's
+        t._watchdog_tick(); self.assertEqual(len(missed()), 1)
+        t._held_answer(take=True)
         self.assertGreater(t.seen(), time.time() - 30)   # the event tick counts as listening (the watchdog stays quiet)
         n = len(posts); time.sleep(2); self.assertEqual(len(posts), n)   # fetched: not sent again
         self.assertEqual(_mcp(base, tok, "events/unsubscribe", {k: sub[k] for k in ("name", "arguments")} |
