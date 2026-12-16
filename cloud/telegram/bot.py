@@ -44,6 +44,7 @@ class TelegramBot(Bot):
         self.webhook_path = secrets.token_urlsafe(24)
         self.webhook_secret = secrets.token_urlsafe(24)
         self._menu_avatars = None   # whether the command menu last sent offered /newavatar (_refresh_menu)
+        self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
         super().__init__(bot_id, state_dir, log)
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/telegram/handler.py)
 
@@ -175,10 +176,11 @@ class TelegramBot(Bot):
     def _refresh_menu(self, force=False):
         """The command menu, sent again only when what it offers changed: /newavatar is there only while the agent's
         pictures are generated (Claude's), which start() can't know before set_agent names the agent."""
-        want = bool(self.R.identity.generates_avatars())
-        if not force and want == self._menu_avatars: return
-        if self.R.handler.set_commands(): self._menu_avatars = want   # only once Telegram took it: else the next call tries again
-        else: self.log("commands not set: tried again at the next set_agent")
+        with self._menu_lock:   # what to send is read inside it, so the last one sent always matches the agent now
+            want = bool(self.R.identity.generates_avatars())
+            if not force and want == self._menu_avatars: return
+            if self.R.handler.set_commands(): self._menu_avatars = want   # only once Telegram took it: else the next call tries again
+            else: self.log("commands not set: tried again at the next set_agent")
 
     def _upload_photo(self, data):
         """setMyProfilePhoto with the picture as it is (relay's set_avatar would fit it to a black circle)."""
