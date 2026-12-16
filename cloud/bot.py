@@ -1029,7 +1029,7 @@ class Bot:
         duet = agent in (None, "duet")
         own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
             ([WAKE_DUET_TOOL] if duet else [])
-        return [_with_bot(t) for t in own] + [bots.bots_tool(agent, app), bots.ADD_BOT_TOOL]
+        return [_with_bot(t) for t in own] + [bots.bots_tool(agent, app), bots.add_bot_tool()]
 
     def app(self):
         """The messaging app this bot is in: "telegram" or "whatsapp" (cloud/wa_bot.py)."""

@@ -263,9 +263,11 @@ def start_wa_bot(tid, keys=None, since=None):
 
 
 def wa_login(tid, login):
-    """A connector sign-in whose page got this tenant's key: approve it, and give the tenant that agent."""
+    """A connector sign-in whose page got this tenant's key: approve it, and give the tenant that agent. Or an agent's
+    add_bot request ({"add": request}, /whatsapp?add=): the tenant joins that agent's grant."""
     t = BOTS.get(tid)
-    agent = AUTH.approve_bot(login.get("nonce"), login.get("page"), tid, (t.owner() if t else None) or tid)
+    if login.get("add"): agent = AUTH.finish_wa_add(login["add"], tid)
+    else: agent = AUTH.approve_bot(login.get("nonce"), login.get("page"), tid, (t.owner() if t else None) or tid)
     if agent and t:
         if agent == "Muse": t.muse.activate()
         t.set_agent(agent)
@@ -611,7 +613,9 @@ class H(BaseHTTPRequestHandler):
             return self._send(code, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/authorize/poll": return self._json(AUTH.poll(query), {"Cache-Control": "no-store"})
         if path == "/whatsapp" and ONBOARD:
-            return self._send(200, ONBOARD.page(PUBLIC), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            add = urllib.parse.parse_qs(query).get("add", [""])[0]
+            agent = AUTH.wa_add_open(add) if add else None
+            return self._send(200, ONBOARD.page(PUBLIC, add=add if agent else None, agent=agent), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/whatsapp/poll" and ONBOARD: return self._json(ONBOARD.poll(query), {"Cache-Control": "no-store"})
         self._send(405 if path == "/mcp" else 404)
 
@@ -687,7 +691,7 @@ class H(BaseHTTPRequestHandler):
             t = _any_bot()
             if not t: return self._send(503, b'{"error":"no bot running"}')
             user = grant["user"]
-            tools = t.tools(platform, agent_of(platform, self.headers), True, guides.app_of(user)) \
+            tools = t.tools(platform, agent_of(platform, self.headers), True, bots.grant_app(AUTH, grant)) \
                 if guides.layers_on(user) else t.tools(platform)
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": analytics.with_model_arg(tools)}})
         if method == "tools/call": return self.call(grant, mid, p, platform)
@@ -887,7 +891,7 @@ class Account:
         agent = bots.AGENT_OF_PLATFORM.get(platform, "Claude")
         if name == "bots": return bots.list_bots(AUTH, self.grant, dict(BOTS), args.get("session_id"), agent=agent)
         out = bots.add_bot(AUTH, self.grant, dict(BOTS), ping, bot=args.get("bot"), request=args.get("request"),
-                          agent=args.get("agent"))
+                          agent=args.get("agent"), app=args.get("app"))
         if out.startswith("ADDED"): persist.save_now("cloud")
         return out
 

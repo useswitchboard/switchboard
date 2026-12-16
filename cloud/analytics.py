@@ -48,7 +48,8 @@ _STEPS = (("bot created", "bot_created"), ("picked an existing bot", "picked_exi
           ("opened an expired sign-in link", "signin_link_expired"), ("opened a sign-in", "signin_opened"),
           ("connected to ", "agent_connected"), ("started the manager bot", "manager_started"),
           ("agent signed in", "agent_signed_in"), ("first message to the bot", "first_dm"),
-          ("added the bot to a group", "first_group"))
+          ("added the bot to a group", "first_group"), ("added a bot to ", "bot_added"), ("asked ", "bot_requested"),
+          ("linked Telegram to a WhatsApp sign-in", "telegram_linked"))
 _PLATFORMS = {"claude": "claude", "claude duet": "duet", "duet": "duet", "grok bot": "grokbot", "grokbot": "grokbot",
               "muse": "muse", "chatgpt": "chatgpt", "codex": "chatgpt", "dot": "chatgpt", "whatsapp": "whatsapp"}
 

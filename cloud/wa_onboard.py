@@ -64,7 +64,7 @@ class Onboarding:
         try: req = json.loads(body or b"{}")
         except ValueError: return 400, {"error": "bad request"}
         key = str(req.get("key") or "").strip()
-        login = req.get("login") if isinstance(req.get("login"), dict) else None
+        login = req.get("login") if isinstance(req.get("login"), dict) else None   # a sign-in's {nonce, page}, or {add}
         tid = self.has_key(key)
         if tid:   # already connected: a sign-in from the page is approved for it at once
             st = "connected" if not login or (self.login and self.login(tid, login)) else "other_agent"
@@ -111,9 +111,10 @@ class Onboarding:
         if not s: return {"status": "expired"}
         return {"status": s["status"]}
 
-    def page(self, public):
+    def page(self, public, add=None, agent=None):
+        """The page; with add (an agent's add_bot request, for `agent`), the agent connected here joins that agent."""
         body = f"""
-<h1>Switchboard on WhatsApp</h1>
+<h1>{"Add a WhatsApp agent for " + html.escape(agent) if add else "Switchboard on WhatsApp"}</h1>
 <div id="step1">
 <p class="lede">1. In WhatsApp: <b>Settings → Agents → Create an agent</b>, and name it (for example "Claude").</p>
 <p class="lede">2. Open the agent's chat, then <b>Chat info → API key</b>, copy the key and paste it here. Never paste it in a chat.</p>
@@ -123,7 +124,7 @@ class Onboarding:
 </div>
 <div id="step2" hidden><p class="lede">3. Now send <b>hi</b> to your agent in WhatsApp. This page moves on by itself.</p></div>
 <div id="step3" hidden>
-<p class="lede" id="done">✅ Connected. Your agent answered you in WhatsApp with the next step: paste <b>{html.escape(public)}/setup.md</b>
+{f'<p class="lede">✅ Connected. Go back to {html.escape(agent)}: it runs this agent now.</p></div><div hidden>' if add else ""}<p class="lede" id="done">✅ Connected. Your agent answered you in WhatsApp with the next step: paste <b>{html.escape(public)}/setup.md</b>
 into a Claude Code cloud session (claude.ai/code) or Grok Bot, and pick WhatsApp when it asks you to sign in.</p>
 <p class="lede">One agent is one AI session. For another, create another agent in WhatsApp and <a href="#" id="more">connect it</a> too: it gets a session of its own.</p>
 </div>
@@ -133,7 +134,7 @@ const $ = id => document.getElementById(id);
 $("f").onsubmit = async e => {{
   e.preventDefault(); $("err").textContent = "";
   const r = await fetch("/whatsapp/key", {{method: "POST", headers: {{"Content-Type": "application/json"}},
-                         body: JSON.stringify({{key: $("k").value.trim()}})}});
+                         body: JSON.stringify({{key: $("k").value.trim(){", login: {add: " + json.dumps(add) + "}" if add else ""}}})}});
   const j = await r.json(); $("k").value = "";
   if (!r.ok) {{ $("err").textContent = j.error || "Something went wrong."; return; }}
   page = j.page; show(j.status);

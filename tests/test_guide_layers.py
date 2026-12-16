@@ -14,6 +14,11 @@ GUIDES = {"answer": (g.ANSWER, g.ANSWER_PARTS), "duet": (g.DUET, g.DUET_PARTS),
           "waker": (g.WAKER, g.WAKER_PARTS), "bots": (g.BOTS, g.BOTS_PARTS)}
 
 
+def own_app(text):
+    """A bots guide without its lines about adding a bot in the other app (meant to name it)."""
+    return "\n".join(l for l in text.split("\n") if not l.startswith(("A bot in the other app", "- CONNECT_WHATSAPP", "- LINK_TELEGRAM")))
+
+
 def hosted(text):   # the snapshots hold the hosted setup link; a test server puts its own in
     return text.replace(g.SETUP_LINK, g.HOSTED_SETUP)
 
@@ -190,7 +195,7 @@ class TestLayeredConnector(unittest.TestCase):
         d = cc["next_events"]["description"]
         self.assertIn("Loop (Claude Code)", d); self.assertNotIn("Loop (Dot)", d); self.assertNotIn("WhatsApp", d)
         self.assertNotIn("Claude Duet only", cc["router_setup"]["description"])
-        self.assertNotIn("WhatsApp", cc["bots"]["description"]); self.assertIn("- CHOOSE", cc["bots"]["description"])
+        self.assertNotIn("WhatsApp", own_app(cc["bots"]["description"])); self.assertIn("- CHOOSE", cc["bots"]["description"])
         duet = self.tools("PersonalAgent")
         self.assertIn("wake_duet", duet); self.assertIn("Claude Duet only", duet["router_setup"]["description"])
         self.assertIn("wake_duet", self.tools())   # an unknown client gets every agent's guide
@@ -260,7 +265,7 @@ class TestLayeredWhatsApp(unittest.TestCase):
 
         tools = {t["name"]: t for t in _mcp(h.base, token, "tools/list")["result"]["tools"]}
         bots = tools["bots"]["description"]
-        self.assertNotIn("- CHOOSE", bots); self.assertIn("- LIVE_ELSEWHERE", bots); self.assertNotIn("Telegram bot", bots)
+        self.assertNotIn("- CHOOSE", bots); self.assertIn("- LIVE_ELSEWHERE", bots); self.assertNotIn("Telegram bot", own_app(bots))
         self.assertNotIn("WhatsApp", tools["next_events"]["description"])
 
         out = h.tool(token, "router_setup", session_id="session_router")
@@ -272,6 +277,108 @@ class TestLayeredWhatsApp(unittest.TestCase):
         r = _mcp(h.base, token, "tools/call", {"name": "edit", "arguments": {"chat": "778", "message_id": "wamid.x", "text": "x"}})
         text = "".join(c.get("text", "") for c in r["result"]["content"])
         self.assertIn("WhatsApp", text); self.assertIn("can't be edited", text)
+
+
+class TestOneSignInBothApps(unittest.TestCase):
+    """Step 5: one sign-in runs a Telegram bot and a WhatsApp agent. A Telegram sign-in adds a WhatsApp agent (its key
+    pasted on /whatsapp?add=, never in a chat); a WhatsApp sign-in links a Telegram user and adds a Telegram bot."""
+    def setUp(self):
+        import test_cloud_whatsapp
+        self.h = test_cloud_whatsapp.TestCloudWhatsApp("test_onboarding_sign_in_rotation_and_a_second_agent"); self.h.setUp()
+        os.environ["CLOUD_LAYERS"] = "all"; self.h.app.bots.WAIT = 2
+
+    def tearDown(self):
+        self.h.tearDown()
+
+    def mgr(self, u):
+        from test_cloud import _post
+        A = self.h.app.AUTH
+        _post(f"{self.h.base}/tg-manager/{A.mhook}", json.dumps(u).encode(),
+              {"X-Telegram-Bot-Api-Secret-Token": A.mhook_header, "Content-Type": "application/json"})
+
+    def token_for(self, user, bot=None):
+        """A connector sign-in for `user` (a Telegram id, or a WhatsApp tenant's owner) holding `bot`."""
+        from test_cloud import CB, _post
+        _, _, reg = _post(f"{self.h.base}/register", json.dumps({"redirect_uris": [CB]}).encode(), {"Content-Type": "application/json"})
+        return self.h.app.AUTH._issue(json.loads(reg)["client_id"], user, "claude", bot=bot)["access_token"]
+
+    def connect_wa(self, key, login=None):
+        import test_cloud_whatsapp as W
+        from test_cloud import _post
+        code, _, body = _post(f"{self.h.base}/whatsapp/key", json.dumps({"key": key, **({"login": login} if login else {})}).encode(),
+                              {"Content-Type": "application/json"})
+        self.assertEqual(code, 200, body); page = json.loads(body)["page"]
+        time.sleep(0.3); self.h.wa.say(key, "hi")
+        self.assertIn(W.wait(lambda: self.h.status(page) if self.h.status(page) != "waiting" else None), ("connected", "updated"))
+
+    def test_telegram_sign_in_adds_a_whatsapp_agent(self):
+        import urllib.request
+        h, wa = self.h, self.h.wa
+        self.mgr({"update_id": 1, "managed_bot": {"user": {"id": 61}, "bot": {"id": 5001, "username": "bot5001"}}})
+        import test_cloud as T
+        T._until(lambda: "5001" in h.app.BOTS and h.app.BOTS["5001"].username)
+        tok = self.token_for("61", "5001")
+
+        out = h.tool(tok, "add_bot", app="whatsapp")
+        self.assertTrue(out.startswith("CONNECT_WHATSAPP "), out)
+        req = json.loads(out[len("CONNECT_WHATSAPP "):])
+        self.assertTrue(req["link"].startswith("https://cloud.test/whatsapp?add=w_"), req)
+        page = urllib.request.urlopen(f"{h.base}/whatsapp?add={req['request']}").read().decode()
+        self.assertIn("Add a WhatsApp agent for Claude", page)
+        self.assertIn("Switchboard on WhatsApp", urllib.request.urlopen(f"{h.base}/whatsapp?add=w_forged").read().decode())
+
+        self.assertTrue(h.tool(tok, "add_bot", request=req["request"]).startswith("WAITING"))
+        key = wa.agent(779, name="Cy")
+        self.connect_wa(key, {"add": req["request"]})
+        self.assertEqual(h.tool(tok, "add_bot", request=req["request"]), "ADDED wa779")
+        self.assertTrue(h.said(key, "Connecting Claude to me")); self.assertFalse(any("/setup.md" in x for x in h.texts(key)))
+        self.assertEqual(h.app.AUTH.agent_of("wa779"), "Claude")
+
+        lines = {json.loads(l[4:])["bot"]: json.loads(l[4:]) for l in h.tool(tok, "bots").splitlines() if l.startswith("BOT ")}
+        self.assertEqual(lines["@bot5001"]["app"], "telegram"); self.assertEqual(lines["wa779"]["app"], "whatsapp")
+
+        tg = h.tool(tok, "router_setup", session_id="s_tg", bot="@bot5001")
+        self.assertIn("\nAPP telegram: ", tg)
+        out = h.tool(tok, "router_setup", session_id="s_wa", bot="wa779")
+        self.assertTrue(out.startswith("RUNNING "), out); self.assertIn("\nAPP whatsapp: ", out)
+
+    def test_whatsapp_sign_in_adds_a_telegram_bot(self):
+        h, wa = self.h, self.h.wa
+        key = wa.agent(780, name="Di")
+        self.connect_wa(key)
+        tok = h.sign_in(key)
+        self.assertEqual(h.tool(tok, "add_bot").split(" ")[0], "CONNECT_WHATSAPP")   # default: the app they signed in with
+
+        out = h.tool(tok, "add_bot", app="telegram")
+        self.assertTrue(out.startswith("LINK_TELEGRAM "), out)
+        req = json.loads(out[len("LINK_TELEGRAM "):])
+        self.assertEqual(req["link"], f"https://t.me/bot1000?start=link_{req['request']}")
+        self.mgr({"update_id": 2, "message": {"chat": {"id": 62, "type": "private"}, "from": {"id": 62}, "text": f"/start link_{req['request']}"}})
+        import test_cloud as T
+        T._until(lambda: any("asked for a Telegram bot" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
+        self.assertEqual(h.app.AUTH.grant(f"Bearer {tok}")["telegram"], "62")
+        self.mgr({"update_id": 3, "managed_bot": {"user": {"id": 62}, "bot": {"id": 5002, "username": "bot5002"}}})
+        T._until(lambda: "5002" in h.app.BOTS and h.app.BOTS["5002"].username)
+        self.assertEqual(h.tool(tok, "add_bot", request=req["request"]), "ADDED @bot5002")
+        self.assertEqual(h.app.BOTS["5002"].owner(), "62")   # owner per bot: its own app's user
+
+        tools = {t["name"]: t for t in T._mcp(h.base, tok, "tools/list")["result"]["tools"]}
+        self.assertIn("app", tools["add_bot"]["inputSchema"]["properties"])
+        self.assertIn("- CHOOSE", tools["bots"]["description"])   # linked to Telegram: choosing happens there now
+        self.assertEqual(h.tool(tok, "add_bot", app="telegram").split(" ")[0], "CREATE")   # linked: no second link step
+        out = h.tool(tok, "router_setup", session_id="s_tg2", bot="@bot5002")
+        self.assertIn("\nAPP telegram: ", out)
+
+    def test_a_link_belongs_to_one_telegram_user(self):
+        h, wa = self.h, self.h.wa
+        key = wa.agent(781, name="Ed"); self.connect_wa(key); tok = h.sign_in(key)
+        rid = json.loads(h.tool(tok, "add_bot", app="telegram")[len("LINK_TELEGRAM "):])["request"]
+        self.mgr({"update_id": 4, "message": {"chat": {"id": 63, "type": "private"}, "from": {"id": 63}, "text": f"/start link_{rid}"}})
+        import test_cloud as T
+        T._until(lambda: h.app.AUTH.grant(f"Bearer {tok}")["telegram"] == "63")
+        self.mgr({"update_id": 5, "message": {"chat": {"id": 64, "type": "private"}, "from": {"id": 64}, "text": f"/start link_{rid}"}})
+        T._until(lambda: any("expired" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage") if str(m.get("chat_id")) == "64"))
+        self.assertEqual(h.app.AUTH.grant(f"Bearer {tok}")["telegram"], "63")
 
 
 def test_cloud_bots_user():

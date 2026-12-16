@@ -245,6 +245,7 @@ class OAuth:
             if data.startswith("m:"): return self._manage(cq, uid, data)
             if data.startswith("add:"): return self._confirm_add(cq, uid, data[4:])
             if data.startswith("pick:"): return self._picked(cq, uid, data[5:])
+            if data.startswith("lk:"): return self._linked(cq, uid, data[3:])
             verb, _, rest = data.partition(":")
             nonce, _, bid = rest.partition(":")
             lg = self.logins.get(nonce)
@@ -276,6 +277,8 @@ class OAuth:
             self.step(m["from"]["id"], "opened /mybots")
             text, kw = self._mybots_view(str(m["from"]["id"]))
             return self.tell(m["chat"]["id"], text, what="bot list", **kw)
+        if text.startswith("/start link_"):   # a WhatsApp sign-in's agent asked for a Telegram bot
+            return self._link_menu(text[len("/start link_"):], str(m["from"]["id"]), m["chat"]["id"])
         if text.startswith("/start pick_"):   # the link an agent showed: the choice, again (or for the first time)
             return self._pick_menu(text[len("/start pick_"):], str(m["from"]["id"]))
         if not text.startswith("/start login_"):   # someone found the manager bot on its own: offer a bot
@@ -351,8 +354,8 @@ class OAuth:
         from the link returned, joins the grant when the person creates it (resume_add). With `bot` (one of the
         person's own, not in the grant): the manager bot asks them to confirm, naming the app and its host, as a sign-in
         does. Returns {"id", "link"} or {"id", "bot"}; raises ValueError with what to tell the person."""
-        uid, agent = str(grant["user"]), AGENTS.get(grant["platform"], "Claude")
-        if not self.manager_username or not uid.isdigit():
+        uid, agent = self.tg_user(grant), AGENTS.get(grant["platform"], "Claude")
+        if not self.manager_username or not uid:
             raise ValueError("adding a Telegram bot needs a Telegram sign-in: this connector was signed in with WhatsApp")
         now = time.time()
         self.adds = {k: a for k, a in self.adds.items() if a["exp"] > now}
@@ -376,6 +379,80 @@ class OAuth:
         if not r.get("ok"): self.adds.pop(rid, None); raise ValueError("the Switchboard manager bot couldn't message you: open it in Telegram, tap Start, and try again")
         self.step(uid, f"asked {agent} to connect an existing bot", bot)
         return {"id": rid, "bot": bot}
+
+    def _new_request(self, prefix, a):
+        now = time.time()
+        self.adds = {k: x for k, x in self.adds.items() if x["exp"] > now}
+        if len(self.adds) >= MAX_LOGINS: raise ValueError("too many bots are being added right now: try again in a few minutes")
+        rid = prefix + secrets.token_urlsafe(9)
+        self.adds[rid] = dict(a, exp=now + LOGIN_TTL, status="waiting")
+        return rid
+
+    def start_link_telegram(self, grant):
+        """A WhatsApp sign-in's agent asks for a Telegram bot: the link opens the manager bot, whose Start ties that
+        Telegram user to the grant (as a Telegram sign-in would: the person is in their own Telegram), then they pick
+        one of their bots or create one (resume_add). Returns {"id", "link"}."""
+        if not self.manager_username: raise ValueError("this server has no Telegram")
+        agent = AGENTS.get(grant["platform"], "Claude")
+        rid = self._new_request("t_", {"kind": "link", "grant": grant["id"], "user": None, "agent": agent, "host": grant["host"],
+                                       "suggested": None})
+        self.step(str(grant["user"]), f"asked {agent} for a Telegram bot from a WhatsApp sign-in")
+        return {"id": rid, "link": f"https://t.me/{self.manager_username}?start=link_{rid}"}
+
+    def _link_menu(self, rid, uid, chat):
+        a = self.adds.get(rid or "")
+        if not a or a["kind"] != "link" or a["status"] != "waiting" or a["exp"] < time.time() or a["user"] not in (None, uid):
+            return self.tell(chat, "This request has expired. Ask your agent again.", what="link expired")
+        if not self._link_grant(a["grant"], uid):
+            a["status"] = "expired"
+            return self.tell(chat, "That sign-in is linked to another Telegram account.", what="link refused")
+        a["user"], agent, have = uid, a["agent"], set(self.grant_bots(a["grant"]))
+        new = self.create_link(agent); a["suggested"] = new.split("/")[-1].split("?")[0].lower()
+        reuse = [(b, n) for b, n in self.bots_for(uid) if b not in have and self.agent_of(b) in (None, agent)]
+        rows = [[{"text": f"✅ Use @{n}", "callback_data": f"lk:{rid}:{b}"}] for b, n in reuse]
+        rows.append([{"text": "🤖 Create a new bot", "url": new}])
+        self.step(uid, f"linked Telegram to a WhatsApp sign-in of {agent}")
+        return self.tell(chat, f"{agent} asked for a Telegram bot. Which one should it run?\n\nFor the {agent} app at "
+                               f"{a['host']}. Only if you just asked for this yourself.", what="link menu",
+                         reply_markup={"inline_keyboard": rows})
+
+    def _linked(self, cq, uid, rest):
+        rid, _, bid = rest.partition(":")
+        a, msg = self.adds.get(rid), cq.get("message") or {}
+        if not (a and a["kind"] == "link" and a["status"] == "waiting" and a["exp"] > time.time() and a["user"] == uid):
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired. Ask your agent again."); return
+        mine = dict(self.bots_for(uid))
+        if bid not in mine or self.agent_of(bid) not in (None, a["agent"]):
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
+        self._tg("answerCallbackQuery", callback_query_id=cq["id"])
+        if not self._finish_add(a, bid, mine[bid]): return
+        self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
+                 text=f"✅ {a['agent']} is connected to @{mine[bid]}. Go back to {a['agent']} to finish.")
+        if self.on_connected: self.on_connected(bid, a["agent"])
+
+    def start_add_wa(self, grant):
+        """The agent behind `grant` asks for a WhatsApp agent: the link opens /whatsapp for this request, where the
+        person pastes the agent's API key and says hi to it (holding the key is control of the agent, as at sign-in);
+        then it joins the grant (finish_wa_add). Returns {"id", "link"}."""
+        agent = AGENTS.get(grant["platform"], "Claude")
+        if agent == "Muse": raise ValueError("Muse is on Telegram only")
+        rid = self._new_request("w_", {"kind": "wa", "grant": grant["id"], "user": str(grant["user"]), "agent": agent,
+                                       "host": grant["host"], "suggested": None})
+        self.step(str(grant["user"]), f"asked {agent} for a WhatsApp agent")
+        return {"id": rid, "link": f"{self.public}/whatsapp?add={rid}"}
+
+    def wa_add_open(self, rid):
+        """The agent a /whatsapp?add= request is for, while it waits, else None."""
+        a = self.adds.get(rid or "")
+        return a["agent"] if a and a["kind"] == "wa" and a["status"] == "waiting" and a["exp"] > time.time() else None
+
+    def finish_wa_add(self, rid, tenant):
+        """The /whatsapp?add= page connected this agent's tenant: it joins the request's grant. Returns the agent, or
+        None (expired, or the tenant answers another agent)."""
+        if not self.wa_add_open(rid): return None
+        a = self.adds[rid]
+        if self.agent_of(tenant) not in (None, a["agent"]): return None
+        return a["agent"] if self._finish_add(a, str(tenant), str(tenant)) else None
 
     def add_state(self, rid, grant_id):
         """A request start_add made for this grant: {"status": "waiting"|"done"|"expired", "bot"}, or None."""
@@ -407,7 +484,7 @@ class OAuth:
         """A bot was just created by uid: if an agent is waiting for a new bot from this person, it joins that grant.
         The request whose suggested username it kept wins, else the newest. Returns the agent, else None."""
         now, uid = time.time(), str(uid)
-        waiting = [a for a in self.adds.values() if a["kind"] in ("new", "pick") and a["status"] == "waiting" and a["user"] == uid and a["exp"] > now]
+        waiting = [a for a in self.adds.values() if a["kind"] in ("new", "pick", "link") and a["status"] == "waiting" and a["user"] == uid and a["exp"] > now]
         if not waiting: return None
         a = next((a for a in waiting if a["suggested"] == str(username or "").lower()), max(waiting, key=lambda a: a["exp"]))
         return a["agent"] if self._finish_add(a, bot_id, username or str(bot_id)) else None
@@ -431,8 +508,8 @@ class OAuth:
         (moving one from another session, or one not running), or a new one. The choice is theirs, in the manager bot,
         so no agent can take a bot over by itself. options: [(bot id, @name, "move" | "use")]. Returns {"id", "link"}
         (the link opens the manager bot with the choice); raises ValueError when there's no Telegram to ask in."""
-        uid, agent = str(grant["user"]), AGENTS.get(grant["platform"], "Claude")
-        if not self.manager_username or not uid.isdigit():
+        uid, agent = self.tg_user(grant), AGENTS.get(grant["platform"], "Claude")
+        if not self.manager_username or not uid:
             raise ValueError("choosing a bot in Telegram needs a Telegram sign-in")
         now = time.time()
         self.adds = {k: a for k, a in self.adds.items() if a["exp"] > now}
@@ -470,7 +547,8 @@ class OAuth:
         if not ok:
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired. Ask your agent again."); return
         agent = a["agent"]
-        if bid not in a["options"] or bid not in dict(self.bots_for(uid)) or self.agent_of(bid) not in (None, agent):
+        if bid not in a["options"] or (bid not in dict(self.bots_for(uid)) and bid not in self.grant_bots(a["grant"])) \
+                or self.agent_of(bid) not in (None, agent):
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
         self._tg("answerCallbackQuery", callback_query_id=cq["id"])
         name, kind = a["options"][bid]
@@ -846,7 +924,22 @@ class OAuth:
         uris = (d["clients"].get(t.get("client_id")) or {}).get("redirect_uris") or []
         host = (urllib.parse.urlsplit(uris[0]).hostname or "").lower() if uris else ""
         return {"id": t["grant"], "user": t["user"], "bots": list(g.get("bots") or []),
-                "platform": t.get("platform") or "claude", "host": host or "an unknown address"}
+                "platform": t.get("platform") or "claude", "host": host or "an unknown address", "telegram": g.get("telegram")}
+
+    @staticmethod
+    def tg_user(grant):
+        """The Telegram user behind a grant: its sign-in's, or (a WhatsApp sign-in) the one linked to it later
+        (start_link_telegram). None without one."""
+        u = str((grant or {}).get("user") or "")
+        return u if u.isdigit() else ((grant or {}).get("telegram") or None)
+
+    def _link_grant(self, grant_id, uid):
+        """A WhatsApp sign-in's grant gets a Telegram user: from then on it can add and choose Telegram bots."""
+        with _lock:
+            d = self._load(); g = d.get("grants", {}).get(grant_id)
+            if not g or g.get("telegram") not in (None, str(uid)): return False
+            g["telegram"] = str(uid); self._save(d)
+        return True
 
     def grant_bots(self, grant_id):
         """The bots a grant may drive now ([] once it's gone: disconnected, or its sign-in replaced)."""

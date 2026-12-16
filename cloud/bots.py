@@ -70,6 +70,19 @@ ADD_BOT_TOOL = {
     "title": "Add a bot",
     "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
+def add_bot_tool():
+    """add_bot with layers on: it can add a bot in either messaging app."""
+    schema = dict(ADD_BOT_TOOL["inputSchema"])
+    schema["properties"] = dict(schema["properties"], app={"type": "string", "enum": ["telegram", "whatsapp"], "description":
+                                "the messaging app the new bot is in, when the person wants this session in the other one "
+                                "(default: the one they signed in with)"})
+    return dict(ADD_BOT_TOOL, inputSchema=schema, description="Add a bot (a Telegram bot or a WhatsApp agent) to this "
+                "connector, for this session to run, without signing in again. No arguments: a new one in the app the "
+                "person signed in with (returns CREATE, CONNECT_WHATSAPP or LINK_TELEGRAM); with app: in that app. With "
+                "bot: one of your other Telegram bots, which you confirm in Telegram (returns CONFIRM). Then call it with "
+                "request to wait (ADDED, WAITING or EXPIRED). The bots tool's description says what to do with each.")
+
+
 ACCOUNT_TOOLS = ("bots", "add_bot")
 
 
@@ -77,17 +90,32 @@ def _name(t, bid):
     return t.handle() if t else bid
 
 
+def app_of_bot(bid):
+    """"whatsapp" for a WhatsApp agent's tenant (wa<agent id>), else "telegram"."""
+    return "whatsapp" if str(bid).startswith("wa") else "telegram"
+
+
+def grant_app(auth, grant):
+    """The app a grant chooses and adds in: "telegram" when it has a Telegram user (its own, or one linked to a
+    WhatsApp sign-in), else "whatsapp"."""
+    return "telegram" if auth.tg_user(grant) else "whatsapp"
+
+
 def lines(auth, grant, running, session_id=None, agent=None):
-    """BOT lines: the grant's bots first (connected), then the person's other bots this agent could run."""
+    """BOT lines: the grant's bots first (connected), then the person's other bots this agent could run. A grant with
+    bots in both apps names each bot's app."""
     agent = agent or agent_of_grant(grant)
     out, seen = [], set()
-    others = [b for b, _ in auth.bots_for(str(grant["user"])) if not str(b).startswith("wa") and auth.agent_of(b) in (None, agent)]
+    tg = auth.tg_user(grant)
+    others = [b for b, _ in auth.bots_for(tg) if not str(b).startswith("wa") and auth.agent_of(b) in (None, agent)] if tg else []
+    both = len({app_of_bot(b) for b in list(grant["bots"]) + others}) > 1
     for bid in list(grant["bots"]) + others:
         if bid in seen: continue
         seen.add(bid)
         t = running.get(bid)
         state, where = t.router_state(session_id) if t else ("free", None)
         d = {"bot": _name(t, bid), "state": state}
+        if both: d["app"] = app_of_bot(bid)
         if where: d["session"] = where
         d["connected"] = bid in grant["bots"]
         out.append("BOT " + json.dumps(d))
@@ -107,7 +135,10 @@ def _find(want, ids, running):
     return None
 
 
-def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
+def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None, app=None):
+    """A bot (or WhatsApp agent) for this session, without signing in again. app: the messaging app it's in (default:
+    the sign-in's own). Telegram: CREATE, or LINK_TELEGRAM from a WhatsApp sign-in with no Telegram linked yet;
+    WhatsApp: CONNECT_WHATSAPP. With bot: one of the person's own Telegram bots (CONFIRM)."""
     if request:
         end, last = time.time() + WAIT, time.time()
         while True:
@@ -118,13 +149,21 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
             if time.time() >= end: return "WAITING " + json.dumps({"request": request})
             if time.time() - last >= PING: ping(); last = time.time()
             time.sleep(1)
+    app = str(app or "").strip().lower() or None
+    if app not in (None, "telegram", "whatsapp"): raise ValueError(f"app is telegram or whatsapp, not {app!r}")
     if bot:
-        mine = [b for b, _ in auth.bots_for(str(grant["user"]))]
+        mine = [b for b, _ in auth.bots_for(auth.tg_user(grant))] if auth.tg_user(grant) else []
         bid = _find(bot, mine, running)
         if not bid: raise ValueError(f"{bot} isn't one of your bots")
         if bid in grant["bots"]: return "ADDED " + _name(running.get(bid), bid)
         r = auth.start_add(grant, bot=bid)
         return "CONFIRM " + json.dumps({"bot": _name(running.get(bid), bid), "request": r["id"]})
+    if (app or guides.app_of(grant["user"])) == "whatsapp":   # default: the app the person signed in with
+        r = auth.start_add_wa(grant)
+        return "CONNECT_WHATSAPP " + json.dumps({"link": r["link"], "request": r["id"]})
+    if not auth.tg_user(grant):
+        r = auth.start_link_telegram(grant)
+        return "LINK_TELEGRAM " + json.dumps({"link": r["link"], "request": r["id"]})
     r = auth.start_add(grant, duet=str(agent or "").lower() == "duet")
     return "CREATE " + json.dumps({"link": r["link"], "request": r["id"]})
 
@@ -151,7 +190,8 @@ def choose(auth, grant, running, session_id, duet=False):
     for line in lines(auth, grant, running, session_id):
         d = json.loads(line[4:])
         if d["state"] == "this": continue
-        bid = _find(d["bot"], [b for b, _ in auth.bots_for(str(grant["user"]))], running)
+        tg = auth.tg_user(grant)
+        bid = _find(d["bot"], ([b for b, _ in auth.bots_for(tg)] if tg else []) + list(grant["bots"]), running)
         if bid: options.append((bid, d["bot"].lstrip("@"), "move" if d["state"] == "live" else "use"))
     where = session_where(session_id, duet)
     try: r = auth.start_pick(grant, where, options, duet=duet)
