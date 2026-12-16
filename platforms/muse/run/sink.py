@@ -5,7 +5,7 @@ hook's worker answers on Telegram itself and ends silently, so nothing is posted
 
 Handled here, with no agent: system events (owner_claimed, group_added, group_migrated, pairing_request); the bot
 leaving a chat (its history and waiting events are forgotten); /status; /new (the chat's history is cleared, so
-the next worker starts fresh); /stop (the chat's waiting events are dropped; relay/telegram_handler.py drops late replies).
+the next worker starts fresh); /stop (the chat's waiting events are dropped; relay/telegram/handler.py drops late replies).
 Everything else goes to the lane as {"event": ...}. An edited message carries "edited": true.
 """
 import sys

@@ -1,7 +1,7 @@
 """Grok Bot on Switchboard Cloud: the same bot, woken through a Grok Bot webhook routine instead of a Claude session.
 
 One bot is one agent: the Bot the owner set Switchboard up in answers every chat of the bot through its one webhook
-routine. The cloud holds the bot (cloud/bot.py, and each app's side: cloud/telegram_bot.py, cloud/whatsapp_bot.py), and each tenant gets its own copy of
+routine. The cloud holds the bot (cloud/bot.py, and each app's side: cloud/telegram/bot.py, cloud/whatsapp/bot.py), and each tenant gets its own copy of
 platforms/grokbot/run/sink.py as its event sink, which POSTs the routine the same ANSWER block a Claude session gets.
 
 How a Grok Bot is woken:

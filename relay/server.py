@@ -1,6 +1,6 @@
 """The relay's tools for one bot: Telegram (or WhatsApp) reply tools for every platform, and the Claude session's setup.
 
-Each messaging app's behaviour is the relay package's own code (telegram, telegram_handler, whatsapp, whatsapp_handler,
+Each messaging app's behaviour is the relay package's own code (relay/telegram/, relay/whatsapp/,
 access, ...). This file adds:
 
 * Tools: send, edit, react, send_file, progress, skip, claim, set_group_photo, set_group_description, fetch_image,

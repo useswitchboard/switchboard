@@ -1,5 +1,5 @@
 """One bot ("tenant") inside the shared Switchboard Cloud process: what every messaging app's bot shares. Each app's
-bot is a subclass in its own file (cloud/telegram_bot.py, cloud/whatsapp_bot.py) that names its app (APP) and does what
+bot is a subclass in its own file (cloud/telegram/bot.py, cloud/whatsapp/bot.py) that names its app (APP) and does what
 only that app does: how messages arrive, how the bot talks first, its name and picture.
 
 relay/ was written for one bot per process: relay.config reads the token and state dir from the environment when it is
@@ -96,9 +96,13 @@ class _AliasFinder(importlib.abc.MetaPathFinder):
             return importlib.util.spec_from_file_location(fullname, f, loader=_RewritingLoader(fullname, f, self.alias),
                                                           submodule_search_locations=[RELAY_DIR])
         if fullname.startswith(self.alias + "."):
-            f = os.path.join(RELAY_DIR, fullname[len(self.alias) + 1:].replace(".", os.sep) + ".py")
-            if os.path.exists(f):
-                return importlib.util.spec_from_file_location(fullname, f, loader=_RewritingLoader(fullname, f, self.alias))
+            rel = os.path.join(RELAY_DIR, fullname[len(self.alias) + 1:].replace(".", os.sep))
+            pkg = os.path.join(rel, "__init__.py")   # a folder: each messaging app's own (relay/telegram/, relay/whatsapp/)
+            if os.path.exists(pkg):
+                return importlib.util.spec_from_file_location(fullname, pkg, loader=_RewritingLoader(fullname, pkg, self.alias),
+                                                              submodule_search_locations=[rel])
+            if os.path.exists(rel + ".py"):
+                return importlib.util.spec_from_file_location(fullname, rel + ".py", loader=_RewritingLoader(fullname, rel + ".py", self.alias))
         return None
 
 
@@ -107,7 +111,7 @@ ENV_KEYS = ("TELEGRAM_BOT_TOKEN", "RELAY_STATE_DIR", "TELEGRAM_BOT_USERNAME", "R
 
 def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
     """A namespace of this tenant's relay modules, plus its wait.py. With whatsapp_keys (a list, possibly empty) the
-    copy speaks WhatsApp (RELAY_MESSENGER=whatsapp) and R.messenger is its relay.whatsapp, which offers the same calls."""
+    copy speaks WhatsApp (RELAY_MESSENGER=whatsapp) and R.messenger is its relay/whatsapp/api.py, which offers the same calls."""
     alias = f"relay_t{bot_id}"
     with _import_lock:
         saved = {k: os.environ.get(k) for k in ENV_KEYS}
@@ -121,9 +125,11 @@ def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
             sys.meta_path.insert(0, _AliasFinder(alias))
         try:
             app = "telegram" if whatsapp_keys is None else "whatsapp"   # each copy loads its own app's modules only
-            names = ("config", "state", "events", "access", "identity", "router", "share", "server", app, f"{app}_handler")
+            names = ("config", "state", "events", "access", "identity", "router", "share", "server")
             mods = {n: importlib.import_module(f"{alias}.{n}") for n in names}
-            mods["messenger"], mods["handler"] = mods[app], mods[f"{app}_handler"]   # R.messenger / R.handler: this copy's app
+            # R.messenger / R.handler: this copy's app (relay/<app>/api.py, handler.py)
+            mods["messenger"] = importlib.import_module(f"{alias}.{app}.api")
+            mods["handler"] = importlib.import_module(f"{alias}.{app}.handler")
             wname = f"sb_wait_t{bot_id}"
             spec = importlib.util.spec_from_file_location(wname, WAIT_PY, loader=_RewritingLoader(wname, WAIT_PY, alias))
             W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)

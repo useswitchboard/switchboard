@@ -46,8 +46,8 @@ How the relay runs here:
 | `app.py` | The HTTP server: webhooks, `/mcp`, OAuth endpoints, Muse endpoints, `/whatsapp`, `/setup.md`, `/healthz`, the connector icon (`/icon.png`, `/favicon.ico`). Starts and stops the bots, and hands state over on a deploy. |
 | `oauth.py` | OAuth 2.1 with PKCE and dynamic client registration, "Log in with Telegram" through the manager bot, the WhatsApp sign-in code, and the manager bot's `/start` and `/mybots`. |
 | `bot.py` | One bot, in any messaging app: its own copy of `relay/`, the `next_events` long poll, the tools, the watchdog. Each app's side is a subclass in its own file. |
-| `telegram_bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
-| `whatsapp_bot.py`, `whatsapp_onboard.py`, `keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
+| `telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
+| `whatsapp/bot.py`, `whatsapp/onboard.py`, `keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
 | `bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
 | `events.py` | MCP events for ChatGPT: `events/list`, `events/subscribe`, `events/unsubscribe`, signed webhook delivery of `bot.message`, subscriptions in `_cloud/events.json`; a bot that moves to another chat ends the old chat's. |
 | `grokbot.py` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |

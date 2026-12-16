@@ -151,7 +151,7 @@ class TestDocsMatchCode(unittest.TestCase):
 
     def code_env_vars(self):
         found = set()
-        for path in glob.glob(os.path.join(ROOT, "relay", "*.py")) + glob.glob(os.path.join(ROOT, "platforms", "*", "run", "*.*")):
+        for path in glob.glob(os.path.join(ROOT, "relay", "**", "*.py"), recursive=True) + glob.glob(os.path.join(ROOT, "platforms", "*", "run", "*.*")):
             found |= set(re.findall(r"\b((?:RELAY|TELEGRAM|WHATSAPP)_[A-Z0-9_]+)\b", open(path, encoding="utf-8").read()))
         return found - self.NOT_ENV
 
@@ -171,10 +171,10 @@ class TestDocsMatchCode(unittest.TestCase):
         ref = read("docs", "messaging-apps", "telegram.md")
         table = ref[ref.index("## Commands"):ref.index("## Group photo and description")]
         documented = set(re.findall(r"`/(\w+)", table))
-        menu = set(re.findall(r'"command": "(\w+)", "description"', read("relay", "telegram_handler.py")))
+        menu = set(re.findall(r'"command": "(\w+)", "description"', read("relay", "telegram", "handler.py")))
         self.assertGreater(len(menu), 8)
         self.assertEqual(menu - documented, set())
-        handler = read("relay", "telegram_handler.py")
+        handler = read("relay", "telegram", "handler.py")
         for cmd in documented:
             self.assertRegex(handler, rf'["/]{cmd}\b', f"/{cmd} is documented but the handler doesn't know it")
 
@@ -191,7 +191,7 @@ class TestStateFiles(unittest.TestCase):
     def code_paths(self):
         """{name or dir/} for every state path written or read in relay/ and platforms/*/run/, found in the code."""
         found, sources = {}, []
-        files = glob.glob(os.path.join(ROOT, "relay", "*.py")) + glob.glob(os.path.join(ROOT, "platforms", "*", "run", "*.*"))
+        files = glob.glob(os.path.join(ROOT, "relay", "**", "*.py"), recursive=True) + glob.glob(os.path.join(ROOT, "platforms", "*", "run", "*.*"))
         for p in files:
             src = open(p, encoding="utf-8").read()
             hits = [m.groups() for pat in self.PATTERNS for m in re.finditer(pat, src)]

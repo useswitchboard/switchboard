@@ -8,7 +8,7 @@ How it maps:
   `from` of the latest message received, never a stored id ("Participant identifiers: Stability").
 - No edits, no outgoing reactions, no buttons, no drafts: typing = read receipt + typing indicator (refreshed
   every 20 s, it lasts 25 s); progress = a few throttled "⏳" messages; BUTTONS / APPROVAL = a numbered list the
-  person answers with a number or yes/no (whatsapp_handler turns that back into [button] / [approval] events).
+  person answers with a number or yes/no (handler.py turns that back into [button] / [approval] events).
 
 State (in the state dir, mode 600 like every state file):
   wa_agents.json   {"<agent_id>": {"key": <sha256(key)[:16]>, "to": "user:<id>", "name": <profile name>,
@@ -21,12 +21,12 @@ The keys themselves are never written anywhere: only their hashes.
 """
 import sys, hashlib, json, mimetypes, os, random, threading, time, urllib.error, urllib.parse, urllib.request
 
-from . import state
-from .config import CTX, STATE, TIME_SCALE, TYP, WA_BASE, WA_KEYS, redact
-from .format import normalize
-from .replies import (STOPPED, _key, _pending, _touch, _ttl, clear_quotes, clear_stopped, extract_files, late,  # noqa: F401
+from .. import state
+from ..config import CTX, STATE, TIME_SCALE, TYP, WA_BASE, WA_KEYS, redact
+from ..format import normalize
+from ..replies import (STOPPED, _key, _pending, _touch, _ttl, clear_quotes, clear_stopped, extract_files, late,  # noqa: F401
                       mark_stopped, queue_quote, square_image, stopped_at, take_quote, _quotes)
-from .whatsapp_format import numbered, split, to_whatsapp
+from .format import numbered, split, to_whatsapp
 
 AGENTS, KEYS, WA = "wa_agents.json", "wa_keys.json", "wa"
 MAX_PARTS = 4             # a longer reply: the first parts, plus the whole text as a .md document

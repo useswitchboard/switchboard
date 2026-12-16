@@ -18,7 +18,7 @@
   Its setup is section 7 of /setup.md, like Claude's and Grok Bot's.
 * OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /token.   GET /healthz.   GET and HEAD /icon.png, /favicon.ico: the connector icon.
 * POST /_handover              a deploy's new server asking this one to save its state and stop (see take_over).
-* WhatsApp (cloud/whatsapp_onboard.py, cloud/whatsapp_bot.py): GET /whatsapp is the page where a user pastes their agent's key;
+* WhatsApp (cloud/whatsapp/onboard.py, cloud/whatsapp/bot.py): GET /whatsapp is the page where a user pastes their agent's key;
   each person's agents are a tenant "wa<agent id>", polled from here (WhatsApp has no webhooks), with the keys sealed
   at rest (cloud/keybox.py, CLOUD_KEY_SECRET; without it WhatsApp is off). Sign-in: a code sent to the agent.
 
@@ -35,10 +35,11 @@ from cloud import analytics, persist  # noqa: E402
 from cloud import bots, grokbot, guides  # noqa: E402
 from cloud.oauth import OAuth  # noqa: E402
 from cloud.bot import Bot  # noqa: E402
-from cloud.telegram_bot import TelegramBot  # noqa: E402
-from cloud import keybox, whatsapp_onboard  # noqa: E402
+from cloud.telegram.bot import TelegramBot  # noqa: E402
+from cloud import keybox
+from cloud.whatsapp import onboard as whatsapp_onboard  # noqa: E402
 from cloud import bot as bot_mod, events  # noqa: E402
-from cloud.whatsapp_bot import WhatsAppBot, load_keys  # noqa: E402
+from cloud.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
 
 BASE = os.environ.get("CLOUD_STATE_DIR", "/tmp/switchboard-state")
 CLOUD_DIR = os.path.join(BASE, "_cloud")
@@ -172,7 +173,7 @@ def _gone_loop():
 def forget_gone(now=None):
     for bid in list(BOTS):
         try:
-            if bid.startswith("wa"):   # WhatsApp: a rejected key not replaced in time (cloud/whatsapp_bot.py)
+            if bid.startswith("wa"):   # WhatsApp: a rejected key not replaced in time (cloud/whatsapp/bot.py)
                 t = BOTS.get(bid)
                 if not t: continue
                 dropped = t.drop_rejected(now)

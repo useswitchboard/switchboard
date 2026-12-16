@@ -843,8 +843,8 @@ def joined(uid, chat, by=ANN, old="left", new="administrator"):
 
 
 def handler_join_wait():
-    """relay/telegram_handler.py's JOIN_WAIT under test: how long a supergroup join's welcome waits for a migration."""
-    return int(re.search(r"^JOIN_WAIT = (\d+)", open(os.path.join(ROOT, "relay", "telegram_handler.py")).read(), re.M).group(1)) * TIME_SCALE
+    """relay/telegram/handler.py's JOIN_WAIT under test: how long a supergroup join's welcome waits for a migration."""
+    return int(re.search(r"^JOIN_WAIT = (\d+)", open(os.path.join(ROOT, "relay", "telegram", "handler.py")).read(), re.M).group(1)) * TIME_SCALE
 
 
 class TestSupergroupMigration(Base):
@@ -1056,7 +1056,7 @@ class TestThinkingStreamingCommands(Base):
         code = """
 import json, os, sys, time
 sys.path.insert(0, %r)
-from relay import telegram as t
+from relay.telegram import api as t
 calls = []
 t.call = lambda method, **p: calls.append((method, p))
 t.mark_typing(111); t.progress("111", "searching")

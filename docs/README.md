@@ -12,8 +12,8 @@ Switchboard connects agents to messaging apps. The docs follow the same split:
 
 ```
 relay/              the relay, shared by every platform (see relay/README.md); Switchboard Cloud runs one copy per bot
-  config.py · replies.py · access.py · identity.py · events.py · share.py, and per app telegram.py · telegram_handler.py
-  messenger.py      picks the messenger (RELAY_MESSENGER): telegram.py, or whatsapp.py · whatsapp_handler.py · whatsapp_format.py
+  config.py · replies.py · access.py · identity.py · events.py · share.py; each app in its own folder: telegram/ · whatsapp/ (api.py · handler.py)
+  messenger.py      picks the messenger (RELAY_MESSENGER): telegram/api.py or whatsapp/api.py
   server.py         the tools: replies for every platform, and the Claude session's setup; the event inbox
   router.py         the bot's one session: the ANSWER block for a batch of events, and its commands
   state.py          routing state (routes, router.json), locked and atomic

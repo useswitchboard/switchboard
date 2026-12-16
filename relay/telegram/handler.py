@@ -2,14 +2,15 @@
 smart mode, rate limits, bot loop guards, and the event fields every platform receives."""
 import html, json, os, random, re, string, sys, time
 
-from .access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter, load, rate_ok,
+from ..access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter, load, rate_ok,
                      remember_context, save, take_context)
-from .config import STATE, TIME_SCALE
-from .events import emit, observe
-from .identity import generates_avatars, set_avatar, setup_identity, track_bot
-from .telegram import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, file_info, image_file_id, mark_typing, msg_text,
+from ..config import STATE, TIME_SCALE
+from ..events import emit, observe
+from ..identity import generates_avatars, set_avatar, setup_identity, track_bot
+from .api import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, file_info, image_file_id, mark_typing, msg_text,
                        set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
-from . import share, state, telegram
+from .. import share, state
+from . import api as telegram
 
 
 def send(chat, text, **kw):
@@ -252,7 +253,7 @@ def migrate(old, new, title=""):
                 if d in MOVE_DIRS and not os.path.exists(dst): os.replace(src, dst)
                 else: os.remove(src)
             except OSError: pass
-    from . import history
+    from .. import history
     history.move_chat(o, n)   # the session's view of the chat carries on too
     return rec
 

@@ -44,7 +44,7 @@ class TelegramBot(Bot):
         self.webhook_path = secrets.token_urlsafe(24)
         self.webhook_secret = secrets.token_urlsafe(24)
         super().__init__(bot_id, state_dir, log)
-        self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/telegram_handler.py)
+        self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/telegram/handler.py)
 
     def _load_relay(self, state_dir):
         return load_relay(self.id, self._token, state_dir)

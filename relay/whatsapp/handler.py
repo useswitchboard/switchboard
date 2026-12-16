@@ -8,9 +8,10 @@ reply_to = the quoted message's text when the person replied to one. There are n
 """
 import sys, time, traceback
 
-from . import access, state, whatsapp as W
-from .config import TIME_SCALE, redact
-from .events import DeliveryError, emit
+from .. import access, state
+from . import api as W
+from ..config import TIME_SCALE, redact
+from ..events import DeliveryError, emit
 
 POLL_TIMEOUT, POLL_LIMIT = 25, 50   # "GET /agent/v1/updates": timeout 0-25 s, limit <= 100
 SEEN_MAX = 500
@@ -123,7 +124,7 @@ def command(agent, msg, text, name):
                     "/stop": "⏹ Stopped."}[cmd])
         return True
     if cmd == "/newavatar":
-        from . import avatar, identity   # no API sets an agent's picture: send it, the person sets it themselves
+        from .. import avatar, identity   # no API sets an agent's picture: send it, the person sets it themselves
         try:
             own = identity.own_avatar()
             data = (avatar.fit_to_circle(open(own, "rb").read()) or open(own, "rb").read()) if own else \

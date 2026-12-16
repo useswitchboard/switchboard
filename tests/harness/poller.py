@@ -1,5 +1,5 @@
 """Tests only: a Telegram poller (getUpdates -> handler.handle()) that drives the relay in the stdio test server
-(tests/harness/server.py). Switchboard Cloud gets updates by webhook (cloud/telegram_bot.py) and never polls Telegram.
+(tests/harness/server.py). Switchboard Cloud gets updates by webhook (cloud/telegram/bot.py) and never polls Telegram.
 
 One poller per bot token. It holds an exclusive flock on $RELAY_STATE_DIR/poll.lock for as long as it
 polls; Claude's wait.py reads that lock to tell whether the relay is up. After 3 consecutive
@@ -7,7 +7,8 @@ polls; Claude's wait.py reads that lock to tell whether the relay is up. After 3
 """
 import fcntl, os, sys, threading, time, traceback, urllib.error
 
-from relay import telegram_handler as handler, share, telegram
+from relay import share
+from relay.telegram import api as telegram, handler
 from relay.config import MESSENGER, STATE, TIME_SCALE, TOKEN, TYP, describe, redact
 from relay.events import DeliveryError
 
@@ -122,7 +123,7 @@ def _log(*a):
 def run(status=_log):
     """Poll until polling stops for good (blocking). The caller holds the lock (acquire_lock).
     status(msg): poller notices (errors for 2+ minutes, recovery, the 409 stop)."""
-    if MESSENGER == "whatsapp":   # one long-poll loop per agent key (relay/whatsapp_handler.py)
+    if MESSENGER == "whatsapp":   # one long-poll loop per agent key (relay/whatsapp/handler.py)
         return run_whatsapp(status)
     os.makedirs(TYP, exist_ok=True)
     threading.Thread(target=telegram.typing_loop, daemon=True).start()
@@ -163,7 +164,7 @@ def run(status=_log):
 
 def run_whatsapp(status=_log):
     """Poll every key in WHATSAPP_AGENT_KEYS (blocking) until all of them stop."""
-    from relay import whatsapp_handler, whatsapp
+    from relay.whatsapp import api as whatsapp, handler as whatsapp_handler
     from relay.config import WA_KEYS
     os.makedirs(TYP, exist_ok=True)
     threading.Thread(target=whatsapp.typing_loop, daemon=True).start()
