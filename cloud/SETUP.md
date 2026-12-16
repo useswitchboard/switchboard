@@ -94,7 +94,7 @@ Already running Switchboard in this chat? The person pasted this link again to u
 
 ## 8. ChatGPT: run the bot
 
-Read the `next_events` tool's description (its "Setup (ChatGPT)" part) and do exactly what it says: call `router_setup`, then follow what it returns: that includes subscribing to its `bot.message` event (or, where you can't, its loop or Dot's waiter) and, for Dot, giving the bot your name and picture. "Start listening" (or "Start Switchboard") is the person asking for exactly that, so go ahead with it. When the bot is running, tell them in one line, with its @name.
+Read the `next_events` tool's description (its "Setup (ChatGPT)" part) and do exactly what it says: call `router_setup`, then follow what it returns: that includes subscribing to its `bot.message` event (or, in a Codex thread, which can't, its loop) and, for Dot, giving the bot your name and picture. "Start listening" (or "Start Switchboard") is the person asking for exactly that, so go ahead with it. When the bot is running, tell them in one line, with its @name.
 
 ## Rules
 
