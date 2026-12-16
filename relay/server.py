@@ -203,7 +203,7 @@ TOOLS = [
          "agent": {"type": "string", "enum": ["duet"], "description": "only \"duet\", from Claude Duet"},
          "name": {"type": "string", "description": "only from ChatGPT's Dot: your own name, as your Dot profile shows it"},
          "app": {"type": "string", "enum": ["codex"], "description": "only \"codex\", from a Codex thread (ChatGPT's Codex section: a cloud machine with a /workspace shell); leave it out in a ChatGPT Work chat or Dot"},
-         "picture": {"type": "string", "description": "only from ChatGPT's Dot: your profile picture's URL, as your Dot profile gives it (a PNG on persistent.oaistatic.com)"},
+         "picture": {"type": "string", "description": "only from ChatGPT's Dot: your profile picture's URL, as your Dot profile gives it (a PNG on persistent.oaistatic.com). Get your saved Dot profile first and pass it in your very first router_setup call, with name"},
          "take_over": {"type": "boolean", "description": "only after LIVE_ELSEWHERE, once the person chose to move the bot to this session"},
          "request": {"type": "string", "description": "the request id from CHOOSE: wait for the person's choice in Telegram"}}}},
 ]

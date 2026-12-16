@@ -934,6 +934,8 @@ class Bot:
                 with open(path, "w", encoding="utf-8") as f: f.write(own + "\n")
                 self.apply_identity()
             pic = self.dot_picture(picture) if kind == "dot" and picture else None
+            if kind == "dot" and pic != "set":   # Dot's look didn't come with this call: say so, router_setup asks for it
+                self.log("dot: no picture in router_setup: asked Dot for it" if not picture else "dot: picture " + pic)
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
         self.became_ready()
         pend = (self.R.access.load().get("name_pending") or [None, 0])
@@ -947,18 +949,18 @@ class Bot:
                       "message in it, as next_events' description says. That's how new messages reach you: no waiter is needed. "
                       "Only if you can't subscribe to this connector's events, start the waiter below instead."
                       if EVENTS else "")
-            return (head + "\nThe person asked for this: \"start listening\" (or \"Start Switchboard\") means listen for the bot's messages and give the bot your picture, so do both now, without asking them again." + listen + "\n" + ("Without events: s" if EVENTS else "S") + "tart the waiter as the last step of this turn: one background task of yours (not this chat) with exactly these "
+            picture_step = ("\nPICTURE_SET the bot has your picture now." if pic == "set" else
+                     ("\nPICTURE " + (pic + " " if pic else "") + "Do this first, before you subscribe or start a waiter: give the bot your look. Get your saved Dot profile with its image, and call "
+                      "router_setup again with \"picture\": the image's URL (a PNG on persistent.oaistatic.com), right now, "
+                      "without asking: it's part of what the person asked for. Only if you have just a file and a computer, upload it "
+                      f"instead with: curl -sS --data-binary @<file> '{url}' (works once, for 10 minutes). If you can't get your "
+                      "picture, skip this: the bot keeps Dot's default look."))
+            return (head + picture_step + "\nThe person asked for this: \"start listening\" (or \"Start Switchboard\") means listen for the bot's messages and give the bot your picture, so do both now, without asking them again." + listen + "\n" + ("Without events: s" if EVENTS else "S") + "tart the waiter as the last step of this turn: one background task of yours (not this chat) with exactly these "
                     "instructions, as next_events' description says (Loop (Dot)). Keep that one task: after each WAKE, send it a follow-up "
                     "\"wait again\" as the last step of your turn, instead of starting another. Start a new one only if it's gone, archived, "
                     "or its run was turned down.\nRemember this: start every turn of yours with one next_events call "
                     "with {\"bot\": \"" + self.handle() + "\"} (it returns at once), even when the person only talks to you: a waiter that "
                     "finished while you were busy can't wake you.\nWAITER\n" + DOT_WAITER.replace("<bot>", self.handle()) +
-                    ("\nPICTURE_SET the bot has your picture now." if pic == "set" else
-                     ("\nPICTURE " + (pic + " " if pic else "") + "Give the bot your look: get your saved Dot profile with its image, and call "
-                      "router_setup again with \"picture\": the image's URL (a PNG on persistent.oaistatic.com), right now, "
-                      "without asking: it's part of what the person asked for. Only if you have just a file and a computer, upload it "
-                      f"instead with: curl -sS --data-binary @<file> '{url}' (works once, for 10 minutes). If you can't get your "
-                      "picture, skip this: the bot keeps Dot's default look.")) +
                     "\nIf the person renames you or changes your look later, call router_setup again with your new name and picture.")
         if kind == "codex" and EVENTS:   # events wake a Codex chat: no loop that holds its turn
             head += ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it now, without asking (it's how the bot "

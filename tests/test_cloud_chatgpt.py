@@ -165,6 +165,8 @@ class TestCloudChatGPT(unittest.TestCase):
         # and a one-time link for its own look: uploaded, framed for the round crop, and the bot's picture
         line = [l for l in out.splitlines() if l.startswith("PICTURE ")][0]
         self.assertIn('"picture"', line)   # its profile picture's URL, first; the upload link only with a file
+        self.assertIn("Do this first", line)   # Dot skipped it when it came after the events step
+        self.assertLess(out.index("\nPICTURE "), min(out.index("LISTEN") if "LISTEN" in out else len(out), out.index("\nWAITER\n")))
         url = re.search(r"'(https://cloud\.test/dot-avatar/3001/[^']+)'", line).group(1)
         path = url[len("https://cloud.test"):]
         from relay import avatar as A
