@@ -198,6 +198,7 @@ def start_bot(bot_id):
         t = Bot(bot_id, token, d, log)
         t.on_ready = on_ready
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
+        t.grant_users_fn = lambda b=bot_id: AUTH.grant_users(b)
         t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
         BOTS[bot_id] = t
     try:
@@ -249,6 +250,7 @@ def start_wa_bot(tid, keys=None, since=None):
             if not keys: log(f"[{tid}] no WhatsApp key that opens with this CLOUD_KEY_SECRET; skipped"); return None
         os.makedirs(d, exist_ok=True)
         t = WABot(tid, keys, d, log, since=since)
+        t.grant_users_fn = lambda b=tid: AUTH.grant_users(b)
         t.on_ready = on_ready
         t.on_code = _wa_code
         t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
@@ -266,7 +268,7 @@ def wa_login(tid, login):
     """A connector sign-in whose page got this tenant's key: approve it, and give the tenant that agent. Or an agent's
     add_bot request ({"add": request}, /whatsapp?add=): the tenant joins that agent's grant."""
     t = BOTS.get(tid)
-    if login.get("add"): agent = AUTH.finish_wa_add(login["add"], tid)
+    if login.get("add"): agent = AUTH.finish_wa_add(str(login["add"]), tid)
     else: agent = AUTH.approve_bot(login.get("nonce"), login.get("page"), tid, (t.owner() if t else None) or tid)
     if agent and t:
         if agent == "Muse": t.muse.activate()
@@ -287,12 +289,13 @@ def wa_attach(key, agent, since, login=None):
     tid = f"wa{agent}"
     _register(tid); _wa_note(agent, tid)
     got = wa_login(tid, login) if login else None   # before it starts: its first reply already names the agent
+    expired = bool(login and login.get("add") and not got)   # an add_bot request that ran out: not connected to it
     t = start_wa_bot(tid, keys=[key], since=since)
     if got == "Muse" and t: t.muse.activate()
     persist.save_now(f"bot:{tid}")
     try: persist.save("cloud", force=True)
     except Exception as e: log("cloud save failed:", type(e).__name__)
-    return tid, "connected"
+    return tid, ("expired" if expired else "connected")
 
 
 def _wa_has_key(key):
@@ -892,7 +895,7 @@ class Account:
         agent = bots.AGENT_OF_PLATFORM.get(platform, "Claude")
         if name == "bots": return bots.list_bots(AUTH, self.grant, dict(BOTS), args.get("session_id"), agent=agent)
         out = bots.add_bot(AUTH, self.grant, dict(BOTS), ping, bot=args.get("bot"), request=args.get("request"),
-                          agent=args.get("agent"), app=args.get("app"))
+                          agent=args.get("agent"), app=args.get("app"), layered=guides.layers_on(self.grant["user"]))
         if out.startswith("ADDED"): persist.save_now("cloud")
         return out
 
@@ -928,6 +931,7 @@ def _result_kind(res):
     c = (res.get("content") or [{}])[0]
     if c.get("type") != "text": return c.get("type") or "?"
     t = str(c.get("text", ""))
+    if t.startswith("APP ") and "\nANSWER" in t: t = t[t.index("\nANSWER") + 1:]   # the layers' reminder line first
     head = next((k for k in ("NO ACTIONS", "ACTIONS", "ROUTER_NOT_SET_UP", "CHECK_TIMEOUT", "SUPERSEDED", "MOVED", "NO WAKE", "WAKE", "NOT_DUET", "ANSWER") if t.startswith(k)), "text")
     return f"{head} ({len(t)} chars)"
 

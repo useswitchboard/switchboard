@@ -443,7 +443,7 @@ class OAuth:
 
     def wa_add_open(self, rid):
         """(agent, app host) of a /whatsapp?add= request while it waits, else None."""
-        a = self.adds.get(rid or "")
+        a = self.adds.get(rid) if isinstance(rid, str) else None
         return (a["agent"], a["host"]) if a and a["kind"] == "wa" and a["status"] == "waiting" and a["exp"] > time.time() else None
 
     def finish_wa_add(self, rid, tenant):
@@ -476,9 +476,11 @@ class OAuth:
 
     def _finish_add(self, a, bot_id, name):
         if a["kind"] == "link":   # the Telegram user joins the WhatsApp sign-in only with a bot picked or created
-            if not self._link_grant(a["grant"], a["user"]): a["status"] = "expired"; return False
-            self.step(a["user"], f"linked Telegram to a WhatsApp sign-in of {a['agent']}")
+            linked = (self._load().get("grants", {}).get(a["grant"]) or {}).get("telegram")
+            if linked not in (None, a["user"]): a["status"] = "expired"; return False
         if not self.add_to_grant(a["grant"], bot_id, a["agent"]): a["status"] = "expired"; return False
+        if a["kind"] == "link" and self._link_grant(a["grant"], a["user"]):
+            self.step(a["user"], f"linked Telegram to a WhatsApp sign-in of {a['agent']}")
         a.update(status="done", bot=str(bot_id), name=name)
         self.step(a["user"], f"added a bot to {a['agent']}", bot_id)
         return True
@@ -943,6 +945,14 @@ class OAuth:
             if not g or g.get("telegram") not in (None, str(uid)): return False
             g["telegram"] = str(uid); self._save(d)
         return True
+
+    def grant_users(self, bot_id):
+        """The users of the sign-ins that hold this bot, and the Telegram users linked to them."""
+        out = set()
+        for g in (self._load().get("grants") or {}).values():
+            if str(bot_id) in (g.get("bots") or []):
+                out.add(str(g.get("user"))); out |= {g["telegram"]} if g.get("telegram") else set()
+        return out
 
     def grant_bots(self, grant_id):
         """The bots a grant may drive now ([] once it's gone: disconnected, or its sign-in replaced)."""

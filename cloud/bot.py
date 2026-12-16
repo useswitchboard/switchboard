@@ -194,6 +194,7 @@ class Bot:
         self.public = ""           # this server's public URL (start)
         self.muse = Muse(self, _RewritingLoader, _import_lock)
         self.creator_fn = lambda: None   # the app sets it: the Telegram user who created this bot, before they write
+        self.grant_users_fn = lambda: []   # the app sets it: the users of the sign-ins that hold this bot (CLOUD_LAYERS)
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/handler.py)
         self.R.events.OBSERVER = self._observe   # analytics: what happened to each message, never what it said
 
@@ -1036,8 +1037,9 @@ class Bot:
         return getattr(self, "messenger", "telegram")
 
     def layers_on(self):
-        """CLOUD_LAYERS covers this bot's owner (cloud/guides.py)."""
-        return guides.layers_on(self.owner() or self.creator_fn())
+        """CLOUD_LAYERS covers this bot: its owner, or a sign-in that holds it (the key tools/list checks), so a
+        session that reads layered guides also gets its bot's APP block (cloud/guides.py)."""
+        return guides.layers_on(self.owner() or self.creator_fn()) or any(guides.layers_on(u) for u in self.grant_users_fn())
 
     def describe(self, e):
         return self.rs.describe(e)

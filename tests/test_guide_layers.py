@@ -318,6 +318,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         import test_cloud as T
         T._until(lambda: "5001" in h.app.BOTS and h.app.BOTS["5001"].username)
         tok = self.token_for("61", "5001")
+        os.environ["CLOUD_LAYERS"] = "61"   # only this Telegram user: the WhatsApp agent it adds is covered through its sign-in
 
         out = h.tool(tok, "add_bot", app="whatsapp")
         self.assertTrue(out.startswith("CONNECT_WHATSAPP "), out)
@@ -367,8 +368,26 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.assertIn("app", tools["add_bot"]["inputSchema"]["properties"])
         self.assertIn("- CHOOSE", tools["bots"]["description"])   # linked to Telegram: choosing happens there now
         self.assertEqual(h.tool(tok, "add_bot", app="telegram").split(" ")[0], "CREATE")   # linked: no second link step
+        self.assertEqual(h.tool(tok, "add_bot").split(" ")[0], "CREATE")   # and Telegram is its app now, as the guide says
         out = h.tool(tok, "router_setup", session_id="s_tg2", bot="@bot5002")
         self.assertIn("\nAPP telegram: ", out)
+
+    def test_without_layers_add_bot_is_as_before(self):
+        h, wa = self.h, self.h.wa
+        os.environ["CLOUD_LAYERS"] = ""
+        key = wa.agent(782, name="Fa"); self.connect_wa(key); tok = h.sign_in(key)
+        self.assertIn("needs a Telegram sign-in", h.tool(tok, "add_bot", app="whatsapp"))
+
+    def test_an_expired_add_is_not_connected(self):
+        h, wa = self.h, self.h.wa
+        key = wa.agent(783, name="Gi")
+        from test_cloud import _post
+        code, _, body = _post(f"{h.base}/whatsapp/key", json.dumps({"key": key, "login": {"add": "w_gone"}}).encode(), {"Content-Type": "application/json"})
+        page = json.loads(body)["page"]; time.sleep(0.3); wa.say(key, "hi")
+        import test_cloud_whatsapp as W
+        self.assertEqual(W.wait(lambda: h.status(page) if h.status(page) != "waiting" else None), "expired")
+        code, _, _ = _post(f"{h.base}/whatsapp/key", json.dumps({"key": key, "login": {"add": ["x"]}}).encode(), {"Content-Type": "application/json"})
+        self.assertEqual(code, 200)   # a malformed id is no request, not a server error
 
     def test_a_link_belongs_to_one_telegram_user(self):
         h, wa = self.h, self.h.wa
