@@ -43,6 +43,7 @@ class TelegramBot(Bot):
         self._token = token
         self.webhook_path = secrets.token_urlsafe(24)
         self.webhook_secret = secrets.token_urlsafe(24)
+        self._menu_avatars = None   # whether the command menu last sent offered /newavatar (_refresh_menu)
         super().__init__(bot_id, state_dir, log)
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/telegram/handler.py)
 
@@ -66,7 +67,7 @@ class TelegramBot(Bot):
                             allowed_updates="[]")
         self.log("started @", self.username, "setWebhook:", r.get("ok"), r.get("description", ""))
         self._privacy_off()
-        R.handler.set_commands(); R.share.ensure_profile()
+        self._refresh_menu(force=True); R.share.ensure_profile()
         threading.Thread(target=self._joins_loop, daemon=True).start()
         threading.Thread(target=self._watchdog_loop, daemon=True).start()
 
@@ -145,9 +146,6 @@ class TelegramBot(Bot):
         self.agent = agent
         I = self.R.identity
         I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
-        if self.username:   # started: its command menu was made before the agent was known (/newavatar is per agent)
-            try: self.R.handler.set_commands()
-            except Exception as e: self.log("commands failed:", type(e).__name__)
         own = {"duet": DUET_AVATAR, "chatgpt": CHATGPT_AVATAR, "codex": CODEX_AVATAR, "dot": DOT_AVATAR}.get(plat)
         if plat in ("grokbot", "dot"):   # its own picture (uploaded from a one-time link), else the platform's
             fallback = GROK_AVATAR if plat == "grokbot" else DOT_AVATAR
@@ -163,14 +161,24 @@ class TelegramBot(Bot):
             I.own_avatar, I.set_avatar = self._own_avatar, self._set_avatar
         with self.update_lock:
             a = self.R.access.load()
-            if a.get("identity_platform") == plat: return
-            if a.get("identity_platform"):   # another agent now: the last one's own name and picture aren't this one's
-                for f in ("name.txt", "avatar.png"):
-                    try: os.remove(os.path.join(self.dir, f))
-                    except OSError: pass
-            I.setup_identity(a, force=True)
-            a = self.R.access.load(); a["identity_platform"] = plat; self.R.access.save(a)
-        self.log("identity set for", agent)
+            changed = a.get("identity_platform") != plat
+            if changed:
+                if a.get("identity_platform"):   # another agent now: the last one's own name and picture aren't this one's
+                    for f in ("name.txt", "avatar.png"):
+                        try: os.remove(os.path.join(self.dir, f))
+                        except OSError: pass
+                I.setup_identity(a, force=True)
+                a = self.R.access.load(); a["identity_platform"] = plat; self.R.access.save(a)
+        if self.username: self._refresh_menu()   # started: its menu may predate this agent (or its picture handlers)
+        if changed: self.log("identity set for", agent)
+
+    def _refresh_menu(self, force=False):
+        """The command menu, sent again only when what it offers changed: /newavatar is there only while the agent's
+        pictures are generated (Claude's), which start() can't know before set_agent names the agent."""
+        want = bool(self.R.identity.generates_avatars())
+        if not force and want == self._menu_avatars: return
+        try: self.R.handler.set_commands(); self._menu_avatars = want
+        except Exception as e: self.log("commands failed:", type(e).__name__)
 
     def _upload_photo(self, data):
         """setMyProfilePhoto with the picture as it is (relay's set_avatar would fit it to a black circle)."""

@@ -187,6 +187,13 @@ def _run():
     # the menu made at start knew no agent: once Claude is named, its DMs offer /newavatar (Claude's pictures are generated)
     dm_menu = lambda: [json.loads(p["commands"]) for p in tg.by("2001", "setMyCommands") if "all_private_chats" in p.get("scope", "")]
     _until(lambda: any(c["command"] == "newavatar" for c in dm_menu()[-1]))
+    t1 = app.BOTS["2001"]
+    n = len(dm_menu()); t1.set_agent("Claude")   # the same agent again (a setup retried): the menu isn't sent again
+    assert len(dm_menu()) == n, dm_menu()
+    t1.set_agent("Claude Duet")   # Duet's own picture: no /newavatar; back to Claude, once its own picture is back: there again
+    assert not any(c["command"] == "newavatar" for c in dm_menu()[-1])
+    t1.set_agent("Claude")
+    assert any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
     # approving the sign-in names the bot after its agent and sets its picture
     _until(lambda: tg.by("2001", "setMyName") and tg.by("2001", "setMyProfilePhoto"))
     assert tg.by("2001", "setMyName")[-1]["name"] == "Claude" and t1.agent == "Claude"
