@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SB for a Muse on Switchboard Cloud: it sends each command to the cloud, which runs it (cloud/muse.py). The cloud serves this file at <cloud>/muse/sb; the setup prompt saves it as
+"""SB for a Muse on Switchboard Cloud: it sends each command to the cloud, which runs it (cloud/muse/__init__.py). The cloud serves this file at <cloud>/muse/sb; the setup prompt saves it as
 ~/switchboard-cloud/sb. Standalone (stdlib only, no repo needed), so it always matches the cloud that served it.
 
     sb cloud <https://cloud url>         which cloud (~/switchboard-cloud/cloud.json); prints CLOUD <url>

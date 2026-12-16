@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests only: platforms/claude/run/wait.py as a command line, the way the cloud's next_events uses it (cloud/bot.py):
+"""Tests only: cloud/claude/wait.py as a command line, the way the cloud's next_events uses it (cloud/bot.py):
 waits for new inbox.jsonl lines, then prints an ANSWER block, NO ACTIONS or ROUTER_NOT_SET_UP.
 RELAY_WAIT_POLL_SECS (default 5) and RELAY_WAIT_MAX_SECS (default 7000) set how often it looks and how long it waits.
 """
@@ -7,7 +7,7 @@ import importlib.util, os, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-spec = importlib.util.spec_from_file_location("wait", os.path.join(ROOT, "platforms", "claude", "run", "wait.py"))
+spec = importlib.util.spec_from_file_location("wait", os.path.join(ROOT, "cloud", "claude", "wait.py"))
 W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
 
 

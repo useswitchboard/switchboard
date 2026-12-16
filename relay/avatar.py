@@ -1,6 +1,6 @@
 """Shared avatar code: dependency-free PNG helpers, and the loader for each platform's generators.
 
-Platform-specific generators live in platforms/<id>/avatar.py. A platform module defines:
+Platform-specific generators live in cloud/<id>/avatar.py. A platform module defines:
     avatar(seed=None, size=512) -> PNG bytes     the bot's profile picture
 A platform without a generator uses its own image (RELAY_AVATAR), and has no /newavatar.
 It also fits a platform's own image (RELAY_AVATAR) to Telegram's circular crop: fit_to_circle().
@@ -9,7 +9,7 @@ Usage: python3 relay/avatar.py out.png [seed] [platform]
 """
 import importlib.util, os, re, struct, sys, zlib
 
-PLATFORMS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "platforms")
+PLATFORMS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cloud")   # cloud/<platform>/avatar.py
 
 
 def _png(w, h, rows):
@@ -134,7 +134,7 @@ _cache = {}
 
 
 def platform_module(plat):
-    """platforms/<plat>/avatar.py as a module, or None when the platform has no generators."""
+    """cloud/<plat>/avatar.py as a module, or None when the platform has no generators."""
     plat = (plat or "").lower()
     if not re.fullmatch(r"[a-z0-9_]+", plat): return None
     if plat not in _cache:

@@ -14,12 +14,12 @@ A new Telegram chat needs no agent to set it up:
     <state dir>/muse/history/<chat>.jsonl          the chat's recent messages and the bot's replies: the workers have no
                                                    chat history of their own, so `take` hands them this
 
-The sink writes events; `take` (run/cli.py) reads and moves them; the hooks' bell (cloud/muse.py) only looks.
+The sink writes events; `take` (cli.py) reads and moves them; the hooks' bell (cloud/muse/__init__.py) only looks.
 Nothing here talks to Telegram.
 """
 import json, os, re, time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LANE = "switchboard-1"   # the bot's one lane (its hook's bell asks about it). Setups before one lane per bot had
 LANES = [LANE]           # switchboard-2 and -3 too: their hooks now hear "no such lane", and old events move here
 KEEP_DONE = 50

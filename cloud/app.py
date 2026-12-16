@@ -11,9 +11,9 @@
 * POST /tg/<bot_id>/<secret>   that bot's Telegram webhook.
 * POST /tg-manager/<secret>    the manager bot's webhook: new bots, and "Log in with Telegram" (cloud/oauth.py).
 * POST /mcp                    MCP over streamable HTTP, OAuth Bearer token; the token names the bot, and whether it
-                               went to Claude or to Grok Bot (cloud/grokbot.py), which picks the tools and instructions.
+                               went to Claude or to Grok Bot (cloud/grokbot/__init__.py), which picks the tools and instructions.
                                With CLOUD_LIST_TOKEN as the Bearer token it only initializes and lists Claude's tools.
-* Muse (cloud/muse.py), which has no MCP:  POST /muse/<command>  the Muse's SB commands (take, send …), with the
+* Muse (cloud/muse/__init__.py), which has no MCP:  POST /muse/<command>  the Muse's SB commands (take, send …), with the
   OAuth token of a Muse connection;  GET /muse-bell/<bell>/<lane>  its hooks' wake-or-not;  GET /muse/sb  its client.
   Its setup is section 7 of /setup.md, like Claude's and Grok Bot's.
 * OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /token.   GET /healthz.   GET and HEAD /icon.png, /favicon.ico: the connector icon.
@@ -92,12 +92,12 @@ def _prompts():
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
 
 
-MUSE_SB = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "muse_sb.py"), "rb").read()   # served at /muse/sb
+MUSE_SB = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "muse", "sb.py"), "rb").read()   # served at /muse/sb
 
 
 def muse_prompt():
-    """The Muse's setup steps (platforms/muse/prompts/cloud_setup.md), for this server: section 6 of /setup.md. Its
-    worker prompt is platforms/muse/prompts/worker.md, with SB as the cloud's own client (~/switchboard-cloud/sb)."""
+    """The Muse's setup steps (cloud/muse/prompts/cloud_setup.md), for this server: section 6 of /setup.md. Its
+    worker prompt is cloud/muse/prompts/worker.md, with SB as the cloud's own client (~/switchboard-cloud/sb)."""
     return _prompts().render("muse/cloud_setup", CLOUD=PUBLIC, HOST=urllib.parse.urlsplit(PUBLIC).hostname or "")
 
 INSTRUCTIONS = """Switchboard Chat puts the user's agents in Telegram and WhatsApp. This connector is its relay. One bot is one agent: one session runs a bot and answers every chat of it.
@@ -457,7 +457,7 @@ def bot_changed(bot_id, user_id, username, before):
 
 def on_connected(bot_id, agent):
     """A sign-in finished: the bot now answers to this agent. Give it the agent's name and picture; a Muse's bot
-    starts spooling its events for the Muse's hooks (cloud/muse.py)."""
+    starts spooling its events for the Muse's hooks (cloud/muse/__init__.py)."""
     def go():
         t = BOTS.get(str(bot_id)) or start_telegram_bot(bot_id)
         if not t: return

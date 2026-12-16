@@ -21,7 +21,7 @@ in <cloud state>/oauth.json.
 
 Which agent: Grok Bot's connector registers Cursor's callback, and ChatGPT's (Codex and Dot) a chatgpt.com one. Muse has no MCP, but its connections do OAuth with
 dynamic registration; its setup prompt names the resource <public>/muse, so its tokens are marked "muse" and work on
-the /muse endpoints (cloud/muse.py). A refreshed token keeps its agent.
+the /muse endpoints (cloud/muse/__init__.py). A refreshed token keeps its agent.
 
 Log in with WhatsApp (Claude, ChatGPT and Grok Bot; Muse is built into WhatsApp): WhatsApp has no manager bot, so the page also
 shows an 8-digit code. Sent to your agent in WhatsApp, the agent names the app and its host, and the owner's "yes" reply

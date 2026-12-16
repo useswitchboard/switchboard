@@ -2,7 +2,7 @@
 
 One bot is one agent: the Bot the owner set Switchboard up in answers every chat of the bot through its one webhook
 routine. The cloud holds the bot (cloud/bot.py, and each app's side: cloud/telegram/bot.py, cloud/whatsapp/bot.py), and each tenant gets its own copy of
-platforms/grokbot/run/sink.py as its event sink, which POSTs the routine the same ANSWER block a Claude session gets.
+cloud/grokbot/sink.py as its event sink, which POSTs the routine the same ANSWER block a Claude session gets.
 
 How a Grok Bot is woken:
 * Keys come from us. A Bot can't pass a routine secret it generated to a connector (Grok Bot blocks that), so the
@@ -13,7 +13,7 @@ How a Grok Bot is woken:
 
 The bot looks like the Bot: its identity tool sets the bot's name to the Bot's own and returns a one-time link, and the
 Bot uploads its own avatar there from its computer (curl). Both are saved as name.txt and avatar.png in the state dir,
-as a Muse's are (cloud/muse.py identity). Without a picture the bot keeps Grok Bot's mark.
+as a Muse's are (cloud/muse/__init__.py identity). Without a picture the bot keeps Grok Bot's mark.
 
 State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at"},
 "pending": {"router": key}, "v": VERSION, "update_sent": bool}.
@@ -23,8 +23,8 @@ import hashlib, hmac, importlib.util, json, os, secrets, threading, time, urllib
 from cloud import guides
 from relay import avatar
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SINK_PY = os.path.join(ROOT, "platforms", "grokbot", "run", "sink.py")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SINK_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sink.py")
 GROK_FILE = "grok.json"
 # Where routine webhooks may point: Grok Bot's routine URLs are https://api2.cursor.sh/automations/webhook/<id>.
 HOSTS = tuple(h.strip().lower() for h in os.environ.get("CLOUD_WEBHOOK_HOSTS", "cursor.sh,cursor.com").split(",") if h.strip())

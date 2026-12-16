@@ -1,4 +1,4 @@
-"""The bot's name and avatar, set once on first setup. Each platform's avatar generator is platforms/<id>/avatar.py."""
+"""The bot's name and avatar, set once on first setup. Each platform's avatar generator is cloud/<id>/avatar.py."""
 import json, os, random, sys, time, urllib.error, urllib.request
 
 from . import avatar
@@ -47,7 +47,7 @@ def set_avatar(force_generate=False):
             if fitted: data, fname = fitted, "avatar.png"
             else: print("RELAY_AVATAR couldn't be read for fitting; uploading it as it is", file=sys.stderr, flush=True)
         else:
-            data, fname = avatar.avatar_for(platform(), seed=str(random.random())), "avatar.png"   # platforms/<id>/avatar.py
+            data, fname = avatar.avatar_for(platform(), seed=str(random.random())), "avatar.png"   # cloud/<id>/avatar.py
             if data is None: return None   # this platform has no generator and no image of its own
         b = "----relay" + str(random.randint(10**9, 10**10))
         body = (f'--{b}\r\nContent-Disposition: form-data; name="photo"\r\n\r\n' + json.dumps({"type": "static", "photo": "attach://pic"}) + "\r\n").encode()

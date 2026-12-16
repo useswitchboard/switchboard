@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GrokBot's event sink. Each bot gets its own copy of this module (cloud/grokbot.py), which sets the routine's
+"""GrokBot's event sink. Each bot gets its own copy of this module (cloud/grokbot/__init__.py), which sets the routine's
 webhook and signs each POST.
 
 One bot is one agent: the Bot the owner set Switchboard up in answers every chat of the bot (its DM, every group and
@@ -15,24 +15,24 @@ The webhook is retried 3 times and then raised, so Telegram sends the update aga
 """
 import json, sys, time, urllib.error, urllib.request
 
-from relay import events, prompts, router  # noqa: F401 (prompts: cloud/grokbot.py renders with this copy)
+from relay import events, prompts, router  # noqa: F401 (prompts: cloud/grokbot/__init__.py renders with this copy)
 from relay.messenger import M as telegram  # (relay.telegram, or relay.whatsapp)
 from relay.config import CTX, TIME_SCALE, describe
 
-WEBHOOK = SECRET = None   # the routine's URL and key: set by cloud/grokbot.py
+WEBHOOK = SECRET = None   # the routine's URL and key: set by cloud/grokbot/__init__.py
 STATUS = ("**Status**\n\nOne Grok Bot answers every chat with this bot: the Bot Switchboard was set up in, "
           "in the Grok Bot app.")
 WORK = ("EVENT ", "GROUP PHOTO TASK ", "GROUP DESCRIPTION TASK ")   # lines a routine run is woken for
 
 
 def bot():
-    """"@<bot>": cloud/grokbot.py sets it, so the routine's calls name this bot."""
-    raise NotImplementedError("set by cloud/grokbot.py")
+    """"@<bot>": cloud/grokbot/__init__.py sets it, so the routine's calls name this bot."""
+    raise NotImplementedError("set by cloud/grokbot/__init__.py")
 
 
 def auth_header(secret, body):
-    """The Authorization value for a routine webhook: cloud/grokbot.py sets it (a signed header)."""
-    raise NotImplementedError("set by cloud/grokbot.py")
+    """The Authorization value for a routine webhook: cloud/grokbot/__init__.py sets it (a signed header)."""
+    raise NotImplementedError("set by cloud/grokbot/__init__.py")
 
 
 def _post(url, secret, body):

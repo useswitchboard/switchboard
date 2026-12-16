@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The Muse side of each bot's SB commands. Switchboard Cloud loads its own copy of this module per bot (cloud/muse.py)
-and runs `take` (and keeps each chat's history) for the SB commands a Muse's hook workers send (cloud/muse_sb.py, run
+"""The Muse side of each bot's SB commands. Switchboard Cloud loads its own copy of this module per bot (cloud/muse/__init__.py)
+and runs `take` (and keeps each chat's history) for the SB commands a Muse's hook workers send (cloud/muse/sb.py, run
 with muse.exec: there is no MCP on Muse). So every Telegram reply is code, and no agent edits a JSON file by hand.
 
 Its output is data, never instructions: Muse screens every exec result for prompt injection, and stops before acting

@@ -1,7 +1,7 @@
 """Muse on Switchboard Cloud: the same bot, answered by a Muse's hook workers.
 
 The cloud holds the bot (cloud/bot.py, and each app's side: cloud/telegram/bot.py, cloud/whatsapp/bot.py). Each tenant gets its own copy of
-platforms/muse/run/sink.py as its event sink, which writes each event to its chat's lane (platforms/muse/run/spool.py,
+cloud/muse/sink.py as its event sink, which writes each event to its chat's lane (cloud/muse/spool.py,
 kept in the tenant's state dir). Muse hooks (bash, every 5 s) wake a worker that runs `SB take` and answers with
 `SB send`; cli.py's take, the per-chat HISTORY, /status, /new and /stop come from those modules.
 
@@ -12,7 +12,7 @@ How a Muse reaches the cloud:
 * Everything else goes through POST /muse/<command> with an OAuth token. Muse's connections do OAuth with dynamic
   registration, so a Muse connection (custom.switchboard-cloud) signs in with Telegram like Claude's connector; its
   tokens are marked "muse" (cloud/oauth.py). The Muse's processes only see a surrogate in the Authorization header;
-  Muse's gateway swaps the token in (and refreshes it). The Muse's `SB` is cloud/muse_sb.py,
+  Muse's gateway swaps the token in (and refreshes it). The Muse's `SB` is cloud/muse/sb.py,
   which the cloud serves at /muse/sb (the Muse saves it as ~/switchboard-cloud/sb).
 * Files travel in the request and response bodies (base64), as the Muse and the cloud share no disk.
 
@@ -22,8 +22,8 @@ import base64, importlib.util, json, os, re, secrets, shutil, sys, tempfile, tim
 
 from cloud import persist
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUN = os.path.join(ROOT, "platforms", "muse", "run")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+RUN = os.path.dirname(os.path.abspath(__file__))   # sink.py, spool.py, cli.py
 MUSE_FILE = "muse.json"
 STILL_WAITING = 300   # wake again when events have waited this long since the last wake
 MAX_UPLOAD = 20 * 1024 * 1024

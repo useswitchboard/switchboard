@@ -2,14 +2,14 @@
 
 ## Architecture
 
-Switchboard Cloud holds the bot, receives its Telegram webhooks, and keeps the bot's lane, the event spool and each chat's history (`cloud/muse.py`). The Muse keeps only its hooks and their workers, and a small client, `SB`, that the cloud serves. Nothing else runs on the Muse's computer: no repo, no poller, no bot token. How the server itself works is in [cloud/ARCHITECTURE.md](../../cloud/ARCHITECTURE.md).
+Switchboard Cloud holds the bot, receives its Telegram webhooks, and keeps the bot's lane, the event spool and each chat's history (`cloud/muse/__init__.py`). The Muse keeps only its hooks and their workers, and a small client, `SB`, that the cloud serves. Nothing else runs on the Muse's computer: no repo, no poller, no bot token. How the server itself works is in [cloud/ARCHITECTURE.md](../../cloud/ARCHITECTURE.md).
 
 ```mermaid
 flowchart TB
     tg["Telegram"]
     subgraph cloud["Switchboard Cloud"]
         relay["the bot's copy of relay/<br/>access · typing"]
-        sink["its copy of run/sink.py<br/>/status · /new · /stop"]
+        sink["its copy of sink.py<br/>/status · /new · /stop"]
         spool["muse/q/&lt;lane&gt;/<br/>event spool + muse/history/"]
         bell["/muse-bell/&lt;bell&gt;/&lt;lane&gt;<br/>wake or silent"]
         cmds["POST /muse/&lt;command&gt;<br/>take · send · …"]
@@ -50,11 +50,11 @@ A Muse has its own Linux computer, a shell (`muse.exec`) and **hooks**: bash scr
 
 | Component | Where it runs | Role |
 |---|---|---|
-| `cloud/muse.py` | the cloud | A bot's Muse side: the bell, and every `SB` command, run on the bot's own copy of `relay/` and of `run/sink.py`, `run/spool.py` and `run/cli.py`. Once a Muse signs in, the bot's events go to the spool. |
-| `run/sink.py` (the bot's copy) | the cloud | Handles system events, `/status`, `/new` (drops the chat's waiting events and clears its history) and `/stop` (drops its waiting events) itself, and forgets a chat's lane, history and waiting events when the bot leaves it. Writes every other event to its chat's lane; an edited message carries `"edited": true`. |
-| `run/spool.py` | the cloud (library) | The lane, queue files (`muse/q/<lane>/<ns time>.json`, moved to `muse/done/<lane>/` when taken), busy markers and each chat's history. |
-| `run/cli.py` (the bot's copy) | the cloud | `take` (per chat: `CHAT`, `HISTORY`, its `EVENT`s; when there's nothing left it stops the chats' typing). The reply commands reuse the relay's tool functions. |
-| `cloud/muse_sb.py` (`SB`) | the Muse, at `~/switchboard-cloud/sb`, run by the workers with `muse.exec` | Served at `<cloud>/muse/sb`, stdlib only, so it always matches the cloud. `SB cloud <url>` saves which cloud; every other command is a `POST <cloud>/muse/<command>` with the same output as `cli.py`: `take`, `send`, `progress`, `claim`, `react`, `edit`, `send-file`, `fetch-image`, `fetch-file`, `group-photo`, `group-desc`, `status`, `forget`, `bots`, `new-bot`, `hooks` (writes the bot's hook script) and `identity` (the bot's name and picture). Files go up and down in the request (20 MB at most); `fetch-image` / `fetch-file` save to `~/switchboard-cloud/files/`. Without a signed-in connection it prints `NEEDS_LOGIN`. |
+| `cloud/muse/__init__.py` | the cloud | A bot's Muse side: the bell, and every `SB` command, run on the bot's own copy of `relay/` and of `sink.py`, `spool.py` and `cli.py`. Once a Muse signs in, the bot's events go to the spool. |
+| `sink.py` (the bot's copy) | the cloud | Handles system events, `/status`, `/new` (drops the chat's waiting events and clears its history) and `/stop` (drops its waiting events) itself, and forgets a chat's lane, history and waiting events when the bot leaves it. Writes every other event to its chat's lane; an edited message carries `"edited": true`. |
+| `spool.py` | the cloud (library) | The lane, queue files (`muse/q/<lane>/<ns time>.json`, moved to `muse/done/<lane>/` when taken), busy markers and each chat's history. |
+| `cli.py` (the bot's copy) | the cloud | `take` (per chat: `CHAT`, `HISTORY`, its `EVENT`s; when there's nothing left it stops the chats' typing). The reply commands reuse the relay's tool functions. |
+| `cloud/muse/sb.py` (`SB`) | the Muse, at `~/switchboard-cloud/sb`, run by the workers with `muse.exec` | Served at `<cloud>/muse/sb`, stdlib only, so it always matches the cloud. `SB cloud <url>` saves which cloud; every other command is a `POST <cloud>/muse/<command>` with the same output as `cli.py`: `take`, `send`, `progress`, `claim`, `react`, `edit`, `send-file`, `fetch-image`, `fetch-file`, `group-photo`, `group-desc`, `status`, `forget`, `bots`, `new-bot`, `hooks` (writes the bot's hook script) and `identity` (the bot's name and picture). Files go up and down in the request (20 MB at most); `fetch-image` / `fetch-file` save to `~/switchboard-cloud/files/`. Without a signed-in connection it prints `NEEDS_LOGIN`. |
 | **Hook workers** | Muse background runs, one per wake | Answer every chat of the bot, the owner's DM included, then end silently. |
 
 ## Session model

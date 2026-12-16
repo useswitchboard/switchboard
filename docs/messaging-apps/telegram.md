@@ -78,7 +78,7 @@ In @BotFather, turn on *Bot-to-Bot Communication Mode*. Then remove the bot from
 | `/groupphoto` | (Owner, in a group where the bot is an admin with *Change group info*.) The group's agent draws a funny picture from the recent chat (see [Group photo and description](#group-photo-and-description)). If you reply to a photo, that photo is used instead, center-cropped. |
 | `/groupdesc` | (Same conditions.) The group's agent writes a new group description from the recent chat. |
 | `/refreshgroup` | (Same conditions.) Both: a new group photo *and* description. |
-| `/newavatar` | Generates a new random avatar and sets it as the profile picture. Only exists for platforms with a generator (`platforms/<id>/avatar.py`) and without their own image. |
+| `/newavatar` | Generates a new random avatar and sets it as the profile picture. Only exists for platforms with a generator (`cloud/<id>/avatar.py`) and without their own image. |
 
 **Commands in a group.** `/cmd@<bot>` always reaches the bot, and `/cmd@<another bot>` never does. A plain `/cmd` (what Telegram sends when the group has only one bot) reaches it when:
 - it's a reply to the bot's message (a reply to another bot's message is for that bot),

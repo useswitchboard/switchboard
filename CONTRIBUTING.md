@@ -11,7 +11,7 @@ Thanks for wanting to help! Bug fixes, docs, ideas and new agent platforms are a
 
 ## Adding a new agent platform
 
-Switchboard is hosted: every bot runs on Switchboard Cloud ([cloud/ARCHITECTURE.md](cloud/ARCHITECTURE.md)). A new platform is a small adapter in the cloud, on the shared relay. [platforms/README.md](platforms/README.md) walks through it: sign-in, how events reach your agent, sessions per conversation, replies, identity, and the prompts and docs each platform needs. Open a [new platform issue](https://github.com/useswitchboard/switchboard/issues/new?template=new_platform.yml) to say you're working on one.
+Switchboard is hosted: every bot runs on Switchboard Cloud ([cloud/ARCHITECTURE.md](cloud/ARCHITECTURE.md)). A new platform is a small adapter in the cloud, on the shared relay. [cloud/PLATFORMS.md](cloud/PLATFORMS.md) walks through it: sign-in, how events reach your agent, sessions per conversation, replies, identity, and the prompts and docs each platform needs. Open a [new platform issue](https://github.com/useswitchboard/switchboard/issues/new?template=new_platform.yml) to say you're working on one.
 
 ## Running the tests
 

@@ -22,13 +22,13 @@ flowchart TB
     relay -- replies --> tg
 ```
 
-Everything around the conversation is code. `next_events` batches the new events (`run/wait.py`) and `relay/router.py` turns them into an `ANSWER` block: per chat, a `CHAT` line, its recent conversation (`relay/history.py`) and the new `EVENT` lines. Commands (`/new`, `/stop`, `/status`) and a group's comings and goings are handled there too. The session reads the block, answers each chat with the reply tools, and calls `next_events` again. How to read and answer a block is fixed text in `next_events`' description (`ANSWER` in [cloud/guides.py](../../cloud/guides.py)), so compaction never loses it and no result carries instructions.
+Everything around the conversation is code. `next_events` batches the new events (`wait.py`) and `relay/router.py` turns them into an `ANSWER` block: per chat, a `CHAT` line, its recent conversation (`relay/history.py`) and the new `EVENT` lines. Commands (`/new`, `/stop`, `/status`) and a group's comings and goings are handled there too. The session reads the block, answers each chat with the reply tools, and calls `next_events` again. How to read and answer a block is fixed text in `next_events`' description (`ANSWER` in [cloud/guides.py](../../cloud/guides.py)), so compaction never loses it and no result carries instructions.
 
 | Component | Where it runs | Role |
 |---|---|---|
 | `cloud/bot.py` | the cloud | One bot, in any messaging app: its own copy of `relay/`, the `next_events` long poll, the connector's tools and the watchdog. Each app's side is its own file: `cloud/telegram/bot.py` (the webhook), `cloud/whatsapp/bot.py`. |
 | `relay/server.py` (the bot's copy) | the cloud | The relay's tools: `send`, `edit`, `react`, `progress`, `skip`, `claim`, `set_group_description`, `fetch_image`, `fetch_file`, and `router_setup`. Each webhook update goes through the relay's access rules, typing indicator and Thinking…, and lands in the bot's `inbox.jsonl`. The connector offers `set_group_photo` with the picture base64-encoded (the session can't pass a path on the server), and doesn't offer `send_file`. |
-| `run/wait.py` | the cloud, one copy per bot | `next_events` uses it to batch the new events and hand them to `relay/router.py`. |
+| `wait.py` | the cloud, one copy per bot | `next_events` uses it to batch the new events and hand them to `relay/router.py`. |
 | `relay/router.py` | the cloud | The ANSWER block, the commands, and which chats the session may answer (only chats that reached the bot: `routes.json`). |
 | **The session** | the Claude Code cloud session the setup link was pasted into | Calls `router_setup`, then loops on `next_events` and answers every chat in each ANSWER block. The person in it is the bot's owner, and can talk to it there too. |
 

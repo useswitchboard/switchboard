@@ -1,4 +1,4 @@
-"""The shared avatar loader (relay/avatar.py) and the per-platform generators in platforms/<id>/avatar.py."""
+"""The shared avatar loader (relay/avatar.py) and the per-platform generators in cloud/<id>/avatar.py."""
 import os, sys, unittest
 
 from fake_telegram import ROOT
@@ -20,7 +20,7 @@ class TestAvatars(unittest.TestCase):
             self.assertFalse(avatar.has_avatar(plat)); self.assertIsNone(avatar.avatar_for(plat, seed="1"))
 
     def test_every_platform_avatar_module_defines_avatar(self):
-        base = os.path.join(ROOT, "platforms")
+        base = os.path.join(ROOT, "cloud")
         for plat in sorted(os.listdir(base)):
             if os.path.isfile(os.path.join(base, plat, "avatar.py")):
                 self.assertTrue(avatar.has_avatar(plat), plat)

@@ -16,7 +16,7 @@ from cloud.muse import Muse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RELAY_DIR = os.path.join(ROOT, "relay")
-WAIT_PY = os.path.join(ROOT, "platforms", "claude", "run", "wait.py")
+WAIT_PY = os.path.join(ROOT, "cloud", "claude", "wait.py")
 GROK_AVATAR = os.path.join(ROOT, "cloud", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
 DUET_AVATAR = os.path.join(ROOT, "cloud", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
 CODEX_AVATAR = os.path.join(ROOT, "cloud", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
@@ -689,7 +689,7 @@ class Bot:
         return out
 
     def _call_tool(self, name, args, ping, platform):
-        if platform == "grokbot":   # Grok Bot: the reply tools and the setup tools of cloud/grokbot.py
+        if platform == "grokbot":   # Grok Bot: the reply tools and the setup tools of cloud/grokbot/__init__.py
             if name in self.grok_funcs: return self.grok_funcs[name](**args)
             if name not in REPLY_TOOLS: raise ValueError(f"unknown tool {name}")
             if "chat" in args and name in CHAT_TOOLS: self.R.router.check_target(str(args["chat"]))   # only chats that reached it

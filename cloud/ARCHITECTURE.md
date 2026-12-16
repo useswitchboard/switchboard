@@ -33,8 +33,8 @@ How the relay runs here:
 
 - It runs on the server; the agent reaches it as a remote MCP **custom connector**.
 - Telegram sends updates to the server by **webhook**, so the agent's container needs no network access.
-- The `next_events` tool is the session's waiter: it is held open, and its result wakes the session. It uses `platforms/claude/run/wait.py` to turn events into `ANSWER` blocks.
-- ChatGPT (a Work chat or Dot) is woken by **MCP events** instead: it subscribes to `bot.message`, and the server POSTs a signed event to ChatGPT's webhook when messages arrive; the chat then calls `next_events`, which returns at once (`events.py`, [platforms/chatgpt/ARCHITECTURE.md](../platforms/chatgpt/ARCHITECTURE.md)).
+- The `next_events` tool is the session's waiter: it is held open, and its result wakes the session. It uses `cloud/claude/wait.py` to turn events into `ANSWER` blocks.
+- ChatGPT (a Work chat or Dot) is woken by **MCP events** instead: it subscribes to `bot.message`, and the server POSTs a signed event to ChatGPT's webhook when messages arrive; the chat then calls `next_events`, which returns at once (`events.py`, [cloud/chatgpt/ARCHITECTURE.md](../cloud/chatgpt/ARCHITECTURE.md)).
 - The session's rules are fixed text in the tools' descriptions (`cloud/guides.py`), which survive compaction.
 - The manager bot gets each bot's token with `getManagedBotToken`; tokens are never stored.
 - State is in files on the server (the relay's own format), snapshotted to Postgres.
@@ -50,9 +50,10 @@ How the relay runs here:
 | `whatsapp/bot.py`, `whatsapp/onboard.py`, `keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
 | `bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
 | `events.py` | MCP events for ChatGPT: `events/list`, `events/subscribe`, `events/unsubscribe`, signed webhook delivery of `bot.message`, subscriptions in `_cloud/events.json`; a bot that moves to another chat ends the old chat's. |
-| `grokbot.py` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |
-| `muse.py`, `muse_sb.py` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |
+| `grokbot/` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |
+| `muse/` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |
 | `persist.py` | Snapshots each tenant's state directory into Postgres, and restores it at boot. |
+| `claude/`, `duet/`, `chatgpt/` | How each agent is wired (`ARCHITECTURE.md`); Claude's avatar and `wait.py`, which turns new events into the ANSWER block. All agent platforms: `PLATFORMS.md`. |
 | `SETUP.md` | The setup instructions an agent reads at `/setup.md`. |
 
 ### One copy of `relay/` per bot

@@ -4,7 +4,7 @@
     python3 -I relay/prompts.py <name> [VAR=value ...]     prints the filled-in prompt
     python3 -I relay/prompts.py <name> --vars              lists the variables it needs
 
-Names: "grokbot/cloud_routine" is platforms/grokbot/prompts/cloud_routine.md, and a bare name such as "format_rules" is
+Names: "grokbot/cloud_routine" is cloud/grokbot/prompts/cloud_routine.md, and a bare name such as "format_rules" is
 relay/templates/format_rules.md (shared by every platform).
 In a template, {{VAR}} is a variable (capitals, digits and _), and {{> name}} includes another template.
 Rendering fails if a variable is missing, so a half-filled prompt never goes out.
@@ -26,7 +26,7 @@ def template_path(name):
     if not re.fullmatch(r"[a-z0-9_]+(/[a-z0-9_]+)?", name): raise ValueError(f"bad template name {name!r}")
     if "/" in name:
         platform, base = name.split("/")
-        path = os.path.join(ROOT, "platforms", platform, "prompts", base + ".md")
+        path = os.path.join(ROOT, "cloud", platform, "prompts", base + ".md")
     else:
         path = os.path.join(ROOT, "relay", "templates", name + ".md")
     return path

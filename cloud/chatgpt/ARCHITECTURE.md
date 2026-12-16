@@ -12,7 +12,7 @@ ChatGPT runs a bot through the same **Switchboard connector** Claude uses: the p
 
 ChatGPT's plain chat mode can't subscribe to events (its Automations have no event sources) and isn't a target. `codex exec --cloud` tasks started from the CLI are out of scope.
 
-How the server itself works is in [cloud/ARCHITECTURE.md](../../cloud/ARCHITECTURE.md). The loop, the ANSWER block and the reply tools are Claude's: see [platforms/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md).
+How the server itself works is in [cloud/ARCHITECTURE.md](../../cloud/ARCHITECTURE.md). The loop, the ANSWER block and the reply tools are Claude's: see [cloud/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md).
 
 ```mermaid
 flowchart TB

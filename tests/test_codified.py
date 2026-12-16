@@ -81,7 +81,7 @@ class TestFormat(unittest.TestCase):
 
 def all_templates():
     names = [os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(ROOT, "relay", "templates", "*.md"))]
-    for p in glob.glob(os.path.join(ROOT, "platforms", "*", "prompts", "*.md")):
+    for p in glob.glob(os.path.join(ROOT, "cloud", "*", "prompts", "*.md")):
         names.append(p.split(os.sep)[-3] + "/" + os.path.splitext(os.path.basename(p))[0])
     return sorted(names)
 
@@ -131,7 +131,7 @@ class TestPrompts(unittest.TestCase):
         tools = set(re.findall(r'"name": "(\w+)"', read("relay", "server.py")))
         for name in all_templates():
             text = prompts.source(name)
-            for path in re.findall(r"(?:/workspace/switchboard/|~/switchboard/|\s)((?:relay|platforms)/[\w/]+\.(?:py|sh))", text):
+            for path in re.findall(r"(?:/workspace/switchboard/|~/switchboard/|\s)((?:relay|platforms|cloud)/[\w/]+\.(?:py|sh))", text):
                 if path in LEGACY_PATHS: continue
                 self.assertTrue(os.path.exists(os.path.join(ROOT, path)), f"{name}: {path}")
             for tool in re.findall(r"telegram-relay (?:tool )?(\w+)", text):
@@ -151,7 +151,7 @@ class TestDocsMatchCode(unittest.TestCase):
 
     def code_env_vars(self):
         found = set()
-        for path in glob.glob(os.path.join(ROOT, "relay", "**", "*.py"), recursive=True) + glob.glob(os.path.join(ROOT, "platforms", "*", "run", "*.*")):
+        for path in glob.glob(os.path.join(ROOT, "relay", "**", "*.py"), recursive=True) + [os.path.join(ROOT, "cloud", p) for p in ("claude/wait.py", "grokbot/sink.py", "muse/sink.py", "muse/spool.py", "muse/cli.py")]:
             found |= set(re.findall(r"\b((?:RELAY|TELEGRAM|WHATSAPP)_[A-Z0-9_]+)\b", open(path, encoding="utf-8").read()))
         return found - self.NOT_ENV
 
@@ -189,9 +189,9 @@ class TestStateFiles(unittest.TestCase):
     )
 
     def code_paths(self):
-        """{name or dir/} for every state path written or read in relay/ and platforms/*/run/, found in the code."""
+        """{name or dir/} for every state path written or read in relay/ and the platforms' run modules in cloud/, found in the code."""
         found, sources = {}, []
-        files = glob.glob(os.path.join(ROOT, "relay", "**", "*.py"), recursive=True) + glob.glob(os.path.join(ROOT, "platforms", "*", "run", "*.*"))
+        files = glob.glob(os.path.join(ROOT, "relay", "**", "*.py"), recursive=True) + [os.path.join(ROOT, "cloud", p) for p in ("claude/wait.py", "grokbot/sink.py", "muse/sink.py", "muse/spool.py", "muse/cli.py")]
         for p in files:
             src = open(p, encoding="utf-8").read()
             hits = [m.groups() for pat in self.PATTERNS for m in re.finditer(pat, src)]

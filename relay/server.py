@@ -6,7 +6,7 @@ access, ...). This file adds:
 * Tools: send, edit, react, send_file, progress, skip, claim, set_group_photo, set_group_description, fetch_image,
   fetch_file, and router_setup (the Claude session that runs the bot).
 * The event sink: every event is appended to $RELAY_STATE_DIR/inbox.jsonl as one JSON line, which the cloud's
-  next_events turns into the session's ANSWER blocks (platforms/claude/run/wait.py, relay/router.py).
+  next_events turns into the session's ANSWER blocks (cloud/claude/wait.py, relay/router.py).
 
 Switchboard Cloud loads one copy of this module per bot (cloud/bot.py) and serves its FUNCS and TOOLS on its
 connector. The tests also drive it through a stdio MCP server (tests/harness/server.py).

@@ -2,7 +2,7 @@
 
 ## Architecture
 
-Claude Duet is Anthropic's proactive agent. It runs on Claude, shares the Claude account's connectors (so it signs in to Switchboard like Claude does), and works in a main thread and channels. Like a Claude Code session, Duet runs one bot and answers every chat of it itself ([platforms/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md)). What sets it apart: **Duet can't wait for messages**. So a small Claude Code session, the **waker**, waits for Telegram and wakes Duet when messages arrive.
+Claude Duet is Anthropic's proactive agent. It runs on Claude, shares the Claude account's connectors (so it signs in to Switchboard like Claude does), and works in a main thread and channels. Like a Claude Code session, Duet runs one bot and answers every chat of it itself ([cloud/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md)). What sets it apart: **Duet can't wait for messages**. So a small Claude Code session, the **waker**, waits for Telegram and wakes Duet when messages arrive.
 
 ```mermaid
 flowchart TB
@@ -29,7 +29,7 @@ flowchart TB
 
 **The waker.** A Claude Code session that loops on `wake_duet` (`WAKER` in guides.py). It finds Duet's project id once (`resolve_project_session` for each of the person's projects, keeping the one whose session is Duet's) and hands it to the server, which keeps it with the bot. `wake_duet` waits up to 270 s. When events arrive, the server turns them into Duet's `ANSWER` block itself and holds it; a batch that needs nothing (the bot added to a group, a group message not for the bot, `/status`) is handled in code and wakes no one. Otherwise it returns `WAKE {"bot","project"}` (again after `CLOUD_REWAKE_S`, 5 minutes, if Duet still hasn't fetched the block), never the messages; Duet's next `next_events` returns the held block at once. The waker then resolves the project's *current* session (Duet replaces its session every few hours; the project id stays) and `send_message`s it "Switchboard: new Telegram messages for @x. Call next_events." The person allows that once, on the first message ("Always allow" covers the project's later sessions too). `NOT_DUET` tells the waker to stop when Duet no longer runs the bot.
 
-**Answering.** Woken, Duet calls `next_events` with a short wait and gets the same `ANSWER` block a Claude Code session gets ([platforms/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md)): per chat a `CHAT` line, its `HISTORY` and its `EVENT` lines. It answers with the same reply tools, by the same rules (`next_events`' description), and when `next_events` says `NO ACTIONS` it ends its turn. No loop and no self-scheduling: a Duet check can't book the next one, and each would post a message in the chat (seen live, December 13).
+**Answering.** Woken, Duet calls `next_events` with a short wait and gets the same `ANSWER` block a Claude Code session gets ([cloud/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md)): per chat a `CHAT` line, its `HISTORY` and its `EVENT` lines. It answers with the same reply tools, by the same rules (`next_events`' description), and when `next_events` says `NO ACTIONS` it ends its turn. No loop and no self-scheduling: a Duet check can't book the next one, and each would post a message in the chat (seen live, December 13).
 
 **The watchdog** counts the waker's calls as listening. Without a waker (the person skipped the Start card), Duet answers whenever the person talks to it, and the watchdog allows `CLOUD_WATCHDOG_DUET_S` (75 minutes) before it tells the owner.
 

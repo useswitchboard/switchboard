@@ -10,4 +10,4 @@
 
 - [ ] No tokens, chat IDs or personal data in the code, docs or screenshots
 - [ ] Docs updated if behaviour or setup changed (README, docs/messaging-apps/, relay/README.md, platform ARCHITECTURE.md)
-- [ ] For a new platform: followed [Adding a new platform](https://github.com/useswitchboard/switchboard/blob/main/platforms/README.md#adding-a-new-platform)
+- [ ] For a new platform: followed [Adding a new platform](https://github.com/useswitchboard/switchboard/blob/main/cloud/PLATFORMS.md#adding-a-new-platform)
