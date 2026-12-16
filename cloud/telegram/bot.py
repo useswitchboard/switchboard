@@ -44,7 +44,6 @@ class TelegramBot(Bot):
         self.webhook_path = secrets.token_urlsafe(24)
         self.webhook_secret = secrets.token_urlsafe(24)
         self._menu_avatars = None   # whether the command menu last sent offered /newavatar (_refresh_menu)
-        self._menu_full = False     # the whole menu (groups' too) was taken once: until then the loop sends it all
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
         super().__init__(bot_id, state_dir, log)
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/telegram/handler.py)
@@ -185,7 +184,8 @@ class TelegramBot(Bot):
         return agent, plat
 
     def _housekeeping(self):
-        if self.username: self._refresh_menu(force=not self._menu_full)   # one Telegram turned down is sent again; else no call
+        if self.username:   # a menu Telegram turned down is sent again (all of it, if the groups' didn't go through); else no call
+            self._refresh_menu(force=self.R.handler.COMMANDS_PENDING[0])
 
     def _refresh_menu(self, force=False):
         """The command menu, sent again only when what it offers changed: /newavatar is there only while the agent's
@@ -194,7 +194,7 @@ class TelegramBot(Bot):
             want = bool(self.R.identity.generates_avatars())
             if not force and want == self._menu_avatars: return
             if self.R.handler.set_commands(private_only=not force):   # only once Telegram took it: else the loop tries again
-                self._menu_avatars = want; self._menu_full = self._menu_full or force
+                self._menu_avatars = want
             else: self.log("commands not set: tried again within a minute")
 
     def _upload_photo(self, data):

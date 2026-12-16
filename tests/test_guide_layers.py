@@ -474,6 +474,46 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.assertEqual(json.loads(body), {"status": "expired"})
 
 
+class TestCommandMenuRetries(unittest.TestCase):
+    """relay/telegram/handler.set_commands on a private relay copy, against a scripted Telegram: what's left pending
+    (COMMANDS_PENDING, for the cloud's 30-second loop) and what isn't."""
+
+    def setUp(self):
+        import tempfile, urllib.error, io
+        from cloud.bot import load_relay
+        d = tempfile.mkdtemp()
+        json.dump({"owner": "42", "allowFrom": ["42"], "groups": {"-100": {"title": "T"}}}, open(os.path.join(d, "access.json"), "w"))
+        self.R, _ = load_relay("menu1", "1:x", d)
+        self.H = self.R.handler
+        self.answers, self.calls = {}, []   # scope type -> HTTP code to answer (else ok)
+        def call(method, **p):
+            kind = json.loads(p["scope"])["type"]; self.calls.append(kind)
+            code = self.answers.get(kind)
+            if code: raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(json.dumps({"parameters": {"retry_after": 1}}).encode()))
+            return {"ok": True}
+        self.H.call = call; self.R.messenger.call = call
+        self.H.COMMANDS_WAIT[0] = 0.0
+
+    def test_all_taken_clears_pending(self):
+        self.assertTrue(self.H.set_commands()); self.assertFalse(self.H.COMMANDS_PENDING[0])
+        self.assertEqual(self.calls, ["all_private_chats", "all_group_chats", "chat_member"])
+
+    def test_a_group_member_menu_turned_down_for_now_stays_pending(self):
+        self.answers["chat_member"] = 502
+        self.assertTrue(self.H.set_commands()); self.assertTrue(self.H.COMMANDS_PENDING[0])
+
+    def test_one_refused_for_good_isnt_retried(self):
+        self.answers["chat_member"] = 400   # a member who left: Telegram won't take it however often it's sent
+        self.H.set_commands(); self.assertFalse(self.H.COMMANDS_PENDING[0])
+
+    def test_during_a_429_wait_nothing_is_sent_and_a_full_update_stays_pending(self):
+        self.answers["all_private_chats"] = 429
+        self.assertFalse(self.H.set_commands()); self.answers.clear(); self.calls.clear()
+        self.H.COMMANDS_PENDING[0] = False
+        self.assertFalse(self.H.set_commands(private_only=True)); self.assertFalse(self.H.set_commands())
+        self.assertEqual(self.calls, []); self.assertTrue(self.H.COMMANDS_PENDING[0])   # e.g. a group added meanwhile
+
+
 class TestNoDefaults(unittest.TestCase):
     """No agent and no messaging app is the default: each sign-in and bot records its own."""
     def test_a_bot_is_in_the_app_that_names_it(self):

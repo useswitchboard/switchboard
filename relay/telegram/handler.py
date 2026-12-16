@@ -570,6 +570,25 @@ def init_bot():
     except Exception as e: print(f"bot identity check failed: {e}", file=sys.stderr, flush=True)
 
 COMMANDS_WAIT = [0.0]   # until when Telegram asked us not to send command menus (a 429's retry_after)
+COMMANDS_PENDING = [True]   # the whole menu (the groups' too) isn't all set yet: the cloud's 30-second loop sends it again
+
+
+def _ok(method_args):
+    """One setMyCommands call: True if Telegram took it, None if it refused it for good (a 400 or 403: a member who
+    left, a group that's gone), False if it's worth trying again (a 429, which starts the wait, a 5xx, the network)."""
+    try: r = call("setMyCommands", **method_args)
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            try: wait = int(json.loads(e.read() or b"{}").get("parameters", {}).get("retry_after") or 60)
+            except Exception: wait = 60
+            COMMANDS_WAIT[0] = time.time() + wait
+        return None if e.code in (400, 403) else False
+    except Exception: return False
+    return bool(isinstance(r, dict) and r.get("ok"))
+
+
+def _ok_or_gone(method_args):
+    return _ok(method_args) is not False
 
 
 def set_commands(private_only=False):
@@ -579,40 +598,38 @@ def set_commands(private_only=False):
     - for the owner and co-owners in each known group: the full owner command list
     Returns whether Telegram took the private-chat menu (the one that changes with the agent). private_only: just that
     one (an agent change: the group menus don't depend on the agent). While Telegram's last 429 wait runs, nothing is
-    sent (False)."""
-    sent = False
-    if time.time() < COMMANDS_WAIT[0]: return False
-    try:
-        a = load()
-        if a.get("owner") or a.get("allowFrom"):
-            cmds = [{"command": "help", "description": "What I can do"}, {"command": "settings", "description": "Who can use me"},
-                    {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
-                    {"command": "status", "description": "Who answers this chat"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if generates_avatars() else [])
-        else:   # unclaimed bot: the first /start makes its sender the owner
-            cmds = [{"command": "start", "description": "Claim this bot as its owner"}]
-        try: r = call("setMyCommands", commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                try: wait = int(json.loads(e.read() or b"{}").get("parameters", {}).get("retry_after") or 60)
-                except Exception: wait = 60
-                COMMANDS_WAIT[0] = time.time() + wait
-            return False
-        sent = bool(isinstance(r, dict) and r.get("ok"))
-        if private_only: return sent
-        call("setMyCommands", commands=json.dumps([{"command": "help", "description": "What I can do"},
-                                                   {"command": "send", "description": "Message me (works with privacy mode on)"}]), scope=json.dumps({"type": "all_group_chats"}))
-        owner_cmds = [{"command": "refreshgroup", "description": "New group photo + description from the chat"},
-                      {"command": "mode", "description": "smart | mention | default: when I reply in this group"},
-                      {"command": "groupphoto", "description": "New group photo (reply to a photo to use it)"},
-                      {"command": "groupdesc", "description": "New group description from the chat"},
-                      {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
-                      {"command": "status", "description": "Who answers this chat"}, {"command": "settings", "description": "Who can use me"},
-                      {"command": "help", "description": "What I can do"},
-                      {"command": "send", "description": "Message me (works with privacy mode on)"}]
-        people = set(a.get("allowFrom", [])) | {str(x) for x in a.get("coowners", [])}
-        for gid in a.get("groups", {}):
-            for uid in people:
-                try: call("setMyCommands", commands=json.dumps(owner_cmds), scope=json.dumps({"type": "chat_member", "chat_id": int(gid), "user_id": int(uid)}))
-                except Exception: pass
-    except Exception: pass
+    sent (False). A full update that didn't all go through (skipped for the wait, or a call turned down) leaves
+    COMMANDS_PENDING set, so it's sent again; one that did clears it."""
+    if time.time() < COMMANDS_WAIT[0]:
+        if not private_only: COMMANDS_PENDING[0] = True
+        return False
+    try: a = load()
+    except Exception:
+        if not private_only: COMMANDS_PENDING[0] = True
+        return False
+    if a.get("owner") or a.get("allowFrom"):
+        cmds = [{"command": "help", "description": "What I can do"}, {"command": "settings", "description": "Who can use me"},
+                {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
+                {"command": "status", "description": "Who answers this chat"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if generates_avatars() else [])
+    else:   # unclaimed bot: the first /start makes its sender the owner
+        cmds = [{"command": "start", "description": "Claim this bot as its owner"}]
+    sent = bool(_ok(dict(commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))))
+    if private_only: return sent
+    all_ok = sent and _ok_or_gone(dict(commands=json.dumps([{"command": "help", "description": "What I can do"},
+                                                    {"command": "send", "description": "Message me (works with privacy mode on)"}]), scope=json.dumps({"type": "all_group_chats"})))
+    owner_cmds = [{"command": "refreshgroup", "description": "New group photo + description from the chat"},
+                  {"command": "mode", "description": "smart | mention | default: when I reply in this group"},
+                  {"command": "groupphoto", "description": "New group photo (reply to a photo to use it)"},
+                  {"command": "groupdesc", "description": "New group description from the chat"},
+                  {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
+                  {"command": "status", "description": "Who answers this chat"}, {"command": "settings", "description": "Who can use me"},
+                  {"command": "help", "description": "What I can do"},
+                  {"command": "send", "description": "Message me (works with privacy mode on)"}]
+    people = set(a.get("allowFrom", [])) | {str(x) for x in a.get("coowners", [])}
+    for gid in (a.get("groups", {}) if all_ok else ()):
+        for uid in people:
+            try: args = dict(commands=json.dumps(owner_cmds), scope=json.dumps({"type": "chat_member", "chat_id": int(gid), "user_id": int(uid)}))
+            except (TypeError, ValueError): continue   # not a numeric id: nothing Telegram could take
+            all_ok = _ok_or_gone(args) and all_ok   # one refused for good isn't tried again
+    COMMANDS_PENDING[0] = not all_ok
     return sent
