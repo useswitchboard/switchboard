@@ -810,6 +810,12 @@ class Bot:
             try: self._watchdog_tick()
             except Exception:
                 self.log("watchdog failed:", traceback.format_exc(limit=2))
+            try: self._housekeeping()
+            except Exception:
+                self.log("housekeeping failed:", traceback.format_exc(limit=2))
+
+    def _housekeeping(self):
+        """Every 30 s, on the watchdog's thread: what an app's bot retries on its own (Telegram: its command menu)."""
 
     def _watchdog_tick(self):
         st = self.R.state

@@ -182,6 +182,9 @@ class TelegramBot(Bot):
             I.own_avatar, I.set_avatar = self._own_avatar, self._set_avatar
         return agent, plat
 
+    def _housekeeping(self):
+        if self.username: self._refresh_menu()   # a menu Telegram turned down (a 429) is sent again; else no call
+
     def _refresh_menu(self, force=False):
         """The command menu, sent again only when what it offers changed: /newavatar is there only while the agent's
         pictures are generated (Claude's), which start() can't know before set_agent names the agent."""
@@ -189,7 +192,7 @@ class TelegramBot(Bot):
             want = bool(self.R.identity.generates_avatars())
             if not force and want == self._menu_avatars: return
             if self.R.handler.set_commands(private_only=not force): self._menu_avatars = want   # only once Telegram took it: else the next call tries again
-            else: self.log("commands not set: tried again at the next set_agent")
+            else: self.log("commands not set: tried again within a minute")
 
     def _upload_photo(self, data):
         """setMyProfilePhoto with the picture as it is (relay's set_avatar would fit it to a black circle)."""

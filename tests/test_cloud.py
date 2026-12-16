@@ -194,8 +194,9 @@ def _run():
     n = len(dm_menu()); t1.set_agent("Claude")   # the same agent again (a setup retried): the menu isn't sent again
     assert len(dm_menu()) == n, dm_menu()
     tg.refuse = {"setMyCommands"}; t1.set_agent("Claude Duet"); tg.refuse = set()   # Telegram turned the menu down
-    n = len(dm_menu()); t1.set_agent("Claude Duet")   # so it's sent again. Duet's own picture: no /newavatar; Claude: there again
-    assert len(dm_menu()) > n, "a refused menu wasn't sent again"
+    n = len(dm_menu()); t1._housekeeping()   # so the 30-second loop sends it again, without another sign-in
+    assert len(dm_menu()) > n, "a refused menu wasn't sent again"   # Duet's own picture: no /newavatar; Claude: there again
+    n = len(dm_menu()); t1._housekeeping(); assert len(dm_menu()) == n   # taken: the loop makes no call
     assert not any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
     k = len(tg.by("2001", "setMyCommands")); t1.set_agent("Claude")
     assert any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
