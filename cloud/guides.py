@@ -276,10 +276,10 @@ What router_setup may return instead of RUNNING:
 """, apps="whatsapp"),
     Part("""What add_bot returns:
 """),
-    Part("""A bot in the other app: when the person wants this session to answer them in WhatsApp instead of Telegram (or the reverse), call add_bot with {"app": "whatsapp"} (or "telegram"), then router_setup with the bot it adds. Once they have bots in both, each BOT line names its "app". Its link works for whoever opens it first: send it only to the person in this session, or in the owner's own DM (the chat marked OWNER), never in a group or anyone else's chat, and only when the owner asked for it.
-- CONNECT_WHATSAPP {"link", "request"}: send the person this line as your whole message: "[Connect a WhatsApp agent](<link>): in WhatsApp, Settings → Agents → Add agent, copy its API key, paste it on that page (never in a chat), and say hi to the agent." Then call add_bot with that request to wait.
+    Part("""A bot in the other app: when the person wants this session to answer them in WhatsApp instead of Telegram (or the reverse), call add_bot with {"app": "whatsapp"} (or "telegram"), then router_setup with the bot it adds. Once they have bots in both, each BOT line names its "app". The person confirms it themselves, in their own Telegram or WhatsApp. Still, send its link only to the person in this session, or in the owner's own DM (the chat marked OWNER), never in a group or anyone else's chat, and only when the owner asked for it.
+- CONNECT_WHATSAPP {"link", "request"}: send the person this line as your whole message: "[Connect a WhatsApp agent](<link>): in WhatsApp, Settings → Agents → Add agent, copy its API key, paste it on that page (never in a chat), say hi to the agent, then confirm in Telegram." Then call add_bot with that request to wait.
 """, layered_only=True),
-    Part("""- LINK_TELEGRAM {"link", "request"}: send the person this line as your whole message: "[Add a Telegram bot](<link>): tap Start in Telegram, then pick a bot or create one." Then call add_bot with that request to wait.
+    Part("""- LINK_TELEGRAM {"link", "request"}: send the person this line as your whole message: "[Add a Telegram bot](<link>): tap Start in Telegram, pick a bot or create one, then type there the code your WhatsApp agent sends you." Then call add_bot with that request to wait.
 """, apps="whatsapp", layered_only=True),
     Part("""- CREATE {"link", "request"}: send the person this line as your whole message: "[Create your new bot](<link>): tap Create in Telegram." Then call add_bot with that request to wait.
 - CONFIRM {"bot", "request"}: say "Confirm in Telegram: the Switchboard manager bot asks to connect <bot>." then call add_bot with that request to wait.

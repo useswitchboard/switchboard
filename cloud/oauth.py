@@ -31,7 +31,7 @@ Only an agent's creator can write to it, so the code's sender owns the agent. A 
 
 Env: MANAGER_BOT_TOKEN (the manager bot, with management mode on).
 """
-import base64, hashlib, html, json, os, secrets, ssl, threading, time, urllib.parse, urllib.request
+import base64, hashlib, html, json, os, re, secrets, ssl, threading, time, urllib.parse, urllib.request
 
 from cloud import analytics
 from cloud.bots import AGENT_OF_PLATFORM
@@ -72,6 +72,7 @@ class OAuth:
         self.default_bot = str(default_bot) if default_bot else None   # for tokens issued before tokens named a bot
         self.on_new_bot = on_new_bot
         self.on_connected = on_connected
+        self.wa_tell = None   # the app sets it: (grant id, text) -> sent: a grant's WhatsApp agent tells its owner
         self.manage = manage   # the app's side of /mybots: status(bid), allowed(bid), disconnect(bid), forget(bid)
         self.mtoken = (manager_token or os.environ.get("MANAGER_BOT_TOKEN", "")).strip()
         self.mhook = secrets.token_urlsafe(24)       # path secret for the manager webhook
@@ -246,6 +247,7 @@ class OAuth:
             if data.startswith("add:"): return self._confirm_add(cq, uid, data[4:])
             if data.startswith("pick:"): return self._picked(cq, uid, data[5:])
             if data.startswith("lk:"): return self._linked(cq, uid, data[3:])
+            if data.startswith("wc:"): return self._wa_confirmed(cq, uid, data[3:])
             verb, _, rest = data.partition(":")
             nonce, _, bid = rest.partition(":")
             lg = self.logins.get(nonce)
@@ -277,6 +279,7 @@ class OAuth:
             self.step(m["from"]["id"], "opened /mybots")
             text, kw = self._mybots_view(str(m["from"]["id"]))
             return self.tell(m["chat"]["id"], text, what="bot list", **kw)
+        if re.fullmatch(r"\d{6}", text) and self._link_code_typed(text, str(m["from"]["id"]), m["chat"]["id"]): return
         if text.startswith("/start link_"):   # a WhatsApp sign-in's agent asked for a Telegram bot
             return self._link_menu(text[len("/start link_"):], str(m["from"]["id"]), m["chat"]["id"])
         if text.startswith("/start pick_"):   # the link an agent showed: the choice, again (or for the first time)
@@ -389,9 +392,10 @@ class OAuth:
         return rid
 
     def start_link_telegram(self, grant):
-        """A WhatsApp sign-in's agent asks for a Telegram bot: the link opens the manager bot, whose Start ties that
-        Telegram user to the grant (as a Telegram sign-in would: the person is in their own Telegram), then they pick
-        one of their bots or create one (resume_add). Returns {"id", "link"}."""
+        """A WhatsApp sign-in's agent asks for a Telegram bot: the link opens the manager bot, where the person picks one
+        of their bots or creates one (resume_add). The link works for whoever opens it, so that Telegram user is tied
+        to the grant only once they type the code the sign-in's own WhatsApp agent sends its owner (_link_code): only
+        the person who owns the sign-in has it. Returns {"id", "link"}."""
         if not self.manager_username: raise ValueError("this server has no Telegram")
         agent = AGENTS.get(grant["platform"], "Claude")
         rid = self._new_request("t_", {"kind": "link", "grant": grant["id"], "user": None, "agent": agent, "host": grant["host"],
@@ -413,7 +417,8 @@ class OAuth:
         rows = [[{"text": f"✅ Use @{n}", "callback_data": f"lk:{rid}:{b}"}] for b, n in reuse]
         rows.append([{"text": "🤖 Create a new bot", "url": new}])
         return self.tell(chat, f"{agent} asked for a Telegram bot. Which one should it run?\n\nFor the {agent} app at "
-                               f"{a['host']}. Only if you just asked for this yourself.", what="link menu",
+                               f"{a['host']}. Only if you just asked for this yourself. Then your WhatsApp agent sends "
+                               f"you a code to type here.", what="link menu",
                          reply_markup={"inline_keyboard": rows})
 
     def _linked(self, cq, uid, rest):
@@ -425,17 +430,47 @@ class OAuth:
         if bid not in mine or self.agent_of(bid) not in (None, a["agent"]):
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
         self._tg("answerCallbackQuery", callback_query_id=cq["id"])
-        if not self._finish_add(a, bid, mine[bid]): return
-        self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
-                 text=f"✅ {a['agent']} is connected to @{mine[bid]}. Go back to {a['agent']} to finish.")
+        self._link_code(a, bid, mine[bid], (msg.get("chat") or {}).get("id") or uid)
+
+    def _link_code(self, a, bot_id, name, chat):
+        """The bot is picked: the sign-in's WhatsApp agent sends its owner a code, to type in the manager bot."""
+        a.update(code=f"{secrets.randbelow(10 ** 6):06d}", tries=0, pending=(str(bot_id), name))
+        text = (f"🔐 {a['code']} is the code to link your Telegram to {a['agent']} ({a['host']}). Type it in Telegram, "
+                f"in Switchboard's manager bot, only if you're linking your own Telegram account right now.")
+        if not (self.wa_tell and self.wa_tell(a["grant"], text)):
+            a["status"] = "expired"
+            return self.tell(chat, "Couldn't reach your WhatsApp agent for the code. Ask your agent again.", what="link no code")
+        self.step(a["user"], "sent a Telegram link code")
+        return self.tell(chat, f"Last step: type the 6-digit code your WhatsApp agent just sent you.", what="link code")
+
+    def _link_code_typed(self, text, uid, chat):
+        """A 6-digit message to the manager bot: the code of this user's waiting link, if they have one."""
+        now = time.time()
+        a = next((a for a in self.adds.values() if a["kind"] == "link" and a.get("code") and a["user"] == uid
+                  and a["status"] == "waiting" and a["exp"] > now), None)
+        if not a: return False
+        if not secrets.compare_digest(text, a["code"]):
+            a["tries"] += 1
+            if a["tries"] >= 3: a["status"] = "expired"; self.tell(chat, "Wrong code. This request has expired: ask your agent again.", what="link code wrong")
+            else: self.tell(chat, "That's not the code. Type the 6 digits your WhatsApp agent sent you.", what="link code wrong")
+            return True
+        bid, name = a["pending"]
+        if not self._finish_add(a, bid, name):
+            self.tell(chat, "This request has expired. Ask your agent again.", what="link expired"); return True
+        self.tell(chat, f"✅ {a['agent']} is connected to @{name}. Go back to {a['agent']} to finish.", what="link done")
         if self.on_connected: self.on_connected(bid, a["agent"])
+        return True
 
     def start_add_wa(self, grant):
         """The agent behind `grant` asks for a WhatsApp agent: the link opens /whatsapp for this request, where the
-        person pastes the agent's API key and says hi to it (holding the key is control of the agent, as at sign-in);
-        then it joins the grant (finish_wa_add). Returns {"id", "link"}."""
+        person pastes the agent's API key and says hi to it; then the manager bot asks the grant's Telegram user to
+        confirm (finish_wa_add, _wa_confirmed): the link works for whoever opens it, the confirmation only for the
+        person. Needs a Telegram user on the grant. Returns {"id", "link"}."""
         agent = AGENTS.get(grant["platform"], "Claude")
         if agent == "Muse": raise ValueError("Muse is on Telegram only")
+        if not self.tg_user(grant) or not self.manager_username:
+            raise ValueError("adding a WhatsApp agent is confirmed in Telegram, and this sign-in has none: connect the "
+                             "new agent from a new session instead (paste the setup link there)")
         rid = self._new_request("w_", {"kind": "wa", "grant": grant["id"], "user": str(grant["user"]), "agent": agent,
                                        "host": grant["host"], "suggested": None})
         self.step(str(grant["user"]), f"asked {agent} for a WhatsApp agent")
@@ -447,12 +482,30 @@ class OAuth:
         return (a["agent"], a["host"]) if a and a["kind"] == "wa" and a["status"] == "waiting" and a["exp"] > time.time() else None
 
     def finish_wa_add(self, rid, tenant):
-        """The /whatsapp?add= page connected this agent's tenant: it joins the request's grant. Returns the agent, or
-        None (expired, or the tenant answers another agent)."""
+        """The /whatsapp?add= page connected this agent's tenant: the manager bot asks the grant's Telegram user to
+        confirm it. Returns "confirm", or None (expired, or the tenant answers another agent)."""
         if not self.wa_add_open(rid): return None
         a = self.adds[rid]
-        if self.agent_of(tenant) not in (None, a["agent"]): return None   # holding the key is control, as at sign-in
-        return a["agent"] if self._finish_add(a, str(tenant), str(tenant)) else None
+        if self.agent_of(tenant) not in (None, a["agent"]): return None
+        uid = self.tg_user((self._load().get("grants") or {}).get(a["grant"]))
+        if not uid: a["status"] = "expired"; return None
+        a["tenant"] = str(tenant)
+        self.tell(uid, f"Connect a WhatsApp agent to the {a['agent']} app at {a['host']}? It gets full control of the "
+                       f"agent.\n\nOnly if you just asked {a['agent']} for this and pasted its key yourself.", what="wa add confirm",
+                  reply_markup={"inline_keyboard": [[{"text": "✅ Connect the WhatsApp agent", "callback_data": f"wc:{rid}"}]]})
+        return "confirm"
+
+    def _wa_confirmed(self, cq, uid, rid):
+        a, msg = self.adds.get(rid), cq.get("message") or {}
+        g = (self._load().get("grants") or {}).get(a["grant"]) if a else None
+        if not (a and a["kind"] == "wa" and a.get("tenant") and a["status"] == "waiting" and a["exp"] > time.time()
+                and self.tg_user(g) == uid):
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired. Ask your agent again."); return
+        self._tg("answerCallbackQuery", callback_query_id=cq["id"])
+        if not self._finish_add(a, a["tenant"], a["tenant"]): return
+        self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
+                 text=f"✅ {a['agent']} runs your WhatsApp agent now. Go back to {a['agent']} to finish.")
+        if self.on_connected: self.on_connected(a["tenant"], a["agent"])
 
     def add_state(self, rid, grant_id):
         """A request start_add made for this grant: {"status": "waiting"|"done"|"expired", "bot"}, or None."""
@@ -492,6 +545,8 @@ class OAuth:
         waiting = [a for a in self.adds.values() if a["kind"] in ("new", "pick", "link") and a["status"] == "waiting" and a["user"] == uid and a["exp"] > now]
         if not waiting: return None
         a = next((a for a in waiting if a["suggested"] == str(username or "").lower()), max(waiting, key=lambda a: a["exp"]))
+        if a["kind"] == "link":   # joins once they type the code (_link_code_typed)
+            self._link_code(a, bot_id, username or str(bot_id), uid); return None
         return a["agent"] if self._finish_add(a, bot_id, username or str(bot_id)) else None
 
     def _confirm_add(self, cq, uid, rid):

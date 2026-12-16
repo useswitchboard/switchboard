@@ -237,7 +237,7 @@ def _wa_unnote(drop):
         os.replace(tmp, os.path.join(CLOUD_DIR, "wa_agents.json"))
 
 
-def start_wa_bot(tid, keys=None, since=None):
+def start_wa_bot(tid, keys=None, since=None, agent=None):
     """A WhatsApp tenant: restored with its sealed keys, or new with `keys`. Idempotent."""
     with _bots_lock:
         if tid in BOTS: return BOTS[tid]
@@ -254,7 +254,7 @@ def start_wa_bot(tid, keys=None, since=None):
         t.on_ready = on_ready
         t.on_code = _wa_code
         t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
-        t.agent = AUTH.agent_of(tid)
+        t.agent = AUTH.agent_of(tid) or agent   # agent: named while an add_bot request waits for its confirmation
         BOTS[tid] = t
     try:
         t.start(PUBLIC)
@@ -264,12 +264,22 @@ def start_wa_bot(tid, keys=None, since=None):
     return t
 
 
+def wa_tell(grant_id, text):
+    """One of a grant's WhatsApp agents tells its owner `text` (the code that links a Telegram account)."""
+    return any(isinstance(BOTS.get(b), WABot) and BOTS[b].tell_owner(text) for b in AUTH.grant_bots(grant_id))
+
+
 def wa_login(tid, login):
     """A connector sign-in whose page got this tenant's key: approve it, and give the tenant that agent. Or an agent's
-    add_bot request ({"add": request}, /whatsapp?add=): the tenant joins that agent's grant."""
+    add_bot request ({"add": request}, /whatsapp?add=): "confirm" (the person confirms in Telegram, and then the tenant
+    joins that agent's grant), or None."""
     t = BOTS.get(tid)
-    if login.get("add"): agent = AUTH.finish_wa_add(str(login["add"]), tid)
-    else: agent = AUTH.approve_bot(login.get("nonce"), login.get("page"), tid, (t.owner() if t else None) or tid)
+    if login.get("add"):
+        req = AUTH.wa_add_open(str(login["add"]))
+        got = AUTH.finish_wa_add(str(login["add"]), tid)
+        if got == "confirm" and t and req and not t.agent: t.set_agent(req[0])   # "connecting Claude", not the setup link
+        return got
+    agent = AUTH.approve_bot(login.get("nonce"), login.get("page"), tid, (t.owner() if t else None) or tid)
     if agent and t:
         if agent == "Muse": t.muse.activate()
         t.set_agent(agent)
@@ -285,17 +295,19 @@ def wa_attach(key, agent, since, login=None):
     known = _wa_agents().get(agent)
     if known and known in BOTS:
         BOTS[known].add_key(key, since=since, replaces=agent); persist.save_now(f"bot:{known}")
-        return known, ("updated" if not login or wa_login(known, login) else "other_agent")
+        got = wa_login(known, login) if login else True
+        return known, ("confirm" if got == "confirm" else "updated" if got else "expired" if login.get("add") else "other_agent")
     tid = f"wa{agent}"
     _register(tid); _wa_note(agent, tid)
+    req = AUTH.wa_add_open(str(login["add"])) if login and login.get("add") else None
     got = wa_login(tid, login) if login else None   # before it starts: its first reply already names the agent
-    expired = bool(login and login.get("add") and not got)   # an add_bot request that ran out: not connected to it
-    t = start_wa_bot(tid, keys=[key], since=since)
+    t = start_wa_bot(tid, keys=[key], since=since, agent=req[0] if req and got == "confirm" else None)
     if got == "Muse" and t: t.muse.activate()
     persist.save_now(f"bot:{tid}")
     try: persist.save("cloud", force=True)
     except Exception as e: log("cloud save failed:", type(e).__name__)
-    return tid, ("expired" if expired else "connected")
+    if login and login.get("add"): return tid, ("confirm" if got == "confirm" else "expired")
+    return tid, "connected"
 
 
 def _wa_has_key(key):
@@ -430,6 +442,7 @@ class Manage:
 
 AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, default_bot=LEGACY_ID, on_new_bot=on_new_bot,
              on_connected=on_connected, whatsapp=keybox.enabled(), manage=Manage)
+AUTH.wa_tell = wa_tell
 ONBOARD = wa_onboard.Onboarding(wa_attach, OAuth._page, log, _wa_has_key, wa_login) if keybox.enabled() else None
 EVENTS = events.Events(os.path.join(CLOUD_DIR, "events.json"), BOTS, log,
                        still=lambda s: s["bot"] in AUTH.grant_bots(s.get("grant")), save=lambda: persist.save_now("cloud"))

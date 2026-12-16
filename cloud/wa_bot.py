@@ -230,6 +230,13 @@ class WABot(Bot):
             try: self.on_ready(self)
             except Exception: self.log("on_ready failed:", traceback.format_exc(limit=2))
 
+    def tell_owner(self, text):
+        """Say something to this agent's owner (once known: they said hi). Returns whether it went."""
+        chat = self.R.state.owner_chat()
+        if not chat: return False
+        try: self.H.say(chat, text); return True
+        except Exception: self.log("owner message failed:", traceback.format_exc(limit=2)); return False
+
     def _owner_alert(self, text):
         chat = self.R.state.owner_chat()
         if chat: self.H.say(chat, text)
