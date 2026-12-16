@@ -121,7 +121,7 @@ class Onboarding:
         body = f"""
 <h1>{"Add a WhatsApp agent for " + html.escape(agent) if add else "Switchboard on WhatsApp"}</h1>{warn}
 <div id="step1">
-<p class="lede">1. In WhatsApp: <b>Settings → Agents → Create an agent</b>, and name it (for example "Claude").</p>
+<p class="lede">1. In WhatsApp: <b>Settings → Agents → Create an agent</b>, and name it (for example after the AI that will answer as it).</p>
 <p class="lede">2. Open the agent's chat, then <b>Chat info → API key</b>, copy the key and paste it here. Never paste it in a chat.</p>
 <form id="f"><input id="k" type="password" autocomplete="off" placeholder="Agent API key" style="width:100%;padding:10px;font:inherit">
 <button class="btn" type="submit">Connect</button></form>

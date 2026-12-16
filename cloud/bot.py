@@ -162,6 +162,8 @@ def update_line(u, ready, now=None):
 
 
 class Bot:
+    APP = "telegram"   # the messaging app this kind of bot is in: each kind names its own (WABot: "whatsapp")
+
     def __init__(self, bot_id, token, state_dir, log):
         self.id, self.dir = str(bot_id), state_dir
         os.makedirs(state_dir, exist_ok=True)
@@ -324,7 +326,7 @@ class Bot:
         """One line for the owner's /mybots: which agent answers, and whether it's listening right now."""
         if not self.agent: return "no agent connected yet"
         if self.agent not in SESSION_AGENTS: return f"{self.agent} connected"
-        name = DUET if self.duet() else (self.agent if self.agent in CHATGPT_AGENTS else "Claude")
+        name = DUET if self.duet() else self.agent
         if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return f"{name} connected, setting up…"
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
@@ -924,7 +926,7 @@ class Bot:
         open(path, "wb").write(data)
         return self.rs.t_set_group_photo(str(chat), path)
 
-    def call_tool(self, name, args, ping, platform="claude"):
+    def call_tool(self, name, args, ping, platform):
         self.agent_seen = time.time()
         out = self._call_tool(name, args, ping, platform)
         if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
@@ -1034,7 +1036,7 @@ class Bot:
 
     def app(self):
         """The messaging app this bot is in: "telegram" or "whatsapp" (cloud/wa_bot.py)."""
-        return getattr(self, "messenger", "telegram")
+        return self.APP
 
     def layers_on(self):
         """CLOUD_LAYERS covers this bot: its owner, or a sign-in that holds it (the key tools/list checks), so a

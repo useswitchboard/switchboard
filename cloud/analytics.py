@@ -59,7 +59,12 @@ def enabled():
 
 
 def person(uid):
-    return f"tg:{uid}" if uid not in (None, "") else None
+    """The person's distinct id, by their app's id: "tg:<Telegram user id>", "wa:user:<…>" (a WhatsApp user)."""
+    u = str(uid or "")
+    if not u: return None
+    if u.isdigit(): return f"tg:{u}"
+    if u.startswith("user:"): return f"wa:{u}"
+    return u
 
 
 def platform_of(name):

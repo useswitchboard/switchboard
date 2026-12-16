@@ -897,7 +897,7 @@ class H(BaseHTTPRequestHandler):
         if cmd not in ("hooks",): t.log(f"muse {cmd}" + (f": {out.get('error')}" if "error" in out else ""))
         return self._send(code, t.redact(json.dumps(out)).encode(), extra={"Cache-Control": "no-store"})
 
-    def tool_call(self, tenant, mid, p, platform="claude", who=None):
+    def tool_call(self, tenant, mid, p, platform, who=None):
         """Answer as an SSE stream: comments keep a long call alive, then one result event."""
         name, args = p.get("name"), p.get("arguments") or {}
         def report(error_type=None):   # MCP Analytics: name, timing and error type only, for tools we have
@@ -981,16 +981,16 @@ class Account:
     """The account-level tools (cloud/bots.py) behind tool_call: they need a grant, not a bot."""
     def __init__(self, grant): self.grant = grant
 
-    def call_tool(self, name, args, ping, platform="claude"):
+    def call_tool(self, name, args, ping, platform):
         args = dict(args or {})
-        agent = bots.AGENT_OF_PLATFORM.get(platform, "Claude")
+        agent = bots.AGENT_OF_PLATFORM.get(platform)
         if name == "bots": return bots.list_bots(AUTH, self.grant, dict(BOTS), args.get("session_id"), agent=agent)
         out = bots.add_bot(AUTH, self.grant, dict(BOTS), ping, bot=args.get("bot"), request=args.get("request"),
                           agent=args.get("agent"), layered=guides.layers_on_grant(self.grant))
         if out.startswith("ADDED"): persist.save_now("cloud")
         return out
 
-    def tools(self, platform="claude"):
+    def tools(self, platform):
         return list(grokbot.ACCOUNT_TOOLS) if platform == "grokbot" else [bots.BOTS_TOOL, bots.ADD_BOT_TOOL]
     def log(self, *a): log("[account]", *a)
     def describe(self, e): return str(e) if isinstance(e, ValueError) else type(e).__name__
@@ -1001,7 +1001,7 @@ class Picker(Account):
     """router_setup with a request: wait for the person's choice in Telegram, then set the chosen bot up here."""
     def __init__(self, grant, key, chosen=None): self.grant, self.key, self.chosen = grant, key, chosen
 
-    def call_tool(self, name, args, ping, platform="claude"):
+    def call_tool(self, name, args, ping, platform):
         args = dict(args or {})
         rid = args.pop("request")
         duet = str(args.get("agent") or "").lower() == "duet"

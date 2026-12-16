@@ -2,7 +2,7 @@
 
 Today every session reads all layers, so joined together they must give exactly the text in tests/data/guides/ (a
 snapshot: change it only on purpose, with the guide). Built for one agent and one app, a guide leaves the others out."""
-import json, os, sys, time, unittest
+import json, os, sys, time, unittest, urllib.parse
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -260,8 +260,7 @@ class TestLayeredWhatsApp(unittest.TestCase):
         _, j = h.paste(key); time.sleep(0.3); wa.say(key, "hi")
         W.wait(lambda: h.status(j["page"]) if h.status(j["page"]) != "waiting" else None)
         token = h.sign_in(key)
-        user = h.app.AUTH.grant(f"Bearer {token}")["user"]
-        self.assertEqual(g.app_of(user), "whatsapp", user)
+        self.assertEqual(h.app.AUTH.grant(f"Bearer {token}")["app"], "whatsapp")   # recorded with the sign-in
 
         tools = {t["name"]: t for t in _mcp(h.base, token, "tools/list")["result"]["tools"]}
         bots = tools["bots"]["description"]
@@ -473,6 +472,59 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.assertEqual(self.code(["x"], "1"), {"status": "expired"})
         _, _, body = _post(f"{h.base}/add/code", b"[]", {"Content-Type": "application/json"})
         self.assertEqual(json.loads(body), {"status": "expired"})
+
+
+class TestNoDefaults(unittest.TestCase):
+    """No agent and no messaging app is the default: each sign-in and bot records its own."""
+    def test_a_bot_is_in_the_app_that_names_it(self):
+        from cloud.oauth import bot_app
+        self.assertEqual(bot_app("123"), "telegram"); self.assertEqual(bot_app("wa779"), "whatsapp")
+        for b in ("x1", "wa", "waX", "", None): self.assertIsNone(bot_app(b), b)
+
+    def test_each_bot_kind_names_its_app(self):
+        from cloud.bot import Bot
+        from cloud.wa_bot import WABot
+        self.assertEqual((Bot.APP, WABot.APP), ("telegram", "whatsapp"))
+
+    def test_an_unknown_app_is_no_agent(self):
+        from cloud import bots
+        self.assertIsNone(bots.agent_of_grant({"platform": "somethingelse"}))
+        self.assertEqual(bots.agent_of_grant({"platform": "claude"}), "Claude")
+
+    def test_analytics_names_each_app(self):
+        from cloud import analytics
+        self.assertEqual(analytics.person("42"), "tg:42"); self.assertEqual(analytics.person("user:7"), "wa:user:7")
+
+    def test_an_app_we_cant_tell_asks_which_ai(self):
+        import tempfile
+        from cloud.oauth import OAuth
+        A = OAuth(tempfile.mkdtemp(), "https://cloud.test", lambda: {}, lambda *a: None); A.manager_username = "bot1000"
+        code, reg = A.register(json.dumps({"redirect_uris": ["https://example.org/cb"]}).encode())
+        cid = reg["client_id"]
+        self.assertIsNone(A._platform_of(cid))
+        q = urllib.parse.urlencode({"client_id": cid, "redirect_uri": "https://example.org/cb", "response_type": "code",
+                                    "code_challenge_method": "S256", "code_challenge": "x" * 43, "state": "s"})
+        os.environ["CLOUD_LAYERS"] = "all"
+        try:
+            code, kind, page = A.authorize(q); page = page.decode() if isinstance(page, bytes) else page
+            self.assertIn("Which AI are you connecting?", page); self.assertIn("agent=chatgpt", page)
+            code, kind, page = A.authorize(q + "&agent=chatgpt")
+            self.assertEqual(next(v for v in A.logins.values() if v["client_id"] == cid)["agent"], "ChatGPT")
+        finally:
+            os.environ.pop("CLOUD_LAYERS", None)
+
+    def test_old_records_get_their_agent_and_app_once(self):
+        import tempfile
+        from cloud.oauth import OAuth
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "oauth.json"), "w") as f:
+            json.dump({"clients": {}, "creators": {}, "tokens": {"h": {"kind": "access", "user": "5", "grant": "g1", "exp": 9e9}},
+                       "grants": {"g1": {"user": "5", "bots": ["123"]}, "g2": {"user": "user:9", "platform": "chatgpt", "bots": ["wa77"]}}}, f)
+        A = OAuth(d, "https://cloud.test", lambda: {}, lambda *a: None)
+        stored = json.load(open(os.path.join(d, "oauth.json")))
+        self.assertEqual(stored["tokens"]["h"]["platform"], "claude")
+        self.assertEqual((stored["grants"]["g1"]["platform"], stored["grants"]["g1"]["app"]), ("claude", "telegram"))
+        self.assertEqual((stored["grants"]["g2"]["platform"], stored["grants"]["g2"]["app"]), ("chatgpt", "whatsapp"))
 
 
 def test_cloud_bots_user():

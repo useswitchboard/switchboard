@@ -34,6 +34,7 @@ Env: MANAGER_BOT_TOKEN (the manager bot, with management mode on).
 import base64, hashlib, html, json, os, secrets, ssl, threading, time, urllib.parse, urllib.request
 
 from cloud import analytics
+from cloud import guides
 from cloud.bots import AGENT_OF_PLATFORM
 
 ACCESS_TTL = 24 * 3600
@@ -44,7 +45,17 @@ MAX_UNUSED_CLIENTS = int(os.environ.get("CLOUD_MAX_UNUSED_CLIENTS", "1000"))   #
 MAX_REDIRECT_URIS, MAX_URI_LEN = 5, 512
 MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waiting at once (kept in memory for LOGIN_TTL)
 MAX_STATE_LEN = 1024
-AGENTS = AGENT_OF_PLATFORM   # a token's platform -> the agent's name ("claude" otherwise)
+PICKABLE = ("claude", "chatgpt", "grokbot")   # the agents a person can name at sign-in (Muse comes by its own URL)
+AGENTS = AGENT_OF_PLATFORM   # a token's platform -> the agent's name (every platform is named: no default)
+
+
+def bot_app(bot_id):
+    """The messaging app a bot is in, by how each app names its bots: a Telegram bot by its numeric id, a WhatsApp
+    agent's tenant by "wa" and the agent's id. None for anything else: no app is the default."""
+    b = str(bot_id or "")
+    if b.isdigit(): return "telegram"
+    if b.startswith("wa") and b[2:].isdigit(): return "whatsapp"
+    return None
 CODE_TTL = 120
 WA_TRIES = 5   # wrong sign-in codes a WhatsApp tenant may send per LOGIN_TTL
 CTX = ssl.create_default_context()
@@ -107,7 +118,15 @@ class OAuth:
                     grants[made[k]] = {"user": t.get("user"), "client_id": t.get("client_id"), "platform": t.get("platform"),
                                        "bots": [bot] if bot else []}
                 t["grant"] = made[k]; t.pop("bot", None)
-            if made: self._save(d)
+            # Records from before each sign-in named its agent and app: Claude was the only agent then, and a grant's
+            # app is its sign-in's bot's. Written once here, so nothing at run time falls back to a default.
+            fixed = False
+            for r in list(d["tokens"].values()) + list(grants.values()):
+                if not r.get("platform"): r["platform"] = "claude"; fixed = True
+            for g in grants.values():
+                if not g.get("app") and bot_app((g.get("bots") or [None])[0]):
+                    g["app"] = bot_app(g["bots"][0]); fixed = True
+            if made or fixed: self._save(d)
 
     def _bots(self, d, t):
         """The bots a token's grant holds, oldest first."""
@@ -149,7 +168,7 @@ class OAuth:
         bot_id, d = str(bot_id), self._load()
         if d.get("agents", {}).get(bot_id): return d["agents"][bot_id]
         for g in d.get("grants", {}).values():
-            if bot_id in (g.get("bots") or []): return AGENTS.get(g.get("platform"), "Claude")
+            if bot_id in (g.get("bots") or []): return AGENTS.get(g.get("platform"))
         return None
 
     def get_bot_token(self, bot_id):
@@ -254,12 +273,12 @@ class OAuth:
             lg = self.logins.get(nonce)
             msg = cq.get("message") or {}
             if not lg or lg["exp"] < time.time() or lg["status"] != "waiting_bot" or lg["user"] != uid:
-                self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This sign-in has expired. Start again from " + ((lg or {}).get("agent") or "Claude") + ".")
+                self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This sign-in has expired. Start again from " + ((lg or {}).get("agent") or "your AI app") + ".")
                 return
             mine = dict(self.bots_for(uid))
             if verb not in ("ok", "go") or bid not in mine:
                 self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
-            agent = lg.get("agent") or "Claude"
+            agent = lg["agent"]
             if self.agent_of(bid) not in (None, agent):
                 self._tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"That bot is connected to {self.agent_of(bid)}."); return
             self._tg("answerCallbackQuery", callback_query_id=cq["id"])
@@ -300,7 +319,7 @@ class OAuth:
         lg["user"], lg["chat"] = uid, m["chat"]["id"]
         # A bot this agent already uses, or one not connected yet, comes first: people who already made a bot should
         # get it, not a second one. Creating a new bot stays below. Another agent's bot is never offered.
-        agent = lg.get("agent") or "Claude"
+        agent = lg["agent"]
         reuse = [(bid, name) for bid, name in self.bots_for(uid) if self.agent_of(bid) in (None, agent)]
         lg["status"] = "waiting_bot"
         rows = [[{"text": f"✅ Use @{name}", "callback_data": f"ok:{nonce}:{bid}"}] for bid, name in reuse]
@@ -315,7 +334,7 @@ class OAuth:
 
     def _connect(self, nonce, lg, bid, name, msg=None, hook=True, notify=True):
         """Finish a sign-in with this bot: creating it, or picking it, was the approval."""
-        agent = lg.get("agent") or "Claude"
+        agent = lg["agent"]
         lg["status"], lg["bot"] = "approved", str(bid)
         if lg.get("user"):
             self.done[nonce] = {"agent": agent, "name": name, "bot": str(bid), "user": lg["user"], "exp": time.time() + LOGIN_TTL}
@@ -348,7 +367,7 @@ class OAuth:
             if lg["status"] == "waiting_bot" and lg["user"] == uid and lg["exp"] > now:
                 # the caller starts the bot with it; the manager stays quiet: Telegram opens the new bot, which says what's next
                 self._connect(nonce, lg, bot_id, username or str(bot_id), hook=False, notify=False)
-                return lg.get("agent") or "Claude"
+                return lg["agent"]
         return None
 
     # ------------------------------------------------------------ adding a bot to a grant, without signing in again
@@ -357,7 +376,7 @@ class OAuth:
         from the link returned, joins the grant when the person creates it (resume_add). With `bot` (one of the
         person's own, not in the grant): the manager bot asks them to confirm, naming the app and its host, as a sign-in
         does. Returns {"id", "link"} or {"id", "bot"}; raises ValueError with what to tell the person."""
-        uid, agent = self.tg_user(grant), AGENTS.get(grant["platform"], "Claude")
+        uid, agent = self.tg_user(grant), AGENTS[grant["platform"]]
         if not self.manager_username or not uid:
             raise ValueError("adding a Telegram bot needs a Telegram sign-in: this connector was signed in with WhatsApp")
         now = time.time()
@@ -399,7 +418,7 @@ class OAuth:
         it, so the bot joins the grant at once only when its app shows it's the sign-in's own person (a Telegram
         sign-in's user, in Telegram); otherwise once the page gets the code the sign-in's existing bot sends its owner
         (owner_tell), in whatever app that bot is. Returns {"id", "link"}."""
-        agent = AGENTS.get(grant["platform"], "Claude")
+        agent = AGENTS[grant["platform"]]
         rid = self._new_request("a_", {"kind": "any", "grant": grant["id"], "user": None, "openers": [], "cands": {}, "tries": 0,
                                        "owner": str(grant["user"]),
                                        "agent": agent, "host": grant["host"], "suggested": None,
@@ -590,7 +609,7 @@ class OAuth:
         (moving one from another session, or one not running), or a new one. The choice is theirs, in the manager bot,
         so no agent can take a bot over by itself. options: [(bot id, @name, "move" | "use")]. Returns {"id", "link"}
         (the link opens the manager bot with the choice); raises ValueError when there's no Telegram to ask in."""
-        uid, agent = self.tg_user(grant), AGENTS.get(grant["platform"], "Claude")
+        uid, agent = self.tg_user(grant), AGENTS[grant["platform"]]
         if not self.manager_username or not uid:
             raise ValueError("choosing a bot in Telegram needs a Telegram sign-in")
         now = time.time()
@@ -809,11 +828,15 @@ class OAuth:
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         client = self._load()["clients"].get(q.get("client_id", ""))
         if not client or q.get("redirect_uri") not in client["redirect_uris"]:
-            return 400, "text/html", self._page("Can't sign in", "<p>This sign-in request isn't valid. Start again from Claude.</p>")
+            return 400, "text/html", self._page("Can't sign in", "<p>This sign-in request isn't valid. Start again from the app you came from.</p>")
         if (q.get("response_type") != "code" or q.get("code_challenge_method") != "S256" or not q.get("code_challenge")
                 or not 43 <= len(q["code_challenge"]) <= 128 or len(q.get("state") or "") > MAX_STATE_LEN):
             return 302, "location", self._redirect(q["redirect_uri"], error="invalid_request", state=q.get("state"))
         platform = "muse" if q.get("resource", "").rstrip("/") == f"{self.public}/muse" else self._platform_of(q["client_id"])
+        if not platform and guides.layers_all():   # an app we can't tell: the person says which AI it is, as they pick the app
+            platform = q.get("agent") if q.get("agent") in PICKABLE else None
+            if not platform: return 200, "text/html", self._agent_picker(query)
+        platform = platform or "claude"   # without layers, as before (the cleanup PR removes it with CLOUD_LAYERS)
         wa = self.whatsapp and platform != "muse"   # Muse is built into WhatsApp: it connects on Telegram only
         if not self.manager_username and not wa:
             return 503, "text/html", self._page("Sign-in unavailable", "<p>Sign-in isn't set up on this server.</p>")
@@ -825,7 +848,7 @@ class OAuth:
         self.logins[nonce] = {"page": page, "client_id": q["client_id"], "redirect_uri": q["redirect_uri"],
                               "challenge": q["code_challenge"], "state": q.get("state"), "exp": time.time() + LOGIN_TTL,
                               "user": None, "bot": None, "chat": None, "status": "new", "platform": platform,
-                              "agent": AGENTS.get(platform, "Claude"), "wa_code": self._new_wa_code() if wa else None}
+                              "agent": AGENTS[platform], "wa_code": self._new_wa_code() if wa else None}
         link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
         agent = self.logins[nonce]["agent"]
         mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg"}.get(agent, "claude-mark.svg")
@@ -912,7 +935,7 @@ class OAuth:
         lg = self.logins.get(nonce or "")
         if not lg or not secrets.compare_digest(lg["page"], page or "") or lg["exp"] < time.time(): return None
         if lg["status"] not in ("new", "waiting_bot"): return None
-        agent = lg.get("agent") or "Claude"
+        agent = lg["agent"]
         if self.agent_of(bot_id) not in (None, agent): return None
         lg["user"], lg["chat"] = str(user), None
         self._connect(nonce, lg, str(bot_id), str(bot_id), hook=False, notify=False)
@@ -926,7 +949,7 @@ class OAuth:
         if len(tries) >= WA_TRIES: self.wa_tries[bot_id] = tries; return None
         for lg in list(self.logins.values()):
             if lg.get("wa_code") == code and lg["exp"] > now and lg["status"] in ("new", "waiting_bot"):
-                return lg.get("agent") or "Claude", self.app_host(lg)
+                return lg["agent"], self.app_host(lg)
         self.wa_tries[bot_id] = tries + [now]
         return None
 
@@ -939,7 +962,7 @@ class OAuth:
         if len(tries) >= WA_TRIES: self.wa_tries[bot_id] = tries; return None
         for nonce, lg in list(self.logins.items()):
             if lg.get("wa_code") == code and lg["exp"] > now and lg["status"] in ("new", "waiting_bot"):
-                agent = lg.get("agent") or "Claude"
+                agent = lg["agent"]
                 if self.agent_of(bot_id) not in (None, agent): return None
                 lg["user"], lg["chat"] = str(user), None
                 self._connect(nonce, lg, bot_id, bot_id, notify=False)
@@ -1006,13 +1029,12 @@ class OAuth:
         uris = (d["clients"].get(t.get("client_id")) or {}).get("redirect_uris") or []
         host = (urllib.parse.urlsplit(uris[0]).hostname or "").lower() if uris else ""
         return {"id": t["grant"], "user": t["user"], "bots": list(g.get("bots") or []),
-                "platform": t.get("platform") or "claude", "host": host or "an unknown address"}
+                "platform": t.get("platform"), "host": host or "an unknown address", "app": g.get("app")}
 
     @staticmethod
     def tg_user(grant):
-        """The Telegram user behind a grant (a Telegram sign-in's), else None."""
-        u = str((grant or {}).get("user") or "")
-        return u if u.isdigit() else None
+        """The Telegram user behind a grant (a sign-in made in Telegram), else None."""
+        return str(grant["user"]) if (grant or {}).get("app") == "telegram" else None
 
     def grant_users(self, bot_id):
         """The users of the sign-ins that hold this bot."""
@@ -1023,31 +1045,44 @@ class OAuth:
         return list((self._load().get("grants", {}).get(grant_id) or {}).get("bots") or [])
 
     def platform(self, auth_header):
-        """"grokbot", "muse" or "chatgpt" when the token went to that agent, else "claude"."""
+        """The platform ("claude", "chatgpt", "grokbot" or "muse") the token went to, or None (no such token)."""
         t = self._load()["tokens"].get(self._h((auth_header or "")[7:].strip()))
-        return (t or {}).get("platform") or "claude"
+        return (t or {}).get("platform")
+
+    def _agent_picker(self, query):
+        """The sign-in came from an app we can't tell by its callback: the person says which AI it is."""
+        q = urllib.parse.parse_qsl(query)
+        rows = "".join(f'<p><a class="btn" href="/authorize?{html.escape(urllib.parse.urlencode(q + [("agent", p)]))}">'
+                       f'{html.escape(AGENTS[p])}</a></p>' for p in PICKABLE)
+        return self._page("Sign in", f'<h1>Which AI are you connecting?</h1><p class="lede">Pick the one you started this '
+                                     f'sign-in from.</p>{rows}')
 
     def _platform_of(self, client_id):
-        """Grok Bot's connector registers Cursor's OAuth callback (https://www.cursor.com/agents/mcp/oauth/callback);
-        ChatGPT's custom connectors (Codex and Dot) register https://chatgpt.com/connector/oauth/<id>."""
+        """The agent behind a client, by the OAuth callback it registered, or None (an app we can't tell): Claude's
+        connectors register https://claude.ai/api/mcp/auth_callback; Grok Bot's Cursor's
+        (https://www.cursor.com/agents/mcp/oauth/callback); ChatGPT's custom connectors (Codex and Dot)
+        https://chatgpt.com/connector/oauth/<id>."""
         uris = (self._load()["clients"].get(client_id) or {}).get("redirect_uris") or []
         hosts = {(urllib.parse.urlsplit(u).hostname or "").lower() for u in uris}
         def on(domain): return any(h == domain or h.endswith("." + domain) for h in hosts)
         if on("cursor.com"): return "grokbot"
         if on("chatgpt.com"): return "chatgpt"
-        return "claude"
+        if on("claude.ai") or on("claude.com"): return "claude"
+        return None
 
     # ------------------------------------------------------------ helpers
     def _issue(self, client_id, user, platform=None, bot=None, grant=None):
         """An access and a refresh token for a new grant holding `bot` (a sign-in), or for an existing grant (a refresh)."""
         at, rt, now = secrets.token_urlsafe(32), secrets.token_urlsafe(32), time.time()
         platform = platform or self._platform_of(client_id)
+        if not platform: raise ValueError("a sign-in names its agent")
         with _lock:
             d = self._load(); grants = d.setdefault("grants", {})
             d["tokens"] = {k: v for k, v in d["tokens"].items() if v["exp"] > now}
             if not grant:
                 grant = "g_" + secrets.token_urlsafe(12)
-                grants[grant] = {"user": user, "client_id": client_id, "platform": platform, "bots": [str(bot)] if bot else []}
+                grants[grant] = {"user": user, "client_id": client_id, "platform": platform, "bots": [str(bot)] if bot else [],
+                                 "app": bot_app(bot)}   # the app it was made in: its bot's
             live = {v.get("grant") for v in d["tokens"].values()}   # a grant whose tokens all expired is gone
             d["grants"] = {k: g for k, g in grants.items() if k in live or k == grant}
             if client_id in d["clients"]: d["clients"][client_id]["used"] = int(now)   # kept: it signed someone in

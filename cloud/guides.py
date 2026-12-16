@@ -135,14 +135,14 @@ def layers_any():
     return (os.environ.get("CLOUD_LAYERS") or "").strip() not in ("", "off")
 
 
+def layers_all():
+    """CLOUD_LAYERS is "all": what has no user to check yet (a sign-in page) follows layers."""
+    return (os.environ.get("CLOUD_LAYERS") or "").strip() == "all"
+
+
 def layers_on_grant(grant):
     """A sign-in is layered when its user is covered (checking the switch first)."""
     return layers_any() and layers_on((grant or {}).get("user"))
-
-
-def app_of(user):
-    """The messaging app a sign-in is in: a Telegram user's id is numeric, a WhatsApp sign-in's isn't."""
-    return "telegram" if str(user or "").isdigit() else "whatsapp"
 
 
 _APP_LEADS = {"- Telegram: ": "- To disconnect you: ", "- WhatsApp: ": "- To disconnect you: ",

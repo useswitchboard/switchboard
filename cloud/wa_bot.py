@@ -33,7 +33,7 @@ def load_keys(state_dir):
 
 
 class WABot(Bot):
-    messenger = "whatsapp"
+    APP = messenger = "whatsapp"
 
     def __init__(self, tid, keys, state_dir, log, since=None):
         self._initial = list(keys)

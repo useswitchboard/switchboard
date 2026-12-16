@@ -38,7 +38,7 @@ class TestChatGPTPieces(unittest.TestCase):
     def test_a_chatgpt_grant_is_chatgpts_agent(self):
         self.assertEqual(bots.agent_of_grant({"platform": "chatgpt"}), "ChatGPT")
         self.assertEqual(bots.agent_of_grant({"platform": "claude"}), "Claude")
-        self.assertEqual(bots.agent_of_grant({}), "Claude")
+        self.assertIsNone(bots.agent_of_grant({}))   # no agent is the default
 
     def test_the_guide_tells_chatgpt_to_keep_its_loop_in_the_turn(self):
         self.assertIn("Setup (ChatGPT", guides.ANSWER)

@@ -21,12 +21,12 @@ import json, time
 from cloud import guides
 
 CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dot), as the server stores it
-AGENT_OF_PLATFORM = {"grokbot": "Grok Bot", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (cloud/oauth.py AGENTS)
+AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (cloud/oauth.py AGENTS); no default
 
 
 def agent_of_grant(grant):
     """The agent a grant's sign-in was for: "Claude" unless its platform says otherwise."""
-    return AGENT_OF_PLATFORM.get((grant or {}).get("platform"), "Claude")
+    return AGENT_OF_PLATFORM.get((grant or {}).get("platform"))
 
 
 def session_where(session_id, duet=False):
@@ -87,14 +87,14 @@ def _name(t, bid):
 
 
 def app_of_bot(bid):
-    """"whatsapp" for a WhatsApp agent's tenant (wa<agent id>), else "telegram"."""
-    return "whatsapp" if str(bid).startswith("wa") else "telegram"
+    """The messaging app a bot is in, by how each app names its bots (cloud/oauth.py bot_app), or None."""
+    from cloud.oauth import bot_app
+    return bot_app(bid)
 
 
 def grant_app(auth, grant):
-    """The app a grant chooses bots in: "telegram" for a Telegram sign-in (CHOOSE, in the manager bot), else
-    "whatsapp" (asked in the session)."""
-    return "telegram" if auth.tg_user(grant) else "whatsapp"
+    """The messaging app a sign-in was made in, as recorded with it (oauth.py _issue), or None."""
+    return (grant or {}).get("app")
 
 
 def lines(auth, grant, running, session_id=None, agent=None):
