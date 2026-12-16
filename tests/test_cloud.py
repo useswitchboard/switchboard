@@ -31,8 +31,10 @@ class FakeH(BaseHTTPRequestHandler):
         with self.server.lock: self.server.calls.append((bot, method, p)); self.server.mid += 1; mid = self.server.mid
         res = True
         if method in getattr(self.server, "refuse", ()):   # a test makes Telegram turn this method down
-            out = json.dumps({"ok": False, "error_code": 429, "description": "Too Many Requests"}).encode()
-            self.send_response(429); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
+            wait = getattr(self.server, "retry_after", None)   # with a wait: a 429 (Too Many Requests); else a 400
+            out = json.dumps({"ok": False, "error_code": 429 if wait else 400, "description": "Too Many Requests" if wait else "Bad Request",
+                              **({"parameters": {"retry_after": wait}} if wait else {})}).encode()
+            self.send_response(429 if wait else 400); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
         if method == "getManagedBotToken" and p["user_id"] in self.server.deleted:
             out = json.dumps({"ok": False, "error_code": 403, "description": "Forbidden: user is deactivated"}).encode()
             self.send_response(403); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
@@ -201,13 +203,21 @@ def _run():
     assert len(dm_menu()) > n, "a refused menu wasn't sent again"
     assert not any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]   # Duet's own picture: no /newavatar
     n = len(dm_menu()); t1._housekeeping(); assert len(dm_menu()) == n   # taken: the loop makes no call
-    k = len(last()); t1.set_agent("Claude")   # back to Claude: there again, and only the private-chat menu is sent
-    _until(lambda: dm_menu() and any(c["command"] == "newavatar" for c in dm_menu()[-1]))
+    # a 429: nothing is sent until its retry_after is over, then the loop sends it
+    tg.refuse, tg.retry_after = {"setMyCommands"}, 2
+    k = len(last()); t1.set_agent("Claude"); _until(lambda: len(last()) > k); time.sleep(0.2)
+    tg.refuse, tg.retry_after = set(), None
+    k = len(last()); t1._housekeeping(); assert len(last()) == k, "sent before Telegram's wait was over"
+    time.sleep(2.1); t1._housekeeping()   # back to Claude: there again, and only the private-chat menu is sent
+    assert dm_menu() and any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
     assert all("all_private_chats" in p.get("scope", "") for p in last()[k:])
     # a restart (a deploy): the first menu the bot sends is already its agent's, never one without /newavatar
     n = len(dm_menu()); t1.stop(); app.BOTS.pop("2001")
+    tg.refuse = {"setMyCommands"}   # and Telegram turns its first menu down: the loop sends all of it, groups' too
     t1 = app.start_telegram_bot("2001")
-    _until(lambda: len(dm_menu()) > n)
+    _until(lambda: len(dm_menu()) > n); tg.refuse = set()
+    k = len(last()); t1._housekeeping()
+    assert any("all_group_chats" in p.get("scope", "") for p in last()[k:]), last()[k:]
     assert all(any(c["command"] == "newavatar" for c in m) for m in dm_menu()[n:]), dm_menu()[n:]
     # approving the sign-in names the bot after its agent and sets its picture
     _until(lambda: tg.by("2001", "setMyName") and tg.by("2001", "setMyProfilePhoto"))

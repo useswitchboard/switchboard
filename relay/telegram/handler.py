@@ -1,6 +1,6 @@
 """One Telegram update in, events out: access rules, the owner claim, group membership, owner commands,
 smart mode, rate limits, bot loop guards, and the event fields every platform receives."""
-import html, json, os, random, re, string, sys, time
+import html, json, os, random, re, string, sys, time, urllib.error
 
 from ..access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter, load, rate_ok,
                      remember_context, save, take_context)
@@ -569,14 +569,19 @@ def init_bot():
     try: track_bot(me["id"])   # a different bot than this state's: it gets the platform's name and avatar
     except Exception as e: print(f"bot identity check failed: {e}", file=sys.stderr, flush=True)
 
+COMMANDS_WAIT = [0.0]   # until when Telegram asked us not to send command menus (a 429's retry_after)
+
+
 def set_commands(private_only=False):
     """Register command menus (Telegram's / autocomplete):
     - private chats: just /start until someone claims the bot, then the DM commands (without /start)
     - every group: /help for everyone
     - for the owner and co-owners in each known group: the full owner command list
     Returns whether Telegram took the private-chat menu (the one that changes with the agent). private_only: just that
-    one (an agent change: the group menus don't depend on the agent)."""
+    one (an agent change: the group menus don't depend on the agent). While Telegram's last 429 wait runs, nothing is
+    sent (False)."""
     sent = False
+    if time.time() < COMMANDS_WAIT[0]: return False
     try:
         a = load()
         if a.get("owner") or a.get("allowFrom"):
@@ -585,7 +590,13 @@ def set_commands(private_only=False):
                     {"command": "status", "description": "Who answers this chat"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if generates_avatars() else [])
         else:   # unclaimed bot: the first /start makes its sender the owner
             cmds = [{"command": "start", "description": "Claim this bot as its owner"}]
-        r = call("setMyCommands", commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))
+        try: r = call("setMyCommands", commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                try: wait = int(json.loads(e.read() or b"{}").get("parameters", {}).get("retry_after") or 60)
+                except Exception: wait = 60
+                COMMANDS_WAIT[0] = time.time() + wait
+            return False
         sent = bool(isinstance(r, dict) and r.get("ok"))
         if private_only: return sent
         call("setMyCommands", commands=json.dumps([{"command": "help", "description": "What I can do"},
