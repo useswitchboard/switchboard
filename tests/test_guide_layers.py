@@ -124,8 +124,8 @@ class TestLayered(unittest.TestCase):
         import importlib.util
         spec = importlib.util.spec_from_file_location("sb_prompts_t", os.path.join(ROOT, "relay", "prompts.py"))
         P = importlib.util.module_from_spec(spec); spec.loader.exec_module(P)
-        text = P.render("grokbot/cloud_routine", BOT="@b", SETUP="https://x/setup.md")
-        tg, wa = g.for_app(text, "telegram"), g.for_app(text, "whatsapp")
+        text = lambda m: P.render("grokbot/cloud_routine", BOT="@b", SETUP="https://x/setup.md", MESSENGER=m)   # named: no default
+        tg, wa = g.for_app(text("Telegram"), "telegram"), g.for_app(text("WhatsApp"), "whatsapp")
         self.assertIn("render natively", tg); self.assertNotIn("WhatsApp", tg.split("If someone asks how to connect")[0])
         self.assertNotIn("render natively", wa); self.assertIn("Markdown headings, tables and code blocks become", wa)
         self.assertIn("never offer or mention them.", wa)
@@ -512,6 +512,19 @@ class TestNoDefaults(unittest.TestCase):
             self.assertEqual(next(v for v in A.logins.values() if v["client_id"] == cid)["agent"], "ChatGPT")
         finally:
             os.environ.pop("CLOUD_LAYERS", None)
+
+    def test_the_relay_names_its_app_and_agent(self):
+        import subprocess
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("RELAY_", "TELEGRAM_"))}
+        r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {ROOT!r}); import relay.messenger"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(r.returncode, 0); self.assertIn("RELAY_MESSENGER isn't set", r.stderr)
+        r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {ROOT!r}); import relay.messenger as m; print(m.NAME)"], cwd=ROOT,
+                           env=dict(env, RELAY_MESSENGER="whatsapp"), capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.stdout.strip(), "WhatsApp", r.stderr)
+        r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {ROOT!r}); from relay import identity as i; print(i.platform(), i.own_name())"], cwd=ROOT,
+                           env=dict(env, RELAY_MESSENGER="telegram", RELAY_STATE_DIR=__import__("tempfile").mkdtemp()),
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.stdout.strip(), "None Switchboard", r.stderr)   # no agent yet: not "Claude"
 
     def test_old_records_get_their_agent_and_app_once(self):
         import tempfile

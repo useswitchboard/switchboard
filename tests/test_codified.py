@@ -105,7 +105,10 @@ class TestPrompts(unittest.TestCase):
     def test_one_prompt_serves_both_messengers(self):
         from unittest import mock
         self.assertEqual(glob.glob(os.path.join(ROOT, "**", "*_whatsapp.md"), recursive=True), [])   # no per-messenger twins
-        self.assertNotIn("MESSENGER", prompts.variables("grokbot/cloud_routine"))
+        with mock.patch.object(config, "MESSENGER", "telegram"):
+            self.assertNotIn("MESSENGER", prompts.variables("grokbot/cloud_routine"))
+        with mock.patch.object(config, "MESSENGER", None):   # no app named: the template needs it, no default
+            self.assertIn("MESSENGER", prompts.variables("grokbot/cloud_routine"))
         for messenger, name in (("telegram", "Telegram"), ("whatsapp", "WhatsApp")):
             with self.subTest(messenger), mock.patch.object(config, "MESSENGER", messenger):
                 for t in ("grokbot/cloud_routine", "grokbot/cloud_setup"):
@@ -117,10 +120,10 @@ class TestPrompts(unittest.TestCase):
 
     def test_cli_prints_and_lists_variables(self):
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "relay", "prompts.py"), "grokbot/cloud_routine", "--vars"],
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, text=True, timeout=20, env=dict(os.environ, RELAY_MESSENGER="telegram"))
         self.assertEqual(r.stdout.split(), ["BOT", "SETUP"])
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "relay", "prompts.py"), "grokbot/cloud_routine", "BOT=@bot_s1", "SETUP=https://x.test/setup.md"],
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, text=True, timeout=20, env=dict(os.environ, RELAY_MESSENGER="telegram"))
         self.assertIn("@bot_s1", r.stdout)
 
     def test_prompts_name_only_commands_and_tools_that_exist(self):

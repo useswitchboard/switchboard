@@ -41,12 +41,13 @@ def source(name, _seen=()):
 
 
 def variables(name):
-    """The variables a template needs, in order of first use (MESSENGER is filled in by itself)."""
-    return [v for v in dict.fromkeys(VAR.findall(source(name))) if v != "MESSENGER"]
+    """The variables a template needs, in order of first use (MESSENGER is filled in by itself when RELAY_MESSENGER
+    names the app; otherwise it's needed like any other: no app is the default)."""
+    return [v for v in dict.fromkeys(VAR.findall(source(name))) if v != "MESSENGER" or not config.MESSENGER]
 
 
 def render(name, **values):
-    values.setdefault("MESSENGER", "WhatsApp" if config.MESSENGER == "whatsapp" else "Telegram")
+    if config.MESSENGER: values.setdefault("MESSENGER", config.MESSENGERS[config.MESSENGER])
     text = source(name)
     missing = [v for v in variables(name) if v not in values]
     if missing: raise KeyError(f"{name} needs {', '.join(missing)}")

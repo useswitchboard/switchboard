@@ -13,7 +13,8 @@ TIME_SCALE = 0.1   # the relay's fixed waits (JOIN_WAIT, typing refresh, retries
 def clean_env(**extra):
     """os.environ without any real Telegram/relay settings, plus a FAKE token and `extra`."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_"))}
-    env.update(TELEGRAM_BOT_TOKEN=FAKE_TOKEN, RELAY_CA_BUNDLE="/nonexistent", RELAY_TIME_SCALE=str(TIME_SCALE))
+    env.update(TELEGRAM_BOT_TOKEN=FAKE_TOKEN, RELAY_MESSENGER="telegram", RELAY_PLATFORM="claude",   # named: no defaults
+               RELAY_CA_BUNDLE="/nonexistent", RELAY_TIME_SCALE=str(TIME_SCALE))
     env.update(extra)
     return env
 

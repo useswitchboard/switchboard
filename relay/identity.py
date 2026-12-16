@@ -10,7 +10,10 @@ from .telegram import call
 PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "GrokBot", "muse": "Muse", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dot"}
 
 def platform():
-    return os.environ.get("RELAY_PLATFORM", "claude").lower().replace("grok", "grokbot").replace("grokbotbot", "grokbot")
+    """The agent this relay answers for, from RELAY_PLATFORM (grok counts as grokbot), or None: no agent is the default
+    (on Switchboard Cloud the service sets it per bot, once an agent connects)."""
+    p = os.environ.get("RELAY_PLATFORM", "").strip().lower().replace("grok", "grokbot").replace("grokbotbot", "grokbot")
+    return p or None
 
 def own_avatar():
     """The platform's own picture: RELAY_AVATAR, else avatar.png in the relay's state dir (the repo, by default)."""
@@ -26,7 +29,7 @@ def own_name():
             with open(os.path.join(STATE, "name.txt"), encoding="utf-8") as f: name = f.readline().strip()
         except OSError: pass
     plat = platform()
-    return (name or PLATFORM_NAMES.get(plat, plat.title()))[:64]   # Telegram's limit for a bot's name
+    return (name or PLATFORM_NAMES.get(plat) or (plat.title() if plat else "Switchboard"))[:64]   # Telegram's limit for a bot's name
 
 def set_avatar(force_generate=False):
     """Set the bot's profile photo: the platform image (RELAY_AVATAR, fitted to the circular crop) or a freshly generated one.

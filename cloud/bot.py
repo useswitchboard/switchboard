@@ -111,7 +111,7 @@ def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
         saved = {k: os.environ.get(k) for k in ENV_KEYS}
         for k in ENV_KEYS: os.environ.pop(k, None)
         os.environ["RELAY_STATE_DIR"] = state_dir
-        if whatsapp_keys is None: os.environ["TELEGRAM_BOT_TOKEN"] = token
+        if whatsapp_keys is None: os.environ.update(RELAY_MESSENGER="telegram", TELEGRAM_BOT_TOKEN=token)
         else: os.environ.update(RELAY_MESSENGER="whatsapp", WHATSAPP_AGENT_KEYS=",".join(whatsapp_keys))
         # a fresh copy each time: a bot forgotten and started again (a transfer) must not get the old copy's token or state
         for m in [m for m in sys.modules if m == alias or m.startswith(alias + ".")]: del sys.modules[m]

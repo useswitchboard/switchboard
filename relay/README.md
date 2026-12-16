@@ -85,16 +85,16 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR` (on Switchbo
 
 ## Environment variables
 
-The relay's own settings, read from its environment. You don't set any of them: on Switchboard Cloud, the service gives each bot's copy of the relay its token or WhatsApp keys, `RELAY_STATE_DIR` and `RELAY_MESSENGER` (see `cloud/bot.py`), and the rest keep their defaults. The service's own variables are in [cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md#running-it).
+The relay's own settings, read from its environment. You don't set any of them: on Switchboard Cloud, the service gives each bot's copy of the relay its token or WhatsApp keys, `RELAY_STATE_DIR` and `RELAY_MESSENGER` (see `cloud/bot.py`), and the agent once one connects; the rest keep their defaults. The service's own variables are in [cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md#running-it).
 
 | variable | meaning |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | The bot's token. Switchboard Cloud fetches it from Telegram (`getManagedBotToken`) and never stores it. Never print or commit it. |
-| `RELAY_MESSENGER` | `telegram` (default) or `whatsapp`: the messenger the relay talks to. WhatsApp uses the [Agent Platform](../docs/messaging-apps/whatsapp.md), with `WHATSAPP_AGENT_KEYS` instead of `TELEGRAM_BOT_TOKEN`. |
+| `RELAY_MESSENGER` | `telegram` or `whatsapp`, required (no default): the messenger the relay talks to. WhatsApp uses the [Agent Platform](../docs/messaging-apps/whatsapp.md), with `WHATSAPP_AGENT_KEYS` instead of `TELEGRAM_BOT_TOKEN`. |
 | `WHATSAPP_AGENT_KEYS`, `WHATSAPP_AGENT_KEY` | WhatsApp only. The API key of the WhatsApp agent (the one pasted on the sign-in page); on Switchboard Cloud a tenant holds one agent, comma-separated only while a new key replaces an old one. `WHATSAPP_AGENT_KEY` takes a single one. Never print or commit them. |
 | `WHATSAPP_API_BASE` | WhatsApp only, tests: the API's base URL. Default `https://api.whatsapp.com`. |
 | `TELEGRAM_BOT_USERNAME` | Optional. The bot's username without `@`; if it's not set, it is looked up with `getMe`. |
-| `RELAY_PLATFORM` | `claude` (default), `grokbot` (`grok` also works) or `muse`. Sets the first-setup name ("Claude", "GrokBot" or "Muse") and which `platforms/<id>/avatar.py` generates the avatar. |
+| `RELAY_PLATFORM` | `claude`, `grokbot` (`grok` also works), `muse`, `chatgpt`… No default: unset, the relay answers for no agent yet (on Switchboard Cloud the service sets it per bot once an agent connects), and the bot's name is "Switchboard". Sets the first-setup name ("Claude", "GrokBot", "Muse"…) and which `platforms/<id>/avatar.py` generates the avatar. |
 | `RELAY_BOT_NAME` | Overrides the first-setup name. Without it, `name.txt` in the state dir (Muse writes its own name there), else the platform's name. |
 | `RELAY_SHARE` | Default `1`. Says how to get a Switchboard agent where people meet one that isn't theirs: the bot's profile text (only while the owner hasn't written their own), one line under the group welcome and the group `/help`, and one reply, at most once a week, to someone who DMs a bot that only talks to its owner. Set it to `0` to turn all of these off. See `relay/share.py`. |
 | `RELAY_AVATAR` | Path to the platform's own avatar image (PNG; other formats need Pillow). Default: `avatar.png` in the relay's state dir, if it exists. GrokBot always uses its own picture this way. It's fitted to Telegram's circular crop before it's set (see `fit_to_circle()` in `relay/avatar.py`), if it's at most 1024×1024 pixels: a larger picture is set as it is. If it's not set, an avatar is generated. |

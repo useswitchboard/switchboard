@@ -4,15 +4,17 @@ import os, ssl
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repo
 STATE = os.environ.get("RELAY_STATE_DIR", ROOT)
 BASE = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")   # tests point this at a fake API
-# The messenger: "telegram" (default) or "whatsapp" (WhatsApp Agent Platform: one API key per agent chat).
-MESSENGER = "whatsapp" if os.environ.get("RELAY_MESSENGER", "").strip().lower() == "whatsapp" else "telegram"
+# The messenger: "telegram" or "whatsapp" (WhatsApp Agent Platform: one API key per agent chat), from RELAY_MESSENGER.
+# No default: unset, it's None, and relay/messenger.py refuses to start (whoever runs the relay names its app).
+MESSENGERS = {"telegram": "Telegram", "whatsapp": "WhatsApp"}   # each messenger's id -> its name
+MESSENGER = os.environ.get("RELAY_MESSENGER", "").strip().lower() or None
+if MESSENGER is not None and MESSENGER not in MESSENGERS:
+    raise ValueError(f"RELAY_MESSENGER is {MESSENGER!r}: it's one of {', '.join(MESSENGERS)}")
 WA_BASE = os.environ.get("WHATSAPP_API_BASE", "https://api.whatsapp.com").rstrip("/") + "/agent/v1"   # tests point this at a fake API
 WA_KEYS = [k.strip() for k in (os.environ.get("WHATSAPP_AGENT_KEYS") or os.environ.get("WHATSAPP_AGENT_KEY") or "").split(",") if k.strip()]
-if MESSENGER == "whatsapp":
-    TOKEN = WA_KEYS[0] if WA_KEYS else ""   # "is there a credential at all" checks; whatsapp.py picks the key per agent
-else:
-    TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()   # importable without a token; calls fail clearly without one
-TOKEN_NAME = "WHATSAPP_AGENT_KEYS" if MESSENGER == "whatsapp" else "TELEGRAM_BOT_TOKEN"
+TOKEN_NAME = {"telegram": "TELEGRAM_BOT_TOKEN", "whatsapp": "WHATSAPP_AGENT_KEYS"}.get(MESSENGER)
+TOKEN = {"telegram": os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(),   # importable without a token: calls fail clearly
+         "whatsapp": WA_KEYS[0] if WA_KEYS else ""}.get(MESSENGER, "")   # whatsapp.py picks the key per agent
 API = f"{BASE}/bot{TOKEN}/"
 CA = os.environ.get("RELAY_CA_BUNDLE", "/root/.ccr/ca-bundle.crt")
 CTX = ssl.create_default_context(cafile=CA) if os.path.exists(CA) else None
