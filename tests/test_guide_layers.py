@@ -131,7 +131,7 @@ class TestLayeredConnector(unittest.TestCase):
         self.assertEqual(self.tools("ClaudeCode"), before)
         self.assertIn("Loop (Dot)", before["next_events"]["description"]); self.assertIn("WhatsApp", before["next_events"]["description"])
         out = self.h.call(self.tok, "router_setup", {"session_id": "session_A"})
-        self.assertNotIn("APP ", out)
+        self.assertNotIn("APP ", out); self.assertNotIn("ENVIRONMENT", out)
 
     def test_claude_code_on_telegram(self):
         os.environ["CLOUD_LAYERS"] = str(test_cloud_bots_user())
@@ -155,6 +155,28 @@ class TestLayeredConnector(unittest.TestCase):
                                                                    "chat_type": "private", "user_id": 61}) + "\n")   # a DM arrives
         out = self.h.call(self.tok, "next_events", {"wait_s": 3, "mcp_tool_timeout": "600000"})
         self.assertTrue(out.startswith(g.app_reminder("telegram") + "\nANSWER"), out[:300])
+
+    def test_short_setup_page(self):
+        import urllib.request
+        full = urllib.request.urlopen(f"{self.h.base}/setup.md").read().decode()
+        self.assertIn("## 3. Claude: run the bot", full)   # until CLOUD_LAYERS is "all"
+        short = urllib.request.urlopen(f"{self.h.base}/setup.md?layers=1").read().decode()
+        os.environ["CLOUD_LAYERS"] = "all"
+        self.assertEqual(urllib.request.urlopen(f"{self.h.base}/setup.md").read().decode(), short)
+        self.assertNotIn("{{", short); self.assertIn("`https://cloud.test/mcp`", short); self.assertIn("(https://cloud.test/claude)", short)
+        head = short.split("## Muse: set it up with your hooks")[0]
+        self.assertLess(len(head.splitlines()), 45)
+        self.assertNotIn("MCP_TOOL_TIMEOUT", head)   # the environment card is in router_setup's result now
+        for sid in ('"session_id": "duet", "agent": "duet"', '"dot"', "get_session"): self.assertIn(sid, head)
+        self.assertIn("SB cloud https://cloud.test", short)   # Muse's prompt still runs to the end of the page
+
+    def test_environment_card_moves_to_router_setup(self):
+        os.environ["CLOUD_LAYERS"] = str(test_cloud_bots_user())
+        out = self.h.call(self.tok, "router_setup", {"session_id": "session_A"})
+        self.assertIn("\nENVIRONMENT once in this chat", out); self.assertIn('"MCP_TOOL_TIMEOUT": "2400000"', out)
+        self.assertNotIn("ENVIRONMENT", self.h.call(self.tok, "router_setup", {"session_id": "session_A"}))   # once
+        duet = self.h.call(self.tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertNotIn("ENVIRONMENT", duet)
 
     def test_instructions_per_platform(self):
         app = self.h.app

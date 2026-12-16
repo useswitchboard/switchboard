@@ -400,7 +400,7 @@ def _run_entry():
         c = http.client.HTTPConnection(base.split("//")[1]); c.request("GET", "/claude"); r = c.getresponse()
         assert r.status == 302 and r.getheader("Location") == "https://claude.ai/directory/switchboard-chat"
     finally: app.PUBLIC = old
-    assert "## 3. Claude" in md and "## 4. Grok Bot" in md and "MCP_TOOL_TIMEOUT=2400000" in md and "update_environment" in md
+    assert "## 3. Claude" in md and "## 4. Grok Bot" in md and '{"MCP_TOOL_TIMEOUT": "2400000"}' in md and "update_environment" in md
 
     # 3. with a bot, opening the manager bot again shows it and the connector URL
     mgr({"update_id": 6, "message": {"chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "text": "hi"}})

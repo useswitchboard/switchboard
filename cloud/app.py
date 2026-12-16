@@ -75,6 +75,8 @@ _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 STATIC = {f: open(os.path.join(_STATIC_DIR, f), "rb").read() for f in os.listdir(_STATIC_DIR) if f.endswith((".svg", ".woff2", ".js", ".css"))}
 ICON = open(os.path.join(_STATIC_DIR, "switchboard.png"), "rb").read()   # switchboard.svg at 256 px: the connector's icon
 SETUP_MD = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "SETUP.md"), encoding="utf-8").read()   # served at /setup.md
+# The short setup page (agent/app layers): served at /setup.md once CLOUD_LAYERS is "all", and before that with ?layers=1
+SETUP_LAYERED_MD = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "SETUP_LAYERED.md"), encoding="utf-8").read()
 MAX_BODY = 32 * 1024 * 1024   # a Muse file upload (20 MB, base64) fits: only for a signed-in Muse (/muse/<cmd>)
 SMALL_BODY = 1024 * 1024      # every other request: sign-in, webhooks, MCP calls
 SOCKET_TIMEOUT = float(os.environ.get("CLOUD_SOCKET_TIMEOUT", "30"))   # a connection that sends nothing this long is closed
@@ -579,10 +581,11 @@ class H(BaseHTTPRequestHandler):
                 "text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             add = f"{PUBLIC}/claude"
-            text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
+            short = (os.environ.get("CLOUD_LAYERS") or "").strip() == "all" or "layers=1" in query.split("&")
+            text = (SETUP_LAYERED_MD if short else SETUP_MD).replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
                 "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC)
             text = text.replace("{{MUSE_SETUP}}", muse_prompt())
-            analytics.setup_fetched(self.headers, query)
+            analytics.setup_fetched(self.headers, query, "short" if short else "full")
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/muse/sb": return self._send(200, MUSE_SB, "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         parts = path.split("/")

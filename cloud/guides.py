@@ -67,6 +67,16 @@ LAYERED_EDITS = [
 ]
 
 
+# A Claude Code cloud session's environment card, in router_setup's result once layers are on (the short /setup.md
+# leaves it out).
+ENV_CARD = ("ENVIRONMENT once in this chat (skip it if you showed this card already): run Bash `echo ${MCP_TOOL_TIMEOUT:-0}`. "
+            "If it prints less than 2400000, call get_environment (from claude-code-remote; ToolSearch it if it's deferred) "
+            "for this environment's name and applies_to, then update_environment with those, set_environment_variables "
+            "{\"MCP_TOOL_TIMEOUT\": \"2400000\"}, and the reason \"Lets Switchboard wait longer in each call, so this "
+            "session works less while it waits.\" The person taps Update environment. Don't wait for it, and say nothing "
+            "if the variable is already set; if the tool is missing or refused, go on without it.")
+
+
 def layers_on(user):
     """CLOUD_LAYERS turns layers on: "all", or a comma-separated list of user ids (a Telegram user's numeric id)."""
     v = (os.environ.get("CLOUD_LAYERS") or "").strip()

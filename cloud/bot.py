@@ -907,7 +907,9 @@ class Bot:
                      "Each event then starts a turn in this chat: no loop is needed, and you may end your turn. "
                      "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex)).")
         if str(sid).startswith(bots.CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
-        return head + (DUET_NEXT.replace("<bot>", self.handle()) if duet else "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False))
+        if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
+        head += "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False)
+        return head + ("\n" + guides.ENV_CARD if self.layers_on() and not again else "")   # the short setup page leaves it to here
 
     def t_set_group_photo(self, chat, png_base64):
         """The group photo from a base64 PNG or JPEG: the agent's session runs elsewhere, so it can't pass a path."""

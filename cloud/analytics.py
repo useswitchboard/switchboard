@@ -108,10 +108,11 @@ def onboard_step(uid, what, bot=None):
     capture("sb_onboard_step", person(uid), props)
 
 
-def setup_fetched(headers, query=""):
-    """Someone, or their agent, read /setup.md. No person: a fresh id each time."""
+def setup_fetched(headers, query="", page="full"):
+    """Someone, or their agent, read /setup.md (page: "full", or "short" with agent/app layers). No person: a fresh id
+    each time."""
     ua, ref = headers.get("User-Agent"), headers.get("Referer")
-    p = {}
+    p = {"page": page}
     if ua: p["$raw_user_agent"] = _clip(ua)  # PostHog classifies the fetcher from it at query time
     try:
         host = urllib.parse.urlsplit(ref).hostname if ref else None
