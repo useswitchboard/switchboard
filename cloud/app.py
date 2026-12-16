@@ -264,20 +264,69 @@ def start_wa_bot(tid, keys=None, since=None, agent=None):
     return t
 
 
-def wa_tell(grant_id, text):
-    """One of a grant's WhatsApp agents tells its owner `text` (the code that links a Telegram account)."""
-    return any(isinstance(BOTS.get(b), WABot) and BOTS[b].tell_owner(text) for b in AUTH.grant_bots(grant_id))
+APP_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}   # /add's apps, in the order AUTH.add_page offers them
+
+
+def add_page(rid):
+    """/add?r=: an agent's add_bot request. The person picks the messaging app, then that app's own flow (as at
+    sign-in); when the page needs the code the sign-in's existing bot sent its owner, it asks for it here."""
+    p = AUTH.add_page(rid)
+    if not p:
+        return OAuth._page("Add a bot", "<p class=\"lede\">This link has expired. Ask your agent for a new one.</p>")
+    agent, host = html.escape(p["agent"]), html.escape(p["host"])
+    blank = ' target="_blank" rel="noopener"'   # Telegram opens in its app; WhatsApp's half is a page here
+    apps = "".join(f'<p><a class="btn" href="{html.escape(link)}"{blank if app == "telegram" else ""}>'
+                   f'<img src="/assets/{app}.svg" alt="">{APP_NAMES[app]}</a></p>' for app, link in p["apps"])
+    body = f"""
+<h1>Add a bot for {agent}</h1>
+<div id="pick">
+<p class="lede">Where do you want to chat with it? For the {agent} app at <b>{host}</b>. Only if you just asked {agent} for this yourself.</p>
+{apps}</div>
+<div id="code" hidden>
+<p class="lede">Last step: type the code <span id="where">your bot</span> just sent you.</p>
+<form id="f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
+<button class="btn" type="submit">Add</button></form><p class="err" id="err"></p></div>
+<div id="done" hidden><p class="lede">✅ Added. Go back to {agent}: it takes it from here.</p></div>
+<div id="gone" hidden><p class="lede">This request has expired. Ask {agent} for a new link.</p></div>
+<script>
+const r = {json.dumps(rid)}, $ = id => document.getElementById(id);
+function show(j) {{
+  for (const id of ["pick", "code", "done", "gone"]) $(id).hidden = true;
+  const s = j.status; $(s === "code" ? "code" : s === "done" ? "done" : s === "expired" ? "gone" : "pick").hidden = false;
+  if (j.where) $("where").textContent = j.where;
+}}
+async function poll() {{ const j = await (await fetch("/add/poll?r=" + encodeURIComponent(r))).json(); if ($("c") !== document.activeElement) show(j); }}
+$("f").onsubmit = async e => {{
+  e.preventDefault(); $("err").textContent = "";
+  const j = await (await fetch("/add/code", {{method: "POST", headers: {{"Content-Type": "application/json"}},
+                                         body: JSON.stringify({{r, code: $("c").value.trim()}})}})).json();
+  $("c").value = "";
+  if (j.status === "wrong") {{ $("err").textContent = "That's not the code. Check the message and try again."; return; }}
+  show(j);
+}};
+poll(); setInterval(poll, 2000);
+</script>"""
+    return OAuth._page("Add a bot", body)
+
+
+def owner_tell(grant_id, text):
+    """One of a grant's bots tells its owner `text` (an /add code), in its own messaging app, whichever that is.
+    Returns where it went ("@bot in Telegram"), or None."""
+    for b in AUTH.grant_bots(grant_id):
+        t = BOTS.get(b)
+        if t and t.tell_owner(text): return t.where()
+    return None
 
 
 def wa_login(tid, login):
     """A connector sign-in whose page got this tenant's key: approve it, and give the tenant that agent. Or an agent's
-    add_bot request ({"add": request}, /whatsapp?add=): "confirm" (the person confirms in Telegram, and then the tenant
+    add_bot request ({"add": request}, /whatsapp?add=): "code" (it joins once the /add page gets the code, and then the tenant
     joins that agent's grant), or None."""
     t = BOTS.get(tid)
     if login.get("add"):
         req = AUTH.wa_add_open(str(login["add"]))
         got = AUTH.finish_wa_add(str(login["add"]), tid)
-        if got == "confirm" and t and req and not t.agent: t.set_agent(req[0])   # "connecting Claude", not the setup link
+        if got == "code" and t and req and not t.agent: t.set_agent(req[0])   # "connecting Claude", not the setup link
         return got
     agent = AUTH.approve_bot(login.get("nonce"), login.get("page"), tid, (t.owner() if t else None) or tid)
     if agent and t:
@@ -296,17 +345,17 @@ def wa_attach(key, agent, since, login=None):
     if known and known in BOTS:
         BOTS[known].add_key(key, since=since, replaces=agent); persist.save_now(f"bot:{known}")
         got = wa_login(known, login) if login else True
-        return known, ("confirm" if got == "confirm" else "updated" if got else "expired" if login.get("add") else "other_agent")
+        return known, ("code" if got == "code" else "updated" if got else "expired" if login.get("add") else "other_agent")
     tid = f"wa{agent}"
     _register(tid); _wa_note(agent, tid)
     req = AUTH.wa_add_open(str(login["add"])) if login and login.get("add") else None
     got = wa_login(tid, login) if login else None   # before it starts: its first reply already names the agent
-    t = start_wa_bot(tid, keys=[key], since=since, agent=req[0] if req and got == "confirm" else None)
+    t = start_wa_bot(tid, keys=[key], since=since, agent=req[0] if req and got == "code" else None)
     if got == "Muse" and t: t.muse.activate()
     persist.save_now(f"bot:{tid}")
     try: persist.save("cloud", force=True)
     except Exception as e: log("cloud save failed:", type(e).__name__)
-    if login and login.get("add"): return tid, ("confirm" if got == "confirm" else "expired")
+    if login and login.get("add"): return tid, ("code" if got == "code" else "expired")
     return tid, "connected"
 
 
@@ -442,7 +491,7 @@ class Manage:
 
 AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, default_bot=LEGACY_ID, on_new_bot=on_new_bot,
              on_connected=on_connected, whatsapp=keybox.enabled(), manage=Manage)
-AUTH.wa_tell = wa_tell
+AUTH.owner_tell = owner_tell
 ONBOARD = wa_onboard.Onboarding(wa_attach, OAuth._page, log, _wa_has_key, wa_login) if keybox.enabled() else None
 EVENTS = events.Events(os.path.join(CLOUD_DIR, "events.json"), BOTS, log,
                        still=lambda s: s["bot"] in AUTH.grant_bots(s.get("grant")), save=lambda: persist.save_now("cloud"))
@@ -634,6 +683,11 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, ONBOARD.page(PUBLIC, add=add if req else None, agent=req and req[0], host=req and req[1]),
                               "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/whatsapp/poll" and ONBOARD: return self._json(ONBOARD.poll(query), {"Cache-Control": "no-store"})
+        if path == "/add":
+            rid = urllib.parse.parse_qs(query).get("r", [""])[0]
+            return self._send(200, add_page(rid), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+        if path == "/add/poll":
+            return self._json(AUTH.add_status(urllib.parse.parse_qs(query).get("r", [""])[0]), {"Cache-Control": "no-store"})
         self._send(405 if path == "/mcp" else 404)
 
     def do_DELETE(self):
@@ -669,6 +723,13 @@ class H(BaseHTTPRequestHandler):
             try: u = json.loads(body)
             except ValueError: return self._send(400)
             return self._send(AUTH.manager_update(self.headers, u), b"{}")
+        if path == "/add/code":
+            try: req = json.loads(body or b"{}")
+            except ValueError: return self._send(400)
+            st = AUTH.add_code(str(req.get("r") or ""), str(req.get("code") or "")) if isinstance(req, dict) else "expired"
+            if st == "done": persist.save_now("cloud")
+            return self._send(200, json.dumps(AUTH.add_status(str(req.get("r") or "")) if st != "wrong" else {"status": "wrong"}).encode(),
+                              extra={"Cache-Control": "no-store"})
         if path == "/whatsapp/key" and ONBOARD:
             code, obj = ONBOARD.submit(body); return self._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
         if path == "/register":
@@ -908,7 +969,7 @@ class Account:
         agent = bots.AGENT_OF_PLATFORM.get(platform, "Claude")
         if name == "bots": return bots.list_bots(AUTH, self.grant, dict(BOTS), args.get("session_id"), agent=agent)
         out = bots.add_bot(AUTH, self.grant, dict(BOTS), ping, bot=args.get("bot"), request=args.get("request"),
-                          agent=args.get("agent"), app=args.get("app"), layered=guides.layers_on_grant(self.grant))
+                          agent=args.get("agent"), layered=guides.layers_on_grant(self.grant))
         if out.startswith("ADDED"): persist.save_now("cloud")
         return out
 

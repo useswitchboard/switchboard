@@ -1049,6 +1049,19 @@ class Bot:
         return self.R.config.redact(s)
 
     # ------------------------------------------------------------ watchdog
+    def tell_owner(self, text):
+        """Say something to this bot's owner, in Telegram (the one thing every messaging app's bot offers for /add's
+        code). Returns whether it went."""
+        owner = self.owner() or self.creator_fn()
+        if not owner: return False
+        try: r = self.R.telegram.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        except Exception: return False
+        return bool(isinstance(r, dict) and r.get("ok"))
+
+    def where(self):
+        """Where tell_owner's message went, for the person: "@x in Telegram"."""
+        return f"{self.handle()} in Telegram"
+
     def _owner_alert(self, text):
         owner = self.owner()
         if owner: self.R.telegram.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))

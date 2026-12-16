@@ -237,6 +237,10 @@ class WABot(Bot):
         try: self.H.say(chat, text); return True
         except Exception: self.log("owner message failed:", traceback.format_exc(limit=2)); return False
 
+    def where(self):
+        """Where tell_owner's message went, for the person."""
+        return "your WhatsApp agent"
+
     def _owner_alert(self, text):
         chat = self.R.state.owner_chat()
         if chat: self.H.say(chat, text)

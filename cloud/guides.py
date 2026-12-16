@@ -26,10 +26,11 @@ APPS = ("telegram", "whatsapp")
 
 class Part:
     """A piece of a guide, with the agents and messaging apps it is for (None: all of them)."""
-    __slots__ = ("text", "agents", "apps", "layered_only")
+    __slots__ = ("text", "agents", "apps", "layered_only", "unlayered_only")
 
-    def __init__(self, text, agents=None, apps=None, layered_only=False):
+    def __init__(self, text, agents=None, apps=None, layered_only=False, unlayered_only=False):
         self.text, self.layered_only = text, layered_only   # layered_only: new with layers, not in today's text
+        self.unlayered_only = unlayered_only   # today's text that layers replace
         self.agents = (agents,) if isinstance(agents, str) else agents
         self.apps = (apps,) if isinstance(apps, str) else apps
 
@@ -45,7 +46,7 @@ def build(parts, agent=None, app=None, layered=False):
     assert agent is None or agent in AGENTS, agent
     assert app is None or app in APPS, app
     text = "".join(p.text for p in parts if p.fits(agent, app) and not (layered and app is None and p.apps)
-                   and (layered or not p.layered_only))
+                   and (layered or not p.layered_only) and not (layered and p.unlayered_only))
     if layered:
         for old, new in LAYERED_EDITS + (AGENT_EDITS.get(agent, []) if agent else []):
             if old in text: text = text.replace(old, new, 1)
@@ -135,8 +136,8 @@ def layers_any():
 
 
 def layers_on_grant(grant):
-    """A sign-in is layered when its user, or the Telegram user linked to it, is covered."""
-    return layers_any() and (layers_on((grant or {}).get("user")) or layers_on((grant or {}).get("telegram")))
+    """A sign-in is layered when its user is covered (checking the switch first)."""
+    return layers_any() and layers_on((grant or {}).get("user"))
 
 
 def app_of(user):
@@ -286,13 +287,11 @@ What router_setup may return instead of RUNNING:
 """, apps="whatsapp"),
     Part("""What add_bot returns:
 """),
-    Part("""A bot in the other app: when the person wants this session to answer them in WhatsApp instead of Telegram (or the reverse), call add_bot with {"app": "whatsapp"} (or "telegram"), then router_setup with the bot it adds. Once they have bots in both, each BOT line names its "app". The person confirms it themselves, in their own Telegram or WhatsApp. Still, send its link only to the person in this session, or in the owner's own DM (the chat marked OWNER), never in a group or anyone else's chat, and only when the owner asked for it.
-- CONNECT_WHATSAPP {"link", "request"}: send the person this line as your whole message: "[Connect a WhatsApp agent](<link>): in WhatsApp, Settings → Agents → Add agent, copy its API key, paste it on that page (never in a chat), say hi to the agent, then confirm in Telegram." Then call add_bot with that request to wait.
+    Part("""- ADD {"link", "request"}: a new bot, in whichever messaging app the person picks there (this session can run a bot in any of them). Send the person this line as your whole message: "[Add a bot](<link>): pick where you want to chat, and follow the page." Then call add_bot with that request to wait. The page may ask them for a code that one of their bots already connected here sends them: that's how it knows it's them. Send this link only to the person in this session, or in the owner's own DM (the chat marked OWNER), never in a group or anyone else's chat. Once they have bots in more than one app, each BOT line names its "app".
 """, layered_only=True),
-    Part("""- LINK_TELEGRAM {"link", "request"}: send the person this line as your whole message: "[Add a Telegram bot](<link>): tap Start in Telegram, pick a bot or create one, then type there the code your WhatsApp agent sends you." Then call add_bot with that request to wait.
-""", apps="whatsapp", layered_only=True),
     Part("""- CREATE {"link", "request"}: send the person this line as your whole message: "[Create your new bot](<link>): tap Create in Telegram." Then call add_bot with that request to wait.
-- CONFIRM {"bot", "request"}: say "Confirm in Telegram: the Switchboard manager bot asks to connect <bot>." then call add_bot with that request to wait.
+""", apps="telegram", unlayered_only=True),
+    Part("""- CONFIRM {"bot", "request"}: say "Confirm in Telegram: the Switchboard manager bot asks to connect <bot>." then call add_bot with that request to wait.
 """, apps="telegram"),
     Part("""- WAITING {"request"}: call add_bot with that request again. After 10 minutes it returns EXPIRED.
 - ADDED @x: call router_setup with this session's id (Claude Duet: "duet" and "agent": "duet") and "bot": "@x", and go on with the setup.

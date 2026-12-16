@@ -23,7 +23,7 @@ Agents are rolling out by country. If your WhatsApp has **Settings → Agents**,
 4. In the agent's chat, copy its **API key**, and paste it on the sign-in page. Only there: never in a chat.
 5. Say hi to your agent. The first message makes you its owner. The sign-in page takes you back to your AI, which finishes the setup, and the agent tells you `🟢 I'm ready.` From then on, every message goes to your agent's session.
 
-**More agents.** Each agent gets its own AI session: create another agent in WhatsApp, start a new session (a new Claude Code session, ChatGPT Work chat or Grok Bot), paste the setup link there, and paste the new agent's key on its sign-in page. Once you're connected, an agent can also add another WhatsApp agent, or a Telegram bot, without signing in again: it gives you a link.
+**More agents.** Each agent gets its own AI session: create another agent in WhatsApp, start a new session (a new Claude Code session, ChatGPT Work chat or Grok Bot), paste the setup link there, and paste the new agent's key on its sign-in page.
 
 **Signing in again** (a new session, say) with an agent that's already connected: the sign-in page shows an 8-digit code. Send it to the agent in WhatsApp, and answer *yes* when it asks.
 

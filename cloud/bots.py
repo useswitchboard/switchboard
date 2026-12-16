@@ -71,16 +71,12 @@ ADD_BOT_TOOL = {
     "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
 def add_bot_tool():
-    """add_bot with layers on: it can add a bot in either messaging app."""
-    schema = dict(ADD_BOT_TOOL["inputSchema"])
-    schema["properties"] = dict(schema["properties"], app={"type": "string", "enum": ["telegram", "whatsapp"], "description":
-                                "the messaging app the new bot is in, when the person wants this session in the other one "
-                                "(default: Telegram once this sign-in has a Telegram account, else WhatsApp)"})
-    return dict(ADD_BOT_TOOL, inputSchema=schema, description="Add a bot (a Telegram bot or a WhatsApp agent) to this "
-                "connector, for this session to run, without signing in again. No arguments: a new one in this sign-in's "
-                "app (returns CREATE or CONNECT_WHATSAPP); with app: in that app (also LINK_TELEGRAM). With "
-                "bot: one of your other Telegram bots, which you confirm in Telegram (returns CONFIRM). Then call it with "
-                "request to wait (ADDED, WAITING or EXPIRED). The bots tool's description says what to do with each.")
+    """add_bot with layers on: a new bot, in whichever messaging app the person picks on the page it links."""
+    return dict(ADD_BOT_TOOL, description="Add a bot to this connector, for this session to run, without signing in "
+                "again. No arguments: a new one, in whichever messaging app the person picks (returns ADD, a link to that "
+                "choice). With bot: one of your other Telegram bots, which you confirm in Telegram (returns CONFIRM). "
+                "Then call it with request to wait (ADDED, WAITING or EXPIRED). The bots tool's description says what to "
+                "do with each.")
 
 
 ACCOUNT_TOOLS = ("bots", "add_bot")
@@ -96,8 +92,8 @@ def app_of_bot(bid):
 
 
 def grant_app(auth, grant):
-    """The app a grant chooses and adds in: "telegram" when it has a Telegram user (its own, or one linked to a
-    WhatsApp sign-in), else "whatsapp"."""
+    """The app a grant chooses bots in: "telegram" for a Telegram sign-in (CHOOSE, in the manager bot), else
+    "whatsapp" (asked in the session)."""
     return "telegram" if auth.tg_user(grant) else "whatsapp"
 
 
@@ -135,11 +131,10 @@ def _find(want, ids, running):
     return None
 
 
-def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None, app=None, layered=False):
-    """A bot (or WhatsApp agent) for this session, without signing in again. layered (CLOUD_LAYERS): app picks the
-    messaging app it's in (default: grant_app). Telegram: CREATE, or LINK_TELEGRAM from a WhatsApp sign-in with no
-    Telegram linked yet; WhatsApp: CONNECT_WHATSAPP. Without layers, a Telegram bot only, as before. With bot: one of
-    the person's own Telegram bots (CONFIRM)."""
+def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None, layered=False):
+    """A bot for this session, without signing in again. layered (CLOUD_LAYERS): ADD, a page where the person picks
+    the messaging app, then that app's own flow (oauth.py start_add_any). Without layers, CREATE: a Telegram bot, as
+    before. With bot: one of the person's own Telegram bots (CONFIRM)."""
     if request:
         end, last = time.time() + WAIT, time.time()
         while True:
@@ -150,8 +145,6 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None, app=
             if time.time() >= end: return "WAITING " + json.dumps({"request": request})
             if time.time() - last >= PING: ping(); last = time.time()
             time.sleep(1)
-    app = str(app or "").strip().lower() or None
-    if app not in (None, "telegram", "whatsapp"): raise ValueError(f"app is telegram or whatsapp, not {app!r}")
     if bot:
         mine = [b for b, _ in auth.bots_for(auth.tg_user(grant))] if auth.tg_user(grant) else []
         bid = _find(bot, mine, running)
@@ -162,14 +155,8 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None, app=
     if not layered:   # as before layers: a Telegram bot, for a Telegram sign-in (start_add says why not otherwise)
         r = auth.start_add(grant, duet=str(agent or "").lower() == "duet")
         return "CREATE " + json.dumps({"link": r["link"], "request": r["id"]})
-    if (app or grant_app(auth, grant)) == "whatsapp":
-        r = auth.start_add_wa(grant)
-        return "CONNECT_WHATSAPP " + json.dumps({"link": r["link"], "request": r["id"]})
-    if not auth.tg_user(grant):
-        r = auth.start_link_telegram(grant)
-        return "LINK_TELEGRAM " + json.dumps({"link": r["link"], "request": r["id"]})
-    r = auth.start_add(grant, duet=str(agent or "").lower() == "duet")
-    return "CREATE " + json.dumps({"link": r["link"], "request": r["id"]})
+    r = auth.start_add_any(grant, duet=str(agent or "").lower() == "duet")
+    return "ADD " + json.dumps({"link": r["link"], "request": r["id"]})
 
 
 def resolve(grant, args, bound, running, name=None):

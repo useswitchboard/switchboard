@@ -2,8 +2,8 @@
 
     GET  /whatsapp            the page
     POST /whatsapp/key        {"key": "..."}  -> {"page": ..., "status": ...}
-    GET  /whatsapp/poll?page= {"status": "waiting" | "connected" | "updated" | "confirm" | "invalid" | "expired", ...}
-    ("confirm": an agent's add_bot request, which the person now confirms in Telegram)
+    GET  /whatsapp/poll?page= {"status": "waiting" | "connected" | "updated" | "code" | "invalid" | "expired", ...}
+    ("code": the WhatsApp half of an /add request: back to /add, for the code)
 
 1. The key is checked at once (POST /statuses for a message id that can't exist: 400 code 131009 means the key works,
    without reading or marking anything). It's never shown again, logged, or returned.
@@ -69,7 +69,7 @@ class Onboarding:
         tid = self.has_key(key)
         if tid:   # already connected: a sign-in from the page is approved for it at once
             got = (self.login(tid, login) if self.login else None) if login else True
-            st = "confirm" if got == "confirm" else "connected" if got else "expired" if login.get("add") else "other_agent"
+            st = "code" if got == "code" else "connected" if got else "expired" if login.get("add") else "other_agent"
             return 200, {"status": st, "page": self._new(status=st, tenant=tid)}
         verdict = check_key(key)
         if verdict == "invalid":
@@ -118,8 +118,6 @@ class Onboarding:
         agent's connector. The page names the app and host, as a sign-in does: holding the key is control of the agent."""
         warn = (f'<p class="lede">This connects your WhatsApp agent to the {html.escape(agent)} app at <b>{html.escape(host or "")}</b>, '
                 f'with full control of it. Only if you just asked {html.escape(agent)} for this yourself.</p>') if add else ""
-        confirm = (f'<p class="lede">One more tap: Switchboard&#39;s manager bot just asked you in Telegram. Confirm there, '
-                   f'then go back to {html.escape(agent)}.</p></div><div hidden>') if add else ""
         body = f"""
 <h1>{"Add a WhatsApp agent for " + html.escape(agent) if add else "Switchboard on WhatsApp"}</h1>{warn}
 <div id="step1">
@@ -131,7 +129,7 @@ class Onboarding:
 </div>
 <div id="step2" hidden><p class="lede">3. Now send <b>hi</b> to your agent in WhatsApp. This page moves on by itself.</p></div>
 <div id="step3" hidden>
-{confirm}<p class="lede" id="done">✅ Connected. Your agent answered you in WhatsApp with the next step: paste <b>{html.escape(public)}/setup.md</b>
+<p class="lede" id="done">✅ Connected. Your agent answered you in WhatsApp with the next step: paste <b>{html.escape(public)}/setup.md</b>
 into a Claude Code cloud session (claude.ai/code) or Grok Bot, and pick WhatsApp when it asks you to sign in.</p>
 <p class="lede">One agent is one AI session. For another, create another agent in WhatsApp and <a href="#" id="more">connect it</a> too: it gets a session of its own.</p>
 </div>
@@ -147,7 +145,8 @@ $("f").onsubmit = async e => {{
   page = j.page; show(j.status);
 }};
 function show(s) {{
-  $("step1").hidden = s !== "form"; $("step2").hidden = s !== "waiting"; $("step3").hidden = !(s === "connected" || s === "updated" || s === "confirm");
+  $("step1").hidden = s !== "form"; $("step2").hidden = s !== "waiting"; $("step3").hidden = !(s === "connected" || s === "updated");
+  if (s === "code") {{ location.href = "/add?r=" + {json.dumps(add or "")}; return; }}
   if (s === "updated") $("done").textContent = "✅ The agent's new key is saved. It's answering again.";
   if (s === "invalid" || s === "expired" || s === "error") {{ show("form"); $("err").textContent =
     s === "invalid" ? "WhatsApp stopped accepting that key. Copy the agent's current key and try again." : "That took too long. Paste the key again."; }}
