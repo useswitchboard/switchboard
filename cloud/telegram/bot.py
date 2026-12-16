@@ -57,6 +57,7 @@ class TelegramBot(Bot):
         os.makedirs(R.config.TYP, exist_ok=True)
         threading.Thread(target=R.messenger.typing_loop, daemon=True).start()
         # what a webhook update needs first: who we are (group @mentions) and where Grok Bot's or Muse's events go
+        if self.agent: self._use_agent(self.agent)   # a known agent first: the menu sent below is already its own
         R.handler.init_bot()
         self._own_by_creator()
         self.grok.start()
@@ -140,10 +141,29 @@ class TelegramBot(Bot):
         """Give this tenant's relay copy the agent's platform, and the bot that agent's name and picture (once per
         agent: the relay's own owner-claim setup then leaves them alone). Grok Bot, Duet and ChatGPT use their own
         mark, never a generated picture; Claude gets the relay's generated Claude avatar."""
+        agent, plat = self._use_agent(agent)
+        if not plat: return
+        I = self.R.identity
+        with self.update_lock:
+            a = self.R.access.load()
+            changed = a.get("identity_platform") != plat
+            if changed:
+                if a.get("identity_platform"):   # another agent now: the last one's own name and picture aren't this one's
+                    for f in ("name.txt", "avatar.png"):
+                        try: os.remove(os.path.join(self.dir, f))
+                        except OSError: pass
+                I.setup_identity(a, force=True)
+                a = self.R.access.load(); a["identity_platform"] = plat; self.R.access.save(a)
+        if self.username: self._refresh_menu()   # started: its menu may predate this agent (or its picture handlers)
+        if changed: self.log("identity set for", agent)
+
+    def _use_agent(self, agent):
+        """This relay copy answers for the agent: its platform and how its picture is made, here only (no Telegram call).
+        start() does it first, so the first command menu it sends is already the agent's. (agent, platform), or (.., None)."""
         if agent == "Claude" and self.duet(): agent = DUET   # Duet signs in as Claude; its router_setup says it's Duet
         if agent == "ChatGPT" and self.chatgpt_kind(): agent = self.chatgpt_name()   # likewise ChatGPT (Work), Codex, Dot
         plat = AGENT_PLATFORM.get(agent)
-        if not plat: return
+        if not plat: return agent, None
         self.agent = agent
         I = self.R.identity
         I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
@@ -160,18 +180,7 @@ class TelegramBot(Bot):
             I.set_avatar = lambda force_generate=False: (lambda p: self._upload_photo(open(p, "rb").read()) if p else None)(self._own_avatar())
         else:   # back from Duet to Claude: the relay's own (generated) avatar again
             I.own_avatar, I.set_avatar = self._own_avatar, self._set_avatar
-        with self.update_lock:
-            a = self.R.access.load()
-            changed = a.get("identity_platform") != plat
-            if changed:
-                if a.get("identity_platform"):   # another agent now: the last one's own name and picture aren't this one's
-                    for f in ("name.txt", "avatar.png"):
-                        try: os.remove(os.path.join(self.dir, f))
-                        except OSError: pass
-                I.setup_identity(a, force=True)
-                a = self.R.access.load(); a["identity_platform"] = plat; self.R.access.save(a)
-        if self.username: self._refresh_menu()   # started: its menu may predate this agent (or its picture handlers)
-        if changed: self.log("identity set for", agent)
+        return agent, plat
 
     def _refresh_menu(self, force=False):
         """The command menu, sent again only when what it offers changed: /newavatar is there only while the agent's

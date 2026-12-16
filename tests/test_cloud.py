@@ -199,6 +199,11 @@ def _run():
     assert not any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
     t1.set_agent("Claude")
     assert any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
+    # a restart (a deploy): the first menu the bot sends is already its agent's, never one without /newavatar
+    n = len(dm_menu()); t1.stop(); app.BOTS.pop("2001")
+    t1 = app.start_telegram_bot("2001")
+    _until(lambda: len(dm_menu()) > n)
+    assert all(any(c["command"] == "newavatar" for c in m) for m in dm_menu()[n:]), dm_menu()[n:]
     # approving the sign-in names the bot after its agent and sets its picture
     _until(lambda: tg.by("2001", "setMyName") and tg.by("2001", "setMyProfilePhoto"))
     assert tg.by("2001", "setMyName")[-1]["name"] == "Claude" and t1.agent == "Claude"
