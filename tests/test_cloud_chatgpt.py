@@ -59,7 +59,7 @@ class TestCloudChatGPT(unittest.TestCase):
         d = tempfile.mkdtemp()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
         env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=d,
-                   CLOUD_PUBLIC_URL="https://cloud.test", CLOUD_DOT_SETTLE_S="3", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
+                   CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
         os.environ.clear(); os.environ.update(env)
         app = load_app("cloud_app_chatgpt_test")
         os.makedirs(app.CLOUD_DIR, exist_ok=True)
@@ -159,14 +159,14 @@ class TestCloudChatGPT(unittest.TestCase):
         out = t.t_router_setup("chatgpt:dot", agent="dot", take_over=True, name="Pip")   # as their Move tap does
         self.assertTrue(out.startswith("RUNNING @bot3001"), out)
         self.assertEqual(t.chatgpt_kind(), "dot"); self.assertEqual(t.agent, "Dot")
-        # Dot doesn't loop in its own chat: router_setup gives it the instructions for its waiter (a background task)
-        self.assertIn("\nWAITER\nSwitchboard waiter for @bot3001.", out); self.assertIn("wait_dot", out)
-        self.assertIn("wait_dot", {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]})
+        # Dot doesn't loop in its own chat: router_setup tells it to subscribe to the bot.message event
+        self.assertIn("\nLISTEN: ", out); self.assertNotIn("WAITER", out); self.assertNotIn("wait_dot", out)
+        self.assertNotIn("wait_dot", {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]})
         # and a one-time link for its own look: uploaded, framed for the round crop, and the bot's picture
         line = [l for l in out.splitlines() if l.startswith("PICTURE ")][0]
         self.assertIn('"picture"', line)   # its profile picture's URL, first; the upload link only with a file
         self.assertIn("Do this first", line)   # Dot skipped it when it came after the events step
-        self.assertLess(out.index("\nPICTURE "), min(out.index("LISTEN") if "LISTEN" in out else len(out), out.index("\nWAITER\n")))
+        self.assertLess(out.index("\nPICTURE "), out.index("\nLISTEN: "))
         url = re.search(r"'(https://cloud\.test/dot-avatar/3001/[^']+)'", line).group(1)
         path = url[len("https://cloud.test"):]
         from relay import avatar as A
@@ -198,41 +198,18 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertEqual(got, [pic])   # the same URL again isn't fetched again
         wait_for(lambda: len(tg.by("3001", "setMyProfilePhoto")) > photos, "Dot's picture from its URL")
 
-        # the waiter waits; a DM wakes it (never the message itself), and Dot's next_events then has it at once
         hook = {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"}
         def dm(n, text):
             u = {"update_id": 500 + n, "message": {"message_id": n, "date": int(time.time()), "chat": {"id": 52, "type": "private"},
                                                    "from": {"id": 52, "first_name": "Ann"}, "text": text}}
             self.assertEqual(_post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(u).encode(), hook)[0], 200)
-        got = {}
-        waiter = threading.Thread(target=lambda: got.update(out=ucall(base, tok, CODEX_UA, "wait_dot", bot="@bot3001")[0]))
-        t_w = time.time(); waiter.start(); time.sleep(0.5)
-        dm(1, "hello waiter PEAR-11")
-        waiter.join(20)
-        self.assertTrue(got.get("out", "").startswith("WAKE @bot3001"), got)
-        self.assertGreaterEqual(time.time() - t_w, 3)   # never in a new waiter's first seconds: Dot's turn may still run
-        self.assertIn("PEAR-11", got["out"])   # the finished task carries the messages: that is what wakes Dot
-        # Dot wasn't woken (best effort): the owner hears so, once for this wake
-        def missed(): return [m for m in tg.by("3001", "sendMessage") if "didn't pick up new messages" in m["text"]]
-        t._watchdog_tick(); self.assertEqual(missed(), [], (time.time() - t.wake_at, t.dot_missed, t.wake_at))   # not yet
-        t.wake_at -= sys.modules[type(t).__module__].DOT_MISSED_S + 1; t.waker_poll -= 20
-        t._watchdog_tick(); t._watchdog_tick()
-        self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])
+        # not subscribed yet: next_events never holds Dot up, and tells it to subscribe
         t0 = time.time()
         out, err = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
-        self.assertFalse(err, out); self.assertIn("PEAR-11", out); self.assertLess(time.time() - t0, 5)
-        self.assertIn("NO_WAITER", out)   # that waiter finished: Dot is told to start another
-        out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")   # nothing new: Dot isn't held up
-        self.assertTrue(out.startswith("NO ACTIONS"), out); self.assertLess(time.time() - t0, 10)
-        t._watchdog_tick(); self.assertEqual(len(missed()), 1)   # fetched: nothing more to say
-        self.assertGreater(t.seen(), t0 - 30)   # the waiter's calls count as listening (the watchdog stays quiet)
-        # a newer waiter supersedes an older one
-        first = {}
-        w1 = threading.Thread(target=lambda: first.update(out=ucall(base, tok, CODEX_UA, "wait_dot", bot="@bot3001")[0]))
-        w1.start(); time.sleep(1.5)
-        w2 = threading.Thread(target=lambda: ucall(base, tok, CODEX_UA, "wait_dot", bot="@bot3001")); w2.daemon = True; w2.start()
-        w1.join(10)
-        self.assertTrue(first.get("out", "").startswith("SUPERSEDED"), first)
+        self.assertFalse(err, out); self.assertTrue(out.startswith("NO ACTIONS"), out); self.assertLess(time.time() - t0, 5)
+        self.assertIn("NOT_SUBSCRIBED", out)
+        # a waiter task from before events retires at once
+        self.assertTrue(ucall(base, tok, CODEX_UA, "wait_dot", bot="@bot3001")[0].startswith("EVENTS"))
 
         # MCP events: ChatGPT subscribes to the bot's messages, and each new batch is a signed webhook (no waiter)
         import hmac as _h
@@ -260,7 +237,6 @@ class TestCloudChatGPT(unittest.TestCase):
         bad = _mcp(base, tok, "events/subscribe", dict(sub, delivery=dict(sub["delivery"], url="https://8.8.4.4/hook")))
         self.assertEqual((bad["error"]["code"], bad["error"]["data"]["reason"]), (-32015, "challenge_failed"))
         echo["ok"] = True
-        self.assertTrue(ucall(base, tok, CODEX_UA, "wait_dot", bot="@bot3001")[0].startswith("EVENTS"))   # the waiter retires
         dm(2, "event me FIG-9")
         wait_for(lambda: any(x[5].get("name") == "bot.message" for x in posts), "the event")
         url, secret, sid, msg_id, body, ev = [x for x in posts if x[5].get("name") == "bot.message"][0]
@@ -269,8 +245,16 @@ class TestCloudChatGPT(unittest.TestCase):
         from cloud import events as E   # Standard Webhooks: HMAC-SHA256 of "<id>.<ts>.<body>" with the key after whsec_
         mac = _h.new(base64.b64decode(sec[6:]), f"{msg_id}.123.".encode() + body, hashlib.sha256).digest()
         self.assertEqual(E.sign(sec, msg_id, "123", body), "v1," + base64.b64encode(mac).decode())
+        # Dot wasn't woken (best effort): the owner hears so, once for this wake
+        def missed(): return [m for m in tg.by("3001", "sendMessage") if "didn't pick up new messages" in m["text"]]
+        t._watchdog_tick(); self.assertEqual(missed(), [])   # not yet
+        t.wake_at -= sys.modules[type(t).__module__].DOT_MISSED_S + 1
+        t._watchdog_tick(); t._watchdog_tick()
+        self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])
         out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
-        self.assertIn("FIG-9", out); self.assertNotIn("NO_WAITER", out)
+        self.assertIn("FIG-9", out); self.assertNotIn("NOT_SUBSCRIBED", out)
+        t._watchdog_tick(); self.assertEqual(len(missed()), 1)   # fetched: nothing more to say
+        self.assertGreater(t.seen(), time.time() - 30)   # the event tick counts as listening (the watchdog stays quiet)
         n = len(posts); time.sleep(2); self.assertEqual(len(posts), n)   # fetched: not sent again
         self.assertEqual(_mcp(base, tok, "events/unsubscribe", {k: sub[k] for k in ("name", "arguments")} |
                               {"delivery": {"mode": "webhook", "url": "https://8.8.8.8/hook"}})["result"], {})
