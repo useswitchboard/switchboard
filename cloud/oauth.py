@@ -25,7 +25,7 @@ the /muse endpoints (cloud/muse.py). A refreshed token keeps its agent.
 
 Log in with WhatsApp (Claude, ChatGPT and Grok Bot; Muse is built into WhatsApp): WhatsApp has no manager bot, so the page also
 shows an 8-digit code. Sent to your agent in WhatsApp, the agent names the app and its host, and the owner's "yes" reply
-is the approval (cloud/wa_bot.py). It binds the token to that agent's tenant.
+is the approval (cloud/whatsapp_bot.py). It binds the token to that agent's tenant.
 Only an agent's creator can write to it, so the code's sender owns the agent. A tenant gets a few wrong codes per
 10 minutes (approve_code); the code works once and for 10 minutes.
 

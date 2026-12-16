@@ -18,7 +18,7 @@
   Its setup is section 7 of /setup.md, like Claude's and Grok Bot's.
 * OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /token.   GET /healthz.   GET and HEAD /icon.png, /favicon.ico: the connector icon.
 * POST /_handover              a deploy's new server asking this one to save its state and stop (see take_over).
-* WhatsApp (cloud/wa_onboard.py, cloud/wa_bot.py): GET /whatsapp is the page where a user pastes their agent's key;
+* WhatsApp (cloud/whatsapp_onboard.py, cloud/whatsapp_bot.py): GET /whatsapp is the page where a user pastes their agent's key;
   each person's agents are a tenant "wa<agent id>", polled from here (WhatsApp has no webhooks), with the keys sealed
   at rest (cloud/keybox.py, CLOUD_KEY_SECRET; without it WhatsApp is off). Sign-in: a code sent to the agent.
 
@@ -35,9 +35,9 @@ from cloud import analytics, persist  # noqa: E402
 from cloud import bots, grokbot, guides  # noqa: E402
 from cloud.oauth import OAuth  # noqa: E402
 from cloud.bot import Bot  # noqa: E402
-from cloud import keybox, wa_onboard  # noqa: E402
+from cloud import keybox, whatsapp_onboard  # noqa: E402
 from cloud import bot as bot_mod, events  # noqa: E402
-from cloud.wa_bot import WABot, load_keys  # noqa: E402
+from cloud.whatsapp_bot import WhatsAppBot, load_keys  # noqa: E402
 
 BASE = os.environ.get("CLOUD_STATE_DIR", "/tmp/switchboard-state")
 CLOUD_DIR = os.path.join(BASE, "_cloud")
@@ -171,7 +171,7 @@ def _gone_loop():
 def forget_gone(now=None):
     for bid in list(BOTS):
         try:
-            if bid.startswith("wa"):   # WhatsApp: a rejected key not replaced in time (cloud/wa_bot.py)
+            if bid.startswith("wa"):   # WhatsApp: a rejected key not replaced in time (cloud/whatsapp_bot.py)
                 t = BOTS.get(bid)
                 if not t: continue
                 dropped = t.drop_rejected(now)
@@ -249,7 +249,7 @@ def start_wa_bot(tid, keys=None, since=None, agent=None):
             keys = load_keys(d)
             if not keys: log(f"[{tid}] no WhatsApp key that opens with this CLOUD_KEY_SECRET; skipped"); return None
         os.makedirs(d, exist_ok=True)
-        t = WABot(tid, keys, d, log, since=since)
+        t = WhatsAppBot(tid, keys, d, log, since=since)
         t.grant_users_fn = lambda b=tid: AUTH.grant_users(b)
         t.on_ready = on_ready
         t.on_code = _wa_code
@@ -315,7 +315,7 @@ poll(); setInterval(poll, 2000);
 def bot_label(bid, name=None):
     """How the /add code message names the bot it adds, so the owner knows which one they confirm."""
     t = BOTS.get(str(bid))
-    if isinstance(t, WABot):
+    if isinstance(t, WhatsAppBot):
         n = next((x for x in t.agents().values() if x), None)
         return f'the WhatsApp agent "{n}"' if n else "a WhatsApp agent"
     u = (t.username if t else None) or name
@@ -375,7 +375,7 @@ def wa_attach(key, agent, since, login=None):
 
 
 def _wa_has_key(key):
-    return next((tid for tid, t in BOTS.items() if isinstance(t, WABot) and key in t.keys), None)
+    return next((tid for tid, t in BOTS.items() if isinstance(t, WhatsAppBot) and key in t.keys), None)
 
 
 def _wa_code(t, agent, user, code):
@@ -460,7 +460,7 @@ def on_connected(bot_id, agent):
         t = BOTS.get(str(bot_id)) or start_bot(bot_id)
         if not t: return
         if agent == "Muse": t.muse.activate()
-        if agent in ("Claude", "ChatGPT") and not isinstance(t, WABot): t.reconnect()   # a router on record: a new one is on its way
+        if agent in ("Claude", "ChatGPT") and not isinstance(t, WhatsAppBot): t.reconnect()   # a router on record: a new one is on its way
         t.set_agent(agent)
         persist.save_now("cloud")
     threading.Thread(target=go, daemon=True).start()
@@ -508,7 +508,7 @@ class Manage:
 AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, default_bot=LEGACY_ID, on_new_bot=on_new_bot,
              on_connected=on_connected, whatsapp=keybox.enabled(), manage=Manage)
 AUTH.owner_tell, AUTH.bot_label = owner_tell, bot_label
-ONBOARD = wa_onboard.Onboarding(wa_attach, OAuth._page, log, _wa_has_key, wa_login) if keybox.enabled() else None
+ONBOARD = whatsapp_onboard.Onboarding(wa_attach, OAuth._page, log, _wa_has_key, wa_login) if keybox.enabled() else None
 EVENTS = events.Events(os.path.join(CLOUD_DIR, "events.json"), BOTS, log,
                        still=lambda s: s["bot"] in AUTH.grant_bots(s.get("grant")), save=lambda: persist.save_now("cloud"))
 bot_mod.EVENTS = EVENTS
@@ -539,7 +539,7 @@ def hand_over():
     if HANDED_OVER.is_set(): return
     HANDED_OVER.set()   # first: no new work starts while the save runs
     for t in list(BOTS.values()):   # WhatsApp: stop polling, so the new server's polls aren't ended with 409
-        if isinstance(t, WABot): t.stop()
+        if isinstance(t, WhatsAppBot): t.stop()
     persist.hand_over()
     analytics.flush()
 
@@ -973,7 +973,7 @@ def chatgpt_session(session_id):
 
 def _any_bot():
     """Every Telegram bot lists the same tools: any running one answers tools/list."""
-    return next((t for t in list(BOTS.values()) if isinstance(t, Bot) and not isinstance(t, WABot)), None) or \
+    return next((t for t in list(BOTS.values()) if isinstance(t, Bot) and not isinstance(t, WhatsAppBot)), None) or \
         next((t for t in list(BOTS.values()) if isinstance(t, Bot)), None)
 
 

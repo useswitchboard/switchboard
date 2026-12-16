@@ -105,7 +105,7 @@ ENV_KEYS = ("TELEGRAM_BOT_TOKEN", "RELAY_STATE_DIR", "TELEGRAM_BOT_USERNAME", "R
 
 def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
     """A namespace of this tenant's relay modules, plus its wait.py. With whatsapp_keys (a list, possibly empty) the
-    copy speaks WhatsApp (RELAY_MESSENGER=whatsapp) and R.telegram is its relay.whatsapp, which offers the same calls."""
+    copy speaks WhatsApp (RELAY_MESSENGER=whatsapp) and R.messenger is its relay.whatsapp, which offers the same calls."""
     alias = f"relay_t{bot_id}"
     with _import_lock:
         saved = {k: os.environ.get(k) for k in ENV_KEYS}
@@ -118,10 +118,10 @@ def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
         if not any(isinstance(f, _AliasFinder) and f.alias == alias for f in sys.meta_path):
             sys.meta_path.insert(0, _AliasFinder(alias))
         try:
-            names = ("config", "state", "telegram", "events", "access", "identity", "handler", "router", "share", "server")
-            if whatsapp_keys is not None: names += ("whatsapp", "wa_handler")
+            app = "telegram" if whatsapp_keys is None else "whatsapp"   # each copy loads its own app's modules only
+            names = ("config", "state", "events", "access", "identity", "router", "share", "server", app, f"{app}_handler")
             mods = {n: importlib.import_module(f"{alias}.{n}") for n in names}
-            if whatsapp_keys is not None: mods["telegram"] = mods["whatsapp"]
+            mods["messenger"], mods["handler"] = mods[app], mods[f"{app}_handler"]   # R.messenger / R.handler: this copy's app
             wname = f"sb_wait_t{bot_id}"
             spec = importlib.util.spec_from_file_location(wname, WAIT_PY, loader=_RewritingLoader(wname, WAIT_PY, alias))
             W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
@@ -162,7 +162,7 @@ def update_line(u, ready, now=None):
 
 
 class Bot:
-    APP = "telegram"   # the messaging app this kind of bot is in: each kind names its own (WABot: "whatsapp")
+    APP = "telegram"   # the messaging app this kind of bot is in: each kind names its own (WhatsAppBot: "whatsapp")
 
     def __init__(self, bot_id, token, state_dir, log):
         self.id, self.dir = str(bot_id), state_dir
@@ -197,7 +197,7 @@ class Bot:
         self.muse = Muse(self, _RewritingLoader, _import_lock)
         self.creator_fn = lambda: None   # the app sets it: the Telegram user who created this bot, before they write
         self.grant_users_fn = lambda: []   # the app sets it: the users of the sign-ins that hold this bot (CLOUD_LAYERS)
-        self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/handler.py)
+        self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/telegram_handler.py)
         self.R.events.OBSERVER = self._observe   # analytics: what happened to each message, never what it said
 
     def _load_relay(self, token, state_dir):
@@ -234,16 +234,16 @@ class Bot:
         R = self.R
         self.public = public
         os.makedirs(R.config.TYP, exist_ok=True)
-        threading.Thread(target=R.telegram.typing_loop, daemon=True).start()
+        threading.Thread(target=R.messenger.typing_loop, daemon=True).start()
         # what a webhook update needs first: who we are (group @mentions) and where Grok Bot's or Muse's events go
         R.handler.init_bot()
         self._own_by_creator()
         self.grok.start()
         self.muse.start()
         self._legacy_update()
-        self.username = (R.telegram.call("getMe").get("result") or {}).get("username")
+        self.username = (R.messenger.call("getMe").get("result") or {}).get("username")
         # then the webhook, before the slow setup below: a new bot's first /start comes seconds after it's created
-        r = R.telegram.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
+        r = R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
                             allowed_updates="[]")
         self.log("started @", self.username, "setWebhook:", r.get("ok"), r.get("description", ""))
         self._privacy_off()
@@ -267,12 +267,12 @@ class Bot:
         needed. Privacy only when getMe says it's on; bot-to-bot once (getMe doesn't report it). Groups the bot was in
         before keep the old privacy mode until it's re-added (Telegram's rule)."""
         try:
-            me = self.R.telegram.call("getMe").get("result") or {}
+            me = self.R.messenger.call("getMe").get("result") or {}
             talk = self.R.state.read_json("settings.json", {}).get("bots_talk")
             params = {**({"can_read_all_group_messages": "true"} if me.get("can_read_all_group_messages") is False else {}),
                       **({} if talk else {"can_communicate_with_bots": "true"})}
             if params:
-                r = self.R.telegram.call("setMySettings", **params)
+                r = self.R.messenger.call("setMySettings", **params)
                 self.log("group settings", ", ".join(params), r.get("ok"), r.get("description", ""))
                 if r.get("ok") and not talk:
                     with self.R.state.editing("settings.json") as st: st["bots_talk"] = True
@@ -281,7 +281,7 @@ class Bot:
 
     def stop(self):
         self.stopped = True
-        try: self.R.telegram.call("deleteWebhook")
+        try: self.R.messenger.call("deleteWebhook")
         except Exception: pass
 
     # ------------------------------------------------------------ the bot's token or owner changed in BotFather
@@ -297,7 +297,7 @@ class Bot:
             v = getattr(m, "__dict__", None) or {}
             if v.get("TOKEN") == old: m.TOKEN = token
             if v.get("API") == old_api: m.API = new_api
-        r = self.R.telegram.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
+        r = self.R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
                                  allowed_updates="[]")
         self.log("new token; setWebhook:", r.get("ok"), r.get("description", ""))
         return True
@@ -351,7 +351,7 @@ class Bot:
 
     def session_title(self):
         """The title the bot's Claude Code session gives itself: "Telegram <the bot's name> (@bot)"."""
-        try: name = (self.R.telegram.call("getMe").get("result") or {}).get("first_name") or ""
+        try: name = (self.R.messenger.call("getMe").get("result") or {}).get("first_name") or ""
         except Exception: name = ""
         return f"Telegram {name} ({self.handle()})" if name else f"Telegram {self.handle()}"
 
@@ -451,7 +451,7 @@ class Bot:
         creator = self.creator_fn()
         for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
             try:
-                self.R.telegram.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {DUET if self.duet() else (self.agent or 'Your agent')} is listening: say hi!")
+                self.R.messenger.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {DUET if self.duet() else (self.agent or 'Your agent')} is listening: say hi!")
                 told.add(str(chat)); self.log(f"ready notice to {chat}: sent")
             except Exception as e:   # mostly "bot can't initiate conversation": they never started it (the manager tells them)
                 self.log(f"ready notice to {chat} failed: {_tg_error(e)}")
@@ -494,7 +494,7 @@ class Bot:
         with self.gen_lock:   # webhooks run in parallel: check and note in one step
             if m["chat"]["id"] in self.waiting: return
             self.waiting.add(m["chat"]["id"])
-        self.R.telegram.call("sendMessage", chat_id=m["chat"]["id"], text=(
+        self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=(
             f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in Claude "
             "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
 
@@ -508,7 +508,7 @@ class Bot:
             if i: time.sleep(every)
             with self.gen_lock:
                 if self.ready() or self.stopped or creator in self.noted: return
-            try: self.R.telegram.call("sendMessage", chat_id=creator, text=self._not_ready_text())
+            try: self.R.messenger.call("sendMessage", chat_id=creator, text=self._not_ready_text())
             except Exception: continue   # mostly "bot can't initiate conversation": they haven't started it yet
             with self.gen_lock: self.noted.add(creator); self.waiting.add(creator)
             self.log("setting-up note sent"); return
@@ -537,7 +537,7 @@ class Bot:
         with self.gen_lock: self.noted.add(str(m["chat"]["id"]))   # so setting_up_note doesn't say it again
         text = self._not_ready_text()
         self.waiting.add(m["chat"]["id"])
-        r = self.R.telegram.call("sendMessage", chat_id=m["chat"]["id"], text=text)
+        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text)
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
 
     # ------------------------------------------------------------ Telegram webhook
@@ -773,13 +773,13 @@ class Bot:
 
     # ------------------------------------------------------------ tools
     def t_fetch_image(self, file_id):
-        path = self.R.telegram.fetch_by_id(file_id)
+        path = self.R.messenger.fetch_by_id(file_id)
         data = open(path, "rb").read()
         mime = mimetypes.guess_type(path)[0] or "image/jpeg"
         return [{"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime}]
 
     def t_fetch_file(self, file_id):
-        path = self.R.telegram.fetch_by_id(file_id, "file", ".bin")
+        path = self.R.messenger.fetch_by_id(file_id, "file", ".bin")
         data = open(path, "rb").read()
         name = os.path.basename(path)
         try:
@@ -982,7 +982,7 @@ class Bot:
         if kind == "GROUPDESC":
             if not body.strip(): raise ValueError("no description text")
             return f["set_group_description"](group, body.strip())
-        _, files = self.R.telegram.extract_files(body)
+        _, files = self.R.messenger.extract_files(body)
         pic = next((d for n, d in files if n.lower().endswith((".png", ".jpg", ".jpeg"))), None)
         if not pic: raise ValueError("no FILE: photo.png base64 block (the photo must be a PNG or JPEG)")
         return self.t_set_group_photo(group, base64.b64encode(pic).decode())
@@ -1004,7 +1004,7 @@ class Bot:
         with R.state.editing(LEGACY_FILE) as w:
             if w.get("sent"): return
             w["sent"] = int(time.time())
-        try: R.telegram.send(owner, self.DUET_UPDATE, claim_pending=False)
+        try: R.messenger.send(owner, self.DUET_UPDATE, claim_pending=False)
         except Exception as e:
             with R.state.editing(LEGACY_FILE) as w: w.pop("sent", None)
             self.log("duet: update DM failed:", type(e).__name__); return
@@ -1035,7 +1035,7 @@ class Bot:
         return [_with_bot(t) for t in own] + [bots.bots_tool(agent, app), bots.add_bot_tool()]
 
     def app(self):
-        """The messaging app this bot is in: "telegram" or "whatsapp" (cloud/wa_bot.py)."""
+        """The messaging app this bot is in: "telegram" or "whatsapp" (cloud/whatsapp_bot.py)."""
         return self.APP
 
     def layers_on(self):
@@ -1056,13 +1056,13 @@ class Bot:
         code). Returns whether it went."""
         owner = self.owner() or self.creator_fn()
         if not owner: return False
-        try: r = self.R.telegram.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        try: r = self.R.messenger.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
         except Exception: return False
         return bool(isinstance(r, dict) and r.get("ok"))
 
     def _owner_alert(self, text):
         owner = self.owner()
-        if owner: self.R.telegram.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        if owner: self.R.messenger.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
 
     def _watchdog_loop(self):
         """Router silent too long -> DM the bot's owner once per router session, and say when it's back.

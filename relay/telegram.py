@@ -4,6 +4,7 @@ import json, os, random, re, sys, threading, time, urllib.parse, urllib.request
 
 from .config import API, BASE, CTX, EFFECTS, STATE, TIME_SCALE, TOKEN, TYP
 from .format import hard_breaks, normalize
+from .replies import (MAYBE_TTL, QUOTE, STOPPED, _QLOCK, _key, _maybe_load, _pending, _quotes, _quotes_save, _stop_ttl, _touch, _ttl, clear_quotes, clear_stopped, extract_files, late, mark_stopped, queue_quote, square_image, stopped_at, take_quote)  # noqa: F401 (shared by every app)
 
 
 def call(method, **p):
@@ -22,17 +23,6 @@ def upload(method, field, name, data, **p):
     req = urllib.request.Request(API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
     with urllib.request.urlopen(req, timeout=120, context=CTX) as r: return json.load(r)
 
-def extract_files(text):
-    """FILE: name [base64]\\n<<<\\n...\\n>>> blocks -> (text without blocks, [(name, bytes)])."""
-    import base64, re
-    files = []
-    def grab(mo):
-        name, enc, body = mo.group(1).strip(), mo.group(2), mo.group(3)
-        try: data = base64.b64decode(body) if enc else body.encode()
-        except Exception: data = body.encode()
-        files.append((os.path.basename(name) or "file.txt", data)); return ""
-    text = re.sub(r"^FILE:\s*(\S+)(\s+base64)?\s*\n<<<\n(.*?)\n>>>\s*$", grab, text, flags=re.S | re.M)
-    return text.strip(), files
 
 def stream_draft(chat, text, markdown=True):
     """Simulated streaming (private chats): type the reply out via sendMessageDraft before the final send.
@@ -289,48 +279,6 @@ def react(chat, message_id, emoji):
     return call("setMessageReaction", chat_id=chat, message_id=message_id,
                 reaction=json.dumps([{"type": "emoji", "emoji": emoji}] if emoji else []))
 
-# Quotes: in groups, every request waiting for a reply (a mention, or a claimed smart-mode message) is queued per
-# conversation, so each reply quotes the message it answers, in its own chat or topic.
-#   quote/<key>   key = "<chat_id>" or "<chat_id>:<thread_id>"; the waiting message ids, one per line, oldest first
-# An agent reply quotes its reply_to_message_id when given (and takes it off the queue), else the oldest waiting
-# message. The relay's own notices never touch the queue. Clearing a conversation's activity clears its queue.
-QUOTE = f"{STATE}/quote"
-_QLOCK = threading.Lock()
-
-def _quotes(key):
-    try: return open(f"{QUOTE}/{key}").read().split()
-    except Exception: return []
-
-def _quotes_save(key, q):
-    fp = f"{QUOTE}/{key}"
-    try:
-        if not q:
-            if os.path.exists(fp): os.remove(fp)
-            return
-        os.makedirs(QUOTE, exist_ok=True); tmp = f"{QUOTE}/.{key}.tmp"
-        open(tmp, "w").write("\n".join(q[-50:]) + "\n"); os.replace(tmp, fp)
-    except Exception: pass
-
-def queue_quote(chat, thread, message_id):
-    """A request in this chat or topic now waits for a reply that will quote it."""
-    key = _key(chat, thread)
-    with _QLOCK:
-        q = _quotes(key)
-        if str(message_id) not in q: _quotes_save(key, q + [str(message_id)])
-
-def take_quote(key, message_id=None):
-    """An agent reply in this conversation answers one waiting message: message_id if it's queued, else the oldest.
-    Takes it off the queue and returns its id (None if nothing is waiting)."""
-    key = str(key)
-    with _QLOCK:
-        q = _quotes(key)
-        if not q: return None
-        pick = str(message_id) if message_id is not None and str(message_id) in q else q[0]
-        q.remove(pick); _quotes_save(key, q)
-        return pick
-
-def clear_quotes(key):
-    with _QLOCK: _quotes_save(str(key), [])
 
 def reply_thread(chat, agent=True):
     """The forum topic for a reply to a chat given without a thread ("" for none). Platforms that know the topic
@@ -361,14 +309,6 @@ def ack(m):
         call("setMessageReaction", chat_id=m["chat"]["id"], message_id=m["message_id"], reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
     except Exception: pass
 
-MAYBE_TTL = 900   # a smart-mode message not answered within 15 min is no longer claimed implicitly
-
-def _maybe_load(chat):
-    try: st = json.load(open(f"{STATE}/maybemsg/{chat}"))
-    except Exception: st = {}
-    now = time.time()
-    sent = st.get("sent") if isinstance(st.get("sent"), dict) else {}   # per topic ("" = none): the agent's last reply
-    return {"sent": sent, "pending": [e for e in st.get("pending", []) if now - e.get("t", 0) < MAYBE_TTL]}
 
 def _maybe_save(chat, st):
     try:
@@ -530,22 +470,6 @@ SEND_HOLD = 30   # longest a reply may take to go out before typing resumes anyw
 STILL_WORKING = "⏳ Still working…"
 _REFRESHED = {}
 
-def _ttl():
-    try: return float(os.environ.get("RELAY_TYPING_TTL", "900"))
-    except ValueError: return 900.0
-
-def _key(chat, thread=None):
-    return f"{chat}:{thread}" if thread else str(chat)
-
-def _pending(key):
-    try: return int(open(f"{TYP}/{key}").read().strip() or 1)
-    except FileNotFoundError: return 0
-    except Exception: return 1
-
-def _touch(key):
-    if os.path.exists(f"{TYP}/{key}"):
-        try: os.utime(f"{TYP}/{key}")
-        except Exception: pass
 
 def typing_loop():
     while True:
@@ -632,45 +556,6 @@ def clear_activity(key):
     _REFRESHED.pop(key, None)
     if not th: stop_thinking(chat)
 
-# Stop: /stop or the Stop button ends the work in a chat or topic. An agent can't always be halted mid-task
-# (a Claude session may still finish a reply already under way), so the relay drops the agent's
-# late replies, progress and files for that conversation itself:
-#   stopped/<key>   when the work was stopped (a Unix time)
-# The next request there (mark_typing, or a smart-mode message received after the stop and then claimed)
-# lifts it, and so does RELAY_STOP_TTL (default 1800 s), so a stale flag can't swallow replies for long.
-# The relay's own notices (claim_pending=False) always go out.
-STOPPED = "dropped: the user stopped this task (/stop or Stop), so nothing was sent. Send nothing more for it."
-
-def _stop_ttl():
-    try: return float(os.environ.get("RELAY_STOP_TTL", "1800"))
-    except ValueError: return 1800.0
-
-def mark_stopped(key):
-    """/stop or the Stop button: drop the agent's late output for this chat or topic until its next request."""
-    try:
-        os.makedirs(f"{STATE}/stopped", exist_ok=True)
-        open(f"{STATE}/stopped/{key}", "w").write(str(time.time()))
-    except Exception: pass
-
-def clear_stopped(key):
-    try: os.remove(f"{STATE}/stopped/{key}")
-    except Exception: pass
-
-def stopped_at(key):
-    """When the work in this chat or topic was stopped, or None (never, lifted, or older than RELAY_STOP_TTL)."""
-    try: t = float(open(f"{STATE}/stopped/{key}").read().strip())
-    except Exception: return None
-    if time.time() - t > _stop_ttl(): clear_stopped(key); return None
-    return t
-
-def late(key, reply_to=None):
-    """True if agent output for this chat or topic belongs to work the user stopped. A smart-mode message received
-    after the stop (reply_to, if given, else any in that topic) is a new request, so output for it goes out."""
-    key = str(key); t = stopped_at(key)
-    if t is None: return False
-    chat, th = (key.split(":", 1) + [""])[:2]
-    newer = [e for e in _maybe_load(chat)["pending"] if e["t"] > t and (str(e["id"]) == str(reply_to) if reply_to is not None else e["th"] == th)]
-    return not newer
 
 def can_change_info(chat):
     """True if the bot is an admin allowed to change the group's photo and description."""
@@ -692,12 +577,3 @@ def set_group_description(chat, text):
     """setChatDescription (max 255 characters)."""
     return call("setChatDescription", chat_id=chat, description=text.strip()[:255])
 
-def square_image(path):
-    """Return a square, centered crop of a downloaded photo if Pillow is available; otherwise the original bytes."""
-    try:
-        from PIL import Image; import io
-        im = Image.open(path).convert("RGB"); s = min(im.size)
-        im = im.crop(((im.width - s) // 2, (im.height - s) // 2, (im.width + s) // 2, (im.height + s) // 2)).resize((512, 512))
-        out = io.BytesIO(); im.save(out, "PNG"); return out.getvalue()
-    except Exception:
-        return open(path, "rb").read()

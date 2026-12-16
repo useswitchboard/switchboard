@@ -3,7 +3,6 @@ import json, os, re, time
 
 from . import state
 from .config import ACC, STATE
-from .telegram import fetch_image, image_file_id
 
 
 def load():
@@ -50,7 +49,9 @@ def remember_context(m, text):
     _save_context()
 
 def take_context(m):
-    """Return the context lines; photos are downloaded now (only when the bot is actually addressed)."""
+    """Return the context lines; photos are downloaded now (only when the bot is actually addressed). The group context
+    is Telegram's (WhatsApp has no groups), so its photo helpers load when used."""
+    from .telegram import fetch_image, image_file_id
     out = []
     items = CONTEXT.pop(_ctx_key(m), []); _save_context()
     for line, pm in items:

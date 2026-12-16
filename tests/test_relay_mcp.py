@@ -843,8 +843,8 @@ def joined(uid, chat, by=ANN, old="left", new="administrator"):
 
 
 def handler_join_wait():
-    """relay/handler.py's JOIN_WAIT under test: how long a supergroup join's welcome waits for a migration."""
-    return int(re.search(r"^JOIN_WAIT = (\d+)", open(os.path.join(ROOT, "relay", "handler.py")).read(), re.M).group(1)) * TIME_SCALE
+    """relay/telegram_handler.py's JOIN_WAIT under test: how long a supergroup join's welcome waits for a migration."""
+    return int(re.search(r"^JOIN_WAIT = (\d+)", open(os.path.join(ROOT, "relay", "telegram_handler.py")).read(), re.M).group(1)) * TIME_SCALE
 
 
 class TestSupergroupMigration(Base):

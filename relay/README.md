@@ -6,15 +6,20 @@ Switchboard's messaging core, shared by every platform: all the Telegram (and Wh
 |---|---|
 | `config.py` | Settings from the environment, and the state dir (`RELAY_STATE_DIR`, default: the repo; the cloud gives each bot its own). |
 | `telegram.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…. |
+| `whatsapp.py` | The WhatsApp Agent Platform: replies (Markdown turned into WhatsApp's, split into WhatsApp-sized messages), numbered choices for buttons and approvals, reactions, files, typing. |
+| `messenger.py` | Picks this copy's app from `RELAY_MESSENGER` (no default): `telegram.py` or `whatsapp.py`. |
+| `replies.py` | What every app's replies share: `FILE:` blocks, the queue of messages a reply quotes, pending and typing markers, the `/stop` flag that drops late output, image squaring. |
 | `access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
 | `identity.py` | The bot's name and avatar on first setup and when its agent changes. A name its owner chose always stays; an agent's own name (a Muse's, a Grok Bot's, Dot's) replaces only ours. The generator is `platforms/<id>/avatar.py`, loaded through `avatar.py`. |
 | `events.py` | Where events go: a sink the cloud sets for each bot. |
 | `share.py` | Get your own: says how to get a Switchboard agent where people meet one that isn't theirs (profile text, group welcome and `/help`, a stranger's DM). `RELAY_SHARE=0` turns it off. |
-| `handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |
+| `telegram_handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |
+| `whatsapp_handler.py` | WhatsApp in: one long-poll loop per agent key, each message turned into the same events as Telegram's. |
 | `server.py` | The tools: the reply tools for every platform, and the Claude router's tools. The cloud uses its tool functions and `TOOLS` list. |
 | `router.py` | The Claude session's view of a batch of events: the `ANSWER` block (each chat's `CHAT` line, history and events, and the commands), and which chats the session may answer. |
 | `state.py` | Routing state in code: `routes.json`, `router.json`, `migrated.json` (groups that became supergroups). Atomic writes, mode 600, under a lock; a broken file raises instead of being overwritten. |
 | `format.py` | Repairs a reply before it's rendered: a literal `\n`, and items joined with ` • `. `hard_breaks()` keeps single newlines as line breaks in Rich Markdown. |
+| `whatsapp_format.py` | Markdown into WhatsApp's formatting, and a reply split into WhatsApp-sized messages. |
 | `prompts.py` | Renders the prompt templates (`{{VAR}}` and `{{> include}}`, strict). `python3 -I relay/prompts.py <name> [VAR=value …]`. Shared pieces are in `templates/`, platform prompts in `platforms/<id>/prompts/`. |
 
 How each platform uses it: see [platforms/README.md](../platforms/README.md).

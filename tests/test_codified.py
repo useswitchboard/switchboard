@@ -171,10 +171,10 @@ class TestDocsMatchCode(unittest.TestCase):
         ref = read("docs", "messaging-apps", "telegram.md")
         table = ref[ref.index("## Commands"):ref.index("## Group photo and description")]
         documented = set(re.findall(r"`/(\w+)", table))
-        menu = set(re.findall(r'"command": "(\w+)", "description"', read("relay", "handler.py")))
+        menu = set(re.findall(r'"command": "(\w+)", "description"', read("relay", "telegram_handler.py")))
         self.assertGreater(len(menu), 8)
         self.assertEqual(menu - documented, set())
-        handler = read("relay", "handler.py")
+        handler = read("relay", "telegram_handler.py")
         for cmd in documented:
             self.assertRegex(handler, rf'["/]{cmd}\b', f"/{cmd} is documented but the handler doesn't know it")
 

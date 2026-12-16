@@ -114,7 +114,7 @@ class Grok:
         if not g.get("update_sent"):
             owner = self.t.owner()
             if not owner: return
-            try: self.R.telegram.send(owner, UPDATE, claim_pending=False)
+            try: self.R.messenger.send(owner, UPDATE, claim_pending=False)
             except Exception as e: self.t.log("grokbot: update DM failed:", type(e).__name__); return
             with _lock, self._edit() as w: w["update_sent"] = True
             self.t.log("grokbot: owner asked to set up again (one routine per bot)")

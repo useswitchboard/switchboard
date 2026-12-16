@@ -10,7 +10,12 @@ RELAY_SHARE=0 turns all of them off. Links carry utm_* tags, so the site's analy
 import json, os, time
 
 from .config import STATE
-from .telegram import call
+
+def call(method, **p):
+    """The Telegram Bot API (the bot's profile is a Telegram feature): loaded when used, so a WhatsApp copy of the
+    relay never loads relay.telegram."""
+    from .telegram import call as tg
+    return tg(method, **p)
 
 ON = os.environ.get("RELAY_SHARE", "1").strip().lower() not in ("0", "false", "no", "off")
 SITE = "https://useswitchboard.chat/"

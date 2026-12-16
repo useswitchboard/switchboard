@@ -1,4 +1,5 @@
-"""Reply text clean-up, applied by telegram.send() so agents don't have to get the format exactly right.
+"""Reply text clean-up, shared by every messaging app (telegram.send(), whatsapp.send()), so agents don't have to get
+the format exactly right.
 
 * A literal backslash-n (the two characters \\ and n), which agents sometimes send instead of a newline,
   becomes a real newline outside code.

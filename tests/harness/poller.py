@@ -7,7 +7,7 @@ polls; Claude's wait.py reads that lock to tell whether the relay is up. After 3
 """
 import fcntl, os, sys, threading, time, traceback, urllib.error
 
-from relay import handler, share, telegram
+from relay import telegram_handler as handler, share, telegram
 from relay.config import MESSENGER, STATE, TIME_SCALE, TOKEN, TYP, describe, redact
 from relay.events import DeliveryError
 
@@ -122,7 +122,7 @@ def _log(*a):
 def run(status=_log):
     """Poll until polling stops for good (blocking). The caller holds the lock (acquire_lock).
     status(msg): poller notices (errors for 2+ minutes, recovery, the 409 stop)."""
-    if MESSENGER == "whatsapp":   # one long-poll loop per agent key (relay/wa_handler.py)
+    if MESSENGER == "whatsapp":   # one long-poll loop per agent key (relay/whatsapp_handler.py)
         return run_whatsapp(status)
     os.makedirs(TYP, exist_ok=True)
     threading.Thread(target=telegram.typing_loop, daemon=True).start()
@@ -163,12 +163,12 @@ def run(status=_log):
 
 def run_whatsapp(status=_log):
     """Poll every key in WHATSAPP_AGENT_KEYS (blocking) until all of them stop."""
-    from relay import wa_handler, whatsapp
+    from relay import whatsapp_handler, whatsapp
     from relay.config import WA_KEYS
     os.makedirs(TYP, exist_ok=True)
     threading.Thread(target=whatsapp.typing_loop, daemon=True).start()
     if not WA_KEYS:
         status("WHATSAPP_AGENT_KEYS is not set: no WhatsApp agent to poll."); return
-    threads = [threading.Thread(target=wa_handler.loop, args=(k, i, status), daemon=True) for i, k in enumerate(WA_KEYS, 1)]
+    threads = [threading.Thread(target=whatsapp_handler.loop, args=(k, i, status), daemon=True) for i, k in enumerate(WA_KEYS, 1)]
     for t in threads: t.start()
     for t in threads: t.join()

@@ -8,7 +8,7 @@ from fake_whatsapp import FakeWhatsApp  # noqa: E402
 from test_relay_mcp import Proc  # noqa: E402
 
 sys.path.insert(0, ROOT)
-from relay import wa_format  # noqa: E402
+from relay import whatsapp_format  # noqa: E402
 
 SCALE = 0.02          # RELAY_TIME_SCALE: the 60 s rate windows, 20 s typing refresh and progress throttle run 50x faster
 AGENT, AGENT2 = 777, 888
@@ -17,7 +17,7 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4
 
 class TestFormat(unittest.TestCase):
     def test_markdown_becomes_whatsapp(self):
-        f = wa_format.to_whatsapp
+        f = whatsapp_format.to_whatsapp
         self.assertEqual(f("**bold** and *it* and _it_ and ~~gone~~"), "*bold* and _it_ and _it_ and ~gone~")
         self.assertEqual(f("# Title\ntext"), "*Title*\ntext")
         self.assertEqual(f("* one\n+ two\n- three"), "- one\n- two\n- three")
@@ -27,21 +27,21 @@ class TestFormat(unittest.TestCase):
         self.assertEqual(f("- [ ] todo\n- [x] done"), "☐ todo\n☑ done")
 
     def test_tables_become_monospace(self):
-        out = wa_format.to_whatsapp("| a | bb |\n|---|---|\n| ccc | d |")
+        out = whatsapp_format.to_whatsapp("| a | bb |\n|---|---|\n| ccc | d |")
         self.assertEqual(out, "```\na    bb\nccc  d\n```")
 
     def test_split_keeps_parts_under_the_limit_and_code_closed(self):
         text = "para one\n\n" + "```\n" + "\n".join("line %d" % i for i in range(1200)) + "\n```\n\nend"
-        parts = wa_format.split(text)
+        parts = whatsapp_format.split(text)
         self.assertGreater(len(parts), 1)
         for p in parts:
             self.assertLessEqual(len(p), 4096)
             self.assertEqual(p.count("```") % 2, 0, p[:80])
-        self.assertEqual(wa_format.split("short"), ["short"])
+        self.assertEqual(whatsapp_format.split("short"), ["short"])
 
     def test_numbered_choices(self):
-        self.assertEqual(wa_format.numbered(["A", "B"]), "Reply with a number:\n1. A\n2. B")
-        self.assertIn("yes", wa_format.numbered(["✅ Approve", "❌ Deny"], approval=True))
+        self.assertEqual(whatsapp_format.numbered(["A", "B"]), "Reply with a number:\n1. A\n2. B")
+        self.assertIn("yes", whatsapp_format.numbered(["✅ Approve", "❌ Deny"], approval=True))
 
 
 def call(wa, key, method, path, body=None, auth=True, raw_headers=None):

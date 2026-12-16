@@ -3,7 +3,7 @@ Telegram bot: each is answered by its own agent session.
 
 The same relay copy as a Telegram tenant (cloud/bot.py), loaded with RELAY_MESSENGER=whatsapp, so the tools and the
 bot's session don't change. What differs:
-* No webhook: WhatsApp has none. Each agent key gets a poll thread here (relay/wa_handler.loop).
+* No webhook: WhatsApp has none. Each agent key gets a poll thread here (relay/whatsapp_handler.loop).
 * The keys are stored, sealed with cloud/keybox.py, in <state dir>/wa_keys.sealed.json: WhatsApp has no way to fetch an
   agent's key again (Telegram's getManagedBotToken). Snapshots in Postgres only ever hold the sealed boxes.
 * Notices (not set up yet, ready, router down) go in the agent chat itself: there's no manager bot.
@@ -32,13 +32,13 @@ def load_keys(state_dir):
     return [k for k in (keybox.open_(b) for b in boxes) if k]
 
 
-class WABot(Bot):
+class WhatsAppBot(Bot):
     APP = messenger = "whatsapp"
 
     def __init__(self, tid, keys, state_dir, log, since=None):
         self._initial = list(keys)
         super().__init__(tid, "", state_dir, log)
-        self.Wa, self.H = self.R.whatsapp, self.R.wa_handler
+        self.Wa, self.H = self.R.whatsapp, self.R.whatsapp_handler
         self.H.INTERCEPT = self._intercept
         self.on_code = None      # set by the app: (tenant, agent, user, code) -> agent name if a sign-in took it, else None
         self.on_code_check = None   # set by the app: (tenant, code) -> (agent name, app host) of that sign-in, else None
@@ -56,7 +56,7 @@ class WABot(Bot):
     # ------------------------------------------------------------ keys
     @property
     def keys(self):
-        return self.R.config.WA_KEYS   # the list relay.whatsapp and wa_handler read: changed in place
+        return self.R.config.WA_KEYS   # the list relay.whatsapp and whatsapp_handler read: changed in place
 
     def _save_keys(self):
         p = os.path.join(self.dir, KEYS_FILE); tmp = p + ".tmp"

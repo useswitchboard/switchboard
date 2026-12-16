@@ -13,7 +13,7 @@ _ids = itertools.count(7771)
 def _relay():
     bid = str(next(_ids))   # a fresh relay copy per test: copies are cached by bot id
     R, _ = load_relay(bid, f"{bid}:fake", tempfile.mkdtemp())
-    T = R.telegram; calls = []
+    T = R.messenger; calls = []
     def call(method, **p):
         calls.append(method)
         if method in ("sendRichMessage", "sendMessage"):

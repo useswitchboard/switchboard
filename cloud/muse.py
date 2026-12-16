@@ -154,8 +154,8 @@ class Muse:
         if cmd == "react" and n == 3: return {"out": s.t_react(*args)}
         if cmd == "edit" and n == 2: return {"out": s.t_edit(args[0], args[1], stdin)}
         if cmd == "group-desc" and n == 1: return {"out": s.t_set_group_description(args[0], stdin.strip())}
-        if cmd == "fetch-image" and n == 1: return self._download(R.telegram.fetch_by_id(args[0]))
-        if cmd == "fetch-file" and n == 1: return self._download(R.telegram.fetch_by_id(args[0], "file", ".bin"))
+        if cmd == "fetch-image" and n == 1: return self._download(R.messenger.fetch_by_id(args[0]))
+        if cmd == "fetch-file" and n == 1: return self._download(R.messenger.fetch_by_id(args[0], "file", ".bin"))
         if cmd in ("send-file", "group-photo"):
             path = self._upload(upload)
             try:

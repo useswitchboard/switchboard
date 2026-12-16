@@ -210,7 +210,7 @@ class TestCloudMuse(unittest.TestCase):
         self.assertTrue(out.startswith("sent"), (out, err))
         # files someone sent come down in the response, saved under ~/switchboard/files
         src = os.path.join(tempfile.mkdtemp(), "file-abc.pdf"); open(src, "wb").write(b"%PDF-1.4 hello")
-        t.R.telegram.fetch_by_id = lambda fid, *a: src
+        t.R.messenger.fetch_by_id = lambda fid, *a: src
         code, out, err = sb("fetch-file", "BQACAgIAAxkBAAI")
         self.assertEqual((code, out), (0, os.path.join(home, "files", "file-abc.pdf")), err)
         self.assertEqual(open(out, "rb").read(), b"%PDF-1.4 hello")
