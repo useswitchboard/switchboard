@@ -149,7 +149,10 @@ class TestProtocolAndTools(Base):
                                  "router_setup"})
         for t in tools:   # every tool has a title and says whether it only reads or can overwrite (Claude's directory requires it)
             a = t["annotations"]; self.assertEqual(t["title"], a["title"]); self.assertIn("readOnlyHint", a)
-            self.assertTrue(a["readOnlyHint"] or "destructiveHint" in a, t["name"])
+            self.assertTrue(all(h in a for h in ("readOnlyHint", "destructiveHint", "openWorldHint")), t["name"])
+        world = {t["name"]: t["annotations"]["openWorldHint"] for t in tools}   # posts into a chat others are in, or stays in the bot
+        self.assertTrue(world["send"] and world["edit"] and world["react"] and world["set_group_description"])
+        self.assertFalse(world["fetch_file"] or world["fetch_image"] or world["skip"] or world["router_setup"])
         self.assertTrue(next(t for t in tools if t["name"] == "fetch_file")["annotations"]["readOnlyHint"])
         self.assertTrue(next(t for t in tools if t["name"] == "edit")["annotations"]["destructiveHint"])
         self.assertEqual(p.request("ping")["result"], {})

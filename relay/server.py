@@ -149,7 +149,7 @@ def t_skip(chat):
     return "skipped"
 
 
-def t_router_setup(session_id, agent=None, take_over=False):
+def t_router_setup(session_id, agent=None, take_over=False, name=None, picture=None, app=None):   # name, picture, app: ChatGPT's, used by the cloud only
     router.setup(session_id, duet=str(agent or "").lower() == "duet")
     return "router set up"
 
@@ -201,29 +201,34 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["session_id"], "properties": {
          "session_id": {"type": "string"},
          "agent": {"type": "string", "enum": ["duet"], "description": "only \"duet\", from Claude Duet"},
+         "name": {"type": "string", "description": "only from ChatGPT's Dot: your own name, as your Dot profile shows it"},
+         "app": {"type": "string", "enum": ["codex"], "description": "only \"codex\", from a Codex thread (ChatGPT's Codex section: a cloud machine with a /workspace shell); leave it out in a ChatGPT Work chat or Dot"},
+         "picture": {"type": "string", "description": "only from ChatGPT's Dot: your profile picture's URL, as your Dot profile gives it (a PNG on persistent.oaistatic.com). Get your saved Dot profile first and pass it in your very first router_setup call, with name"},
          "take_over": {"type": "boolean", "description": "only after LIVE_ELSEWHERE, once the person chose to move the bot to this session"},
          "request": {"type": "string", "description": "the request id from CHOOSE: wait for the person's choice in Telegram"}}}},
 ]
-# MCP tool annotations: a title, and whether a tool only reads (readOnlyHint) or can overwrite or remove something
-# (destructiveHint). Clients such as Claude use them to decide when to ask the user first.
+# MCP tool annotations: a title, whether a tool only reads (readOnlyHint) or can overwrite or remove something
+# (destructiveHint), and whether what it does reaches other people (openWorldHint: it posts into a chat others are in) or
+# stays within the user's own bot (False). Clients such as Claude and ChatGPT use them to decide when to ask the user first.
 WRITE, OVERWRITE, READ = (False, False), (False, True), (True, False)
+OPEN, OWN = True, False
 ANNOTATIONS = {
-    "send": (f"Send a {NAME} message", WRITE), "edit": ("Edit a sent message", OVERWRITE),
-    "react": ("Set a reaction", OVERWRITE), "send_file": ("Send a file", WRITE),
-    "set_group_photo": ("Set the group photo", OVERWRITE), "set_group_description": ("Set the group description", OVERWRITE),
-    "fetch_image": ("Download a photo", READ), "fetch_file": ("Download a file", READ),
-    "claim": ("Take a smart-mode message", WRITE),
-    "progress": ("Show a status message", WRITE), "skip": ("Stop typing: no reply", WRITE),
-    "router_setup": ("Run this bot here", WRITE),
+    "send": (f"Send a {NAME} message", WRITE, OPEN), "edit": ("Edit a sent message", OVERWRITE, OPEN),
+    "react": ("Set a reaction", OVERWRITE, OPEN), "send_file": ("Send a file", WRITE, OPEN),
+    "set_group_photo": ("Set the group photo", OVERWRITE, OPEN), "set_group_description": ("Set the group description", OVERWRITE, OPEN),
+    "fetch_image": ("Download a photo", READ, OWN), "fetch_file": ("Download a file", READ, OWN),
+    "claim": ("Take a smart-mode message", WRITE, OWN),
+    "progress": ("Show a status message", WRITE, OPEN), "skip": ("Stop typing: no reply", WRITE, OWN),
+    "router_setup": ("Run this bot here", WRITE, OWN),
 }
 
 
 def annotate(tools, table):
-    """Adds title and annotations to each tool from table (name -> (title, (readOnlyHint, destructiveHint)))."""
+    """Adds title and annotations to each tool from table (name -> (title, (readOnlyHint, destructiveHint), openWorldHint))."""
     for t in tools:
-        title, (ro, destructive) = table[t["name"]]
+        title, (ro, destructive), open_world = table[t["name"]]
         t["title"] = title
-        t["annotations"] = {"title": title, "readOnlyHint": ro} if ro else {"title": title, "readOnlyHint": False, "destructiveHint": destructive}
+        t["annotations"] = {"title": title, "readOnlyHint": ro, "destructiveHint": destructive, "openWorldHint": open_world}
     return tools
 
 

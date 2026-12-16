@@ -20,6 +20,22 @@ import json, time
 
 from cloud import guides
 
+CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dot), as the server stores it
+AGENT_OF_PLATFORM = {"grokbot": "Grok Bot", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (cloud/oauth.py AGENTS)
+
+
+def agent_of_grant(grant):
+    """The agent a grant's sign-in was for: "Claude" unless its platform says otherwise."""
+    return AGENT_OF_PLATFORM.get((grant or {}).get("platform"), "Claude")
+
+
+def session_where(session_id, duet=False):
+    """Where a session that runs a bot is, as the person sees it: "Claude Duet", a ChatGPT chat, or its claude.ai/code link."""
+    if duet: return "Claude Duet"
+    sid = str(session_id or "")
+    if sid.startswith(CHATGPT_SESSION): return f"a ChatGPT chat ({sid[len(CHATGPT_SESSION):]})"
+    return f"https://claude.ai/code/{sid}"
+
 WAIT = 50   # an add_bot wait: under Claude Code's 60 s cut for a session without MCP_TOOL_TIMEOUT
 PING = 15
 
@@ -33,7 +49,7 @@ BOTS_TOOL = {
     "inputSchema": {"type": "object", "properties": {
         "session_id": {"type": "string", "description": "this session's id (from get_session), so its own bot shows as \"this\""}}},
     "title": "List your bots",
-    "annotations": {"title": "List your bots", "readOnlyHint": True, "destructiveHint": False}}
+    "annotations": {"title": "List your bots", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}}
 
 ADD_BOT_TOOL = {
     "name": "add_bot",
@@ -46,7 +62,7 @@ ADD_BOT_TOOL = {
         "request": {"type": "string", "description": "the request id from CREATE or CONFIRM: wait for it"},
         "agent": {"type": "string", "description": "\"duet\" if you are Claude Duet: the new bot is named Claude Duet"}}},
     "title": "Add a bot",
-    "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False}}
+    "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
 ACCOUNT_TOOLS = ("bots", "add_bot")
 
@@ -55,8 +71,9 @@ def _name(t, bid):
     return t.handle() if t else bid
 
 
-def lines(auth, grant, running, session_id=None, agent="Claude"):
+def lines(auth, grant, running, session_id=None, agent=None):
     """BOT lines: the grant's bots first (connected), then the person's other bots this agent could run."""
+    agent = agent or agent_of_grant(grant)
     out, seen = [], set()
     others = [b for b, _ in auth.bots_for(str(grant["user"])) if not str(b).startswith("wa") and auth.agent_of(b) in (None, agent)]
     for bid in list(grant["bots"]) + others:
@@ -71,7 +88,7 @@ def lines(auth, grant, running, session_id=None, agent="Claude"):
     return out
 
 
-def list_bots(auth, grant, running, session_id=None, agent="Claude"):
+def list_bots(auth, grant, running, session_id=None, agent=None):
     ls = lines(auth, grant, running, session_id, agent)
     return "\n".join(ls) if ls else "NO_BOT"
 
@@ -130,7 +147,7 @@ def choose(auth, grant, running, session_id, duet=False):
         if d["state"] == "this": continue
         bid = _find(d["bot"], [b for b, _ in auth.bots_for(str(grant["user"]))], running)
         if bid: options.append((bid, d["bot"].lstrip("@"), "move" if d["state"] == "live" else "use"))
-    where = "Claude Duet" if duet else f"https://claude.ai/code/{session_id}"
+    where = session_where(session_id, duet)
     try: r = auth.start_pick(grant, where, options, duet=duet)
     except ValueError: return None
     return "CHOOSE " + json.dumps({"link": r["link"], "request": r["id"]})

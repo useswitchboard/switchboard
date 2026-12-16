@@ -50,7 +50,7 @@ _STEPS = (("bot created", "bot_created"), ("picked an existing bot", "picked_exi
           ("agent signed in", "agent_signed_in"), ("first message to the bot", "first_dm"),
           ("added the bot to a group", "first_group"))
 _PLATFORMS = {"claude": "claude", "claude duet": "duet", "duet": "duet", "grok bot": "grokbot", "grokbot": "grokbot",
-              "muse": "muse", "whatsapp": "whatsapp"}
+              "muse": "muse", "chatgpt": "chatgpt", "codex": "chatgpt", "dot": "chatgpt", "whatsapp": "whatsapp"}
 
 
 def enabled():

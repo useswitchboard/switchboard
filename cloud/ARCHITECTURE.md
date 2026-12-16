@@ -1,6 +1,6 @@
 # Switchboard Cloud: architecture
 
-Switchboard Cloud is the hosted relay. A person gets their own Telegram bot (or WhatsApp agent) answered by Claude, Grok Bot or Muse, without cloning a repo, pasting a bot token or opening network access. One server runs every bot; each user's agent runs on that user's own subscription, and the server never sees an Anthropic (or other agent) credential.
+Switchboard Cloud is the hosted relay. A person gets their own Telegram bot (or WhatsApp agent) answered by Claude, ChatGPT, Grok Bot or Muse, without cloning a repo, pasting a bot token or opening network access. One server runs every bot; each user's agent runs on that user's own subscription, and the server never sees an Anthropic (or other agent) credential.
 
 Switchboard is hosted only. Self-hosting (the relay in your own Claude Code session, Grok Bot box or Muse computer) was removed; the last version with it is the git tag `last-self-hosted`. Cloud runs a copy of `relay/` per bot.
 
@@ -34,6 +34,7 @@ How the relay runs here:
 - It runs on the server; the agent reaches it as a remote MCP **custom connector**.
 - Telegram sends updates to the server by **webhook**, so the agent's container needs no network access.
 - The `next_events` tool is the session's waiter: it is held open, and its result wakes the session. It uses `platforms/claude/run/wait.py` to turn events into `ANSWER` blocks.
+- ChatGPT (a Work chat or Dot) is woken by **MCP events** instead: it subscribes to `bot.message`, and the server POSTs a signed event to ChatGPT's webhook when messages arrive; the chat then calls `next_events`, which returns at once (`events.py`, [platforms/chatgpt/ARCHITECTURE.md](../platforms/chatgpt/ARCHITECTURE.md)).
 - The session's rules are fixed text in the tools' descriptions (`cloud/guides.py`), which survive compaction.
 - The manager bot gets each bot's token with `getManagedBotToken`; tokens are never stored.
 - State is in files on the server (the relay's own format), snapshotted to Postgres.
@@ -47,6 +48,7 @@ How the relay runs here:
 | `bot.py` | One Telegram bot: its own copy of `relay/`, its webhook, the `next_events` long poll, the tools, the watchdog. |
 | `wa_bot.py`, `wa_onboard.py`, `keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
 | `bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
+| `events.py` | MCP events for ChatGPT: `events/list`, `events/subscribe`, `events/unsubscribe`, signed webhook delivery of `bot.message`, subscriptions in `_cloud/events.json`; a bot that moves to another chat ends the old chat's. |
 | `grokbot.py` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |
 | `muse.py`, `muse_sb.py` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |
 | `persist.py` | Snapshots each tenant's state directory into Postgres, and restores it at boot. |
@@ -60,7 +62,7 @@ How the relay runs here:
 
 1. **Create the bot.** A `t.me/newbot/<manager>/<suggested_username>?name=<name>` link opens Telegram's Create Bot dialog. The new bot belongs to the user and is managed by our manager bot (bot management mode). The manager gets a `managed_bot` update, fetches the token with `getManagedBotToken`, starts the tenant and points the bot's webhook at the server.
 2. **Connect the agent.** The agent adds the connector (`<public>/mcp`). Its OAuth sign-in page links to `t.me/<manager>?start=login_<nonce>`. In Telegram, creating a new bot approves the sign-in. Picking one of the user's own with "Use @x instead" asks once more ("Connect @x to the app at <host>?"), and the second tap approves it. The manager bot names the host the token goes to in both messages, because anyone can register an OAuth client under any name.
-3. The page polls `/authorize/poll` with its own page secret, gets the authorization code, and the agent trades it at `/token` (PKCE checked) for an access and a refresh token. They share a **grant**: one agent (Claude, Grok Bot or Muse) and a set of bots, the sign-in's bot first. Tokens are stored only as SHA-256 hashes.
+3. The page polls `/authorize/poll` with its own page secret, gets the authorization code, and the agent trades it at `/token` (PKCE checked) for an access and a refresh token. They share a **grant**: one agent (Claude, ChatGPT, Grok Bot or Muse) and a set of bots, the sign-in's bot first. Tokens are stored only as SHA-256 hashes.
 
 **More bots, one connector.** One bot answers to one agent session, and a connector is added once per account. So a grant holds several bots: the agent's `add_bot` tool (`cloud/bots.py`) returns a `t.me/newbot` link, and the bot the person creates from it joins the grant, with no sign-in. One of their other bots joins once they confirm it in Telegram (the manager bot names the app and host, as at sign-in). Each tool call names its bot (`bot`), or the server picks it: the bot that MCP session used last, or the grant's only one. When a session's `router_setup` has a bot to choose (the person has several or none yet, or the bot runs in another session right now), the manager bot asks the person in Telegram: move one of their bots here, use one, or create a new one (`CHOOSE`; `start_pick` in `cloud/oauth.py`). The session waits for the tap, then runs the chosen bot. So only the person, never an agent, moves a bot: `take_over` from an agent is ignored, except for a WhatsApp sign-in, which has no Telegram and asks in the session. See the `bots` tool's guide (`BOTS` in `cloud/guides.py`).
 4. **Start.** The agent reads `/setup.md` and sets itself up: a Claude session calls `router_setup` and starts its `next_events` loop.

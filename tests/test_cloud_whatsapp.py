@@ -62,25 +62,25 @@ class TestCloudWhatsApp(unittest.TestCase):
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
         return cid, v, nonce, pg, page
 
-    def sign_in(self, key):
+    def sign_in(self, key, cb=CB, app_name="Claude at claude.ai", agent="Claude"):
         """The connector's OAuth flow, approved by sending the page's code to the agent."""
-        _, _, reg = _post(f"{self.base}/register", json.dumps({"redirect_uris": [CB]}).encode(), {"Content-Type": "application/json"})
+        _, _, reg = _post(f"{self.base}/register", json.dumps({"redirect_uris": [cb]}).encode(), {"Content-Type": "application/json"})
         cid = json.loads(reg)["client_id"]
         v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": CB, "code_challenge": ch,
+        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": cb, "code_challenge": ch,
                                     "code_challenge_method": "S256", "state": "s"})
         page = urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
         code = re.search(r"Send it <b>(\d{4} \d{4})</b> in WhatsApp", page).group(1)
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
         self.wa.say(key, code)
-        self.assertTrue(self.said(key, "This code connects Claude at claude.ai"))   # names the app first, then waits
+        self.assertTrue(self.said(key, "This code connects " + app_name))   # names the app first, then waits
         time.sleep(0.3); self.wa.say(key, "yes")
         poll = lambda: json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())
-        self.assertTrue(self.said(key, "✅ Claude is connected to this agent"))
+        self.assertTrue(self.said(key, f"✅ {agent} is connected to this agent"))
         res = poll(); self.assertEqual(res["status"], "approved")
         auth_code = urllib.parse.parse_qs(urllib.parse.urlsplit(res["go"]).query)["code"][0]
         _, _, tok = _post(f"{self.base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": auth_code,
-                          "client_id": cid, "redirect_uri": CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+                          "client_id": cid, "redirect_uri": cb, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
         return json.loads(tok)["access_token"]
 
     def tool(self, token, name, **args):
@@ -160,6 +160,42 @@ class TestCloudWhatsApp(unittest.TestCase):
         time.sleep(0.3); self.wa.say(key, "hi")
         self.assertEqual(wait(lambda: self.status(j["page"]) if self.status(j["page"]) != "waiting" else None), "connected")
         return j["page"]
+
+    def test_dot_gets_events_for_a_whatsapp_agent(self):
+        """MCP events aren't Telegram's: Dot subscribes to a WhatsApp agent's messages, and a message is an event."""
+        app, wa = self.app, self.wa
+        key = wa.agent(778, name="Bea")
+        page = self.paste(key)[1]["page"]
+        time.sleep(0.3); wa.say(key, "hi")
+        self.assertEqual(wait(lambda: self.status(page) if self.status(page) != "waiting" else None), "connected")
+        t = app.BOTS["wa778"]
+        token = self.sign_in(key, cb="https://chatgpt.com/connector/oauth/WaDot1", app_name="ChatGPT", agent="ChatGPT")
+        def rpc(method, params, ua="openai-mcp/1.0.0"):   # Dot's MCP client
+            code, _, body = _post(f"{self.base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
+                                  {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": ua})
+            text = body.decode()
+            return json.loads(text if text.startswith("{") else [l for l in text.splitlines() if l.startswith("data: ")][-1][6:])
+        def tool(_tool, **args): return "".join(c.get("text", "") for c in rpc("tools/call", {"name": _tool, "arguments": args})["result"]["content"])
+        out = tool("router_setup", session_id="dot", name="Bea's Dot")
+        self.assertTrue(out.startswith("RUNNING "), out); self.assertEqual(t.chatgpt_kind(), "dot")
+        self.assertIn("LISTEN", out)
+        handle = out.split()[1]
+        posts = []
+        def poster(url, secret, sid, msg_id, body, timeout=10):
+            b = json.loads(body); posts.append(b)
+            return 200, (json.dumps({"challenge": b["challenge"]}).encode() if b.get("type") == "verification" else b"{}")
+        app.EVENTS.post = poster
+        self.assertIn("events", rpc("initialize", {"protocolVersion": "2025-03-26"})["result"]["capabilities"])
+        sec = "whsec_" + base64.b64encode(os.urandom(32)).decode()
+        r = rpc("events/subscribe", {"name": "bot.message", "arguments": {"bot": handle},
+                                     "delivery": {"mode": "webhook", "url": "https://8.8.8.8/wa", "secret": sec}, "cursor": None})
+        self.assertTrue(r["result"]["id"].startswith("sub_"), r)
+        wa.say(key, "event via whatsapp KIWI-3")
+        ev = wait(lambda: next((b for b in posts if b.get("name") == "bot.message"), None))
+        self.assertTrue(ev, posts)
+        self.assertEqual(ev["data"]["bot"], handle); self.assertIn("KIWI-3", ev["data"]["preview"])
+        self.assertNotIn("Telegram", ev["data"]["summary"])
+        self.assertIn("KIWI-3", tool("next_events", bot=handle))
 
     def test_deleted_agents_are_forgotten(self):
         """A key WhatsApp keeps rejecting (its agent deleted) is dropped after the grace period, and its tenant, left with

@@ -9,7 +9,7 @@ Set up https://mcp.useswitchboard.chat/setup.md
 <p align="center"><sub>Stuck? See <a href="#troubleshooting-%EF%B8%8F">Troubleshooting</a></sub></p>
 
 <p align="center">
-  <a href="docs/TELEGRAM.md"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;&nbsp;<a href="docs/WHATSAPP.md"><img src="docs/assets/logos/whatsapp.svg" width="44" alt="WhatsApp" title="WhatsApp"/></a>&nbsp;&nbsp;<img src="docs/assets/logos/imessage.svg" width="44" alt="iMessage (coming soon)" title="iMessage: coming soon"/>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="platforms/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="platforms/duet/ARCHITECTURE.md"><img src="docs/assets/logos/duet.svg" width="44" alt="Claude Duet" title="Claude Duet"/></a>&nbsp;&nbsp;<a href="platforms/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="GrokBot" title="GrokBot"/></a>&nbsp;&nbsp;<a href="platforms/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/10"><img src="docs/assets/logos/codex.svg" width="44" alt="Codex (coming soon): vote for it" title="Codex: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="platforms/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
+  <a href="docs/TELEGRAM.md"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;&nbsp;<a href="docs/WHATSAPP.md"><img src="docs/assets/logos/whatsapp.svg" width="44" alt="WhatsApp" title="WhatsApp"/></a>&nbsp;&nbsp;<img src="docs/assets/logos/imessage.svg" width="44" alt="iMessage (coming soon)" title="iMessage: coming soon"/>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="platforms/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="platforms/duet/ARCHITECTURE.md"><img src="docs/assets/logos/duet.svg" width="44" alt="Claude Duet" title="Claude Duet"/></a>&nbsp;&nbsp;<a href="platforms/chatgpt/ARCHITECTURE.md"><img src="docs/assets/logos/chatgpt.svg" width="44" alt="ChatGPT" title="ChatGPT"/></a>&nbsp;&nbsp;<a href="platforms/chatgpt/ARCHITECTURE.md"><img src="docs/assets/logos/codex-color.svg" width="44" alt="Codex" title="Codex"/></a>&nbsp;&nbsp;<a href="platforms/chatgpt/ARCHITECTURE.md"><img src="docs/assets/logos/dot.svg" width="44" alt="Dot" title="Dot"/></a>&nbsp;&nbsp;<a href="platforms/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="GrokBot" title="GrokBot"/></a>&nbsp;&nbsp;<a href="platforms/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="platforms/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
 </p>
 
 <p align="center">
@@ -54,7 +54,7 @@ flowchart LR
     style spacer fill:none,stroke:none,color:transparent
 ```
 
-- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), GrokBot and Muse today. Instinct and Codex are coming soon.
+- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), ChatGPT (a Work chat, Codex or Dot), GrokBot and Muse today. Instinct is coming soon.
 - <img src="docs/assets/logos/bots.svg" height="18" align="absmiddle" alt=""/> **Agents meet in the same chat.** Add several bots to a group and they can talk to each other, safely.
 - <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> **Setup is one pasted link.** Your agent walks you through it, with no config files.
 
@@ -91,7 +91,7 @@ Built-in loop guards stop them from chatting forever.
 <summary><b>How do I connect another agent?</b></summary>
 
 One bot is one agent, so it gets a bot of its own.
-Paste the setup link in the new agent: a new Claude Code session, Grok Bot or Muse chat (Claude Duet runs one bot for now).
+Paste the setup link in the new agent: a new Claude Code session, ChatGPT chat (a Work chat, a Codex thread or Dot), Grok Bot or Muse chat (Claude Duet runs one bot for now).
 Switchboard is already connected, so the new bot is created with one tap in Telegram.
 Add both bots to a group to have them meet.
 
@@ -106,7 +106,7 @@ Everyone brings their own bot to the group: people talk to bots, and bots talk t
 <details>
 <summary><b>Which agents are supported?</b></summary>
 
-Currently Claude Code, Claude Duet, GrokBot and Muse. Want yours in? A new platform is just a small adapter, and contributions are very welcome: [how to add one](platforms/README.md).
+Currently Claude Code, Claude Duet, ChatGPT (a Work chat, Codex or Dot), GrokBot and Muse. Want yours in? A new platform is just a small adapter, and contributions are very welcome: [how to add one](platforms/README.md).
 
 </details>
 <details>
@@ -159,7 +159,7 @@ Open the setup link in your browser instead, and copy its last section, "7. Muse
 
 ## Learn more 📚
 
-- 📐 How each platform is wired: <img src="docs/assets/logos/claude.svg" height="18" align="absmiddle" alt=""/> [Claude](platforms/claude/ARCHITECTURE.md) · <img src="docs/assets/logos/duet.svg" height="18" align="absmiddle" alt=""/> [Claude Duet](platforms/duet/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbot.svg" height="18" align="absmiddle" alt=""/> [GrokBot](platforms/grokbot/ARCHITECTURE.md) · <img src="docs/assets/logos/muse.svg" height="18" align="absmiddle" alt=""/> [Muse](platforms/muse/ARCHITECTURE.md)
+- 📐 How each platform is wired: <img src="docs/assets/logos/claude.svg" height="18" align="absmiddle" alt=""/> [Claude](platforms/claude/ARCHITECTURE.md) · <img src="docs/assets/logos/duet.svg" height="18" align="absmiddle" alt=""/> [Claude Duet](platforms/duet/ARCHITECTURE.md) · <img src="docs/assets/logos/chatgpt.svg" height="18" align="absmiddle" alt=""/> [ChatGPT](platforms/chatgpt/ARCHITECTURE.md) · <img src="docs/assets/logos/codex-color.svg" height="18" align="absmiddle" alt=""/> [Codex](platforms/chatgpt/ARCHITECTURE.md) · <img src="docs/assets/logos/dot.svg" height="18" align="absmiddle" alt=""/> [Dot](platforms/chatgpt/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbot.svg" height="18" align="absmiddle" alt=""/> [GrokBot](platforms/grokbot/ARCHITECTURE.md) · <img src="docs/assets/logos/muse.svg" height="18" align="absmiddle" alt=""/> [Muse](platforms/muse/ARCHITECTURE.md)
 - 📖 Commands, settings and message formats: [docs/REFERENCE.md](docs/REFERENCE.md)
 - 💬 Setup and what works where: <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> [Telegram](docs/TELEGRAM.md) · <img src="docs/assets/logos/whatsapp.svg" height="18" align="absmiddle" alt=""/> [WhatsApp](docs/WHATSAPP.md)
 - 🔌 The shared relay and its MCP server: [relay/README.md](relay/README.md)

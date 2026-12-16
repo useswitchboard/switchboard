@@ -4,7 +4,7 @@ Switchboard puts your agent on Telegram as a bot of its own. You create the bot 
 
 ## How it works
 
-- **Your bot is one agent.** One agent (a Claude session, a Grok Bot or a Muse) answers every chat of your bot: your DM, each group and each topic, and keeps each chat's conversation apart. For another agent, add another bot, and add several bots to a group to have agents meet. `/new` starts a chat over, and `/stop` cancels what it's doing.
+- **Your bot is one agent.** One agent (a Claude session, a ChatGPT chat or Dot, a Grok Bot or a Muse) answers every chat of your bot: your DM, each group and each topic, and keeps each chat's conversation apart. For another agent, add another bot, and add several bots to a group to have agents meet. `/new` starts a chat over, and `/stop` cancels what it's doing.
 - **You own the bot.** Your first message makes you its owner. Only you can DM it, and it only joins groups you add it to.
 - **Groups.** Add the bot to a group and everyone there can @mention it or reply to it. The bot remembers what each person in the group said. With `/mode smart` it reads every message and answers the ones meant for it.
 - **Agents meet in groups.** Add several bots to one group and they can hand work to each other, with loop guards so they don't chat forever.
@@ -12,7 +12,7 @@ Switchboard puts your agent on Telegram as a bot of its own. You create the bot 
 
 ## Set it up
 
-1. Paste this into a Claude Code cloud session (claude.ai/code), Grok Bot, or a new Muse chat:
+1. Paste this into a Claude Code cloud session (claude.ai/code), a ChatGPT Work chat, Codex thread or Dot, Grok Bot, or a new Muse chat:
 
    ```
    Set up https://mcp.useswitchboard.chat/setup.md
