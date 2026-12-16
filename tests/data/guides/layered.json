@@ -1,0 +1,22 @@
+{
+ "app_reminder/telegram": "4190197a27c048ac",
+ "app_reminder/whatsapp": "21f01cd32d2425a0",
+ "app_rules/telegram": "16cc1926d3ef95fa",
+ "app_rules/whatsapp": "7a2674960c2e4e26",
+ "bots/None/telegram": "cbc6bf27ef8d6bfc",
+ "bots/None/whatsapp": "19fab1fdf6176834",
+ "bots/claude_code/telegram": "901986d2c1b82d91",
+ "bots/claude_code/whatsapp": "363d3a5d178db53a",
+ "bots/codex/telegram": "5371b6b35e901b7e",
+ "bots/codex/whatsapp": "be3f6a5ac4bc57d8",
+ "bots/dot/telegram": "5371b6b35e901b7e",
+ "bots/dot/whatsapp": "be3f6a5ac4bc57d8",
+ "bots/duet/telegram": "443b8a8964fb53fe",
+ "bots/duet/whatsapp": "0f1eeb816d740232",
+ "env_card": "35956ec8a5ba4957",
+ "next_events/None": "49932e7c02587199",
+ "next_events/claude_code": "639324eecfb22e69",
+ "next_events/codex": "63b33dc651ee1ed5",
+ "next_events/dot": "7292406bc8b92183",
+ "next_events/duet": "1e108c5d467b2d8b"
+}

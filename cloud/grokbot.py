@@ -191,7 +191,8 @@ class Grok:
 
     def t_prompt(self, name):
         if name not in PROMPTS: raise ValueError(f"unknown prompt {name!r}: one of {', '.join(PROMPTS)}")
-        return self.P.prompts.render(PROMPTS[name], **({"BOT": self._handle(), "SETUP": guides.SETUP_LINK} if name == "routine" else {}))
+        text = self.P.prompts.render(PROMPTS[name], **({"BOT": self._handle(), "SETUP": guides.SETUP_LINK} if name == "routine" else {}))
+        return guides.for_app(text, self.t.app()) if name == "routine" and self.t.layers_on() else text
 
     def funcs(self):
         return {"webhook_key": self.t_webhook_key, "set_router_webhook": self.t_set_router_webhook, "prompt": self.t_prompt,

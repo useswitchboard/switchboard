@@ -2,7 +2,7 @@
 
 Today every session reads all layers, so joined together they must give exactly the text in tests/data/guides/ (a
 snapshot: change it only on purpose, with the guide). Built for one agent and one app, a guide leaves the others out."""
-import json, os, sys, unittest
+import json, os, sys, time, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -84,8 +84,25 @@ class TestLayered(unittest.TestCase):
             self.assertNotIn(". - ", text, agent)   # a bullet left glued to the line before it
             self.assertIn("router_setup's APP", text, agent)
 
+    def test_no_other_agents_ways(self):
+        """An agent's own guides name no other agent's tools or ways. The one line that lists every agent, for the
+        person ("how to connect another agent"), is meant for all."""
+        others = {"claude_code": ("Dot", "Codex", "waker", "ChatGPT", "Claude Duet runs"),
+                  "codex": ("CHECK_TIMEOUT:", "get_session", "Duet", "waker", "Claude Code session"),
+                  "dot": ("CHECK_TIMEOUT:", "get_session", "Duet", "waker", "Claude Code session")}
+        for agent, words in others.items():
+            for parts in (g.ANSWER_PARTS, g.BOTS_PARTS):
+                text = "\n".join(l for l in g.build(parts, agent, layered=True).split("\n")
+                                 if "connect another agent" not in l)
+                for w in words: self.assertNotIn(w, text, (agent, w))
+
+    def test_every_agent_edit_applies(self):
+        for agent, edits in g.AGENT_EDITS.items():
+            whole = g.build(g.ANSWER_PARTS, agent) + g.build(g.BOTS_PARTS, agent)
+            for old, _ in edits: self.assertIn(old, whole, (agent, old))
+
     def test_every_edit_applies(self):
-        core = "".join(p.text for p in g.ANSWER_PARTS if not p.apps)
+        core = "".join(p.text for p in g.ANSWER_PARTS + g.BOTS_PARTS if not p.apps)
         for old, _ in g.LAYERED_EDITS: self.assertIn(old, core)
 
     def test_app_rules_hold_each_apps_parts(self):
@@ -97,12 +114,45 @@ class TestLayered(unittest.TestCase):
         for line in (tg + "\n" + wa).splitlines()[1:]:
             if not line.startswith("APP "): self.assertTrue(line.startswith("- "), line)
 
+    def test_format_rules_for_one_app(self):
+        sys.path.insert(0, os.path.join(ROOT, "relay"))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sb_prompts_t", os.path.join(ROOT, "relay", "prompts.py"))
+        P = importlib.util.module_from_spec(spec); spec.loader.exec_module(P)
+        text = P.render("grokbot/cloud_routine", BOT="@b", SETUP="https://x/setup.md")
+        tg, wa = g.for_app(text, "telegram"), g.for_app(text, "whatsapp")
+        self.assertIn("render natively", tg); self.assertNotIn("WhatsApp", tg.split("If someone asks how to connect")[0])
+        self.assertNotIn("render natively", wa); self.assertIn("Markdown headings, tables and code blocks become", wa)
+        self.assertIn("never offer or mention them.", wa)
+
     def test_layers_on(self):
         with mock.patch.dict(os.environ, {"CLOUD_LAYERS": ""}): self.assertFalse(g.layers_on("42"))
         with mock.patch.dict(os.environ, {"CLOUD_LAYERS": "all"}): self.assertTrue(g.layers_on("wa:x"))
         with mock.patch.dict(os.environ, {"CLOUD_LAYERS": "42, 7"}):
             self.assertTrue(g.layers_on("42")); self.assertTrue(g.layers_on(7)); self.assertFalse(g.layers_on("4"))
             self.assertFalse(g.layers_on(None))
+
+
+def layered_hashes():
+    """sha256 (first 16 hex) of every layered guide: next_events' per agent, the bots guide per agent and app, each
+    app's rules and reminder, and the environment card. `python3 -I tests/test_guide_layers.py --update` rewrites
+    tests/data/guides/layered.json after a deliberate change."""
+    import hashlib
+    h = lambda t: hashlib.sha256(hosted(t).encode()).hexdigest()[:16]
+    out = {f"next_events/{a}": h(g.build(g.ANSWER_PARTS, a, layered=True)) for a in g.AGENTS + (None,)}
+    out.update({f"bots/{a}/{app}": h(g.build(g.BOTS_PARTS, a, app, layered=True)) for a in g.AGENTS + (None,) for app in g.APPS})
+    out.update({f"app_rules/{app}": h(g.app_rules(app)) for app in g.APPS})
+    out.update({f"app_reminder/{app}": h(g.app_reminder(app)) for app in g.APPS})
+    out["env_card"] = h(g.ENV_CARD)
+    return out
+
+
+class TestLayeredSnapshot(unittest.TestCase):
+    def test_each_layered_guide_is_deliberate(self):
+        with open(os.path.join(SNAPSHOTS, "layered.json"), encoding="utf-8") as f: want = json.load(f)
+        got = layered_hashes()
+        changed = sorted(k for k in set(want) | set(got) if want.get(k) != got.get(k))
+        self.assertEqual(changed, [], "these guides changed: if that's meant, run python3 -I tests/test_guide_layers.py --update")
 
 
 class TestLayeredConnector(unittest.TestCase):
@@ -186,10 +236,52 @@ class TestLayeredConnector(unittest.TestCase):
         self.assertIn("If you are ChatGPT", on); self.assertNotIn("Claude Duet", on); self.assertNotIn("WAKER", on)
 
 
+class TestLayeredWhatsApp(unittest.TestCase):
+    """A WhatsApp agent with layers on: its APP block, the reminder, the bots guide for a WhatsApp sign-in, and the
+    clear error for what WhatsApp can't do."""
+    def setUp(self):
+        import test_cloud_whatsapp
+        self.h = test_cloud_whatsapp.TestCloudWhatsApp("test_onboarding_sign_in_rotation_and_a_second_agent"); self.h.setUp()
+        os.environ["CLOUD_LAYERS"] = "all"
+
+    def tearDown(self):
+        self.h.tearDown()
+
+    def test_whatsapp_agent(self):
+        from test_cloud import _mcp
+        import test_cloud_whatsapp as W
+        h, wa = self.h, self.h.wa
+        key = wa.agent(778, name="Bo")
+        _, j = h.paste(key); time.sleep(0.3); wa.say(key, "hi")
+        W.wait(lambda: h.status(j["page"]) if h.status(j["page"]) != "waiting" else None)
+        token = h.sign_in(key)
+        user = h.app.AUTH.grant(f"Bearer {token}")["user"]
+        self.assertEqual(g.app_of(user), "whatsapp", user)
+
+        tools = {t["name"]: t for t in _mcp(h.base, token, "tools/list")["result"]["tools"]}
+        bots = tools["bots"]["description"]
+        self.assertNotIn("- CHOOSE", bots); self.assertIn("- LIVE_ELSEWHERE", bots); self.assertNotIn("Telegram bot", bots)
+        self.assertNotIn("WhatsApp", tools["next_events"]["description"])
+
+        out = h.tool(token, "router_setup", session_id="session_router")
+        self.assertTrue(out.startswith("RUNNING "), out)
+        self.assertIn("\nAPP whatsapp: this bot is in WhatsApp.", out); self.assertNotIn("/mybots", out)
+        wa.say(key, "build me a site")
+        out = h.tool(token, "next_events", wait_s=10)
+        self.assertTrue(out.startswith(g.app_reminder("whatsapp") + "\nANSWER\nCHAT 778 "), out[:200])
+        r = _mcp(h.base, token, "tools/call", {"name": "edit", "arguments": {"chat": "778", "message_id": "wamid.x", "text": "x"}})
+        text = "".join(c.get("text", "") for c in r["result"]["content"])
+        self.assertIn("WhatsApp", text); self.assertIn("can't be edited", text)
+
+
 def test_cloud_bots_user():
     import test_cloud_bots
     return test_cloud_bots.U
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--update"]:
+        with open(os.path.join(SNAPSHOTS, "layered.json"), "w", encoding="utf-8") as f:
+            json.dump(layered_hashes(), f, indent=1, sort_keys=True); f.write("\n")
+        sys.exit(0)
     unittest.main()

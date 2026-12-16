@@ -46,7 +46,7 @@ def build(parts, agent=None, app=None, layered=False):
     assert app is None or app in APPS, app
     text = "".join(p.text for p in parts if p.fits(agent, app) and not (layered and app is None and p.apps))
     if layered:
-        for old, new in LAYERED_EDITS:
+        for old, new in LAYERED_EDITS + (AGENT_EDITS.get(agent, []) if agent else []):
             if old in text: text = text.replace(old, new, 1)
     return text.replace(HOSTED_SETUP, SETUP_LINK)
 
@@ -64,6 +64,8 @@ LAYERED_EDITS = [
     ("easy to read on a phone. - Format", "easy to read on a phone.\n- Format"),
     ("so it creates the new bot in one tap in Telegram.", "so the new bot takes a tap or two."),
     ("Switchboard tells the bot's owner in Telegram,", "Switchboard tells the bot's owner where they chat with it,"),
+    ("Bots: one Telegram bot is one agent.", "Bots: one bot is one agent."),
+    ("each Claude Code session runs one bot and answers it", "each agent session runs one bot and answers it"),
 ]
 
 
@@ -75,6 +77,48 @@ ENV_CARD = ("ENVIRONMENT once in this chat (skip it if you showed this card alre
             "{\"MCP_TOOL_TIMEOUT\": \"2400000\"}, and the reason \"Lets Switchboard wait longer in each call, so this "
             "session works less while it waits.\" The person taps Update environment. Don't wait for it, and say nothing "
             "if the variable is already set; if the tool is missing or refused, go on without it.")
+
+
+_NEW_SESSION = ('start a new Claude Code session and paste the setup link there." (ChatGPT: "…start a new Work chat with '
+                'this connector and say Start Switchboard there.")')
+_NOT_DUET = [(" (Claude Duet runs one bot for now, whichever Duet chat set it up)", ""),
+             (' (Claude Duet: "duet" and "agent": "duet")', "")]
+_CHATGPT = [("call get_session and router_setup again;", "call router_setup again with your id;"),
+            (_NEW_SESSION, 'start a new Work chat with this connector and say Start Switchboard there."')] + _NOT_DUET
+# Core lines that name another agent's tools or ways, left out of one agent's own guide (layered builds only).
+AGENT_EDITS = {
+    "claude_code": [(_NEW_SESSION, 'start a new Claude Code session and paste the setup link there."')] + _NOT_DUET,
+    "duet": [(_NEW_SESSION, 'start a new Claude Code session and paste the setup link there."')],
+    "codex": _CHATGPT, "dot": _CHATGPT,
+}
+
+
+# The other app's sentences in relay/templates/format_rules.md, which Grok Bot's routine prompt includes: for_app
+# drops them for a bot in one app (layered only).
+_OTHER_APP = {
+    "telegram": ("On WhatsApp they become a bold line and a monospace block, so there prefer short paragraphs and lists, "
+                 "and send long material as a `FILE:` block. ",
+                 "WhatsApp has no groups, topics, smart mode, message edits, reactions or effects: there, never offer or "
+                 "mention them. Buttons and `APPROVAL` still work there: Switchboard shows them as a numbered list and a "
+                 "yes/no question.\n"),
+    "whatsapp": ("On Telegram, headings, tables and code blocks render natively: use a small table when comparing. ",
+                 "On WhatsApp they become", "WhatsApp has no groups, topics, smart mode, message edits, reactions or "
+                 "effects: there, never offer or mention them."),
+}
+_FOR_WHATSAPP = {"On WhatsApp they become": "Markdown headings, tables and code blocks become",
+                 "WhatsApp has no groups, topics, smart mode, message edits, reactions or effects: there, never offer or "
+                 "mention them.": "WhatsApp has no groups, topics, smart mode, message edits, reactions or effects: never "
+                 "offer or mention them."}
+
+
+def for_app(text, app):
+    """A prompt with format_rules in it, for a bot in one app: the other app's sentences left out."""
+    if app == "telegram":
+        for s in _OTHER_APP["telegram"]: text = text.replace(s, "")
+    else:
+        text = text.replace(_OTHER_APP["whatsapp"][0], "")
+        for old, new in _FOR_WHATSAPP.items(): text = text.replace(old, new)
+    return text
 
 
 def layers_on(user):
