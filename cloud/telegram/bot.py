@@ -188,7 +188,7 @@ class TelegramBot(Bot):
         with self._menu_lock:   # what to send is read inside it, so the last one sent always matches the agent now
             want = bool(self.R.identity.generates_avatars())
             if not force and want == self._menu_avatars: return
-            if self.R.handler.set_commands(): self._menu_avatars = want   # only once Telegram took it: else the next call tries again
+            if self.R.handler.set_commands(private_only=not force): self._menu_avatars = want   # only once Telegram took it: else the next call tries again
             else: self.log("commands not set: tried again at the next set_agent")
 
     def _upload_photo(self, data):

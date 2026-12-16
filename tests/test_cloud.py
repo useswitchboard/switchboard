@@ -197,8 +197,9 @@ def _run():
     n = len(dm_menu()); t1.set_agent("Claude Duet")   # so it's sent again. Duet's own picture: no /newavatar; Claude: there again
     assert len(dm_menu()) > n, "a refused menu wasn't sent again"
     assert not any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
-    t1.set_agent("Claude")
+    k = len(tg.by("2001", "setMyCommands")); t1.set_agent("Claude")
     assert any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
+    assert all("all_private_chats" in p.get("scope", "") for p in tg.by("2001", "setMyCommands")[k:])   # the group menus don't change
     # a restart (a deploy): the first menu the bot sends is already its agent's, never one without /newavatar
     n = len(dm_menu()); t1.stop(); app.BOTS.pop("2001")
     t1 = app.start_telegram_bot("2001")

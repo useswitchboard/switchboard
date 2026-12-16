@@ -569,12 +569,13 @@ def init_bot():
     try: track_bot(me["id"])   # a different bot than this state's: it gets the platform's name and avatar
     except Exception as e: print(f"bot identity check failed: {e}", file=sys.stderr, flush=True)
 
-def set_commands():
+def set_commands(private_only=False):
     """Register command menus (Telegram's / autocomplete):
     - private chats: just /start until someone claims the bot, then the DM commands (without /start)
     - every group: /help for everyone
     - for the owner and co-owners in each known group: the full owner command list
-    Returns whether Telegram took the private-chat menu (the one that changes with the agent)."""
+    Returns whether Telegram took the private-chat menu (the one that changes with the agent). private_only: just that
+    one (an agent change: the group menus don't depend on the agent)."""
     sent = False
     try:
         a = load()
@@ -586,6 +587,7 @@ def set_commands():
             cmds = [{"command": "start", "description": "Claim this bot as its owner"}]
         r = call("setMyCommands", commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))
         sent = bool(isinstance(r, dict) and r.get("ok"))
+        if private_only: return sent
         call("setMyCommands", commands=json.dumps([{"command": "help", "description": "What I can do"},
                                                    {"command": "send", "description": "Message me (works with privacy mode on)"}]), scope=json.dumps({"type": "all_group_chats"}))
         owner_cmds = [{"command": "refreshgroup", "description": "New group photo + description from the chat"},
