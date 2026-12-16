@@ -11,8 +11,11 @@ body:
     attributes:
       label: Agent platform
       options:
-        - Claude Code Web
-        - GrokBot
+        - Claude Code (claude.ai/code)
+        - Claude Duet
+        - ChatGPT (Work chat or Codex)
+        - Dot
+        - Grok Bot
         - Muse
         - Other
     validations:
@@ -24,6 +27,7 @@ body:
       options:
         - During setup
         - In a DM with the bot
+        - In a WhatsApp agent
         - In a group
         - In a forum topic
         - Between bots (agent-to-agent)

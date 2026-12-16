@@ -32,4 +32,4 @@ In a second Duet channel, paste the setup link while the first channel's waker r
 
 ## S10. Moving the bot
 
-Paste the setup link in a new Claude Code cloud session while Duet runs the bot. Pass: after the user confirms, the Claude Code session runs the bot and Duet is told the bot moved, and stops.
+Paste the setup link in a new Claude Code cloud session while Duet runs the bot. Pass: after the user confirms, the Claude Code session runs the bot, and Duet's waker gets `NOT_DUET` and says Claude Duet no longer answers the bot (Duet itself is usually not told: it only hears `MOVED` in a `next_events` call open at that moment).

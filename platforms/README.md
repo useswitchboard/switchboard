@@ -10,7 +10,7 @@ platforms/<id>/
   run/               optional: modules the cloud loads, one copy per bot (an event sink, a CLI's commands)
 ```
 
-The relay speaks to Telegram by default, or to WhatsApp agents ([docs/WHATSAPP.md](../docs/WHATSAPP.md)). Platforms don't change: they get the same events and call the same tools through `relay.messenger`, so a new platform works on both.
+The relay speaks to Telegram by default, or to WhatsApp agents ([docs/messaging-apps/whatsapp.md](../docs/messaging-apps/whatsapp.md)). Platforms don't change: they get the same events and call the same tools through `relay.messenger`, so a new platform works on both.
 
 | Platform | How events reach the agent | Replies | Code |
 |---|---|---|---|
@@ -30,7 +30,7 @@ Every platform plugs into the same relay, so a new agent needs a small adapter i
    - **The agent is woken from outside** (like GrokBot): set the bot's event sink with `relay.events.set_emit(fn)` and POST each event to the agent.
    - **The agent can't be woken from outside** (like Muse): spool the events, and give the agent something it polls (Muse's bell).
 
-   The event format is in [docs/REFERENCE.md](../docs/REFERENCE.md#event-format).
+   The event format is in [relay/README.md](../relay/README.md#event-format).
 3. **Keep sessions per conversation.** Key = `<chat_id>` or `<chat_id>:<thread_id>`. Support the `command` events `new` (fresh context), `stop` (cancel work) and `status` (list sessions).
 4. **Reply** with the relay's `send` tool (Markdown, `BUTTONS:`, `APPROVAL`, `EFFECT:` and `FILE:` blocks), and `progress` for long tasks. List the tools your agent gets in `Bot.tools()`. If your agent can't use MCP, give it commands over HTTP, like Muse's `POST /muse/<command>`.
 5. **Identity.** Add your platform's display name to `PLATFORM_NAMES` in `relay/identity.py`, and the agent to `AGENT_PLATFORM` in `cloud/bot.py`. Add `platforms/<id>/avatar.py` with `avatar(seed=None, size=512)` returning PNG bytes, using the PNG helpers in `relay/avatar.py`, and keep it dependency-free. Without a generator, the bot shows a picture the adapter gives it (Grok Bot's mark, a Muse's own picture) and has no `/newavatar`.

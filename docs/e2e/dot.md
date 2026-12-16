@@ -1,6 +1,6 @@
 # End-to-end: Dot (ChatGPT's assistant)
 
-Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on chatgpt.com (or computer use on the ChatGPT app). How it works: [platforms/chatgpt/ARCHITECTURE.md](../../../platforms/chatgpt/ARCHITECTURE.md).
+Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on chatgpt.com (or computer use on the ChatGPT app). How it works: [platforms/chatgpt/ARCHITECTURE.md](../../platforms/chatgpt/ARCHITECTURE.md).
 
 | Scenario | Telegram | WhatsApp |
 |---|---|---|
@@ -33,4 +33,4 @@ Send 5 Telegram messages, one at a time, waiting for each reply. Send one of the
 
 ## S5
 
-`/status` names the ChatGPT chat by its id.
+`/status` says Dot answers every chat with this bot (no chat id: only Work chats and Codex threads have one).

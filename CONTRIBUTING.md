@@ -29,7 +29,7 @@ CI runs the same tests on Python 3.10 to 3.13 on each pull request.
 ## Pull requests
 
 - Keep each PR focused on one change. PRs are squash-merged, so the PR title becomes the commit message.
-- Update the docs when behaviour or setup changes: the README, [docs/REFERENCE.md](docs/REFERENCE.md), [cloud/ARCHITECTURE.md](cloud/ARCHITECTURE.md), the setup page [cloud/SETUP.md](cloud/SETUP.md), or the platform's `ARCHITECTURE.md`.
+- Update the docs when behaviour or setup changes: the README, [docs/messaging-apps/](docs/messaging-apps/) and [relay/README.md](relay/README.md), [cloud/ARCHITECTURE.md](cloud/ARCHITECTURE.md), the setup page [cloud/SETUP.md](cloud/SETUP.md), or the platform's `ARCHITECTURE.md`.
 - Keep the relay dependency-free.
 - **Never** put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots.
 

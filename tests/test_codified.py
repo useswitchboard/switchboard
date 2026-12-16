@@ -153,7 +153,7 @@ class TestDocsMatchCode(unittest.TestCase):
         return found - self.NOT_ENV
 
     def doc_env_vars(self):
-        ref = read("docs", "REFERENCE.md")
+        ref = read("relay", "README.md")
         table = ref[ref.index("## Environment variables"):]
         table = table[:table.index("\n## ", 5)]
         return set(re.findall(r"`((?:RELAY|TELEGRAM|WHATSAPP)_[A-Z0-9_]+)`", "\n".join(l.split("|")[1] for l in table.splitlines() if l.startswith("| `"))))
@@ -165,8 +165,8 @@ class TestDocsMatchCode(unittest.TestCase):
         self.assertEqual(self.doc_env_vars() - self.code_env_vars(), set())
 
     def test_command_table_matches_the_menus(self):
-        ref = read("docs", "REFERENCE.md")
-        table = ref[ref.index("## Commands"):ref.index("## Repo layout")]
+        ref = read("docs", "messaging-apps", "telegram.md")
+        table = ref[ref.index("## Commands"):ref.index("## Group photo and description")]
         documented = set(re.findall(r"`/(\w+)", table))
         menu = set(re.findall(r'"command": "(\w+)", "description"', read("relay", "handler.py")))
         self.assertGreater(len(menu), 8)
@@ -239,11 +239,11 @@ class TestStateFiles(unittest.TestCase):
         self.assertEqual([p for p, probe in zip(paths, probes) if probe not in ignored], [], "add these to .gitignore")
 
     def test_every_state_path_is_documented(self):
-        ref = read("docs", "REFERENCE.md")
+        ref = read("relay", "README.md")
         line = next(l for l in ref.splitlines() if l.startswith("The runtime state lives in the repo folder"))
         documented = set(re.findall(r"`([\w.\-]+/?)`", line)) - {"RELAY_STATE_DIR"}
         code = {p for p in self.code_paths() if not p.endswith(".tmp")}   # temp files of atomic writes (*.tmp)
-        self.assertEqual(sorted(code - documented), [], "add these to the state-file sentence in docs/REFERENCE.md")
+        self.assertEqual(sorted(code - documented), [], "add these to the state-file sentence in relay/README.md")
         self.assertEqual(sorted(documented - code), [], "documented, but the code doesn't use them")
 
 

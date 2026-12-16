@@ -78,7 +78,7 @@ The session never ends a turn without a `next_events` call open. If errors keep 
 - **Formatting:** `send` repairs the two common slips, a literal `\n` and items joined with ` • `, before Markdown is rendered (`relay/format.py`).
 - **Approvals:** `send` with `approval: true`; only the owner's tap comes back as `[approval] …`.
 - **Group photo and description:** `/groupphoto`, `/groupdesc` and `/refreshgroup` come as a task in the block. The session draws the picture (a PNG) and sets it with `set_group_photo` (base64), or sets the description, then tells the group.
-- **Group → supergroup migration:** the group gets a new chat id. The relay moves its routes and history to the new id before any of the new chat's events, and a reply to the old id reaches the new chat. See [docs/REFERENCE.md](../../docs/REFERENCE.md#group--supergroup-migration).
+- **Group → supergroup migration:** the group gets a new chat id. The relay moves its routes and history to the new id before any of the new chat's events, and a reply to the old id reaches the new chat. See [relay/README.md](../../relay/README.md#group--supergroup-migration).
 - **WhatsApp:** a WhatsApp agent runs the same way. The guide's format rules say what WhatsApp can't show.
 
 ## A new session
