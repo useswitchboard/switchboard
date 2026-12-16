@@ -1,7 +1,7 @@
 """Switchboard Cloud on WhatsApp, offline, against the fake Agent Platform API (tests/fake_whatsapp.py): a user pastes
 their agent's key, says hi, signs Claude in with a code sent to the agent, and talks to it; then a rotated key, a
 second agent, and a restart that opens the sealed keys again."""
-import base64, hashlib, json, os, re, secrets, shutil, tempfile, threading, time, unittest, urllib.parse, urllib.request
+import base64, hashlib, json, os, re, secrets, shutil, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer
 
 from fake_whatsapp import FakeWhatsApp
@@ -102,6 +102,10 @@ class TestCloudWhatsApp(unittest.TestCase):
         time.sleep(0.3); wa.say(key, "hi")
         self.assertEqual(wait(lambda: self.status(page) if self.status(page) != "waiting" else None), "connected")
         t = app.BOTS["wa777"]
+        # a WhatsApp agent has no Telegram webhook: /tg/ for it is a plain 404
+        try: urllib.request.urlopen(urllib.request.Request(f"{self.base}/tg/wa777/x", b"{}", {"Content-Type": "application/json"}))
+        except urllib.error.HTTPError as e: self.assertEqual(e.code, 404)
+        else: self.fail("/tg/ answered for a WhatsApp agent")
         from cloud import persist
         self.assertEqual(persist._stores["bot:wa777"]["dir"], t.dir)   # saved to the database, so a restart keeps it
         self.assertTrue(self.said(key, "/setup.md"))

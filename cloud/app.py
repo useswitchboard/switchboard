@@ -735,7 +735,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(code, (msg + "\n").encode(), "text/plain; charset=utf-8")
         if len(parts) == 4 and parts[1] == "tg":
             t = BOTS.get(parts[2])
-            if not t or not secrets.compare_digest(parts[3], t.webhook_path): return self._send(404)
+            if not isinstance(t, TelegramBot) or not secrets.compare_digest(parts[3], t.webhook_path): return self._send(404)
             code = t.webhook(self.headers, body)
             return self._send(code, b"{}")
         if path == f"/tg-manager/{AUTH.mhook}":

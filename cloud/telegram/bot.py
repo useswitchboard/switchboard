@@ -145,6 +145,9 @@ class TelegramBot(Bot):
         self.agent = agent
         I = self.R.identity
         I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
+        if self.username:   # started: its command menu was made before the agent was known (/newavatar is per agent)
+            try: self.R.handler.set_commands()
+            except Exception as e: self.log("commands failed:", type(e).__name__)
         own = {"duet": DUET_AVATAR, "chatgpt": CHATGPT_AVATAR, "codex": CODEX_AVATAR, "dot": DOT_AVATAR}.get(plat)
         if plat in ("grokbot", "dot"):   # its own picture (uploaded from a one-time link), else the platform's
             fallback = GROK_AVATAR if plat == "grokbot" else DOT_AVATAR

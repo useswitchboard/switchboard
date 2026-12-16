@@ -184,6 +184,9 @@ def _run():
     tok43, ask43 = sign_in(43)
     assert "@bot2001" in ask42["reply_markup"] and "@bot2002" in ask43["reply_markup"] and "@bot2002" not in ask42["reply_markup"]
     assert app.AUTH.check(f"Bearer {tok42}") == ("42", "2001") and app.AUTH.check(f"Bearer {tok43}") == ("43", "2002")
+    # the menu made at start knew no agent: once Claude is named, its DMs offer /newavatar (Claude's pictures are generated)
+    dm_menu = lambda: [json.loads(p["commands"]) for p in tg.by("2001", "setMyCommands") if "all_private_chats" in p.get("scope", "")]
+    _until(lambda: any(c["command"] == "newavatar" for c in dm_menu()[-1]))
     # approving the sign-in names the bot after its agent and sets its picture
     _until(lambda: tg.by("2001", "setMyName") and tg.by("2001", "setMyProfilePhoto"))
     assert tg.by("2001", "setMyName")[-1]["name"] == "Claude" and t1.agent == "Claude"
