@@ -22,12 +22,12 @@ Check in this order, and stop at the first match:
 
      > Add Switchboard in ChatGPT (one minute):
      > 1. Open https://chatgpt.com/plugins → **Add** → **Add custom MCP server**
-     > 2. Name: `Switchboard` (if it's taken, any other name)
+     > 2. Name: `Switchboard Chat` (if it's taken, any other name)
      > 3. Server URL: `{{CONNECTOR}}`
      > 4. Tick "I understand", tap **Create as a plugin**, and follow the steps there.
-     > 5. Come back here and say: **done, start listening**
+     > 5. Come back here and say: **@Switchboard Chat installed**
 
-     Then stop. When they say done (or "Start Switchboard"), you have the connector: go back to the top of this list.
+     In Dot, step 5 is instead: `Come back here and say: **done, start listening**`. In a Work chat or a Codex thread, keep step 5 as it is: typing @ and picking the plugin turns it on in this chat. Then stop. When they say it's installed (or done, or "Start Switchboard"), you have the connector: go back to the top of this list.
 4. You can't tell: show the person section 5 and stop.
 
 ## 2. The connector (only if you don't have it yet)
