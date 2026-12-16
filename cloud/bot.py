@@ -1058,10 +1058,6 @@ class Bot:
         except Exception: return False
         return bool(isinstance(r, dict) and r.get("ok"))
 
-    def where(self):
-        """Where tell_owner's message went, for the person: "@x in Telegram"."""
-        return f"{self.handle()} in Telegram"
-
     def _owner_alert(self, text):
         owner = self.owner()
         if owner: self.R.telegram.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))

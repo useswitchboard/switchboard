@@ -302,16 +302,24 @@ class TestOneSignInBothApps(unittest.TestCase):
         _, _, reg = _post(f"{self.h.base}/register", json.dumps({"redirect_uris": [CB]}).encode(), {"Content-Type": "application/json"})
         return self.h.app.AUTH._issue(json.loads(reg)["client_id"], user, "claude", bot=bot)["access_token"]
 
-    def wa_code(self, key):
-        """The 6-digit /add code a WhatsApp agent sent its owner."""
-        import re, test_cloud_whatsapp as W
-        return W.wait(lambda: next((re.search(r"\d{6}", x).group(0) for x in self.h.texts(key) if "code to add" in x), None))
+    def wa_codes(self, key):
+        """{the bot it names: the 6-digit /add code} a WhatsApp agent sent its owner."""
+        import re
+        return {re.search(r"adds (.+?) to ", x).group(1): x[2:8] for x in self.h.texts(key) if "Switchboard page" in x}
 
-    def tg_code(self, bot):
-        """The 6-digit /add code a Telegram bot sent its owner."""
-        import re, test_cloud_whatsapp as W
-        return W.wait(lambda: next((re.search(r"\d{6}", m["text"]).group(0) for m in self.h.tg.by(bot, "sendMessage")
-                                    if "code to add" in (m.get("text") or "")), None))
+    def tg_codes(self, bot):
+        """{the bot it names: the 6-digit /add code} a Telegram bot sent its owner."""
+        import re
+        return {re.search(r"adds (.+?) to ", m["text"]).group(1): m["text"][2:8] for m in self.h.tg.by(bot, "sendMessage")
+                if "Switchboard page" in (m.get("text") or "")}
+
+    def wa_code(self, key, label):
+        import test_cloud_whatsapp as W
+        return W.wait(lambda: self.wa_codes(key).get(label))
+
+    def tg_code(self, bot, label):
+        import test_cloud_whatsapp as W
+        return W.wait(lambda: self.tg_codes(bot).get(label))
 
     def say_mgr(self, uid, text, n=[100]):
         n[0] += 1
@@ -339,7 +347,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         from test_cloud import _post
         code, _, body = _post(f"{self.h.base}/whatsapp/key", json.dumps({"key": key, **({"login": login} if login else {})}).encode(),
                               {"Content-Type": "application/json"})
-        self.assertEqual(code, 200, body); page = json.loads(body)["page"]
+        self.assertEqual(code, 200, body); page = json.loads(body)["page"]; self.last_wa_page = page
         time.sleep(0.3); self.h.wa.say(key, "hi")
         self.assertIn(W.wait(lambda: self.h.status(page) if self.h.status(page) != "waiting" else None), expect)
 
@@ -368,14 +376,16 @@ class TestOneSignInBothApps(unittest.TestCase):
         h = self.h
         tok = self.tg_sign_in(66, 5010)
         req = self.add(tok)
+        self.say_mgr(67, f"/start add_{req['request']}")   # someone else opened the link first: that claims nothing
         self.say_mgr(66, f"/start add_{req['request']}")
         self.new_bot(66, 5011)
         import test_cloud as T
         T._until(lambda: "5011" in h.app.BOTS and h.app.BOTS["5011"].username)
         self.assertEqual(h.tool(tok, "add_bot", request=req["request"]), "ADDED @bot5011")
-        self.assertFalse(any("code to add" in (m.get("text") or "") for m in h.tg.by("5010", "sendMessage")))
+        self.assertEqual(self.tg_codes("5010"), {})
 
     def test_telegram_sign_in_adds_a_whatsapp_agent(self):
+        import test_cloud_whatsapp as W
         h, wa = self.h, self.h.wa
         tok = self.tg_sign_in(61, 5001)
         os.environ["CLOUD_LAYERS"] = "61"   # only this Telegram user: the WhatsApp agent it adds is covered through its sign-in
@@ -383,10 +393,18 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
         key = wa.agent(779, name="Cy")
         self.connect_wa(key, {"add": rid}, expect=("code",))
-        code = self.tg_code("5001")   # the sign-in's existing bot, in its own app, told its owner
-        self.assertEqual(self.status(rid), {"status": "code", "where": "@bot5001 in Telegram"})
-        self.connect_wa(wa.agent(785, name="Xo"), {"add": rid}, expect=("expired",))   # a second agent can't swap in
-        self.assertEqual(self.code(rid, "000000" if code != "000000" else "111111"), {"status": "wrong"})
+        labels = W.wait(lambda: list(self.tg_codes("5001")) or None)
+        self.assertEqual(len(labels), 1); self.assertTrue(labels[0].startswith('a WhatsApp agent tagged "'), labels)
+        tag = labels[0].split('"')[1]
+        code = self.tg_codes("5001")[labels[0]]   # the sign-in's bot, in its own app, names what it adds
+        import urllib.request
+        page = urllib.request.urlopen(f"{h.base}/add?r={rid}&p={self.last_wa_page}").read().decode()
+        self.assertIn(f"tagged <b>“{tag}”</b>", page)   # the page that got the key shows the same tag
+        self.assertEqual(self.status(rid), {"status": "code"})   # nothing about the sign-in's bots, for whoever holds the link
+        self.connect_wa(wa.agent(785, name="Xo"), {"add": rid}, expect=("code",))   # someone else's agent waits too...
+        W.wait(lambda: len(self.tg_codes("5001")) == 2 or None)   # ...with its own code and tag
+        bad = next(x for x in ("000000", "111111", "222222") if x not in self.tg_codes("5001").values())
+        self.assertEqual(self.code(rid, bad), {"status": "wrong"})
         self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
         self.assertEqual(self.code(rid, code), {"status": "done"})
         self.assertEqual(h.tool(tok, "add_bot", request=rid), "ADDED wa779")
@@ -407,10 +425,10 @@ class TestOneSignInBothApps(unittest.TestCase):
         rid = self.add(tok)["request"]
         self.say_mgr(62, f"/start add_{rid}")
         self.new_bot(62, 5002)
-        code = self.wa_code(key)   # the sign-in's WhatsApp agent told its owner: no other app is involved
+        code = self.wa_code(key, "the Telegram bot @bot5002")   # the sign-in's WhatsApp agent told its owner
         import test_cloud as T
-        T._until(lambda: any("type on the Switchboard page" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
-        self.assertEqual(self.status(rid)["where"], "your WhatsApp agent")
+        T._until(lambda: any("Type it on the Switchboard page" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
+        self.assertFalse(any("paste this link" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
         self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
         self.assertEqual(self.code(rid, code), {"status": "done"})
         T._until(lambda: h.app.AUTH.agent_of("5002") == "Claude")
@@ -426,11 +444,11 @@ class TestOneSignInBothApps(unittest.TestCase):
         rid = self.add(tok)["request"]
         self.say_mgr(65, f"/start add_{rid}")
         self.new_bot(65, 5005)
-        code = self.wa_code(key)
-        wrong = "000000" if code != "000000" else "111111"
+        code = self.wa_code(key, "the Telegram bot @bot5005")   # the owner sees it's not theirs
+        self.new_bot(65, 5006)   # another bot gets its own code; the count of tries doesn't reset
+        self.wa_code(key, "the Telegram bot @bot5006")
+        wrong = next(x for x in ("000000", "111111", "222222") if x not in self.wa_codes(key).values())
         for _ in range(2): self.assertEqual(self.code(rid, wrong), {"status": "wrong"})
-        self.new_bot(65, 5006); time.sleep(0.5)   # another bot: no new code, same count
-        self.assertEqual(sum(1 for x in h.texts(key) if "code to add" in x), 1)
         self.assertEqual(self.code(rid, wrong), {"status": "expired"})
         self.assertEqual(self.code(rid, code), {"status": "expired"})   # too late, even with the right code
         self.assertEqual(h.tool(tok, "add_bot", request=rid), "EXPIRED")
@@ -453,6 +471,8 @@ class TestOneSignInBothApps(unittest.TestCase):
         code, _, _ = _post(f"{h.base}/whatsapp/key", json.dumps({"key": key, "login": {"add": ["x"]}}).encode(), {"Content-Type": "application/json"})
         self.assertEqual(code, 200)   # a malformed id is no request, not a server error
         self.assertEqual(self.code(["x"], "1"), {"status": "expired"})
+        _, _, body = _post(f"{h.base}/add/code", b"[]", {"Content-Type": "application/json"})
+        self.assertEqual(json.loads(body), {"status": "expired"})
 
 
 def test_cloud_bots_user():

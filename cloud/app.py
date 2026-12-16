@@ -267,13 +267,16 @@ def start_wa_bot(tid, keys=None, since=None, agent=None):
 APP_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}   # /add's apps, in the order AUTH.add_page offers them
 
 
-def add_page(rid):
+def add_page(rid, wa_page=None):
     """/add?r=: an agent's add_bot request. The person picks the messaging app, then that app's own flow (as at
     sign-in); when the page needs the code the sign-in's existing bot sent its owner, it asks for it here."""
     p = AUTH.add_page(rid)
     if not p:
         return OAuth._page("Add a bot", "<p class=\"lede\">This link has expired. Ask your agent for a new one.</p>")
     agent, host = html.escape(p["agent"]), html.escape(p["host"])
+    tenant = ((ONBOARD.sessions.get(wa_page) or {}).get("tenant") if ONBOARD and wa_page else None)   # this browser's agent
+    tag = AUTH.add_tag(rid, tenant)
+    mine = f'<p class="lede">The WhatsApp agent you connected here is tagged <b>“{html.escape(tag)}”</b>: type the code from the message with that tag.</p>' if tag else ""
     blank = ' target="_blank" rel="noopener"'   # Telegram opens in its app; WhatsApp's half is a page here
     apps = "".join(f'<p><a class="btn" href="{html.escape(link)}"{blank if app == "telegram" else ""}>'
                    f'<img src="/assets/{app}.svg" alt="">{APP_NAMES[app]}</a></p>' for app, link in p["apps"])
@@ -283,7 +286,8 @@ def add_page(rid):
 <p class="lede">Where do you want to chat with it? For the {agent} app at <b>{host}</b>. Only if you just asked {agent} for this yourself.</p>
 {apps}</div>
 <div id="code" hidden>
-<p class="lede">Last step: type the code <span id="where">your bot</span> just sent you.</p>
+<p class="lede">Last step: your bot already connected to {agent} just sent you a code. The message names the bot it adds: type the code only if that's the one you just added.</p>
+{mine}
 <form id="f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
 <button class="btn" type="submit">Add</button></form><p class="err" id="err"></p></div>
 <div id="done" hidden><p class="lede">✅ Added. Go back to {agent}: it takes it from here.</p></div>
@@ -293,7 +297,6 @@ const r = {json.dumps(rid)}, $ = id => document.getElementById(id);
 function show(j) {{
   for (const id of ["pick", "code", "done", "gone"]) $(id).hidden = true;
   const s = j.status; $(s === "code" ? "code" : s === "done" ? "done" : s === "expired" ? "gone" : "pick").hidden = false;
-  if (j.where) $("where").textContent = j.where;
 }}
 async function poll() {{ const j = await (await fetch("/add/poll?r=" + encodeURIComponent(r))).json(); if ($("c") !== document.activeElement) show(j); }}
 $("f").onsubmit = async e => {{
@@ -309,13 +312,23 @@ poll(); setInterval(poll, 2000);
     return OAuth._page("Add a bot", body)
 
 
+def bot_label(bid, name=None):
+    """How the /add code message names the bot it adds, so the owner knows which one they confirm."""
+    t = BOTS.get(str(bid))
+    if isinstance(t, WABot):
+        n = next((x for x in t.agents().values() if x), None)
+        return f'the WhatsApp agent "{n}"' if n else "a WhatsApp agent"
+    u = (t.username if t else None) or name
+    return f"the Telegram bot @{u}" if u else "a Telegram bot"
+
+
 def owner_tell(grant_id, text):
     """One of a grant's bots tells its owner `text` (an /add code), in its own messaging app, whichever that is.
-    Returns where it went ("@bot in Telegram"), or None."""
+    Returns whether it went."""
     for b in AUTH.grant_bots(grant_id):
         t = BOTS.get(b)
-        if t and t.tell_owner(text): return t.where()
-    return None
+        if t and t.tell_owner(text): return True
+    return False
 
 
 def wa_login(tid, login):
@@ -348,9 +361,11 @@ def wa_attach(key, agent, since, login=None):
         return known, ("code" if got == "code" else "updated" if got else "expired" if login.get("add") else "other_agent")
     tid = f"wa{agent}"
     _register(tid); _wa_note(agent, tid)
-    req = AUTH.wa_add_open(str(login["add"])) if login and login.get("add") else None
-    got = wa_login(tid, login) if login else None   # before it starts: its first reply already names the agent
-    t = start_wa_bot(tid, keys=[key], since=since, agent=req[0] if req and got == "code" else None)
+    adding = bool(login and login.get("add"))   # an /add request: named for its agent now, joins after the code
+    req = AUTH.wa_add_open(str(login["add"])) if adding else None
+    got = wa_login(tid, login) if login and not adding else None   # before it starts: its first reply names the agent
+    t = start_wa_bot(tid, keys=[key], since=since, agent=req[0] if req else None)
+    if adding: got = wa_login(tid, login)   # after it starts: the code message names this agent
     if got == "Muse" and t: t.muse.activate()
     persist.save_now(f"bot:{tid}")
     try: persist.save("cloud", force=True)
@@ -393,7 +408,8 @@ def onboard(bot_id, user_id, username):
     if agent:
         persist.save_now("cloud")   # its grant now holds it: a restart must keep that
         threading.Thread(target=t.setting_up_note, daemon=True).start()   # "setting me up", before any /start
-    if not agent:   # from an agent's sign-in, Telegram opens the new bot, which says what's next when they start it
+    if not agent and AUTH.add_waiting(bot_id): pass   # an /add request's: it joins once the page gets the code
+    elif not agent:   # from an agent's sign-in, Telegram opens the new bot, which says what's next when they start it
         AUTH.tell(user_id, (
             f"🤖 @{name} is created. Now connect it to Claude or to Grok Bot: paste this link into "
             f"a Claude Code cloud session (claude.ai/code) or into Grok Bot:\n{PUBLIC}/setup.md\n\n"
@@ -491,7 +507,7 @@ class Manage:
 
 AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, default_bot=LEGACY_ID, on_new_bot=on_new_bot,
              on_connected=on_connected, whatsapp=keybox.enabled(), manage=Manage)
-AUTH.owner_tell = owner_tell
+AUTH.owner_tell, AUTH.bot_label = owner_tell, bot_label
 ONBOARD = wa_onboard.Onboarding(wa_attach, OAuth._page, log, _wa_has_key, wa_login) if keybox.enabled() else None
 EVENTS = events.Events(os.path.join(CLOUD_DIR, "events.json"), BOTS, log,
                        still=lambda s: s["bot"] in AUTH.grant_bots(s.get("grant")), save=lambda: persist.save_now("cloud"))
@@ -685,7 +701,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/whatsapp/poll" and ONBOARD: return self._json(ONBOARD.poll(query), {"Cache-Control": "no-store"})
         if path == "/add":
             rid = urllib.parse.parse_qs(query).get("r", [""])[0]
-            return self._send(200, add_page(rid), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            wa_page = urllib.parse.parse_qs(query).get("p", [""])[0]
+            return self._send(200, add_page(rid, wa_page), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/add/poll":
             return self._json(AUTH.add_status(urllib.parse.parse_qs(query).get("r", [""])[0]), {"Cache-Control": "no-store"})
         self._send(405 if path == "/mcp" else 404)
@@ -726,10 +743,10 @@ class H(BaseHTTPRequestHandler):
         if path == "/add/code":
             try: req = json.loads(body or b"{}")
             except ValueError: return self._send(400)
-            st = AUTH.add_code(str(req.get("r") or ""), str(req.get("code") or "")) if isinstance(req, dict) else "expired"
+            if not isinstance(req, dict): req = {}
+            st = AUTH.add_code(str(req.get("r") or ""), str(req.get("code") or ""))
             if st == "done": persist.save_now("cloud")
-            return self._send(200, json.dumps(AUTH.add_status(str(req.get("r") or "")) if st != "wrong" else {"status": "wrong"}).encode(),
-                              extra={"Cache-Control": "no-store"})
+            return self._send(200, json.dumps({"status": st}).encode(), extra={"Cache-Control": "no-store"})
         if path == "/whatsapp/key" and ONBOARD:
             code, obj = ONBOARD.submit(body); return self._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
         if path == "/register":

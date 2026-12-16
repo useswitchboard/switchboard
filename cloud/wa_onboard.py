@@ -146,7 +146,7 @@ $("f").onsubmit = async e => {{
 }};
 function show(s) {{
   $("step1").hidden = s !== "form"; $("step2").hidden = s !== "waiting"; $("step3").hidden = !(s === "connected" || s === "updated");
-  if (s === "code") {{ location.href = "/add?r=" + {json.dumps(add or "")}; return; }}
+  if (s === "code") {{ location.href = "/add?r=" + {json.dumps(add or "")} + "&p=" + encodeURIComponent(page); return; }}
   if (s === "updated") $("done").textContent = "✅ The agent's new key is saved. It's answering again.";
   if (s === "invalid" || s === "expired" || s === "error") {{ show("form"); $("err").textContent =
     s === "invalid" ? "WhatsApp stopped accepting that key. Copy the agent's current key and try again." : "That took too long. Paste the key again."; }}

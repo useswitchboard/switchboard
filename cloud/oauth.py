@@ -72,7 +72,9 @@ class OAuth:
         self.default_bot = str(default_bot) if default_bot else None   # for tokens issued before tokens named a bot
         self.on_new_bot = on_new_bot
         self.on_connected = on_connected
-        self.owner_tell = None   # the app sets it: (grant id, text) -> where it went ("@bot in Telegram"), or None
+        self.owner_tell = None   # the app sets it: (grant id, text) -> whether one of the grant's bots told its owner
+        self.bot_label = None   # the app sets it: (bot id, name) -> how a code message names the bot it adds
+        self._add_lock = threading.Lock()
         self.manage = manage   # the app's side of /mybots: status(bid), allowed(bid), disconnect(bid), forget(bid)
         self.mtoken = (manager_token or os.environ.get("MANAGER_BOT_TOKEN", "")).strip()
         self.mhook = secrets.token_urlsafe(24)       # path secret for the manager webhook
@@ -398,7 +400,8 @@ class OAuth:
         sign-in's user, in Telegram); otherwise once the page gets the code the sign-in's existing bot sends its owner
         (owner_tell), in whatever app that bot is. Returns {"id", "link"}."""
         agent = AGENTS.get(grant["platform"], "Claude")
-        rid = self._new_request("a_", {"kind": "any", "grant": grant["id"], "user": None, "owner": str(grant["user"]),
+        rid = self._new_request("a_", {"kind": "any", "grant": grant["id"], "user": None, "openers": [], "cands": {}, "tries": 0,
+                                       "owner": str(grant["user"]),
                                        "agent": agent, "host": grant["host"], "suggested": None,
                                        "bot_name": "Claude Duet" if duet and agent == "Claude" else agent})
         self.step(str(grant["user"]), f"asked {agent} for another bot")
@@ -418,50 +421,74 @@ class OAuth:
         return {"agent": a["agent"], "host": a["host"], "apps": apps}
 
     def add_status(self, rid):
-        """For the page: {"status": "waiting" | "code" | "done" | "expired", "where"} ("code": a bot is ready, and the
-        code went to `where`)."""
+        """For the page: {"status": "waiting" | "code" | "done" | "expired"} ("code": a bot waits for its code). Nothing
+        about the sign-in's bots: the page is for whoever holds the link."""
         a = self.adds.get(rid) if isinstance(rid, str) else None
         if not a or a["kind"] != "any": return {"status": "expired"}
         if a["status"] == "waiting" and a["exp"] < time.time(): a["status"] = "expired"
-        if a["status"] == "waiting" and a.get("pending"): return {"status": "code", "where": a.get("where") or "your bot"}
-        return {"status": a["status"]}
+        return {"status": "code" if a["status"] == "waiting" and a["cands"] else a["status"]}
+
+    def add_waiting(self, bot_id):
+        """Whether this bot waits for an /add code."""
+        return any(a["kind"] == "any" and a["status"] == "waiting" and any(c[0] == str(bot_id) for c in a["cands"].values())
+                   for a in list(self.adds.values()))
+
+    TAG_WORDS = ("amber", "birch", "cedar", "coral", "dune", "ember", "fern", "frost", "harbor", "indigo", "jade", "lark",
+                 "maple", "meadow", "mint", "moss", "ocean", "olive", "pearl", "pine", "plum", "quartz", "raven", "reef",
+                 "river", "saffron", "sage", "slate", "spruce", "storm", "tide", "willow", "badger", "bison", "crane",
+                 "falcon", "fox", "heron", "ibis", "koala", "lynx", "marten", "moose", "otter", "panda", "puffin",
+                 "quail", "robin", "seal", "swift", "tapir", "tern", "tiger", "trout", "viper", "walrus", "wren", "yak",
+                 "zebra", "orca", "gecko", "egret", "finch", "hare")
+
+    def add_tag(self, rid, bot_id):
+        """The tag of a bot waiting for its /add code (a WhatsApp agent has no name the owner would know it by)."""
+        a = self.adds.get(rid) if isinstance(rid, str) else None
+        if not a or a["kind"] != "any" or not bot_id: return None
+        return next((c[2] for c in a["cands"].values() if c[0] == str(bot_id)), None)
 
     def _add_ready(self, a, bot_id, name, same_person):
-        """A bot is ready for the request: it joins now when its app showed it's the sign-in's own person, else the
-        sign-in's existing bot sends its owner a code for the page (one code per request, three tries in all).
-        Returns "done", "code" or "expired"."""
+        """A bot is ready for the request: it joins now when its app showed it's the sign-in's own person. Else the
+        sign-in's existing bot sends its owner a code for it, naming it, so the owner confirms that bot and not
+        another one someone with the link added meanwhile. Up to three bots can wait, each with its own code; three
+        wrong codes in all end the request. Returns "done", "code", "full" or "expired"."""
         if same_person: return "done" if self._finish_add(a, bot_id, name) else "expired"
-        if a.get("pending") and a["pending"][0] != str(bot_id): return "expired"   # one bot per request: no swapping it
-        a["pending"] = (str(bot_id), name)
-        if a.get("code"): return "code"
-        a.update(code=f"{secrets.randbelow(10 ** 6):06d}", tries=0)
-        where = self.owner_tell and self.owner_tell(a["grant"], (
-            f"🔐 {a['code']} is the code to add a bot to {a['agent']} ({a['host']}). Type it on the Switchboard page "
-            f"only if you're adding a bot yourself right now."))
-        if not where: a["status"] = "expired"; return "expired"
-        a["where"] = where
+        if any(c[0] == str(bot_id) for c in a["cands"].values()): return "code"
+        if len(a["cands"]) >= 3: return "full"
+        code = f"{secrets.randbelow(10 ** 6):06d}"
+        while code in a["cands"]: code = f"{secrets.randbelow(10 ** 6):06d}"
+        label = self.bot_label(bot_id, name) if self.bot_label else str(name)
+        tag = None
+        if str(bot_id).startswith("wa"):   # no name to know it by: a tag, shown on the page where its key was pasted
+            tag = " ".join(secrets.choice(self.TAG_WORDS) for _ in range(2)); label += f' tagged "{tag}"' 
+        if not (self.owner_tell and self.owner_tell(a["grant"], (
+                f"🔐 {code} adds {label} to {a['agent']} ({a['host']}). Type it on the Switchboard page only if that's the "
+                f"one you just added. Not yours? Ignore this message."))):
+            return "expired"
+        a["cands"][code] = (str(bot_id), name, tag)
         self.step(a["owner"], "sent an add code")
         return "code"
 
     def add_code(self, rid, code):
-        """The page sends the code: "done", "wrong" or "expired"."""
-        a = self._any(rid)
-        if not a or not a.get("pending") or not a.get("code"): return "expired"
-        if not secrets.compare_digest(str(code or "").strip().encode(), a["code"].encode()):
-            a["tries"] += 1
-            if a["tries"] >= 3: a["status"] = "expired"; return "expired"
-            return "wrong"
-        bid, name = a["pending"]
-        if not self._finish_add(a, bid, name): return "expired"
+        """The page sends a code: "done", "wrong" or "expired"."""
+        with self._add_lock:   # tries are counted one at a time: parallel guesses don't get past three
+            a = self._any(rid)
+            if not a or not a["cands"]: return "expired"
+            hit = next((c for k, c in a["cands"].items() if secrets.compare_digest(k.encode(), str(code).strip().encode())), None)
+            if not hit:
+                a["tries"] += 1
+                if a["tries"] >= 3: a["status"] = "expired"; return "expired"
+                return "wrong"
+            bid, name, _ = hit
+            if not self._finish_add(a, bid, name): return "expired"
         if self.on_connected: self.on_connected(bid, a["agent"])
         return "done"
 
     def _add_menu(self, rid, uid, chat):
         """/start add_<request>: the Telegram half of /add, the same menu as at sign-in: one of their bots, or a new one."""
-        a = self._any(rid)
-        if not a or a["user"] not in (None, uid) or a.get("pending"):
-            return self.tell(chat, "This request has expired. Ask your agent again.", what="add expired")
-        a["user"], agent, have = uid, a["agent"], set(self.grant_bots(a["grant"]))
+        a = self._any(rid)   # opening it claims nothing: several people may hold the link, and only a code decides
+        if not a: return self.tell(chat, "This request has expired. Ask your agent again.", what="add expired")
+        if uid not in a["openers"]: a["openers"].append(uid)
+        agent, have = a["agent"], set(self.grant_bots(a["grant"]))
         new = self.create_link(a["bot_name"]); a["suggested"] = new.split("/")[-1].split("?")[0].lower()
         reuse = [(b, n) for b, n in self.bots_for(uid) if b not in have and self.agent_of(b) in (None, agent)]
         rows = [[{"text": f"✅ Use @{n}", "callback_data": f"ad:{rid}:{b}"}] for b, n in reuse]
@@ -472,13 +499,15 @@ class OAuth:
 
     def _add_said(self, a, st, name):
         if st == "done": return f"✅ {a['agent']} is connected to @{name}. Go back to {a['agent']} to finish."
-        if st == "code": return f"Last step: type on the Switchboard page the code {a.get('where') or 'your bot'} just sent you."
+        if st == "code": return (f"Last step: the bot already connected to {a['agent']} just sent its owner a code for "
+                                 f"@{name}. Type it on the Switchboard page.")
+        if st == "full": return "Too many bots are waiting for this request. Ask your agent again."
         return "This request has expired. Ask your agent again."
 
     def _add_picked(self, cq, uid, rest):
         rid, _, bid = rest.partition(":")
         a, msg = self._any(rid), cq.get("message") or {}
-        if not (a and a["user"] == uid and not a.get("pending")):
+        if not (a and uid in a["openers"]):
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired. Ask your agent again."); return
         mine = dict(self.bots_for(uid))
         if bid not in mine or self.agent_of(bid) not in (None, a["agent"]):
@@ -499,7 +528,7 @@ class OAuth:
         None (expired, another agent's, or the request already has its bot)."""
         a = self._any(rid)
         if not a or a["agent"] == "Muse" or self.agent_of(tenant) not in (None, a["agent"]): return None
-        return "code" if self._add_ready(a, str(tenant), str(tenant), same_person=False) == "code" else None
+        return "code" if self._add_ready(a, str(tenant), str(tenant), same_person=False) == "code" else None   # "full": no
 
     def add_state(self, rid, grant_id):
         """A request start_add made for this grant: {"status": "waiting"|"done"|"expired", "bot"}, or None."""
@@ -532,8 +561,8 @@ class OAuth:
         """A bot was just created by uid: if an agent is waiting for a new bot from this person, it joins that grant.
         The request whose suggested username it kept wins, else the newest. Returns the agent, else None."""
         now, uid = time.time(), str(uid)
-        waiting = [a for a in self.adds.values() if a["kind"] in ("new", "pick", "any") and a["status"] == "waiting" and a["user"] == uid
-                   and a["exp"] > now and not a.get("pending")]
+        waiting = [a for a in self.adds.values() if a["kind"] in ("new", "pick", "any") and a["status"] == "waiting" and a["exp"] > now
+                   and (uid in a["openers"] if a["kind"] == "any" else a["user"] == uid)]
         if not waiting: return None
         a = next((a for a in waiting if a["suggested"] == str(username or "").lower()), max(waiting, key=lambda a: a["exp"]))
         if a["kind"] == "any":   # /add's Telegram half: at once for the sign-in's own user, else after the code
