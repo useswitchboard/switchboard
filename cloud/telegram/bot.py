@@ -177,8 +177,8 @@ class TelegramBot(Bot):
         pictures are generated (Claude's), which start() can't know before set_agent names the agent."""
         want = bool(self.R.identity.generates_avatars())
         if not force and want == self._menu_avatars: return
-        try: self.R.handler.set_commands(); self._menu_avatars = want
-        except Exception as e: self.log("commands failed:", type(e).__name__)
+        if self.R.handler.set_commands(): self._menu_avatars = want   # only once Telegram took it: else the next call tries again
+        else: self.log("commands not set: tried again at the next set_agent")
 
     def _upload_photo(self, data):
         """setMyProfilePhoto with the picture as it is (relay's set_avatar would fit it to a black circle)."""

@@ -573,7 +573,9 @@ def set_commands():
     """Register command menus (Telegram's / autocomplete):
     - private chats: just /start until someone claims the bot, then the DM commands (without /start)
     - every group: /help for everyone
-    - for the owner and co-owners in each known group: the full owner command list"""
+    - for the owner and co-owners in each known group: the full owner command list
+    Returns whether Telegram took the private-chat menu (the one that changes with the agent)."""
+    sent = False
     try:
         a = load()
         if a.get("owner") or a.get("allowFrom"):
@@ -582,7 +584,8 @@ def set_commands():
                     {"command": "status", "description": "Who answers this chat"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if generates_avatars() else [])
         else:   # unclaimed bot: the first /start makes its sender the owner
             cmds = [{"command": "start", "description": "Claim this bot as its owner"}]
-        call("setMyCommands", commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))
+        r = call("setMyCommands", commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))
+        sent = bool(isinstance(r, dict) and r.get("ok"))
         call("setMyCommands", commands=json.dumps([{"command": "help", "description": "What I can do"},
                                                    {"command": "send", "description": "Message me (works with privacy mode on)"}]), scope=json.dumps({"type": "all_group_chats"}))
         owner_cmds = [{"command": "refreshgroup", "description": "New group photo + description from the chat"},
@@ -599,3 +602,4 @@ def set_commands():
                 try: call("setMyCommands", commands=json.dumps(owner_cmds), scope=json.dumps({"type": "chat_member", "chat_id": int(gid), "user_id": int(uid)}))
                 except Exception: pass
     except Exception: pass
+    return sent

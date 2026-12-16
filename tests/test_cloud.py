@@ -30,6 +30,9 @@ class FakeH(BaseHTTPRequestHandler):
         p = {} if self.headers.get("Content-Type", "").startswith("multipart/") else {k: v[0] for k, v in parse_qs(body.decode()).items()}
         with self.server.lock: self.server.calls.append((bot, method, p)); self.server.mid += 1; mid = self.server.mid
         res = True
+        if method in getattr(self.server, "refuse", ()):   # a test makes Telegram turn this method down
+            out = json.dumps({"ok": False, "error_code": 429, "description": "Too Many Requests"}).encode()
+            self.send_response(429); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
         if method == "getManagedBotToken" and p["user_id"] in self.server.deleted:
             out = json.dumps({"ok": False, "error_code": 403, "description": "Forbidden: user is deactivated"}).encode()
             self.send_response(403); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
@@ -190,8 +193,10 @@ def _run():
     t1 = app.BOTS["2001"]
     n = len(dm_menu()); t1.set_agent("Claude")   # the same agent again (a setup retried): the menu isn't sent again
     assert len(dm_menu()) == n, dm_menu()
-    t1.set_agent("Claude Duet")   # Duet's own picture: no /newavatar; back to Claude, once its own picture is back: there again
-    assert not any(c["command"] == "newavatar" for c in dm_menu()[-1])
+    tg.refuse = {"setMyCommands"}; t1.set_agent("Claude Duet"); tg.refuse = set()   # Telegram turned the menu down
+    n = len(dm_menu()); t1.set_agent("Claude Duet")   # so it's sent again. Duet's own picture: no /newavatar; Claude: there again
+    assert len(dm_menu()) > n, "a refused menu wasn't sent again"
+    assert not any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
     t1.set_agent("Claude")
     assert any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
     # approving the sign-in names the bot after its agent and sets its picture
