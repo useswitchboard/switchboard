@@ -191,16 +191,19 @@ def _run():
     dm_menu = lambda: [json.loads(p["commands"]) for p in tg.by("2001", "setMyCommands") if "all_private_chats" in p.get("scope", "")]
     _until(lambda: any(c["command"] == "newavatar" for c in dm_menu()[-1]))
     t1 = app.BOTS["2001"]
-    n = len(dm_menu()); t1.set_agent("Claude")   # the same agent again (a setup retried): the menu isn't sent again
+    last = lambda: tg.by("2001", "setMyCommands")
+    n = len(dm_menu()); t1.set_agent("Claude"); time.sleep(0.5)   # the same agent again (a setup retried): not sent again
     assert len(dm_menu()) == n, dm_menu()
-    tg.refuse = {"setMyCommands"}; t1.set_agent("Claude Duet"); tg.refuse = set()   # Telegram turned the menu down
+    # an agent change sends the menu in the background (never on the setup's path). Telegram turns it down once:
+    tg.refuse = {"setMyCommands"}; k = len(last()); t1.set_agent("Claude Duet"); _until(lambda: len(last()) > k); time.sleep(0.2)
+    tg.refuse = set()
     n = len(dm_menu()); t1._housekeeping()   # so the 30-second loop sends it again, without another sign-in
-    assert len(dm_menu()) > n, "a refused menu wasn't sent again"   # Duet's own picture: no /newavatar; Claude: there again
+    assert len(dm_menu()) > n, "a refused menu wasn't sent again"
+    assert not any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]   # Duet's own picture: no /newavatar
     n = len(dm_menu()); t1._housekeeping(); assert len(dm_menu()) == n   # taken: the loop makes no call
-    assert not any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
-    k = len(tg.by("2001", "setMyCommands")); t1.set_agent("Claude")
-    assert any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
-    assert all("all_private_chats" in p.get("scope", "") for p in tg.by("2001", "setMyCommands")[k:])   # the group menus don't change
+    k = len(last()); t1.set_agent("Claude")   # back to Claude: there again, and only the private-chat menu is sent
+    _until(lambda: dm_menu() and any(c["command"] == "newavatar" for c in dm_menu()[-1]))
+    assert all("all_private_chats" in p.get("scope", "") for p in last()[k:])
     # a restart (a deploy): the first menu the bot sends is already its agent's, never one without /newavatar
     n = len(dm_menu()); t1.stop(); app.BOTS.pop("2001")
     t1 = app.start_telegram_bot("2001")

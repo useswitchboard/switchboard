@@ -154,7 +154,8 @@ class TelegramBot(Bot):
                         except OSError: pass
                 I.setup_identity(a, force=True)
                 a = self.R.access.load(); a["identity_platform"] = plat; self.R.access.save(a)
-        if self.username: self._refresh_menu()   # started: its menu may predate this agent (or its picture handlers)
+        if self.username:   # started: its menu may predate this agent. Off the setup's path: a slow Bot API call can't delay it
+            threading.Thread(target=self._refresh_menu, daemon=True).start()
         if changed: self.log("identity set for", agent)
 
     def _use_agent(self, agent):
