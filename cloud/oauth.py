@@ -433,8 +433,12 @@ class OAuth:
         self._link_code(a, bid, mine[bid], (msg.get("chat") or {}).get("id") or uid)
 
     def _link_code(self, a, bot_id, name, chat):
-        """The bot is picked: the sign-in's WhatsApp agent sends its owner a code, to type in the manager bot."""
-        a.update(code=f"{secrets.randbelow(10 ** 6):06d}", tries=0, pending=(str(bot_id), name))
+        """The bot is picked: the sign-in's WhatsApp agent sends its owner a code, to type in the manager bot. One code
+        per request, and its three tries never reset: picking again only changes the bot."""
+        a["pending"] = (str(bot_id), name)
+        if a.get("code"):
+            return self.tell(chat, "Type the 6-digit code your WhatsApp agent sent you.", what="link code")
+        a.update(code=f"{secrets.randbelow(10 ** 6):06d}", tries=0)
         text = (f"🔐 {a['code']} is the code to link your Telegram to {a['agent']} ({a['host']}). Type it in Telegram, "
                 f"in Switchboard's manager bot, only if you're linking your own Telegram account right now.")
         if not (self.wa_tell and self.wa_tell(a["grant"], text)):
@@ -487,19 +491,23 @@ class OAuth:
         if not self.wa_add_open(rid): return None
         a = self.adds[rid]
         if self.agent_of(tenant) not in (None, a["agent"]): return None
+        if a.get("tenant") not in (None, str(tenant)): return None   # one agent per request: a second paste can't swap it
         uid = self.tg_user((self._load().get("grants") or {}).get(a["grant"]))
         if not uid: a["status"] = "expired"; return None
+        if a.get("tenant"): return "confirm"   # the same agent again: already asked
         a["tenant"] = str(tenant)
-        self.tell(uid, f"Connect a WhatsApp agent to the {a['agent']} app at {a['host']}? It gets full control of the "
+        r = self.tell(uid, f"Connect a WhatsApp agent to the {a['agent']} app at {a['host']}? It gets full control of the "
                        f"agent.\n\nOnly if you just asked {a['agent']} for this and pasted its key yourself.", what="wa add confirm",
-                  reply_markup={"inline_keyboard": [[{"text": "✅ Connect the WhatsApp agent", "callback_data": f"wc:{rid}"}]]})
+                  reply_markup={"inline_keyboard": [[{"text": "✅ Connect the WhatsApp agent", "callback_data": f"wc:{rid}:{tenant}"}]]})
+        if not r.get("ok"): a["status"] = "expired"; return None   # never started the manager bot: nobody to confirm
         return "confirm"
 
-    def _wa_confirmed(self, cq, uid, rid):
+    def _wa_confirmed(self, cq, uid, rest):
+        rid, _, tenant = rest.partition(":")
         a, msg = self.adds.get(rid), cq.get("message") or {}
         g = (self._load().get("grants") or {}).get(a["grant"]) if a else None
-        if not (a and a["kind"] == "wa" and a.get("tenant") and a["status"] == "waiting" and a["exp"] > time.time()
-                and self.tg_user(g) == uid):
+        if not (a and a["kind"] == "wa" and a.get("tenant") and a["tenant"] == tenant and a["status"] == "waiting"
+                and a["exp"] > time.time() and self.tg_user(g) == uid):
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired. Ask your agent again."); return
         self._tg("answerCallbackQuery", callback_query_id=cq["id"])
         if not self._finish_add(a, a["tenant"], a["tenant"]): return
@@ -528,6 +536,7 @@ class OAuth:
         return max(done)[1] if done else None
 
     def _finish_add(self, a, bot_id, name):
+        if self.agent_of(bot_id) not in (None, a["agent"]): a["status"] = "expired"; return False   # taken meanwhile
         if a["kind"] == "link":   # the Telegram user joins the WhatsApp sign-in only with a bot picked or created
             linked = (self._load().get("grants", {}).get(a["grant"]) or {}).get("telegram")
             if linked not in (None, a["user"]): a["status"] = "expired"; return False

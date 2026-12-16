@@ -350,6 +350,11 @@ class TestOneSignInBothApps(unittest.TestCase):
         ask = next(m for m in h.tg.by("1000", "sendMessage") if "Connect a WhatsApp agent" in (m.get("text") or ""))
         self.assertEqual(str(ask["chat_id"]), "61")   # asked in the sign-in's own Telegram
         data = json.loads(ask["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
+        self.assertTrue(data.endswith(":wa779"))   # the button names the agent it confirms
+        other = wa.agent(785, name="Xo")   # a second paste of the same link can't swap in another agent
+        self.connect_wa(other, {"add": req["request"]}, expect=("expired",))
+        self.tap(61, data.rsplit(":", 1)[0] + ":wa785"); time.sleep(0.5)
+        self.assertIsNone(h.app.AUTH.agent_of("wa785"))
         self.tap(99, data)   # someone else can't confirm it
         time.sleep(0.5); self.assertTrue(h.tool(tok, "add_bot", request=req["request"]).startswith("WAITING"))
         self.tap(61, data)
@@ -443,7 +448,12 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.mgr({"update_id": 300, "managed_bot": {"user": {"id": 65}, "bot": {"id": 5005, "username": "bot5005"}}})
         code = self.code_sent(key)
         wrong = "000000" if code != "000000" else "111111"
-        for _ in range(3): self.say_mgr(65, wrong)
+        for _ in range(2): self.say_mgr(65, wrong)
+        self.mgr({"update_id": 301, "managed_bot": {"user": {"id": 65}, "bot": {"id": 5006, "username": "bot5006"}}})
+        time.sleep(0.5)   # picking again sends no new code and keeps the count
+        import re
+        self.assertEqual(sum(1 for x in h.texts(key) if "code to link" in x), 1)
+        self.say_mgr(65, wrong)
         import test_cloud as T
         T._until(lambda: any("has expired" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage") if str(m.get("chat_id")) == "65"))
         self.say_mgr(65, code)   # too late, even with the right code

@@ -701,7 +701,7 @@ class H(BaseHTTPRequestHandler):
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": pv_out, "capabilities": {"tools": {}, **({"events": {}} if platform == "chatgpt" else {})},
                 "serverInfo": server_info(),
-                "instructions": grokbot.INSTRUCTIONS if platform == "grokbot" else instructions(platform, guides.layers_on(grant["user"]))}},
+                "instructions": grokbot.INSTRUCTIONS if platform == "grokbot" else instructions(platform, guides.layers_on_grant(grant))}},
                 {"Mcp-Session-Id": sid})
         if method == "ping": return self._json({"jsonrpc": "2.0", "id": mid, "result": {}})
         if method == "tools/list":
@@ -709,7 +709,7 @@ class H(BaseHTTPRequestHandler):
             if not t: return self._send(503, b'{"error":"no bot running"}')
             user = grant["user"]
             tools = t.tools(platform, agent_of(platform, self.headers), True, bots.grant_app(AUTH, grant)) \
-                if guides.layers_on(user) else t.tools(platform)
+                if guides.layers_on_grant(grant) else t.tools(platform)
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": analytics.with_model_arg(tools)}})
         if method == "tools/call": return self.call(grant, mid, p, platform)
         if platform == "chatgpt" and method in ("events/list", "events/subscribe", "events/unsubscribe"):
@@ -908,7 +908,7 @@ class Account:
         agent = bots.AGENT_OF_PLATFORM.get(platform, "Claude")
         if name == "bots": return bots.list_bots(AUTH, self.grant, dict(BOTS), args.get("session_id"), agent=agent)
         out = bots.add_bot(AUTH, self.grant, dict(BOTS), ping, bot=args.get("bot"), request=args.get("request"),
-                          agent=args.get("agent"), app=args.get("app"), layered=guides.layers_on(self.grant["user"]))
+                          agent=args.get("agent"), app=args.get("app"), layered=guides.layers_on_grant(self.grant))
         if out.startswith("ADDED"): persist.save_now("cloud")
         return out
 

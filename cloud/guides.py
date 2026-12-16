@@ -129,6 +129,16 @@ def layers_on(user):
     return v == "all" or str(user or "") in {x.strip() for x in v.split(",") if x.strip()}
 
 
+def layers_any():
+    """CLOUD_LAYERS is set at all: checked first, so with it off nothing else is looked up."""
+    return (os.environ.get("CLOUD_LAYERS") or "").strip() not in ("", "off")
+
+
+def layers_on_grant(grant):
+    """A sign-in is layered when its user, or the Telegram user linked to it, is covered."""
+    return layers_any() and (layers_on((grant or {}).get("user")) or layers_on((grant or {}).get("telegram")))
+
+
 def app_of(user):
     """The messaging app a sign-in is in: a Telegram user's id is numeric, a WhatsApp sign-in's isn't."""
     return "telegram" if str(user or "").isdigit() else "whatsapp"

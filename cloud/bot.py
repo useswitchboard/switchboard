@@ -1039,6 +1039,7 @@ class Bot:
     def layers_on(self):
         """CLOUD_LAYERS covers this bot: its owner, or a sign-in that holds it (the key tools/list checks), so a
         session that reads layered guides also gets its bot's APP block (cloud/guides.py)."""
+        if not guides.layers_any(): return False   # off: no file reads on every batch
         return guides.layers_on(self.owner() or self.creator_fn()) or any(guides.layers_on(u) for u in self.grant_users_fn())
 
     def describe(self, e):
