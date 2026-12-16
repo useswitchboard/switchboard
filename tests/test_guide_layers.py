@@ -316,10 +316,6 @@ class TestOneSignInBothApps(unittest.TestCase):
         import test_cloud_whatsapp as W
         return W.wait(lambda: self.wa_codes(key).get(label))
 
-    def tg_code(self, bot, label):
-        import test_cloud_whatsapp as W
-        return W.wait(lambda: self.tg_codes(bot).get(label))
-
     def say_mgr(self, uid, text, n=[100]):
         n[0] += 1
         self.mgr({"update_id": n[0], "message": {"chat": {"id": uid, "type": "private"}, "from": {"id": uid}, "text": text}})
@@ -594,7 +590,7 @@ class TestNoDefaults(unittest.TestCase):
         with open(os.path.join(d, "oauth.json"), "w") as f:
             json.dump({"clients": {}, "creators": {}, "tokens": {"h": {"kind": "access", "user": "5", "grant": "g1", "exp": 9e9}},
                        "grants": {"g1": {"user": "5", "bots": ["123"]}, "g2": {"user": "user:9", "platform": "chatgpt", "bots": ["wa77"]}}}, f)
-        A = OAuth(d, "https://cloud.test", lambda: {}, lambda *a: None)
+        OAuth(d, "https://cloud.test", lambda: {}, lambda *a: None)   # loading the records migrates them
         stored = json.load(open(os.path.join(d, "oauth.json")))
         self.assertEqual(stored["tokens"]["h"]["platform"], "claude")
         self.assertEqual((stored["grants"]["g1"]["platform"], stored["grants"]["g1"]["app"]), ("claude", "telegram"))

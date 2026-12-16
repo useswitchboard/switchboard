@@ -1,10 +1,11 @@
 """The Telegram Bot API: calls, uploads, replies (Markdown, buttons, files, effects), edits, reactions,
 images, forum topics, and the typing indicator / Thinking… placeholder."""
-import json, os, random, re, sys, threading, time, urllib.parse, urllib.request
+import json, os, random, re, sys, time, urllib.parse, urllib.request
 
 from ..config import API, BASE, CTX, EFFECTS, STATE, TIME_SCALE, TOKEN, TYP
 from ..format import hard_breaks, normalize
-from ..replies import (MAYBE_TTL, QUOTE, STOPPED, _QLOCK, _key, _maybe_load, _pending, _quotes, _quotes_save, _stop_ttl, _touch, _ttl, clear_quotes, clear_stopped, extract_files, late, mark_stopped, queue_quote, square_image, stopped_at, take_quote)  # noqa: F401 (shared by every app)
+from ..replies import (QUOTE, STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401 (shared by every app)
+                       extract_files, late, mark_stopped, queue_quote, square_image, stopped_at, take_quote)
 
 
 def call(method, **p):

@@ -787,7 +787,6 @@ class H(BaseHTTPRequestHandler):
         if method == "tools/list":
             t = _any_bot()
             if not t: return self._send(503, b'{"error":"no bot running"}')
-            user = grant["user"]
             tools = t.tools(platform, agent_of(platform, self.headers), True, bots.grant_app(AUTH, grant)) \
                 if guides.layers_on_grant(grant) else t.tools(platform)
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": analytics.with_model_arg(tools)}})
