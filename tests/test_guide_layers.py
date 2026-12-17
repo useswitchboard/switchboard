@@ -227,6 +227,20 @@ class TestLayeredConnector(unittest.TestCase):
         self.assertNotIn("MCP_TOOL_TIMEOUT", head)   # the environment card is in router_setup's result now
         for sid in ('"session_id": "duet", "agent": "duet"', '"dot"', "get_session"): self.assertIn(sid, head)
         self.assertIn("SB cloud https://cloud.test", short)   # Muse's prompt still runs to the end of the page
+        self.assertNotIn("<!--", short)   # the files' notes for editors are never served
+
+    def test_setup_page_from_agent_files(self):
+        from server.connector import setup_page
+        page = setup_page.layered()
+        for agent in setup_page.AGENTS:   # every agent has its file, and its bullet is on the page, in order
+            got = setup_page.parts(agent)
+            self.assertIn("AGENTS", got, agent); self.assertIn(got["AGENTS"], page)
+        order = [page.index(setup_page.parts(a)["AGENTS"]) for a in setup_page.AGENTS]
+        self.assertEqual(order, sorted(order))
+        hosts = [a for a in setup_page.AGENTS if "CONNECTORS" in setup_page.parts(a)]
+        self.assertEqual(hosts, ["claude", "chatgpt", "grokbot"])   # the agents that host a connector
+        self.assertNotIn("{{AGENTS}}", page); self.assertNotIn("{{CONNECTORS}}", page); self.assertNotIn("{{PAGES}}", page)
+        self.assertTrue(page.rstrip().endswith("{{MUSE_SETUP}}"))
 
     def test_environment_card_moves_to_router_setup(self):
         os.environ["CLOUD_LAYERS"] = str(test_cloud_bots_user())

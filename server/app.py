@@ -39,7 +39,7 @@ from server.agents import grokbot  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
-from server.connector import guides, mcp_events as events, prompts  # noqa: E402
+from server.connector import guides, mcp_events as events, prompts, setup_page  # noqa: E402
 from server.storage import keybox, persist  # noqa: E402
 
 BASE = os.environ.get("CLOUD_STATE_DIR", "/tmp/switchboard-state")
@@ -78,8 +78,9 @@ _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 STATIC = {f: open(os.path.join(_STATIC_DIR, f), "rb").read() for f in os.listdir(_STATIC_DIR) if f.endswith((".svg", ".woff2", ".js", ".css"))}
 ICON = open(os.path.join(_STATIC_DIR, "switchboard.png"), "rb").read()   # switchboard.svg at 256 px: the connector's icon
 SETUP_MD = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "connector", "SETUP.md"), encoding="utf-8").read()   # served at /setup.md
-# The short setup page (agent/app layers): served at /setup.md once CLOUD_LAYERS is "all", and before that with ?layers=1
-SETUP_LAYERED_MD = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "connector", "SETUP_LAYERED.md"), encoding="utf-8").read()
+# The short setup page (agent/app layers): served at /setup.md once CLOUD_LAYERS is "all", and before that with ?layers=1.
+# connector/SETUP_LAYERED.md plus each agent's server/agents/<agent>/SETUP.md (connector/setup_page.py).
+SETUP_LAYERED_MD = setup_page.layered()
 MAX_BODY = 32 * 1024 * 1024   # a Muse file upload (20 MB, base64) fits: only for a signed-in Muse (/muse/<cmd>)
 SMALL_BODY = 1024 * 1024      # every other request: sign-in, webhooks, MCP calls
 SOCKET_TIMEOUT = float(os.environ.get("CLOUD_SOCKET_TIMEOUT", "30"))   # a connection that sends nothing this long is closed

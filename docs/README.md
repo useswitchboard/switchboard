@@ -20,17 +20,18 @@ server/             the server: every bot runs here, one process (see server/ARC
     telegram/ whatsapp/   api.py (its API) · handler.py (messages in, events out) · bot.py (a bot on the cloud)
     access.py · events.py · replies.py · format.py · identity.py · share.py   what every app shares
   agents/           the agent platforms (see server/agents/README.md); avatar.py loads each one's avatar
-    claude/         ARCHITECTURE.md · avatar.py (pixel mascot) · wait.py
-    duet/           ARCHITECTURE.md
-    chatgpt/        ARCHITECTURE.md (Work chats: woken by MCP events; what Codex and Dot share with them)
-    codex/          ARCHITECTURE.md (Codex threads in ChatGPT: loop in their turn)
-    dot/            ARCHITECTURE.md (ChatGPT's Dot: woken by MCP events, with its own name and picture)
-    grokbot/        ARCHITECTURE.md · the adapter · prompts/ · sink.py (avatar: the Bot's own picture)
-    muse/           ARCHITECTURE.md · the adapter · sb.py · prompts/ · sink.py, spool.py, cli.py
+    claude/         ARCHITECTURE.md · SETUP.md · avatar.py (pixel mascot) · wait.py
+    duet/           ARCHITECTURE.md · SETUP.md
+    chatgpt/        ARCHITECTURE.md · SETUP.md (Work chats: woken by MCP events)
+    codex/          ARCHITECTURE.md · SETUP.md (Codex threads in ChatGPT: loop in their turn)
+    dot/            ARCHITECTURE.md · SETUP.md (ChatGPT's Dot: woken by MCP events, with its own name and picture)
+    grokbot/        ARCHITECTURE.md · SETUP.md · the adapter · prompts/ · sink.py (avatar: the Bot's own picture)
+    muse/           ARCHITECTURE.md · SETUP.md · the adapter · sb.py · prompts/ · sink.py, spool.py, cli.py
   connector/        what the agents call over MCP
     tools.py        the tools: replies for every platform, and the session's setup; the event inbox
     router.py · history.py   the bot's one session: the ANSWER block for a batch of events, and each chat's history
     guides.py · prompts.py · templates/ · SETUP.md   tool descriptions, prompt templates, the setup page
+    SETUP_LAYERED.md · setup_page.py                 the short setup page, with each agent's agents/<agent>/SETUP.md
     mcp_events.py · local.py   ChatGPT's MCP event wake-ups; the tools as a local stdio server
   storage/          state.py (routing state) · persist.py (Postgres snapshots) · keybox.py (encrypted keys)
   account/          oauth.py (sign-in) · bots.py (which bots a connector runs)

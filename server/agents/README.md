@@ -5,6 +5,7 @@ Switchboard is hosted: one server (`server/`) runs every bot on the shared [rela
 ```
 server/agents/<id>/
   ARCHITECTURE.md    how it's wired: a diagram, the components, and the session model
+  SETUP.md           its lines on the short setup page: "## Which agent" (its bullet), "## Connector" if it hosts one, "## Page" for a section of its own
   __init__.py        optional: the adapter, a class each bot creates (Grok Bot, Muse)
   prompts/           optional: the platform's prompt templates, rendered by server/connector/prompts.py
   avatar.py          optional: the bot's generated avatar, avatar(seed=None, size=512) -> PNG bytes
@@ -37,6 +38,6 @@ Every platform plugs into the same relay, so a new agent needs a small adapter i
 3. **Keep sessions per conversation.** Key = `<chat_id>` or `<chat_id>:<thread_id>`. Support the `command` events `new` (fresh context), `stop` (cancel work) and `status` (list sessions).
 4. **Reply** with the relay's `send` tool (Markdown, `BUTTONS:`, `APPROVAL`, `EFFECT:` and `FILE:` blocks), and `progress` for long tasks. List the tools your agent gets in `Bot.tools()`. If your agent can't use MCP, give it commands over HTTP, like Muse's `POST /muse/<command>`.
 5. **Identity.** Add your platform's display name to `PLATFORM_NAMES` in `server/apps/identity.py`, and the agent to `AGENT_PLATFORM` in `server/bot.py`. Add `server/agents/<id>/avatar.py` with `avatar(seed=None, size=512)` returning PNG bytes, using the PNG helpers in `server/agents/avatar.py`, and keep it dependency-free. Without a generator, the bot shows a picture the adapter gives it (Grok Bot's mark, a Muse's own picture) and has no `/newavatar`.
-6. **Prompts and docs.** Put each prompt in `server/agents/<id>/prompts/` as a template (`server/connector/prompts.py` renders it; include `format_rules` for the reply format). Add a section for your agent to `server/connector/SETUP.md`, the page agents read at `/setup.md`. Add `server/agents/<id>/ARCHITECTURE.md` (a diagram, a components table, and a session-model table like the others).
+6. **Prompts and docs.** Put each prompt in `server/agents/<id>/prompts/` as a template (`server/connector/prompts.py` renders it; include `format_rules` for the reply format). Add a section for your agent to `server/connector/SETUP.md`, the page agents read at `/setup.md`, and add `server/agents/<id>/SETUP.md` for the short page (with its id in `AGENTS` in `server/connector/setup_page.py`). Add `server/agents/<id>/ARCHITECTURE.md` (a diagram, a components table, and a session-model table like the others).
 
 Rules that every platform inherits from the relay: owner-only DMs, owner-added groups only, member rate limits, bot loop prevention, and never logging the token.

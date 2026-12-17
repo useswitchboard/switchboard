@@ -54,7 +54,7 @@ Paths are under `server/`.
 | `apps/whatsapp/bot.py`, `apps/whatsapp/onboard.py`, `storage/keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
 | `apps/whatsapp/api.py`, `apps/whatsapp/handler.py`, `apps/whatsapp/format.py` | WhatsApp's side of the relay: the Agent Platform, the long-poll loops, and Markdown into WhatsApp's. |
 | `apps/*.py` | What every app shares: access rules, where events go, replies, the bot's name and picture ([README.md](README.md)). |
-| `connector/` | What agents call over MCP: the tools, the ANSWER block, each chat's history, the tool descriptions (`guides.py`), the prompts, and the setup page an agent reads at `/setup.md` (`SETUP.md`). |
+| `connector/` | What agents call over MCP: the tools, the ANSWER block, each chat's history, the tool descriptions (`guides.py`), the prompts, and the setup page an agent reads at `/setup.md` (`SETUP.md`; the short one is `SETUP_LAYERED.md` plus each agent's `agents/<agent>/SETUP.md`, put together by `setup_page.py`). |
 | `connector/mcp_events.py` | MCP events for ChatGPT: `events/list`, `events/subscribe`, `events/unsubscribe`, signed webhook delivery of `bot.message`, subscriptions in `_cloud/events.json`; a bot that moves to another chat ends the old chat's. |
 | `account/oauth.py` | OAuth 2.1 with PKCE and dynamic client registration, "Log in with Telegram" through the manager bot, the WhatsApp sign-in code, and the manager bot's `/start` and `/mybots`. |
 | `account/bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
