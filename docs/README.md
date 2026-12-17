@@ -22,7 +22,9 @@ server/             the server: every bot runs here, one process (see server/ARC
   agents/           the agent platforms (see server/agents/README.md); avatar.py loads each one's avatar
     claude/         ARCHITECTURE.md · avatar.py (pixel mascot) · wait.py
     duet/           ARCHITECTURE.md
-    chatgpt/        ARCHITECTURE.md (Work chats, Codex threads and Dot: woken by MCP events, or Claude's loop)
+    chatgpt/        ARCHITECTURE.md (Work chats: woken by MCP events; what Codex and Dot share with them)
+    codex/          ARCHITECTURE.md (Codex threads in ChatGPT: loop in their turn)
+    dot/            ARCHITECTURE.md (ChatGPT's Dot: woken by MCP events, with its own name and picture)
     grokbot/        ARCHITECTURE.md · the adapter · prompts/ · sink.py (avatar: the Bot's own picture)
     muse/           ARCHITECTURE.md · the adapter · sb.py · prompts/ · sink.py, spool.py, cli.py
   connector/        what the agents call over MCP

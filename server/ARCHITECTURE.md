@@ -34,7 +34,7 @@ How the relay runs here:
 - It runs on the server; the agent reaches it as a remote MCP **custom connector**.
 - Telegram sends updates to the server by **webhook**, so the agent's container needs no network access.
 - The `next_events` tool is the session's waiter: it is held open, and its result wakes the session. It uses `server/agents/claude/wait.py` to turn events into `ANSWER` blocks.
-- ChatGPT (a Work chat or Dot) is woken by **MCP events** instead: it subscribes to `bot.message`, and the server POSTs a signed event to ChatGPT's webhook when messages arrive; the chat then calls `next_events`, which returns at once (`connector/mcp_events.py`, [server/agents/chatgpt/ARCHITECTURE.md](agents/chatgpt/ARCHITECTURE.md)).
+- ChatGPT (a Work chat or Dot) is woken by **MCP events** instead: it subscribes to `bot.message`, and the server POSTs a signed event to ChatGPT's webhook when messages arrive; the chat then calls `next_events`, which returns at once (`connector/mcp_events.py`, [server/agents/chatgpt/ARCHITECTURE.md](agents/chatgpt/ARCHITECTURE.md), [server/agents/dot/ARCHITECTURE.md](agents/dot/ARCHITECTURE.md)). A Codex thread can't subscribe, so it loops on `next_events` in its turn ([server/agents/codex/ARCHITECTURE.md](agents/codex/ARCHITECTURE.md)).
 - The session's rules are fixed text in the tools' descriptions (`server/connector/guides.py`), which survive compaction.
 - The manager bot gets each bot's token with `getManagedBotToken`; tokens are never stored.
 - State is in files on the server (the relay's own format), snapshotted to Postgres.
@@ -60,7 +60,7 @@ Paths are under `server/`.
 | `account/bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
 | `agents/grokbot/` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |
 | `agents/muse/` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |
-| `agents/claude/`, `agents/duet/`, `agents/chatgpt/` | How each agent is wired (`ARCHITECTURE.md`); Claude's avatar and `wait.py`, which turns new events into the ANSWER block. All agent platforms: [agents/README.md](agents/README.md). |
+| `agents/claude/`, `agents/duet/`, `agents/chatgpt/`, `agents/codex/`, `agents/dot/` | How each agent is wired (`ARCHITECTURE.md`); Claude's avatar and `wait.py`, which turns new events into the ANSWER block. All agent platforms: [agents/README.md](agents/README.md). |
 | `storage/persist.py` | Snapshots each tenant's state directory into Postgres, and restores it at boot. |
 | `storage/state.py` | Routing state files, written atomically under a lock. |
 | `connector/local.py` | The connector's tools as a local stdio MCP server, for directories that check servers that way (Glama). |
