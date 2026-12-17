@@ -563,9 +563,26 @@ def _plugin_fetch(bot_id, file_id):
         except OSError: pass
 
 
+def _plugin_profile(bot_id):
+    """A bot's display name and profile picture (bytes), as its app shows them, for plugins. WhatsApp has no API for
+    either: None, None."""
+    t = BOTS.get(bot_id)
+    if not t: raise KeyError(f"no bot {bot_id}")
+    if t.APP != "telegram": return {"name": None, "photo": None}
+    me = t.R.messenger.call("getMe").get("result") or {}
+    name = " ".join(x for x in (me.get("first_name"), me.get("last_name")) if x) or None
+    photo = None
+    got = t.R.messenger.call("getUserProfilePhotos", user_id=bot_id, limit=1).get("result")
+    sizes = (got.get("photos") or [[]])[0] if isinstance(got, dict) else []
+    if sizes:
+        size = next((s for s in sizes if (s.get("width") or 0) >= 160), sizes[-1])   # a small one is enough for an avatar
+        photo = _plugin_fetch(bot_id, size["file_id"])
+    return {"name": name, "photo": photo}
+
+
 def boot():
     # CLOUD_PLUGINS: private modules a hosted deployment adds (server/plugins.py); unset, nothing loads
-    plugins.load(os.environ.get("CLOUD_PLUGINS"), log, _plugin_bots, _plugin_fetch)
+    plugins.load(os.environ.get("CLOUD_PLUGINS"), log, _plugin_bots, _plugin_fetch, _plugin_profile)
     take_over()
     if not persist.restore(CLOUD_DIR, "cloud"):   # sign-ins and the bot list: no use running without them
         sys.exit("the cloud snapshot is sealed with another CLOUD_KEY_SECRET: set the one it was saved with")

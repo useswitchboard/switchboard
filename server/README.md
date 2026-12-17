@@ -68,6 +68,7 @@ A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>â
 | `route(prefix, fn)` | HTTP under `prefix` (like `/support/`), after every route of the server's own: `fn(req) -> (status, headers, body)` |
 | `bots()` | the running bots: `id`, `app`, `username`, `agent`, `owner` |
 | `fetch_file(bot_id, file_id)` | a file's bytes, through that bot |
+| `bot_profile(bot_id)` | `{"name", "photo"}`: the bot's display name and profile picture (bytes), from its app (WhatsApp: none) |
 
 The hooks put an item on a bounded queue and return; one thread hands it to the plugins, and a full queue drops it: delivery never waits. A plugin's exception is logged, never raised into the server. Fields are only added to this contract. Tests: `tests/test_cloud_plugins.py` (and the WhatsApp tests, which run with a plugin on).
 

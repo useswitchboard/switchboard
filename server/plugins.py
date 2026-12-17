@@ -11,6 +11,7 @@ Each module has setup(api), where api is an Api: it registers its hooks and rout
         api.route("/support/", lambda req: (200, {"Content-Type": "text/plain"}, b"hi"))   # HTTP under that prefix
         api.bots()                       # the running bots: [{"id", "app", "username", "agent", "owner"}]
         api.fetch_file(bot_id, file_id)  # a file's bytes, through that bot (a plugin never holds a token)
+        api.bot_profile(bot_id)          # {"name", "photo"}: its display name and profile picture (bytes), from the app
 
 Event kinds: "emitted" (a message delivered to the agent), "skipped" (one that wasn't, and why), "tool" (a tool call:
 name, platform, seconds, ok, and its chat when it names one), "wake" (an MCP event POSTed to ChatGPT, and its HTTP status), "log" (a bot's log line).
@@ -42,8 +43,8 @@ def _say(*a):
 class Api:
     """What a plugin's setup(api) gets. bots and fetch_file come from the server (app.py)."""
 
-    def __init__(self, bots=None, fetch_file=None):
-        self._bots, self._fetch = bots, fetch_file
+    def __init__(self, bots=None, fetch_file=None, bot_profile=None):
+        self._bots, self._fetch, self._profile = bots, fetch_file, bot_profile
 
     def on_inbound(self, fn): _inbound.append(fn)
     def on_outbound(self, fn): _outbound.append(fn)
@@ -66,8 +67,14 @@ class Api:
         if not self._fetch: raise RuntimeError("no server to fetch files through")
         return self._fetch(str(bot_id), str(file_id))
 
+    def bot_profile(self, bot_id):
+        """{"name", "photo"}: the bot's display name and its profile picture's bytes, as the app shows them (None when
+        it has none). Asks the app each time: cache it."""
+        if not self._profile: raise RuntimeError("no server to ask")
+        return self._profile(str(bot_id))
 
-def load(names, log=None, bots=None, fetch_file=None):
+
+def load(names, log=None, bots=None, fetch_file=None, bot_profile=None):
     """Load each module in names (CLOUD_PLUGINS) and run its setup(api). A module that isn't installed, or whose setup
     fails, is logged and skipped: the server starts anyway. Returns the names that loaded."""
     global ACTIVE, _q, _thread, _log, _api
@@ -78,7 +85,7 @@ def load(names, log=None, bots=None, fetch_file=None):
     # CLOUD_PLUGINS_PATH: folders to import them from (a checkout, for a local run); else they are installed packages
     for d in reversed([d for d in os.environ.get("CLOUD_PLUGINS_PATH", "").split(os.pathsep) if d.strip()]):
         if d not in sys.path: sys.path.insert(0, d)
-    _api = Api(bots, fetch_file); loaded = []
+    _api = Api(bots, fetch_file, bot_profile); loaded = []
     for name in names:
         try:
             mod = importlib.import_module(name)
