@@ -21,6 +21,10 @@ SETUP_LINK = ((os.environ.get("CLOUD_PUBLIC_URL") or "").strip().rstrip("/") + "
     if (os.environ.get("CLOUD_PUBLIC_URL") or "").strip() else HOSTED_SETUP
 
 AGENTS = ("claude_code", "duet", "codex", "dot")
+# An agent value that stands for several agents, when the caller can't tell which one it is: ChatGPT lists the tools
+# once, at sign-in, with a plain User-Agent (a Plugins page sign-in), and every chat on that connector keeps that list,
+# so it must hold both ChatGPT loops (server/app.py agent_of).
+GROUPS = {"chatgpt": ("codex", "dot")}
 APPS = ("telegram", "whatsapp")
 
 
@@ -34,7 +38,7 @@ class Part:
         self.apps = (apps,) if isinstance(apps, str) else apps
 
     def fits(self, agent=None, app=None):
-        return (agent is None or self.agents is None or agent in self.agents) and \
+        return (agent is None or self.agents is None or not set(GROUPS.get(agent, (agent,))).isdisjoint(self.agents)) and \
                (app is None or self.apps is None or app in self.apps)
 
 
@@ -43,7 +47,7 @@ def build(parts, agent=None, app=None, layered=False):
     session gets its bot's app separately (next_events', the bots tool's): with no app, app parts are left out (they
     come with each bot's router_setup result, app_rules), and the core lines that named an app are reworded
     (LAYERED_EDITS)."""
-    assert agent is None or agent in AGENTS, agent
+    assert agent is None or agent in AGENTS or agent in GROUPS, agent
     assert app is None or app in APPS, app
     text = "".join(p.text for p in parts if p.fits(agent, app) and not (layered and app is None and p.apps))
     if layered:
@@ -90,7 +94,7 @@ _CHATGPT = [("call get_session and router_setup again;", "call router_setup agai
 AGENT_EDITS = {
     "claude_code": [(_NEW_SESSION, 'start a new Claude Code session and paste the setup link there."')] + _NOT_DUET,
     "duet": [(_NEW_SESSION, 'start a new Claude Code session and paste the setup link there."')],
-    "codex": _CHATGPT, "dot": _CHATGPT,
+    "codex": _CHATGPT, "dot": _CHATGPT, "chatgpt": _CHATGPT,
 }
 
 

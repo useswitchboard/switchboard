@@ -1017,10 +1017,12 @@ SESSION_PLATFORMS = ("claude", "chatgpt")   # an agent session runs a bot and se
 
 
 def agent_of(platform, headers):
-    """Which agent calls, for its own guide (server/connector/guides.py AGENTS), or None (not known: every agent's). ChatGPT: its
-    User-Agent. Claude: X-Anthropic-Client, ClaudeCode for Claude Code (cloud sessions too), PersonalAgent for Claude
+    """Which agent calls, for its own guide (server/connector/guides.py AGENTS or GROUPS), or None (not known: every agent's).
+    ChatGPT: its User-Agent. It lists the tools once, at sign-in, and every chat on the connector keeps that list: from
+    the Plugins page the User-Agent is plain, so it gets both ChatGPT loops ("chatgpt"); from a Codex thread, "codex". Claude: X-Anthropic-Client, ClaudeCode for Claude Code (cloud sessions too), PersonalAgent for Claude
     Duet and its waker (seen 2026-12-16); claude.ai's chat and others send something else."""
-    if platform == "chatgpt": return chatgpt_kind(headers.get("User-Agent"))
+    if platform == "chatgpt":   # a Codex thread says so; a plain User-Agent may be any ChatGPT chat (guides.GROUPS)
+        return "codex" if chatgpt_kind(headers.get("User-Agent")) == "codex" else "chatgpt"
     if platform == "claude":
         return {"claudecode": "claude_code", "personalagent": "duet"}.get((headers.get("X-Anthropic-Client") or "").strip().lower())
     return None
