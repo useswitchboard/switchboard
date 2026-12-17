@@ -966,6 +966,7 @@ class H(BaseHTTPRequestHandler):
             res = {"content": [{"type": "text", "text": f"error: {tenant.describe(e)}"}], "isError": True}
         report("internal" if res.get("isError") else None)
         plugins.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),
+                      **({"chat": str(args["chat"])} if isinstance(args, dict) and args.get("chat") is not None else {}),
                       "ok": not res.get("isError"), **({"result": _result_kind(res)} if name in ("next_events", "wake_duet") else {})})
         line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": res})
         try:

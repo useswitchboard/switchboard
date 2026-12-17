@@ -39,6 +39,17 @@ class TestPluginsModule(unittest.TestCase):
         self.assertFalse(self.P.ACTIVE)
         self.assertTrue(any("no_such_plugin_here not loaded" in x for x in self.logs), self.logs)
 
+    def test_a_plugin_from_a_folder(self):
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "folder_plugin_x.py"), "w") as f: f.write("HIT = []\ndef setup(api): api.on_event(lambda *a: HIT.append(a))\n")
+        os.environ["CLOUD_PLUGINS_PATH"] = d
+        try:
+            self.assertEqual(self.P.load("folder_plugin_x"), ["folder_plugin_x"])
+            self.P.event("1", "log", {}); import folder_plugin_x
+            self.assertTrue(until(lambda: folder_plugin_x.HIT))
+        finally:
+            os.environ.pop("CLOUD_PLUGINS_PATH", None); sys.path.remove(d)
+
     def test_routes_stay_clear_of_the_servers_own(self):
         api = self.P.Api()
         for bad in ("/mcp/", "/tg/", "/muse/", "/.well-known/", "/setup/", "fake/", "/", "/x"):
@@ -131,10 +142,11 @@ class TestCloudPlugins(unittest.TestCase):
             def send_response(self, *a): pass
             def send_header(self, *a): pass
             def end_headers(self): pass
-        app.H.tool_call(Req(), t, 1, {"name": "no_such_tool", "arguments": {}}, "claude")
+        app.H.tool_call(Req(), t, 1, {"name": "no_such_tool", "arguments": {"chat": "52"}}, "claude")
         self.assertTrue(until(lambda: any(k == "tool" and d["name"] == "no_such_tool" for b, k, d in fake_plugin.EVENTS)))
         tool = next(d for b, k, d in fake_plugin.EVENTS if k == "tool")
         self.assertEqual((tool["platform"], tool["ok"]), ("claude", False)); self.assertIn("seconds", tool)
+        self.assertEqual(tool["chat"], "52")
 
         # its routes answer after the server's own; the server's paths stay the server's
         bots = json.loads(urllib.request.urlopen(f"{base}/fake/bots").read())

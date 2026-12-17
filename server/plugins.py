@@ -13,7 +13,7 @@ Each module has setup(api), where api is an Api: it registers its hooks and rout
         api.fetch_file(bot_id, file_id)  # a file's bytes, through that bot (a plugin never holds a token)
 
 Event kinds: "emitted" (a message delivered to the agent), "skipped" (one that wasn't, and why), "tool" (a tool call:
-name, seconds, ok or error), "wake" (an MCP event POSTed to ChatGPT, and its HTTP status), "log" (a bot's log line).
+name, platform, seconds, ok, and its chat when it names one), "wake" (an MCP event POSTed to ChatGPT, and its HTTP status), "log" (a bot's log line).
 
 Safety. The hooks put an item on a bounded queue and return; one thread hands it to the plugins. A full queue drops the
 item and counts it: delivery never waits for a plugin. Every call into a plugin is caught and logged, never raised into
@@ -75,6 +75,9 @@ def load(names, log=None, bots=None, fetch_file=None):
     _inbound.clear(); _outbound.clear(); _event.clear(); _routes.clear(); ACTIVE = False
     names = [n.strip() for n in (names or "").split(",") if n.strip()]
     if not names: return []
+    # CLOUD_PLUGINS_PATH: folders to import them from (a checkout, for a local run); else they are installed packages
+    for d in reversed([d for d in os.environ.get("CLOUD_PLUGINS_PATH", "").split(os.pathsep) if d.strip()]):
+        if d not in sys.path: sys.path.insert(0, d)
     _api = Api(bots, fetch_file); loaded = []
     for name in names:
         try:
