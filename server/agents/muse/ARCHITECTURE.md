@@ -5,29 +5,23 @@
 Switchboard Cloud holds the bot, receives its Telegram webhooks, and keeps the bot's lane, the event spool and each chat's history (`server/agents/muse/__init__.py`). The Muse keeps only its hooks and their workers, and a small client, `SB`, that the cloud serves. Nothing else runs on the Muse's computer: no repo, no poller, no bot token. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ```mermaid
-flowchart TB
-    tg["Telegram"]
-    subgraph cloud["Switchboard Cloud"]
-        relay["the bot's relay<br/>access · typing"]
-        sink["its sink.py<br/>/status · /new · /stop"]
-        spool["muse/q/&lt;lane&gt;/<br/>event spool + muse/history/"]
+flowchart LR
+    subgraph sb["Switchboard"]
+        spool["the bot's lane<br/>event spool + history"]
         bell["/muse-bell/&lt;bell&gt;/&lt;lane&gt;<br/>wake or silent"]
         cmds["POST /muse/&lt;command&gt;<br/>take · send · …"]
     end
     subgraph muse["The Muse"]
-        hooks["Muse hook (every 5 s)<br/>switchboard-&lt;bot&gt;, one per bot"]
-        worker["Hook workers<br/>background agent runs, silent"]
-        sb["~/switchboard-cloud/sb"]
+        hooks["Muse hook (every 5 s)<br/>switchboard-&lt;bot&gt;"]
+        worker["Hook worker<br/>a background run, silent"]
+        sbc["~/switchboard-cloud/sb"]
         gw["Muse gateway<br/>swaps the surrogate for the token"]
     end
-    tg -- "webhook" --> relay --> sink
-    sink -- "one file per event, in the bot's lane" --> spool
     hooks -- "curl" --> bell
     bell -. "reads" .-> spool
     hooks -- "wake" --> worker
-    worker -- "muse.exec SB take / send" --> sb --> gw --> cmds
+    worker -- "muse.exec SB take / send" --> sbc --> gw --> cmds
     cmds --> spool
-    cmds -- "Bot API" --> tg
 ```
 
 A Muse has its own Linux computer, a shell (`muse.exec`) and **hooks**: bash scripts under `~/hooks/scripts/` that Muse runs every few seconds. When one ends with `wake`, Muse starts a **worker**: a short background agent run with the hook's prompt, Muse's memory and its tools. Nothing outside a Muse can wake it directly (there is no inbound webhook), so the cloud writes each event to a file in its chat's lane, and each lane's hook asks the cloud's **bell** whether to wake.
@@ -57,6 +51,28 @@ A Muse has its own Linux computer, a shell (`muse.exec`) and **hooks**: bash scr
 | `server/agents/muse/sb.py` (`SB`) | the Muse, at `~/switchboard-cloud/sb`, run by the workers with `muse.exec` | Served at `<cloud>/muse/sb`, stdlib only, so it always matches the cloud. `SB cloud <url>` saves which cloud; every other command is a `POST <cloud>/muse/<command>` with the same output as `cli.py`: `take`, `send`, `progress`, `claim`, `react`, `edit`, `send-file`, `fetch-image`, `fetch-file`, `group-photo`, `group-desc`, `status`, `forget`, `bots`, `new-bot`, `hooks` (writes the bot's hook script) and `identity` (the bot's name and picture). Files go up and down in the request (20 MB at most); `fetch-image` / `fetch-file` save to `~/switchboard-cloud/files/`. Without a signed-in connection it prints `NEEDS_LOGIN`. |
 | **Hook workers** | Muse background runs, one per wake | Answer every chat of the bot, the owner's DM included, then end silently. |
 
+## The loop
+
+How a message is answered, once it runs:
+
+```mermaid
+sequenceDiagram
+    participant H as Muse hook
+    participant W as Hook worker
+    participant S as Switchboard
+    loop every 5 s
+        H->>S: GET /muse-bell/&lt;bell&gt;/&lt;lane&gt;
+        S-->>H: silent, or wake (a new event, or events waiting 5 min)
+    end
+    H->>W: wake: a worker with the hook's prompt
+    loop until NOTHING
+        W->>S: SB take
+        S-->>W: CHAT, HISTORY and EVENT lines
+        W->>S: SB send &lt;target&gt; (the reply as stdin)
+    end
+    W->>W: muse.nothing_to_do (nothing is posted in Muse)
+```
+
 ## Session model
 
 | | Claude | ChatGPT | GrokBot | Muse |
@@ -79,6 +95,26 @@ Latency: the hooks poll every 5 s, a worker starts a few seconds after a wake, t
 Muse replaces its computer from time to time (often hourly). The home folder (`~/switchboard-cloud`, `~/hooks`) survives, but processes don't. Nothing needs restarting: the cloud keeps receiving, and hooks are part of Muse itself, so they keep asking the bell. Messages that arrive meanwhile wait in the spool.
 
 ## Setup
+
+How setup goes, step by step:
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant M as Muse chat
+    participant S as Switchboard
+    P->>M: pastes the setup message
+    M->>S: curl /muse/sb → ~/switchboard-cloud/sb
+    M->>M: SB cloud &lt;url&gt;
+    M->>P: connection card (credentials.request_api_access)
+    P->>S: Connect: logs in with Telegram (the manager bot creates the bot)
+    M->>S: SB bots
+    S-->>M: BOT lines (a free bot, or SB new-bot)
+    M->>S: SB identity (avatar.png, name.txt)
+    M->>S: SB hooks
+    S-->>M: HOOK {"hook", "script_path"}
+    M->>M: hooks.add (the worker prompt), dry_run, enable
+```
 
 Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks once whether to follow a web page's instructions: say yes). That page is [server/connector/SETUP.md](../../connector/SETUP.md); its section 7 is [prompts/cloud_setup.md](prompts/cloud_setup.md), with the worker prompt ([prompts/worker.md](prompts/worker.md)) pointing `SB` at `~/switchboard-cloud/sb`. The Muse:
 

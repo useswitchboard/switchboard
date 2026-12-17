@@ -5,21 +5,19 @@
 One Telegram bot is one agent: **one Claude Code session runs a bot and answers every chat of it itself**, the owner's DM, every group and every forum topic. Switchboard Cloud runs the relay. The session is a Claude Code cloud session on the user's own subscription, and it reaches the relay through the **Switchboard connector** (a remote MCP server). Nothing is installed in the session: no repo, no `.mcp.json`, no bot token. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ```mermaid
-flowchart TB
-    tg["<img src='data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+VGVsZWdyYW08L3RpdGxlPjxwYXRoIGZpbGw9IiMyNkE1RTQiIGQ9Ik0xMS45NDQgMEExMiAxMiAwIDAgMCAwIDEyYTEyIDEyIDAgMCAwIDEyIDEyIDEyIDEyIDAgMCAwIDEyLTEyQTEyIDEyIDAgMCAwIDEyIDBhMTIgMTIgMCAwIDAtLjA1NiAwem00Ljk2MiA3LjIyNGMuMS0uMDAyLjMyMS4wMjMuNDY1LjE0YS41MDYuNTA2IDAgMCAxIC4xNzEuMzI1Yy4wMTYuMDkzLjAzNi4zMDYuMDIuNDcyLS4xOCAxLjg5OC0uOTYyIDYuNTAyLTEuMzYgOC42MjctLjE2OC45LS40OTkgMS4yMDEtLjgyIDEuMjMtLjY5Ni4wNjUtMS4yMjUtLjQ2LTEuOS0uOTAyLTEuMDU2LS42OTMtMS42NTMtMS4xMjQtMi42NzgtMS44LTEuMTg1LS43OC0uNDE3LTEuMjEuMjU4LTEuOTEuMTc3LS4xODQgMy4yNDctMi45NzcgMy4zMDctMy4yMy4wMDctLjAzMi4wMTQtLjE1LS4wNTYtLjIxMnMtLjE3NC0uMDQxLS4yNDktLjAyNGMtLjEwNi4wMjQtMS43OTMgMS4xNC01LjA2MSAzLjM0NS0uNDguMzMtLjkxMy40OS0xLjMwMi40OC0uNDI4LS4wMDgtMS4yNTItLjI0MS0xLjg2NS0uNDQtLjc1Mi0uMjQ1LTEuMzQ5LS4zNzQtMS4yOTctLjc4OS4wMjctLjIxNi4zMjUtLjQzNy44OTMtLjY2MyAzLjQ5OC0xLjUyNCA1LjgzLTIuNTI5IDYuOTk4LTMuMDE0IDMuMzMyLTEuMzg2IDQuMDI1LTEuNjI3IDQuNDc2LTEuNjM1eiIvPjwvc3ZnPg==' width='40' height='40'/><br/>Telegram"]
-    subgraph cloud["Switchboard Cloud"]
-        relay["the bot's relay<br/>access · Thinking… · format"]
-        inbox[("inbox.jsonl")]
+flowchart LR
+    subgraph sb["Switchboard"]
+        inbox[("the bot's events<br/>inbox.jsonl")]
         ne["next_events<br/>ANSWER blocks"]
+        tools["reply tools"]
     end
     subgraph cc["The user's Claude Code (their subscription)"]
         session["<img src='data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+Q2xhdWRlPC90aXRsZT48cGF0aCBkPSJNNC43MDkgMTUuOTU1bDQuNzItMi42NDcuMDgtLjIzLS4wOC0uMTI4SDkuMmwtLjc5LS4wNDgtMi42OTgtLjA3My0yLjMzOS0uMDk3LTIuMjY2LS4xMjItLjU3MS0uMTIxTDAgMTEuNzg0bC4wNTUtLjM1Mi40OC0uMzIxLjY4Ni4wNiAxLjUyLjEwMyAyLjI3OC4xNTggMS42NTIuMDk3IDIuNDQ5LjI1NWguMzg5bC4wNTUtLjE1Ny0uMTM0LS4wOTgtLjEwMy0uMDk3LTIuMzU4LTEuNTk2LTIuNTUyLTEuNjg4LTEuMzM2LS45NzItLjcyNC0uNDkxLS4zNjQtLjQ2Mi0uMTU4LTEuMDA4LjY1Ni0uNzIyLjg4MS4wNi4yMjUuMDYxLjg5My42ODYgMS45MDggMS40NzYgMi40OTEgMS44MzMuMzY1LjMwNC4xNDUtLjEwMy4wMTktLjA3My0uMTY0LS4yNzQtMS4zNTUtMi40NDYtMS40NDYtMi40OS0uNjQ0LTEuMDMyLS4xNy0uNjE5YTIuOTcgMi45NyAwIDAxLS4xMDQtLjcyOUw2LjI4My4xMzQgNi42OTYgMGwuOTk2LjEzNC40Mi4zNjQuNjIgMS40MTQgMS4wMDIgMi4yMjkgMS41NTUgMy4wMy40NTYuODk4LjI0My44MzIuMDkxLjI1NWguMTU4VjkuMDFsLjEyOC0xLjcwNi4yMzctMi4wOTUuMjMtMi42OTUuMDgtLjc2LjM3Ni0uOTEuNzQ3LS40OTIuNTg0LjI4LjQ4LjY4NS0uMDY3LjQ0NC0uMjg2IDEuODUxLS41NTkgMi45MDMtLjM2NCAxLjk0MmguMjEybC4yNDMtLjI0Mi45ODUtMS4zMDYgMS42NTItMi4wNjQuNzMtLjgyLjg1LS45MDQuNTQ3LS40MzFoMS4wMzNsLjc2IDEuMTI5LS4zNCAxLjE2Ni0xLjA2NCAxLjM0Ny0uODgxIDEuMTQyLTEuMjY0IDEuNy0uNzkgMS4zNi4wNzMuMTEuMTg4LS4wMiAyLjg1Ni0uNjA2IDEuNTQzLS4yOCAxLjg0MS0uMzE1LjgzMy4zODguMDkxLjM5NS0uMzI4LjgwNy0xLjk2OS40ODYtMi4zMDkuNDYyLTMuNDM5LjgxMy0uMDQyLjAzLjA0OS4wNjEgMS41NDkuMTQ2LjY2Mi4wMzZoMS42MjJsMy4wMi4yMjUuNzkuNTIyLjQ3NC42MzgtLjA3OS40ODUtMS4yMTUuNjItMS42NC0uMzg5LTMuODI5LS45MS0xLjMxMi0uMzI5aC0uMTgydi4xMWwxLjA5MyAxLjA2OCAyLjAwNiAxLjgxIDIuNTA5IDIuMzMuMTI3LjU3OC0uMzIyLjQ1NS0uMzQtLjA0OS0yLjIwNS0xLjY1Ny0uODUxLS43NDctMS45MjYtMS42MmgtLjEyOHYuMTdsLjQ0NC42NDkgMi4zNDUgMy41MjEuMTIyIDEuMDgtLjE3LjM1My0uNjA4LjIxMy0uNjY4LS4xMjItMS4zNzQtMS45MjUtMS40MTUtMi4xNjctMS4xNDMtMS45NDMtLjE0LjA4LS42NzQgNy4yNTQtLjMxNi4zNy0uNzI5LjI4LS42MDctLjQ2MS0uMzIyLS43NDcuMzIyLTEuNDc2LjM4OS0xLjkyNC4zMTUtMS41My4yODYtMS45LjE3LS42MzItLjAxMi0uMDQyLS4xNC4wMTgtMS40MzQgMS45NjctMi4xOCAyLjk0NS0xLjcyNiAxLjg0NS0uNDE0LjE2NC0uNzE3LS4zNy4wNjctLjY2Mi40MDEtLjU4OSAyLjM4OC0zLjAzNiAxLjQ0LTEuODgyLjkzLTEuMDg2LS4wMDYtLjE1OGgtLjA1NUw0LjEzMiAxOC41NmwtMS4xMy4xNDYtLjQ4Ny0uNDU2LjA2MS0uNzQ2LjIzMS0uMjQzIDEuOTA4LTEuMzEyLS4wMDYuMDA2eiIgZmlsbD0iI0Q5Nzc1NyIgZmlsbC1ydWxlPSJub256ZXJvIj48L3BhdGg+PC9zdmc+' width='40' height='40'/><br/>the bot's session"]
     end
-    tg -- "webhook" --> relay --> inbox --> ne
+    inbox --> ne
     session -- "next_events (long poll)" --> ne
     ne -- "ANSWER: per chat, its history and new events" --> session
-    session -- "send · progress · skip · claim" --> relay
-    relay -- replies --> tg
+    session -- "send · progress · skip · claim" --> tools
 ```
 
 Everything around the conversation is code. `next_events` batches the new events (`server/agents/claude/wait.py`) and `server/connector/router.py` turns them into an `ANSWER` block: per chat, a `CHAT` line, its recent conversation (`server/connector/history.py`) and the new `EVENT` lines. Commands (`/new`, `/stop`, `/status`) and a group's comings and goings are handled there too. The session reads the block, answers each chat with the reply tools, and calls `next_events` again. How to read and answer a block is fixed text in `next_events`' description (`ANSWER` in [server/connector/guides.py](../../connector/guides.py)), so compaction never loses it and no result carries instructions.
@@ -54,6 +52,25 @@ EVENT {"chat_id": -100123, "thread_id": 7, "group": "Team", "text": "@mybot …"
 | `MOVED` | The person moved the bot to another session; this one stops. |
 
 ## The long poll
+
+How a message is answered, once it runs:
+
+```mermaid
+sequenceDiagram
+    participant C as Claude Code session
+    participant S as Switchboard
+    loop
+        C->>S: next_events
+        Note over S: holds the call, a ping every 15 s, up to 270 s<br/>(50 s until the session reports MCP_TOOL_TIMEOUT)
+        alt new events
+            S-->>C: ANSWER block: per chat, its history and new events
+            C->>S: send · progress · skip · claim, chat by chat
+        else time's up
+            S-->>C: NO ACTIONS
+        end
+    end
+    Note over C,S: a call still running at 120 s moves to the background and the turn ends: its result wakes the session
+```
 
 The session has no background process to wake it, so `next_events` is the waiter. The call is held open (with a ping every 15 s) until events need the session. Claude Code moves a call still running at 120 s to the background and ends the turn; the call's result wakes the idle session.
 
@@ -91,6 +108,23 @@ All state lives on the server, so a new session picks up where the old one stopp
 Changes to the server's code reach every bot when the cloud is redeployed; the state is handed over to the new server (see [server/ARCHITECTURE.md](../../ARCHITECTURE.md#state)).
 
 ## Setup
+
+How setup goes, step by step:
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant C as Claude Code session
+    participant S as Switchboard
+    P->>C: pastes the setup link
+    C->>S: GET /setup.md
+    C->>P: "Add Switchboard to Claude" link
+    P->>S: Connect: signs in, picks Telegram or WhatsApp and the bot
+    C->>P: environment card (MCP_TOOL_TIMEOUT)
+    C->>S: router_setup {"session_id": get_session's id}
+    S-->>C: RUNNING @bot
+    Note over C: names itself (TITLE), then starts the loop
+```
 
 Paste `https://mcp.useswitchboard.chat/setup.md` into a Claude Code cloud session (claude.ai/code). That page is [server/connector/SETUP.md](../../connector/SETUP.md). In the same session, Claude:
 

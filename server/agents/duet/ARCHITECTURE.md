@@ -5,24 +5,23 @@
 Claude Duet is Anthropic's proactive agent. It runs on Claude, shares the Claude account's connectors (so it signs in to Switchboard like Claude does), and works in a main thread and channels. Like a Claude Code session, Duet runs one bot and answers every chat of it itself ([server/agents/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md)). What sets it apart: **Duet can't wait for messages**. So a small Claude Code session, the **waker**, waits for Telegram and wakes Duet when messages arrive.
 
 ```mermaid
-flowchart TB
-    tg["Telegram"]
-    subgraph cloud["Switchboard Cloud"]
-        relay["the bot's relay<br/>access · typing · inbox.jsonl"]
-        answer["router.answer()<br/>events per chat + history/"]
-        wake["wake_duet<br/>WAKE once per batch"]
+flowchart LR
+    subgraph sb["Switchboard"]
+        wake["wake_duet"]
+        answer["ANSWER block<br/>held for Duet"]
+        tools["reply tools"]
     end
     subgraph code["Claude Code"]
-        waker["the waker session<br/>wake_duet loop (270 s calls)"]
+        waker["the waker session"]
     end
     subgraph duet["Claude Duet"]
         main["Duet's chat"]
     end
-    tg -- "webhook" --> relay --> answer
-    waker -- "wake_duet" --> wake
-    waker -- "send_message: new Telegram messages" --> main
-    main -- "next_events (short)" --> answer
-    main -- "send · progress · skip" --> relay -- "Bot API" --> tg
+    waker -- "wake_duet (270 s calls)" --> wake
+    wake -- "WAKE" --> waker
+    waker -- "send_message: call next_events" --> main
+    main -- "next_events" --> answer
+    main -- "send · progress · skip" --> tools
 ```
 
 **Setup.** Duet follows `/setup.md` (section 6, or the Claude Duet line on the short page), or, when it can't fetch the page, the connector's own instructions, which lead to the same place: `router_setup` with `{"session_id": "duet", "agent": "duet"}`. That sets `duet` in `router.json`, points every route (the owner's DM first) at Duet itself, renames the bot Claude Duet (unless its owner named it), says "I'm ready", and replies "Duet mode is on". Everything after that is in `router_setup`'s description (`DUET` in [server/connector/guides.py](../../connector/guides.py)), so it holds when Duet never saw setup.md: Duet offers a Start card for the waker, whose first message (`SWITCHBOARD WAKER. Bot: @x. Claude Duet session: <id>.`) points it at `wake_duet`. One paste, in whatever chat the person is in, and no channel of its own: Duet never sits in a wait, so it doesn't block that chat.
@@ -34,6 +33,57 @@ flowchart TB
 **The watchdog** counts the waker's calls as listening. Without a waker (the person skipped the Start card), Duet answers whenever the person talks to it, and the watchdog allows `CLOUD_WATCHDOG_DUET_S` (75 minutes) before it tells the owner to ask Claude Duet to restart Switchboard.
 
 **Approvals.** Duet sends without asking in the owner's own DM, which the ANSWER block marks `OWNER` (in a new channel Duet can't otherwise tell that the DM's sender is the person it works for). In a group, Duet's own rules may have it show the owner the reply first: that's Duet's policy, not Switchboard's.
+
+## Setup
+
+How setup goes, step by step:
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant D as Claude Duet
+    participant S as Switchboard
+    participant W as Waker (Claude Code)
+    P->>D: pastes the setup link
+    D->>P: "Add Switchboard to Claude" link
+    P->>S: Connect: signs in, picks Telegram or WhatsApp and the bot
+    D->>S: router_setup {"session_id": "duet", "agent": "duet"}
+    S-->>D: RUNNING @bot (Duet mode on, the bot named Claude Duet)
+    D->>P: Start card for the waker
+    P->>W: Start: "SWITCHBOARD WAKER. Bot: @bot. Claude Duet session: &lt;id&gt;."
+    W->>W: finds Duet's project (resolve_project_session)
+    W->>S: wake_duet, with the project
+    Note over W: from here, the loop. The first send_message asks once (Always allow)
+```
+
+The details are above (**Setup**, **The waker**).
+
+## The loop
+
+How a message is answered, once it runs:
+
+```mermaid
+sequenceDiagram
+    participant W as Waker (Claude Code)
+    participant S as Switchboard
+    participant D as Claude Duet
+    loop
+        W->>S: wake_duet (up to 270 s)
+        alt events that need Duet
+            Note over S: builds Duet's ANSWER block and holds it
+            S-->>W: WAKE {"bot", "project"}
+            W->>D: send_message to the project's current session: "call next_events"
+            D->>S: next_events (wait_s 5)
+            S-->>D: the held ANSWER block, at once
+            D->>S: send · progress · skip
+            D->>S: next_events
+            S-->>D: NO ACTIONS (Duet ends its turn)
+        else nothing (or handled in code)
+            S-->>W: NO WAKE
+        end
+    end
+    Note over S: a block Duet hasn't fetched after 5 min: WAKE again
+```
 
 ## Measured (December 10, 2026)
 
