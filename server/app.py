@@ -459,6 +459,8 @@ def on_connected(bot_id, agent):
         if not t: return
         if agent == "Muse": t.muse.activate()
         if agent in ("Claude", "ChatGPT") and isinstance(t, TelegramBot): t.reconnect()   # a router on record: a new one is on its way
+        # Grok Bot (with layers): the person picked this bot for a Bot's sign-in, so its earlier routine is being replaced
+        if agent == "Grok Bot" and isinstance(t, TelegramBot) and guides.layers_on(t.owner()): t.reconnect()
         t.set_agent(agent)
         persist.save_now("cloud")
     threading.Thread(target=go, daemon=True).start()

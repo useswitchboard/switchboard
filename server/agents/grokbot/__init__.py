@@ -151,6 +151,7 @@ class Grok:
             g["router"] = {"url": url, "key": key, "at": int(time.time())}
             g["v"] = VERSION; held = g.pop("held_from", None); g.pop("update_sent", None)
         self._activate()
+        self.t.reconnected()   # a sign-in that picked this bot again: its new routine is this one
         self.t.log("grokbot: routine webhook set")
         if held: self._send_held()
         self.t.became_ready()

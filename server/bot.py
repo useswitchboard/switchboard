@@ -225,6 +225,7 @@ class Bot:
         "live": another router is listening (where: its claude.ai/code link, a ChatGPT chat, or "Claude Duet"); "idle": its router
         stopped listening; "free": no agent runs it yet (or a sign-in just picked it and its new router is on the way)."""
         if self.agent and self.agent not in SESSION_AGENTS:
+            if self.reconnecting(): return "free", self.agent   # a sign-in picked it again: its new routine is on the way
             return ("live" if self.ready() else "free"), self.agent
         sid = self.R.router.config_().get("session_id")
         if not sid or self.reconnecting(): return "free", None
@@ -256,7 +257,13 @@ class Bot:
         agent is reconnecting; the old router isn't watched; and setup ends with "I'm ready" again."""
         st = self.R.state
         sid = self.R.router.config_().get("session_id")
-        if not sid: return
+        if not sid:
+            if not self.grok.active(): return
+            # Grok Bot: the earlier routine is on record, so the bot showed as taken ("live"). Until the new routine's
+            # webhook is set (grokbot t_set_router_webhook), the bots tool shows it free, so this Bot sets it up again
+            with st.editing(READY_FILE) as r: r.pop("notified", None); r["reconnecting"] = int(time.time())
+            self.log("reconnecting: waiting for the new routine's setup")
+            return
         self.waiting.clear()   # before the flag: a DM right after it must stay noted, or it's told twice
         with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w.pop("back_pending", None)
         with st.editing(READY_FILE) as r: r.pop("notified", None); r["reconnecting"] = int(time.time())
@@ -264,6 +271,10 @@ class Bot:
 
     def reconnecting(self):
         return bool(self.R.state.read_json(READY_FILE, {}).get("reconnecting"))
+
+    def reconnected(self):
+        """The new router (or routine) is set up: the bot is no longer waiting for it."""
+        with self.R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
 
     # ------------------------------------------------------------ next_events (wait.py, as a long-poll)
     # ------------------------------------------------------------ how long a call may wait (the session's MCP_TOOL_TIMEOUT)

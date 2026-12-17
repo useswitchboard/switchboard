@@ -269,6 +269,20 @@ class TestCloudGrokBot(unittest.TestCase):
         auth, body = router.posts[-1]
         self.assertTrue(signed_ok(auth, body, key2)); self.assertIn("are you there?", json.loads(body)["answer"])
         self.assertIs(t.R.events.EMIT_SINK, P.deliver)
+
+        # Ann signs a new Bot in and picks this bot in the manager bot (its old routine is gone). Without layers, as
+        # before: the routine on record keeps it "live"
+        app.on_connected("3001", "Grok Bot"); time.sleep(0.3)
+        self.assertFalse(t.reconnecting()); self.assertIn('"state": "live"', call(base, tok, "bots")[0])
+        # with layers, her pick counts: the bot shows free, so the new Bot sets it up instead of asking for a new bot
+        os.environ["CLOUD_LAYERS"] = "52"
+        app.on_connected("3001", "Grok Bot")
+        wait_for(lambda: t.reconnecting(), "the reconnect")
+        self.assertIn('"state": "free"', call(base, tok, "bots")[0])
+        # its new routine makes it live again
+        call(base, tok, "webhook_key")
+        self.assertEqual(call(base, tok, "set_router_webhook", url=router.url)[1], False)
+        self.assertFalse(t.reconnecting()); self.assertIn('"state": "live"', call(base, tok, "bots")[0])
         srv.shutdown(); tg.shutdown(); router.shutdown()
 
 
