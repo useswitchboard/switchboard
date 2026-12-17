@@ -31,8 +31,8 @@ server/             the server: every bot runs here, one process (see server/ARC
   connector/        what the agents call over MCP
     tools.py        the tools: replies for every platform, and the session's setup; the event inbox
     router.py · history.py   the bot's one session: the ANSWER block for a batch of events, and each chat's history
-    guides.py · prompts.py · templates/ · SETUP.md   tool descriptions, prompt templates, the setup page
-    SETUP_LAYERED.md · setup_page.py                 the short setup page, with each agent's agents/<agent>/SETUP.md
+    guides.py · prompts.py · templates/   tool descriptions, prompt templates
+    SETUP.md · setup_page.py              the setup page, with each agent's agents/<agent>/SETUP.md
     mcp_events.py · local.py   ChatGPT's MCP event wake-ups; the tools as a local stdio server
   storage/          state.py (routing state) · persist.py (Postgres snapshots) · keybox.py (encrypted keys)
   account/          oauth.py (sign-in) · bots.py (which bots a connector runs)

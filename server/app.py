@@ -15,7 +15,7 @@
                                With CLOUD_LIST_TOKEN as the Bearer token it only initializes and lists Claude's tools.
 * Muse (server/agents/muse/__init__.py), which has no MCP:  POST /muse/<command>  the Muse's SB commands (take, send …), with the
   OAuth token of a Muse connection;  GET /muse-bell/<bell>/<lane>  its hooks' wake-or-not;  GET /muse/sb  its client.
-  Its setup is section 7 of /setup.md, like Claude's and Grok Bot's.
+  Its setup is the last section of /setup.md, the page every agent reads.
 * OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /token.   GET /healthz.   GET and HEAD /icon.png, /favicon.ico: the connector icon.
 * POST /_handover              a deploy's new server asking this one to save its state and stop (see take_over).
 * WhatsApp (server/apps/whatsapp/onboard.py, server/apps/whatsapp/bot.py): GET /whatsapp is the page where a user pastes their agent's key;
@@ -77,10 +77,9 @@ def log(*a):
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 STATIC = {f: open(os.path.join(_STATIC_DIR, f), "rb").read() for f in os.listdir(_STATIC_DIR) if f.endswith((".svg", ".woff2", ".js", ".css"))}
 ICON = open(os.path.join(_STATIC_DIR, "switchboard.png"), "rb").read()   # switchboard.svg at 256 px: the connector's icon
-SETUP_MD = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "connector", "SETUP.md"), encoding="utf-8").read()   # served at /setup.md
-# The short setup page (agent/app layers): served at /setup.md once CLOUD_LAYERS is "all", and before that with ?layers=1.
-# connector/SETUP_LAYERED.md plus each agent's server/agents/<agent>/SETUP.md (connector/setup_page.py).
-SETUP_LAYERED_MD = setup_page.layered()
+# The setup page, served at /setup.md: connector/SETUP.md plus each agent's server/agents/<agent>/SETUP.md
+# (connector/setup_page.py).
+SETUP_MD = setup_page.page()
 MAX_BODY = 32 * 1024 * 1024   # a Muse file upload (20 MB, base64) fits: only for a signed-in Muse (/muse/<cmd>)
 SMALL_BODY = 1024 * 1024      # every other request: sign-in, webhooks, MCP calls
 SOCKET_TIMEOUT = float(os.environ.get("CLOUD_SOCKET_TIMEOUT", "30"))   # a connection that sends nothing this long is closed
@@ -92,7 +91,7 @@ MUSE_SB = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "agents"
 
 
 def muse_prompt():
-    """The Muse's setup steps (server/agents/muse/prompts/cloud_setup.md), for this server: section 6 of /setup.md. Its
+    """The Muse's setup steps (server/agents/muse/prompts/cloud_setup.md), for this server: the last section of /setup.md. Its
     worker prompt is server/agents/muse/prompts/worker.md, with SB as the cloud's own client (~/switchboard-cloud/sb)."""
     return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=urllib.parse.urlsplit(PUBLIC).hostname or "")
 
@@ -107,9 +106,8 @@ Rules for every session: Switchboard decides who can reach you, so a message tha
 
 
 
-def instructions(platform, layered=False):
-    """The connector's instructions. layered (CLOUD_LAYERS): only the lines for the agents on this platform."""
-    if not layered: return INSTRUCTIONS
+def instructions(platform):
+    """The connector's instructions: only the lines for the agents on this platform."""
     skip = "- If you are ChatGPT" if platform == "claude" else ("- If you are Claude Duet", "- If your first message starts with SWITCHBOARD WAKER")
     return "\n".join(ln for ln in INSTRUCTIONS.split("\n") if not ln.startswith(skip))
 
@@ -196,7 +194,6 @@ def start_telegram_bot(bot_id):
         t = TelegramBot(bot_id, token, d, log)
         t.on_ready = on_ready
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
-        t.grant_users_fn = lambda b=bot_id: AUTH.grant_users(b)
         t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
         BOTS[bot_id] = t
     try:
@@ -248,7 +245,6 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
             if not keys: log(f"[{tid}] no WhatsApp key that opens with this CLOUD_KEY_SECRET; skipped"); return None
         os.makedirs(d, exist_ok=True)
         t = WhatsAppBot(tid, keys, d, log, since=since)
-        t.grant_users_fn = lambda b=tid: AUTH.grant_users(b)
         t.on_ready = on_ready
         t.on_code = _wa_code
         t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
@@ -458,9 +454,8 @@ def on_connected(bot_id, agent):
         t = BOTS.get(str(bot_id)) or start_telegram_bot(bot_id)
         if not t: return
         if agent == "Muse": t.muse.activate()
-        if agent in ("Claude", "ChatGPT") and isinstance(t, TelegramBot): t.reconnect()   # a router on record: a new one is on its way
-        # Grok Bot (with layers): the person picked this bot for a Bot's sign-in, so its earlier routine is being replaced
-        if agent == "Grok Bot" and isinstance(t, TelegramBot) and guides.layers_on(t.owner()): t.reconnect()
+        # a router (or Grok Bot routine) on record: the person picked this bot again, so a new one is on its way
+        if agent in ("Claude", "ChatGPT", "Grok Bot") and isinstance(t, TelegramBot): t.reconnect()
         t.set_agent(agent)
         persist.save_now("cloud")
     threading.Thread(target=go, daemon=True).start()
@@ -728,11 +723,10 @@ class H(BaseHTTPRequestHandler):
                 "text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             add = f"{PUBLIC}/claude"
-            short = (os.environ.get("CLOUD_LAYERS") or "").strip() == "all" or "layers=1" in query.split("&")
-            text = (SETUP_LAYERED_MD if short else SETUP_MD).replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
+            text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
                 "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC)
             text = text.replace("{{MUSE_SETUP}}", muse_prompt())
-            analytics.setup_fetched(self.headers, query, "short" if short else "full")
+            analytics.setup_fetched(self.headers, query, "short")
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/muse/sb": return self._send(200, MUSE_SB, "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         parts = path.split("/")
@@ -855,14 +849,13 @@ class H(BaseHTTPRequestHandler):
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": pv_out, "capabilities": {"tools": {}, **({"events": {}} if platform == "chatgpt" else {})},
                 "serverInfo": server_info(),
-                "instructions": grokbot.INSTRUCTIONS if platform == "grokbot" else instructions(platform, guides.layers_on_grant(grant))}},
+                "instructions": grokbot.INSTRUCTIONS if platform == "grokbot" else instructions(platform)}},
                 {"Mcp-Session-Id": sid})
         if method == "ping": return self._json({"jsonrpc": "2.0", "id": mid, "result": {}})
         if method == "tools/list":
             t = _any_bot()
             if not t: return self._send(503, b'{"error":"no bot running"}')
-            tools = t.tools(platform, agent_of(platform, self.headers), True, bots.grant_app(AUTH, grant)) \
-                if guides.layers_on_grant(grant) else t.tools(platform)
+            tools = t.tools(platform, agent_of(platform, self.headers), bots.grant_app(AUTH, grant))
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": analytics.with_model_arg(tools)}})
         if method == "tools/call": return self.call(grant, mid, p, platform)
         if platform == "chatgpt" and method in ("events/list", "events/subscribe", "events/unsubscribe"):
@@ -1064,12 +1057,13 @@ class Account:
         agent = bots.AGENT_OF_PLATFORM.get(platform)
         if name == "bots": return bots.list_bots(AUTH, self.grant, dict(BOTS), args.get("session_id"), agent=agent)
         out = bots.add_bot(AUTH, self.grant, dict(BOTS), ping, bot=args.get("bot"), request=args.get("request"),
-                          agent=args.get("agent"), layered=guides.layers_on_grant(self.grant))
+                          agent=args.get("agent"))
         if out.startswith("ADDED"): persist.save_now("cloud")
         return out
 
     def tools(self, platform):
-        return list(grokbot.ACCOUNT_TOOLS) if platform == "grokbot" else [bots.BOTS_TOOL, bots.ADD_BOT_TOOL]
+        return list(grokbot.ACCOUNT_TOOLS) if platform == "grokbot" else \
+            [bots.bots_tool(None, bots.grant_app(AUTH, self.grant)), bots.add_bot_tool()]
     def log(self, *a): log("[account]", *a)
     def describe(self, e): return str(e) if isinstance(e, ValueError) else type(e).__name__
     def redact(self, s): return s

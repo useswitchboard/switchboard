@@ -114,9 +114,9 @@ def onboard_step(uid, what, bot=None):
     capture("sb_onboard_step", person(uid), props)
 
 
-def setup_fetched(headers, query="", page="full"):
-    """Someone, or their agent, read /setup.md (page: "full", or "short" with agent/app layers). No person: a fresh id
-    each time."""
+def setup_fetched(headers, query="", page="short"):
+    """Someone, or their agent, read /setup.md. page: "short", the one page since 2026-12-18 (older events also have
+    "full", the long page before it). No person: a fresh id each time."""
     ua, ref = headers.get("User-Agent"), headers.get("Referer")
     p = {"page": page}
     if ua: p["$raw_user_agent"] = _clip(ua)  # PostHog classifies the fetcher from it at query time

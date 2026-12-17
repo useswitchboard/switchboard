@@ -99,10 +99,10 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(_post(f"{base}/mcp", b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
                                {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})[0], 403)
 
-        # Muse's setup is section 7 of /setup.md, the link Claude and Grok Bot get; there's no separate page
+        # Muse's setup is the last section of /setup.md, the link every agent gets; there's no separate page
         setup = urllib.request.urlopen(f"{base}/setup.md").read().decode()
-        self.assertIn("**Muse** (Meta's agent): Muse doesn't use a connector. Go to section 7.", setup)
-        prompt = setup.split("## 7. Muse: set it up with your hooks", 1)[1]
+        self.assertIn("**Muse** (Meta's agent): no connector. Go to the Muse section at the end.", setup)
+        prompt = setup.split("## Muse: set it up with your hooks", 1)[1]
         self.assertIn("SB cloud https://cloud.test", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
         self.assertTrue(setup.rstrip().endswith(prompt.rstrip()))   # the worker prompt runs "to the end of this message"
         for gone in ("/muse", "/muse/setup.txt"):
@@ -201,8 +201,8 @@ class TestCloudMuse(unittest.TestCase):
 
         # another Muse chat gets a bot of its own, in one tap: no sign-in again
         code, out, err = sb("new-bot")
-        self.assertTrue(out.startswith("CREATE "), (out, err))
-        req = json.loads(out[7:]); self.assertIn("t.me/newbot/", req["link"])
+        self.assertTrue(out.startswith("ADD "), (out, err))
+        req = json.loads(out[4:]); self.assertIn("https://cloud.test/add?r=", req["link"])
 
         # files go up in the request
         f = os.path.join(home, "note.txt"); open(f, "w").write("hi")

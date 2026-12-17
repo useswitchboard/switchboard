@@ -1,17 +1,17 @@
 """The connector's guides (server/connector/guides.py), split into layers: core, agent and messaging app.
 
-Today every session reads all layers, so joined together they must give exactly the text in tests/data/guides/ (a
-snapshot: change it only on purpose, with the guide). Built for one agent and one app, a guide leaves the others out."""
+A session reads the guides for its own agent, and each bot's app rules come with its router_setup result. Claude
+Duet's guides are snapshots in tests/data/guides/, the rest hashes in layered.json: change them only on purpose, with
+the guide. Built for one agent and one app, a guide leaves the others out."""
 import json, os, sys, time, unittest, urllib.parse
-from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tests"))
 from server.connector import guides as g  # noqa: E402
 
 SNAPSHOTS = os.path.join(ROOT, "tests", "data", "guides")
-GUIDES = {"answer": (g.ANSWER, g.ANSWER_PARTS), "duet": (g.DUET, g.DUET_PARTS),
-          "waker": (g.WAKER, g.WAKER_PARTS), "bots": (g.BOTS, g.BOTS_PARTS)}
+GUIDES = {"duet": (g.DUET, g.DUET_PARTS), "waker": (g.WAKER, g.WAKER_PARTS)}   # Claude Duet's, with every app's lines
+ALL_PARTS = {"answer": g.ANSWER_PARTS, "duet": g.DUET_PARTS, "waker": g.WAKER_PARTS, "bots": g.BOTS_PARTS}
 
 
 def own_app(text):
@@ -23,7 +23,7 @@ def hosted(text):   # the snapshots hold the hosted setup link; a test server pu
     return text.replace(g.SETUP_LINK, g.HOSTED_SETUP)
 
 
-class TestAllLayersAreTodaysText(unittest.TestCase):
+class TestDuetGuides(unittest.TestCase):
     def test_each_guide_matches_its_snapshot(self):
         for name, (text, parts) in GUIDES.items():
             with open(os.path.join(SNAPSHOTS, name + ".txt"), encoding="utf-8") as f: want = f.read()
@@ -31,7 +31,7 @@ class TestAllLayersAreTodaysText(unittest.TestCase):
             self.assertEqual(hosted(g.build(parts)), want, name)
 
     def test_tags_name_known_agents_and_apps(self):
-        for name, (_, parts) in GUIDES.items():
+        for name, parts in ALL_PARTS.items():
             for p in parts:
                 self.assertTrue(p.text, name)
                 for a in p.agents or (): self.assertIn(a, g.AGENTS, name)
@@ -80,8 +80,8 @@ class TestOneAgentOneApp(unittest.TestCase):
 
 
 class TestLayered(unittest.TestCase):
-    """With layers on (CLOUD_LAYERS), next_events' guide carries no messaging app's rules: each bot's router_setup
-    result does (app_rules), and every ANSWER block starts with a one-line reminder (app_reminder)."""
+    """next_events' guide carries no messaging app's rules: each bot's router_setup result does (app_rules), and
+    every ANSWER block starts with a one-line reminder (app_reminder)."""
     def test_next_events_guide_names_no_app(self):
         for agent in g.AGENTS + (None,):
             text = g.build(g.ANSWER_PARTS, agent, layered=True)
@@ -133,12 +133,6 @@ class TestLayered(unittest.TestCase):
         self.assertNotIn("/mybots", wa); self.assertNotIn("On Telegram", wa); self.assertIn("disconnect you: delete this agent in WhatsApp", wa)
         self.assertIn('On WhatsApp: "Create another agent in WhatsApp', wa)
 
-    def test_layers_on(self):
-        with mock.patch.dict(os.environ, {"CLOUD_LAYERS": ""}): self.assertFalse(g.layers_on("42"))
-        with mock.patch.dict(os.environ, {"CLOUD_LAYERS": "all"}): self.assertTrue(g.layers_on("wa:x"))
-        with mock.patch.dict(os.environ, {"CLOUD_LAYERS": "42, 7"}):
-            self.assertTrue(g.layers_on("42")); self.assertTrue(g.layers_on(7)); self.assertFalse(g.layers_on("4"))
-            self.assertFalse(g.layers_on(None))
 
 
 def layered_hashes():
@@ -164,8 +158,7 @@ class TestLayeredSnapshot(unittest.TestCase):
 
 
 class TestLayeredConnector(unittest.TestCase):
-    """The connector itself: tools/list per agent, router_setup's APP block, the ANSWER reminder, and nothing changed
-    for a user CLOUD_LAYERS doesn't name."""
+    """The connector itself: tools/list per agent, router_setup's APP block and the ANSWER reminder."""
     def setUp(self):
         import test_cloud_bots
         self.h = test_cloud_bots.TestBots("test_one_connector_runs_a_bot_per_session"); self.h.setUp()
@@ -183,16 +176,8 @@ class TestLayeredConnector(unittest.TestCase):
         msg = json.loads(text) if text.startswith("{") else json.loads([l for l in text.splitlines() if l.startswith("data: ")][-1][6:])
         return {t["name"]: t for t in msg["result"]["tools"]}
 
-    def test_off_for_others(self):
-        before = self.tools("ClaudeCode")
-        os.environ["CLOUD_LAYERS"] = "999"   # someone else
-        self.assertEqual(self.tools("ClaudeCode"), before)
-        self.assertIn("Loop (Dot)", before["next_events"]["description"]); self.assertIn("WhatsApp", before["next_events"]["description"])
-        out = self.h.call(self.tok, "router_setup", {"session_id": "session_A"})
-        self.assertNotIn("APP ", out); self.assertNotIn("ENVIRONMENT", out)
 
     def test_claude_code_on_telegram(self):
-        os.environ["CLOUD_LAYERS"] = str(test_cloud_bots_user())
         cc = self.tools("ClaudeCode")
         self.assertNotIn("wake_duet", cc)
         d = cc["next_events"]["description"]
@@ -216,11 +201,7 @@ class TestLayeredConnector(unittest.TestCase):
 
     def test_short_setup_page(self):
         import urllib.request
-        full = urllib.request.urlopen(f"{self.h.base}/setup.md").read().decode()
-        self.assertIn("## 3. Claude: run the bot", full)   # until CLOUD_LAYERS is "all"
-        short = urllib.request.urlopen(f"{self.h.base}/setup.md?layers=1").read().decode()
-        os.environ["CLOUD_LAYERS"] = "all"
-        self.assertEqual(urllib.request.urlopen(f"{self.h.base}/setup.md").read().decode(), short)
+        short = urllib.request.urlopen(f"{self.h.base}/setup.md").read().decode()
         self.assertNotIn("{{", short); self.assertIn("`https://cloud.test/mcp`", short); self.assertIn("(https://cloud.test/claude)", short)
         head = short.split("## Muse: set it up with your hooks")[0]
         self.assertLess(len(head.splitlines()), 45)
@@ -231,7 +212,7 @@ class TestLayeredConnector(unittest.TestCase):
 
     def test_setup_page_from_agent_files(self):
         from server.connector import setup_page
-        page = setup_page.layered()
+        page = setup_page.page()
         for agent in setup_page.AGENTS:   # every agent has its file, and its bullet is on the page, in order
             got = setup_page.parts(agent)
             self.assertIn("AGENTS", got, agent); self.assertIn(got["AGENTS"], page)
@@ -243,7 +224,6 @@ class TestLayeredConnector(unittest.TestCase):
         self.assertTrue(page.rstrip().endswith("{{MUSE_SETUP}}"))
 
     def test_environment_card_moves_to_router_setup(self):
-        os.environ["CLOUD_LAYERS"] = str(test_cloud_bots_user())
         out = self.h.call(self.tok, "router_setup", {"session_id": "session_A"})
         self.assertIn("\nENVIRONMENT once in this chat", out); self.assertIn('"MCP_TOOL_TIMEOUT": "2400000"', out)
         self.assertNotIn("ENVIRONMENT", self.h.call(self.tok, "router_setup", {"session_id": "session_A"}))   # once
@@ -252,19 +232,17 @@ class TestLayeredConnector(unittest.TestCase):
 
     def test_instructions_per_platform(self):
         app = self.h.app
-        self.assertEqual(app.instructions("claude"), app.INSTRUCTIONS)
-        self.assertNotIn("If you are ChatGPT", app.instructions("claude", True))
-        on = app.instructions("chatgpt", True)
+        self.assertNotIn("If you are ChatGPT", app.instructions("claude"))
+        on = app.instructions("chatgpt")
         self.assertIn("If you are ChatGPT", on); self.assertNotIn("Claude Duet", on); self.assertNotIn("WAKER", on)
 
 
 class TestLayeredWhatsApp(unittest.TestCase):
-    """A WhatsApp agent with layers on: its APP block, the reminder, the bots guide for a WhatsApp sign-in, and the
+    """A WhatsApp agent: its APP block, the reminder, the bots guide for a WhatsApp sign-in, and the
     clear error for what WhatsApp can't do."""
     def setUp(self):
         import test_cloud_whatsapp
         self.h = test_cloud_whatsapp.TestCloudWhatsApp("test_onboarding_sign_in_rotation_and_a_second_agent"); self.h.setUp()
-        os.environ["CLOUD_LAYERS"] = "all"
 
     def tearDown(self):
         self.h.tearDown()
@@ -301,7 +279,7 @@ class TestOneSignInBothApps(unittest.TestCase):
     def setUp(self):
         import test_cloud_whatsapp
         self.h = test_cloud_whatsapp.TestCloudWhatsApp("test_onboarding_sign_in_rotation_and_a_second_agent"); self.h.setUp()
-        os.environ["CLOUD_LAYERS"] = "all"; self.h.app.bots.WAIT = 2
+        self.h.app.bots.WAIT = 2
 
     def tearDown(self):
         self.h.tearDown()
@@ -400,7 +378,6 @@ class TestOneSignInBothApps(unittest.TestCase):
         import test_cloud_whatsapp as W
         h, wa = self.h, self.h.wa
         tok = self.tg_sign_in(61, 5001)
-        os.environ["CLOUD_LAYERS"] = "61"   # only this Telegram user: the WhatsApp agent it adds is covered through its sign-in
         req = self.add(tok); rid = req["request"]
         self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
         key = wa.agent(779, name="Cy")
@@ -466,11 +443,6 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.assertEqual(h.tool(tok, "add_bot", request=rid), "EXPIRED")
         self.assertIsNone(h.app.AUTH.agent_of("5005"))
 
-    def test_without_layers_add_bot_is_as_before(self):
-        h, wa = self.h, self.h.wa
-        os.environ["CLOUD_LAYERS"] = ""
-        key = wa.agent(782, name="Fa"); self.connect_wa(key); tok = h.sign_in(key)
-        self.assertIn("needs a Telegram sign-in", h.tool(tok, "add_bot"))
 
     def test_an_expired_add_is_not_connected(self):
         h, wa = self.h, self.h.wa
@@ -578,14 +550,10 @@ class TestNoDefaults(unittest.TestCase):
         self.assertIsNone(A._platform_of(cid))
         q = urllib.parse.urlencode({"client_id": cid, "redirect_uri": "https://example.org/cb", "response_type": "code",
                                     "code_challenge_method": "S256", "code_challenge": "x" * 43, "state": "s"})
-        os.environ["CLOUD_LAYERS"] = "all"
-        try:
-            code, kind, page = A.authorize(q); page = page.decode() if isinstance(page, bytes) else page
-            self.assertIn("Which AI are you connecting?", page); self.assertIn("agent=chatgpt", page)
-            code, kind, page = A.authorize(q + "&agent=chatgpt")
-            self.assertEqual(next(v for v in A.logins.values() if v["client_id"] == cid)["agent"], "ChatGPT")
-        finally:
-            os.environ.pop("CLOUD_LAYERS", None)
+        code, kind, page = A.authorize(q); page = page.decode() if isinstance(page, bytes) else page
+        self.assertIn("Which AI are you connecting?", page); self.assertIn("agent=chatgpt", page)
+        code, kind, page = A.authorize(q + "&agent=chatgpt")
+        self.assertEqual(next(v for v in A.logins.values() if v["client_id"] == cid)["agent"], "ChatGPT")
 
     def test_the_relay_names_its_app_and_agent(self):
         import subprocess

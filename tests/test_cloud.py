@@ -242,7 +242,9 @@ def _run():
     assert not n_ready()
     # one session answers every chat of the bot: setup names the bot, and the owner's DM is that session's from the start
     out = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
-    assert out == 'RUNNING @bot2001\nTITLE "Telegram Claude (@bot2001)"', out   # the session names itself
+    head = out.split("\nENVIRONMENT ")[0]
+    assert head == 'RUNNING @bot2001\nTITLE "Telegram Claude (@bot2001)"', out   # the session names itself
+    assert "update_environment" in out and "\nAPP telegram: " in out, out   # then the environment card, and the bot's app
     ne = next(t for t in t1.tools() if t["name"] == "next_events")
     assert "you answer every chat of it yourself" in ne["description"] and "next_events" in app.INSTRUCTIONS
     assert len(app.INSTRUCTIONS) < 1500   # the instructions stay short: each role's guide is in its tool's description
@@ -292,7 +294,8 @@ def _run():
         assert h.status == 200 and h.headers["Content-Type"] == "image/png" and h.headers["Content-Length"] == r.headers["Content-Length"] and not h.read(), icon_path
         for resp in (r, h):   # other sites load it, in CORS mode too (Claude's directory)
             assert resp.headers["Access-Control-Allow-Origin"] == "*" and resp.headers["Cross-Origin-Resource-Policy"] == "cross-origin", icon_path
-    assert _mcp(base, "list-only-test", "tools/list")["result"]["tools"] == tools
+    # the same tools (its bots guide covers every app: it has no sign-in's app)
+    assert [t["name"] for t in _mcp(base, "list-only-test", "tools/list")["result"]["tools"]] == [t["name"] for t in tools]
     sends = len(tg.by("2001", "sendMessage"))
     refused = _mcp(base, "list-only-test", "tools/call", {"name": "reply", "arguments": {"chat_id": "42", "text": "hi"}})
     assert refused["error"]["message"] == "this token can only list tools" and len(tg.by("2001", "sendMessage")) == sends
@@ -318,7 +321,7 @@ def _run():
     assert t1.needs_timeout_check() and t1.wait_limit() == tm.WAIT_SHORT
     r42 = _mcp(base, tok42, "tools/call", {"name": "next_events", "arguments": {"wait_s": 2, "mcp_tool_timeout": "2400000"}})["result"]["content"][0]["text"]
     r43 = _mcp(base, tok43, "tools/call", {"name": "next_events", "arguments": {"wait_s": 1, "mcp_tool_timeout": "2400000"}})["result"]["content"][0]["text"]
-    assert r42.startswith('ANSWER\nCHAT 42 ') and "hello" in r42, r42     # bot 2001 has the DM waiting for its session
+    assert r42.startswith('APP telegram: ') and '\nANSWER\nCHAT 42 ' in r42 and "hello" in r42, r42   # the bot's app, then the batch     # bot 2001 has the DM waiting for its session
     assert r43 == "NO ACTIONS", r43            # bot 2002 has nothing
     # a session answers only chats that reached its own bot
     bad = _mcp(base, tok43, "tools/call", {"name": "send", "arguments": {"chat": "42", "text": "x"}})["result"]
@@ -439,7 +442,8 @@ def _run_entry():
         c = http.client.HTTPConnection(base.split("//")[1]); c.request("GET", "/claude"); r = c.getresponse()
         assert r.status == 302 and r.getheader("Location") == "https://claude.ai/directory/switchboard-chat"
     finally: app.PUBLIC = old
-    assert "## 3. Claude" in md and "## 4. Grok Bot" in md and '{"MCP_TOOL_TIMEOUT": "2400000"}' in md and "update_environment" in md
+    # the short page: which agent, the connector, rules (the environment card comes with router_setup's result)
+    assert "## 1. Which agent are you?" in md and "## 2. The connector" in md and "Grok Bot" in md and "update_environment" not in md
 
     # 3. with a bot, opening the manager bot again shows it and the connector URL
     mgr({"update_id": 6, "message": {"chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "text": "hi"}})

@@ -82,7 +82,7 @@ class TestDuet(unittest.TestCase):
         self.assertTrue(self.call(tok, "next_events", {}).startswith("CHECK_TIMEOUT"))
         self.dm(t, 1, "what's 2+2?")
         first = self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 20})
-        self.assertTrue(first.startswith("ANSWER\n"), first)
+        self.assertTrue(first.startswith("APP telegram: ") and "\nANSWER\n" in first, first)   # the bot's app, then the batch
         self.assertNotIn("You are Claude Duet", first)   # ANSWER carries only the chats' data
         self.assertNotIn("Answer each chat", first)
         self.assertIn(f'CHAT {U} "Ann" OWNER', first); self.assertIn("what's 2+2?", first)   # OWNER: Duet answers without asking

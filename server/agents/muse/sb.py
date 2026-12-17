@@ -6,8 +6,8 @@
 
     sb [@bot] <command> …                every other command; @bot names the bot it is for (one connection can
                                          run several bots, one per Muse side chat; without it, the first bot)
-    sb bots | new-bot [<request>]        the account's bots (BOT lines), and a new bot in one tap (CREATE, then
-                                         ADDED / WAITING / EXPIRED)
+    sb bots | new-bot [<request>]        the account's bots (BOT lines), and a new bot (ADD, a link to make it in
+                                         Telegram, then ADDED / WAITING / EXPIRED)
 
 Every command but `cloud` (take, send, hooks, status, identity …) goes to POST <cloud>/muse/<command>, signed in:
 the Muse connection custom.switchboard-cloud did the OAuth sign-in (Log in with Telegram), and this only ever sees a

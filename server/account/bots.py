@@ -44,34 +44,30 @@ BOT_ARG = {"type": "string", "description": "Your bot's @username (router_setup 
 
 BOTS_TOOL = {
     "name": "bots",
-    "description": "Your Telegram bots, and which agent session runs each. Returns BOT lines or NO_BOT, as the guide below says.\n\n"
-                   + guides.BOTS,
+    "description": "",   # bots_tool: the guide for one agent and the sign-in's app
     "inputSchema": {"type": "object", "properties": {
         "session_id": {"type": "string", "description": "this session's id (from get_session), so its own bot shows as \"this\""}}},
     "title": "List your bots",
     "annotations": {"title": "List your bots", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}}
 
 def bots_tool(agent=None, app=None):
-    """The bots tool with layers on (server/connector/guides.py): its guide for one agent, and the sign-in's messaging app."""
+    """The bots tool (server/connector/guides.py): its guide for one agent, and the sign-in's messaging app."""
     return dict(BOTS_TOOL, description="Your bots, and which agent session runs each. Returns BOT lines or NO_BOT, as "
                 "the guide below says.\n\n" + guides.build(guides.BOTS_PARTS, agent, app, layered=True))
 
 
 ADD_BOT_TOOL = {
     "name": "add_bot",
-    "description": "Add a Telegram bot to this connector, for this session to run, without signing in again. No arguments: "
-                   "a new bot (returns CREATE). With bot: one of your other bots, which you confirm in Telegram (returns "
-                   "CONFIRM). Then call it with request to wait (ADDED, WAITING or EXPIRED). The bots tool's description "
-                   "says what to do with each.",
+    "description": "",   # add_bot_tool
     "inputSchema": {"type": "object", "properties": {
         "bot": {"type": "string", "description": "@username of one of your bots this connector can't use yet (a BOT line with \"connected\": false)"},
-        "request": {"type": "string", "description": "the request id from CREATE or CONFIRM: wait for it"},
+        "request": {"type": "string", "description": "the request id from ADD or CONFIRM: wait for it"},
         "agent": {"type": "string", "description": "\"duet\" if you are Claude Duet: the new bot is named Claude Duet"}}},
     "title": "Add a bot",
     "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
 def add_bot_tool():
-    """add_bot with layers on: a new bot, in whichever messaging app the person picks on the page it links."""
+    """add_bot: a new bot, in whichever messaging app the person picks on the page it links."""
     return dict(ADD_BOT_TOOL, description="Add a bot to this connector, for this session to run, without signing in "
                 "again. No arguments: a new one, in whichever messaging app the person picks (returns ADD, a link to that "
                 "choice). With bot: one of your other Telegram bots, which you confirm in Telegram (returns CONFIRM). "
@@ -131,10 +127,9 @@ def _find(want, ids, running):
     return None
 
 
-def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None, layered=False):
-    """A bot for this session, without signing in again. layered (CLOUD_LAYERS): ADD, a page where the person picks
-    the messaging app, then that app's own flow (oauth.py start_add_any). Without layers, CREATE: a Telegram bot, as
-    before. With bot: one of the person's own Telegram bots (CONFIRM)."""
+def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
+    """A bot for this session, without signing in again: ADD, a page where the person picks the messaging app, then
+    that app's own flow (oauth.py start_add_any). With bot: one of the person's own Telegram bots (CONFIRM)."""
     if request:
         end, last = time.time() + WAIT, time.time()
         while True:
@@ -152,9 +147,6 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None, laye
         if bid in grant["bots"]: return "ADDED " + _name(running.get(bid), bid)
         r = auth.start_add(grant, bot=bid)
         return "CONFIRM " + json.dumps({"bot": _name(running.get(bid), bid), "request": r["id"]})
-    if not layered:   # as before layers: a Telegram bot, for a Telegram sign-in (start_add says why not otherwise)
-        r = auth.start_add(grant, duet=str(agent or "").lower() == "duet")
-        return "CREATE " + json.dumps({"link": r["link"], "request": r["id"]})
     r = auth.start_add_any(grant, duet=str(agent or "").lower() == "duet")
     return "ADD " + json.dumps({"link": r["link"], "request": r["id"]})
 

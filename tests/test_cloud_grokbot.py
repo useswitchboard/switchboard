@@ -198,7 +198,7 @@ class TestCloudGrokBot(unittest.TestCase):
         # a second Grok Bot on the same connector sees the bot live, so it gets a new one instead of taking it over
         self.assertIn('"state": "live"', call(base, tok, "bots")[0])
         out = call(base, tok, "add_bot")[0]
-        self.assertTrue(out.startswith("CREATE "), out); self.assertIn("t.me/newbot/", out)
+        self.assertTrue(out.startswith("ADD "), out); self.assertIn("https://cloud.test/add?r=", out)
 
         # Ann created the bot, so it's hers before she writes (no claim step to spend her first DM on). /start gets the
         # help text (handled in code, no wake); "hello" wakes the router, signed
@@ -270,12 +270,9 @@ class TestCloudGrokBot(unittest.TestCase):
         self.assertTrue(signed_ok(auth, body, key2)); self.assertIn("are you there?", json.loads(body)["answer"])
         self.assertIs(t.R.events.EMIT_SINK, P.deliver)
 
-        # Ann signs a new Bot in and picks this bot in the manager bot (its old routine is gone). Without layers, as
-        # before: the routine on record keeps it "live"
-        app.on_connected("3001", "Grok Bot"); time.sleep(0.3)
-        self.assertFalse(t.reconnecting()); self.assertIn('"state": "live"', call(base, tok, "bots")[0])
-        # with layers, her pick counts: the bot shows free, so the new Bot sets it up instead of asking for a new bot
-        os.environ["CLOUD_LAYERS"] = "52"
+        # Ann signs a new Bot in and picks this bot in the manager bot (its old routine is gone). Her pick counts,
+        # though the old routine is still on record: the bot shows free, so the new Bot sets it up instead of asking
+        # for a new bot
         app.on_connected("3001", "Grok Bot")
         wait_for(lambda: t.reconnecting(), "the reconnect")
         self.assertIn('"state": "free"', call(base, tok, "bots")[0])

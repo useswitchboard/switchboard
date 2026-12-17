@@ -42,10 +42,11 @@ class TestChatGPTPieces(unittest.TestCase):
         self.assertIsNone(bots.agent_of_grant({}))   # no agent is the default
 
     def test_the_guide_tells_chatgpt_to_keep_its_loop_in_the_turn(self):
-        self.assertIn("Setup (ChatGPT", guides.ANSWER)
-        self.assertIn("Loop (Codex)", guides.ANSWER); self.assertIn("Loop (Dot)", guides.ANSWER)
-        self.assertIn("keep the loop going after an answer or NO ACTIONS", guides.ANSWER)
-        self.assertIn("ChatGPT: a new Work chat", guides.BOTS)
+        answer = guides.build(guides.ANSWER_PARTS, layered=True)   # next_events' guide when the agent isn't known
+        self.assertIn("Setup (ChatGPT", answer)
+        self.assertIn("Loop (Codex)", answer); self.assertIn("Loop (Dot)", answer)
+        self.assertIn("keep the loop going after an answer or NO ACTIONS", answer)
+        self.assertIn("ChatGPT: a new Work chat", guides.build(guides.BOTS_PARTS, layered=True))
 
 
 class TestCloudChatGPT(unittest.TestCase):
@@ -120,7 +121,8 @@ class TestCloudChatGPT(unittest.TestCase):
         # a chat sets the bot up with the id it made up: no session title, and its session is a ChatGPT chat's
         out, err = ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz", name="Not Codex")
         self.assertFalse(err, out)
-        head, listen = out.split("\n")
+        head, listen = out.split("\n")[:2]
+        self.assertIn("\nAPP telegram: ", out)   # then the bot's app
         self.assertEqual(head, "RUNNING @bot3001")
         # a Codex chat subscribes to the bot's messages, with the prompt that fetches them: no loop holds its turn
         self.assertTrue(listen.startswith("LISTEN: this connector has an event, bot.message."), listen)

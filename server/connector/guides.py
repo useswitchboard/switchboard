@@ -26,11 +26,10 @@ APPS = ("telegram", "whatsapp")
 
 class Part:
     """A piece of a guide, with the agents and messaging apps it is for (None: all of them)."""
-    __slots__ = ("text", "agents", "apps", "layered_only", "unlayered_only")
+    __slots__ = ("text", "agents", "apps")
 
-    def __init__(self, text, agents=None, apps=None, layered_only=False, unlayered_only=False):
-        self.text, self.layered_only = text, layered_only   # layered_only: new with layers, not in today's text
-        self.unlayered_only = unlayered_only   # today's text that layers replace
+    def __init__(self, text, agents=None, apps=None):
+        self.text = text
         self.agents = (agents,) if isinstance(agents, str) else agents
         self.apps = (apps,) if isinstance(apps, str) else apps
 
@@ -40,13 +39,13 @@ class Part:
 
 
 def build(parts, agent=None, app=None, layered=False):
-    """The guide for one agent and one messaging app; None for either means all of them. layered: the text a session
-    reads once layers are on (CLOUD_LAYERS): with no app, app parts are left out (they come with each bot's
-    router_setup result, app_rules), and the core lines that named an app are reworded (LAYERED_EDITS)."""
+    """The guide for one agent and one messaging app; None for either means all of them. layered: a guide whose
+    session gets its bot's app separately (next_events', the bots tool's): with no app, app parts are left out (they
+    come with each bot's router_setup result, app_rules), and the core lines that named an app are reworded
+    (LAYERED_EDITS)."""
     assert agent is None or agent in AGENTS, agent
     assert app is None or app in APPS, app
-    text = "".join(p.text for p in parts if p.fits(agent, app) and not (layered and app is None and p.apps)
-                   and (layered or not p.layered_only) and not (layered and p.unlayered_only))
+    text = "".join(p.text for p in parts if p.fits(agent, app) and not (layered and app is None and p.apps))
     if layered:
         for old, new in LAYERED_EDITS + (AGENT_EDITS.get(agent, []) if agent else []):
             if old in text: text = text.replace(old, new, 1)
@@ -96,7 +95,7 @@ AGENT_EDITS = {
 
 
 # The other app's sentences in server/connector/templates/format_rules.md, which Grok Bot's routine prompt includes: for_app
-# drops them for a bot in one app (layered only).
+# drops them for a bot in one app.
 _OTHER_APP = {
     "telegram": ("On WhatsApp they become a bold line and a monospace block, so there prefer short paragraphs and lists, "
                  "and send long material as a `FILE:` block. ",
@@ -125,28 +124,6 @@ def for_app(text, app):
         text = re.sub(r"on Telegram, [^\n]*?works too\)\. On WhatsApp, ", "", text)
         text = re.sub(r' On Telegram: "[^"]*"', "", text)
     return text
-
-
-def layers_on(user):
-    """CLOUD_LAYERS turns layers on: "all", or a comma-separated list of user ids (a Telegram user's numeric id)."""
-    v = (os.environ.get("CLOUD_LAYERS") or "").strip()
-    if not v or v == "off": return False
-    return v == "all" or str(user or "") in {x.strip() for x in v.split(",") if x.strip()}
-
-
-def layers_any():
-    """CLOUD_LAYERS is set at all: checked first, so with it off nothing else is looked up."""
-    return (os.environ.get("CLOUD_LAYERS") or "").strip() not in ("", "off")
-
-
-def layers_all():
-    """CLOUD_LAYERS is "all": what has no user to check yet (a sign-in page) follows layers."""
-    return (os.environ.get("CLOUD_LAYERS") or "").strip() == "all"
-
-
-def layers_on_grant(grant):
-    """A sign-in is layered when its user is covered (checking the switch first)."""
-    return layers_any() and layers_on((grant or {}).get("user"))
 
 
 _APP_LEADS = {"- Telegram: ": "- To disconnect you: ", "- WhatsApp: ": "- To disconnect you: ",
@@ -292,9 +269,7 @@ What router_setup may return instead of RUNNING:
     Part("""What add_bot returns:
 """),
     Part("""- ADD {"link", "request"}: a new bot, in whichever messaging app the person picks there (this session can run a bot in any of them). Send the person this line as your whole message: "[Add a bot](<link>): pick where you want to chat, and follow the page." Then call add_bot with that request to wait. The page may ask them for a code that one of their bots already connected here sends them: that's how it knows it's them. Send this link only to the person in this session, or in the owner's own DM (the chat marked OWNER), never in a group or anyone else's chat. Once they have bots in more than one app, each BOT line names its "app".
-""", layered_only=True),
-    Part("""- CREATE {"link", "request"}: send the person this line as your whole message: "[Create your new bot](<link>): tap Create in Telegram." Then call add_bot with that request to wait.
-""", apps="telegram", unlayered_only=True),
+"""),
     Part("""- CONFIRM {"bot", "request"}: say "Confirm in Telegram: the Switchboard manager bot asks to connect <bot>." then call add_bot with that request to wait.
 """, apps="telegram"),
     Part("""- WAITING {"request"}: call add_bot with that request again. After 10 minutes it returns EXPIRED.
@@ -305,5 +280,5 @@ If the person asks how to connect another agent, session or AI to Telegram, thes
 ]
 
 
-# What every session reads today: all layers.
-ANSWER, DUET, WAKER, BOTS = (build(p) for p in (ANSWER_PARTS, DUET_PARTS, WAKER_PARTS, BOTS_PARTS))
+# Claude Duet's guide (router_setup) and its waker's (wake_duet): every app's lines.
+DUET, WAKER = (build(p) for p in (DUET_PARTS, WAKER_PARTS))

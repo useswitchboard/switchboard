@@ -126,13 +126,13 @@ class TestCloudWhatsApp(unittest.TestCase):
 
         # 3. the session sets up: "ready" in the chat; a message reaches it in an ANSWER block; replies are WhatsApp-formatted
         out = self.tool(token, "router_setup", session_id="session_router")
-        self.assertTrue(out.startswith("RUNNING "), out); self.assertTrue(out.endswith('\nTITLE "WhatsApp Ann"'), out)
+        self.assertTrue(out.startswith("RUNNING "), out); self.assertIn('\nTITLE "WhatsApp Ann"\n', out); self.assertIn("\nAPP whatsapp: ", out)
         # no Telegram to choose in: another session is asked in Claude, and take_over is the person's choice there
         self.assertTrue(self.tool(token, "router_setup", session_id="session_other").startswith("LIVE_ELSEWHERE "))
         self.assertTrue(self.said(key, "🟢 I'm ready"))
         wa.say(key, "build me a site")
         out = self.tool(token, "next_events", wait_s=10)
-        self.assertTrue(out.startswith("ANSWER\nCHAT 777 "), out); self.assertIn("build me a site", out)
+        self.assertTrue(out.startswith("APP whatsapp: ") and "\nANSWER\nCHAT 777 " in out, out); self.assertIn("build me a site", out)
         self.assertFalse(any("Starting a new session" in x for x in self.texts(key)))
         self.tool(token, "send", chat="777", text="**Done**")
         self.assertTrue(wait(lambda: self.texts(key)[-1] == "*Done*"))

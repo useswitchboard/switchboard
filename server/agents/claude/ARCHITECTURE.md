@@ -126,14 +126,14 @@ sequenceDiagram
     Note over C: names itself (TITLE), then starts the loop
 ```
 
-Paste `https://mcp.useswitchboard.chat/setup.md` into a Claude Code cloud session (claude.ai/code). That page is [server/connector/SETUP.md](../../connector/SETUP.md). In the same session, Claude:
+Paste `https://mcp.useswitchboard.chat/setup.md` into a Claude Code cloud session (claude.ai/code). That page is [server/connector/SETUP.md](../../connector/SETUP.md) with Claude's lines from [SETUP.md](SETUP.md). In the same session, Claude:
 
 1. Gives a link that adds the Switchboard connector. Signing in, the user picks Telegram (the manager bot creates their new bot) or WhatsApp (they paste their agent's key on the sign-in page).
-2. Shows the environment card that sets `MCP_TOOL_TIMEOUT=2400000`. Switchboard works with shorter waits until the variable reaches the session.
-3. Calls `get_session`, passes its id to `router_setup` (the bot says "🟢 I'm ready" in Telegram), names itself with the `TITLE` line (`set_session_title`, for example "Telegram Claude (@my_bot)"), and starts the `next_events` loop. That session now runs the bot. When there's a bot to choose, the person chooses in the manager bot in Telegram (`CHOOSE`), so no session takes a bot over by itself. A WhatsApp sign-in has no Telegram: there the session asks with options to tap (`AskUserQuestion`).
+2. Calls `get_session`, passes its id to `router_setup` (the bot says "🟢 I'm ready" in Telegram), names itself with the `TITLE` line (`set_session_title`, for example "Telegram Claude (@my_bot)"), and starts the `next_events` loop.
+3. Shows the environment card that `router_setup` returns, which sets `MCP_TOOL_TIMEOUT=2400000`. Switchboard works with shorter waits until the variable reaches the session. That session now runs the bot. When there's a bot to choose, the person chooses in the manager bot in Telegram (`CHOOSE`), so no session takes a bot over by itself. A WhatsApp sign-in has no Telegram: there the session asks with options to tap (`AskUserQuestion`).
 
 ## Guides
 
 The session's rules are fixed text in tool descriptions, read when the tool loads, so no session retypes or paraphrases them and compaction keeps them: `next_events`' description (`ANSWER` in [server/connector/guides.py](../../connector/guides.py)) for running the bot and answering, `bots`' (`BOTS`) for choosing and adding bots. The connector's server instructions (`INSTRUCTIONS` in `server/app.py`) only say which tool to load. The setup page is [server/connector/SETUP.md](../../connector/SETUP.md), served at `/setup.md`.
 
-**With `CLOUD_LAYERS`** on for the person, the guides are split by agent and messaging app: `/setup.md` serves the short page (once it's `all`, or with `?layers=1`): [SETUP_LAYERED.md](../../connector/SETUP_LAYERED.md) holds what every agent shares, and each agent's lines are in its own `SETUP.md` (Claude's: [SETUP.md](SETUP.md)), put together by `server/connector/setup_page.py`, `next_events`' description holds only the agent's own parts (`next_events_tool`), `router_setup` returns the environment card and an `APP <app>` block with that app's rules, and each ANSWER block starts with a one-line `APP <app>:` reminder.
+The guides are split by agent and messaging app. The setup page holds what every agent shares, and each agent's lines are in its own `SETUP.md` (Claude's: [SETUP.md](SETUP.md)), put together by `server/connector/setup_page.py`. `next_events`' description holds only the agent's own parts (`next_events_tool`), `router_setup` returns the environment card and an `APP <app>` block with that app's rules, and each ANSWER block starts with a one-line `APP <app>:` reminder.

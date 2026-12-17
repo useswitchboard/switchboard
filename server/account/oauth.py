@@ -34,7 +34,6 @@ Env: MANAGER_BOT_TOKEN (the manager bot, with management mode on).
 import base64, hashlib, html, json, os, secrets, ssl, threading, time, urllib.parse, urllib.request
 
 from server import analytics
-from server.connector import guides
 from server.account.bots import AGENT_OF_PLATFORM
 
 ACCESS_TTL = 24 * 3600
@@ -371,11 +370,10 @@ class OAuth:
         return None
 
     # ------------------------------------------------------------ adding a bot to a grant, without signing in again
-    def start_add(self, grant, bot=None, duet=False):
-        """The agent behind `grant` asks for another bot (server/account/bots.py add_bot). Without `bot`: a new one, created
-        from the link returned, joins the grant when the person creates it (resume_add). With `bot` (one of the
-        person's own, not in the grant): the manager bot asks them to confirm, naming the app and its host, as a sign-in
-        does. Returns {"id", "link"} or {"id", "bot"}; raises ValueError with what to tell the person."""
+    def start_add(self, grant, bot):
+        """The agent behind `grant` asks for one of the person's own bots, not in the grant (server/account/bots.py
+        add_bot; a new bot is start_add_any): the manager bot asks them to confirm, naming the app and its host, as a
+        sign-in does. Returns {"id", "bot"}; raises ValueError with what to tell the person."""
         uid, agent = self.tg_user(grant), AGENTS[grant["platform"]]
         if not self.manager_username or not uid:
             raise ValueError("adding a Telegram bot needs a Telegram sign-in: this connector was signed in with WhatsApp")
@@ -384,12 +382,6 @@ class OAuth:
         if len(self.adds) >= MAX_LOGINS: raise ValueError("too many bots are being added right now: try again in a few minutes")
         rid = "r_" + secrets.token_urlsafe(9)
         a = {"grant": grant["id"], "user": uid, "agent": agent, "host": grant["host"], "exp": now + LOGIN_TTL, "status": "waiting"}
-        if bot is None:
-            link = self.create_link("Claude Duet" if duet and agent == "Claude" else agent)
-            a.update(kind="new", suggested=link.split("/")[-1].split("?")[0].lower())
-            self.adds[rid] = a
-            self.step(uid, f"asked {agent} for another bot")
-            return {"id": rid, "link": link}
         mine = dict(self.bots_for(uid))
         if bot not in mine: raise ValueError(f"{bot} isn't one of your bots")
         if self.agent_of(bot) not in (None, agent): raise ValueError(f"@{mine[bot]} is connected to {self.agent_of(bot)}")
@@ -412,7 +404,7 @@ class OAuth:
 
     # ------------------------------------------------------------ a new bot in any messaging app: /add?r=
     def start_add_any(self, grant, duet=False):
-        """The agent behind `grant` asks for a new bot (CLOUD_LAYERS): the link opens /add, where the person picks the
+        """The agent behind `grant` asks for a new bot: the link opens /add, where the person picks the
         messaging app, then that app's own flow, as at sign-in (Telegram: the manager bot, to create or pick a bot;
         WhatsApp: paste the agent's key and say hi). No app hands off to another. The link works for whoever opens
         it, so the bot joins the grant at once only when its app shows it's the sign-in's own person (a Telegram
@@ -833,10 +825,9 @@ class OAuth:
                 or not 43 <= len(q["code_challenge"]) <= 128 or len(q.get("state") or "") > MAX_STATE_LEN):
             return 302, "location", self._redirect(q["redirect_uri"], error="invalid_request", state=q.get("state"))
         platform = "muse" if q.get("resource", "").rstrip("/") == f"{self.public}/muse" else self._platform_of(q["client_id"])
-        if not platform and guides.layers_all():   # an app we can't tell: the person says which AI it is, as they pick the app
+        if not platform:   # an app we can't tell: the person says which AI it is, as they pick the app
             platform = q.get("agent") if q.get("agent") in PICKABLE else None
             if not platform: return 200, "text/html", self._agent_picker(query)
-        platform = platform or "claude"   # without layers, as before (the cleanup PR removes it with CLOUD_LAYERS)
         wa = self.whatsapp and platform != "muse"   # Muse is built into WhatsApp: it connects on Telegram only
         if not self.manager_username and not wa:
             return 503, "text/html", self._page("Sign-in unavailable", "<p>Sign-in isn't set up on this server.</p>")
@@ -1035,10 +1026,6 @@ class OAuth:
     def tg_user(grant):
         """The Telegram user behind a grant (a sign-in made in Telegram), else None."""
         return str(grant["user"]) if (grant or {}).get("app") == "telegram" else None
-
-    def grant_users(self, bot_id):
-        """The users of the sign-ins that hold this bot."""
-        return {str(g.get("user")) for g in (self._load().get("grants") or {}).values() if str(bot_id) in (g.get("bots") or [])}
 
     def grant_bots(self, grant_id):
         """The bots a grant may drive now ([] once it's gone: disconnected, or its sign-in replaced)."""

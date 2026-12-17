@@ -190,7 +190,7 @@ class Grok:
     def t_prompt(self, name):
         if name not in PROMPTS: raise ValueError(f"unknown prompt {name!r}: one of {', '.join(PROMPTS)}")
         text = prompts.render(PROMPTS[name], self.R.config.MESSENGER, **({"BOT": self._handle(), "SETUP": guides.SETUP_LINK} if name == "routine" else {}))
-        return guides.for_app(text, self.t.app()) if name == "routine" and self.t.layers_on() else text
+        return guides.for_app(text, self.t.app()) if name == "routine" else text
 
     def funcs(self):
         return {"webhook_key": self.t_webhook_key, "set_router_webhook": self.t_set_router_webhook, "prompt": self.t_prompt,
@@ -233,8 +233,8 @@ ACCOUNT_TOOLS = [
     {"name": "bots", "description": "Your Telegram bots on this connector: BOT {\"bot\", \"state\", \"connected\"} lines "
      "(state \"live\": a Grok Bot's routine answers it; \"free\": none yet), or NO_BOT.", "inputSchema": _S(),
      "title": "List your bots", "annotations": {"title": "List your bots", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
-    {"name": "add_bot", "description": "A new Telegram bot for this Grok Bot, without signing in again. No arguments: CREATE "
-     "or ADD {\"link\", \"request\"} (the person opens the link and makes the bot). Then call it with request to wait: ADDED @bot, "
+    {"name": "add_bot", "description": "A new Telegram bot for this Grok Bot, without signing in again. No arguments: "
+     "ADD {\"link\", \"request\"} (the person opens the link and makes the bot). Then call it with request to wait: ADDED @bot, "
      "WAITING (call again) or EXPIRED.", "inputSchema": _S(request=_str),
      "title": "Add a bot", "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
 ]

@@ -72,21 +72,22 @@ class TestBots(unittest.TestCase):
 
     def test_claude_duets_new_bot_is_named_for_it(self):
         tok = self.login()["access_token"]
-        link = json.loads(self.call(tok, "add_bot", {"agent": "duet"})[7:])["link"]
-        self.assertIn("/duet_", link); self.assertTrue(link.endswith("?name=Claude%20Duet"), link)
+        out = self.call(tok, "add_bot", {"agent": "duet"})
+        self.assertTrue(out.startswith("ADD "), out)
+        self.assertEqual(self.app.AUTH.adds[json.loads(out[4:])["request"]]["bot_name"], "Claude Duet")
 
     def test_one_connector_runs_a_bot_per_session(self):
         app, t = self, self.login()
         tok = t["access_token"]
         tools = {x["name"]: x for x in T._mcp(self.base, tok, "tools/list")["result"]["tools"]}
         self.assertIn("bots", tools); self.assertIn("add_bot", tools)
-        self.assertIn("one Telegram bot is one agent", tools["bots"]["description"])   # the guide travels in the description
+        self.assertIn("Bots: one bot is one agent", tools["bots"]["description"])   # the guide travels in the description
         self.assertIn("bot", tools["send"]["inputSchema"]["properties"])                # every bot's tool can name its bot
         self.assertNotIn("bot", tools["add_bot"]["inputSchema"].get("required", []))
 
         # session A runs the sign-in's bot
         out = self.call(tok, "router_setup", {"session_id": "session_A"})
-        self.assertEqual(out, 'RUNNING @bot5001\nTITLE "Telegram Claude (@bot5001)"')
+        self.assertEqual(out.split("\nENVIRONMENT ")[0], 'RUNNING @bot5001\nTITLE "Telegram Claude (@bot5001)"')
         b = self.bot_lines(self.call(tok, "bots", {"session_id": "session_A"}))
         self.assertEqual(b["@bot5001"], {"bot": "@bot5001", "state": "this", "session": "https://claude.ai/code/session_A", "connected": True})
         # setup pasted again in the same session
@@ -109,7 +110,7 @@ class TestBots(unittest.TestCase):
         # the person creates a new bot from the menu: B runs it, A keeps its own
         self.create("5002")
         out = self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]})
-        self.assertEqual(out, 'RUNNING @bot5002\nTITLE "Telegram Claude (@bot5002)"')
+        self.assertEqual(out.split("\nENVIRONMENT ")[0], 'RUNNING @bot5002\nTITLE "Telegram Claude (@bot5002)"')
         self.assertEqual(self.app.BOTS["5002"].agent, "Claude")   # it answers to Claude, as a sign-in's bot would
         self.assertEqual(self.app.AUTH.grant(f"Bearer {tok}")["bots"], ["5001", "5002"])
         self.assertEqual(self.app.BOTS["5001"].R.router.config_()["session_id"], "session_A")
@@ -167,7 +168,7 @@ class TestBots(unittest.TestCase):
 
     def test_a_new_bot_needs_no_sign_in_and_only_its_creator_counts(self):
         tok = self.login()["access_token"]
-        req = json.loads(self.call(tok, "add_bot", {})[7:])
+        req = json.loads(self.call(tok, "add_bot", {})[4:])   # ADD {"link", "request"}
         # another person creating a bot at the same time doesn't land in this connector
         self.mgr({"update_id": 4, "managed_bot": {"user": {"id": U + 5}, "bot": {"id": 5009, "username": "bot5009"}}})
         T._until(lambda: "5009" in self.app.BOTS)

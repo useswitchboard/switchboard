@@ -1,4 +1,4 @@
-"""The short /setup.md (agent/app layers): connector/SETUP_LAYERED.md holds what every agent shares, and each agent's own
+"""The /setup.md page: connector/SETUP.md holds what every agent shares, and each agent's own
 lines are in server/agents/<agent>/SETUP.md, under up to three headings:
   ## Which agent   its bullet in "1. Which agent are you?"
   ## Connector     its bullet in "2. The connector" (only where the agent hosts the connector: Claude, ChatGPT, Grok Bot)
@@ -27,9 +27,9 @@ def parts(agent):
     return {k: "\n".join(v).strip() for k, v in out.items() if "\n".join(v).strip()}
 
 
-def layered():
-    """The short page, with its {{CONNECTOR}}-style placeholders still in (app.py fills them per request)."""
-    page = _read(os.path.join(HERE, "SETUP_LAYERED.md"))
+def page():
+    """The page, with its {{CONNECTOR}}-style placeholders still in (app.py fills them per request)."""
+    page = _read(os.path.join(HERE, "SETUP.md"))
     got = [parts(a) for a in AGENTS]
     for key, sep in (("AGENTS", "\n"), ("CONNECTORS", "\n"), ("PAGES", "\n\n")):
         page = page.replace("{{%s}}" % key, sep.join(p[key] for p in got if key in p))
