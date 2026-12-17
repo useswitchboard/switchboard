@@ -1,0 +1,137 @@
+# Switchboard Cloud: architecture
+
+Switchboard Cloud is the hosted relay. A person gets their own Telegram bot (or WhatsApp agent) answered by Claude, ChatGPT, Grok Bot or Muse, without cloning a repo, pasting a bot token or opening network access. One server runs every bot; each user's agent runs on that user's own subscription, and the server never sees an Anthropic (or other agent) credential.
+
+Switchboard is hosted only. Self-hosting (the relay in your own Claude Code session, Grok Bot box or Muse computer) was removed; the last version with it is the git tag `last-self-hosted`. Every bot shares `switchboard/`, each with its own state (`R`).
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    tg["Telegram<br/>each user's bot + the manager bot"]
+    wa["WhatsApp<br/>agent chats"]
+    subgraph cloud["Switchboard Cloud (one process)"]
+        hook["webhooks<br/>/tg/&lt;bot_id&gt;/&lt;secret&gt;"]
+        wapoll["WhatsApp poll threads<br/>one per agent key"]
+        relay["switchboard/, a state per bot<br/>access · routing · format"]
+        q[("per-bot state<br/>inbox, routes, access")]
+        mcp["MCP connector /mcp<br/>OAuth · tools · instructions"]
+        mgr["manager bot<br/>onboarding · /mybots · alerts"]
+    end
+    proxy["the agent's<br/>connector proxy"]
+    subgraph cc["The user's agent (their subscription)"]
+        session["the bot's session<br/>answers every chat"]
+    end
+    tg -- "webhook push" --> hook --> relay --> q
+    wa -- "GET /updates" --> wapoll --> relay
+    session -- "next_events (long poll) · send · fetch_file" --> proxy --> mcp --> q
+    mcp -- "Bot API" --> tg
+    mgr -- "managed_bot → getManagedBotToken" --> tg
+```
+
+How the relay runs here:
+
+- It runs on the server; the agent reaches it as a remote MCP **custom connector**.
+- Telegram sends updates to the server by **webhook**, so the agent's container needs no network access.
+- The `next_events` tool is the session's waiter: it is held open, and its result wakes the session. It uses `switchboard/agents/claude/wait.py` to turn events into `ANSWER` blocks.
+- ChatGPT (a Work chat or Dot) is woken by **MCP events** instead: it subscribes to `bot.message`, and the server POSTs a signed event to ChatGPT's webhook when messages arrive; the chat then calls `next_events`, which returns at once (`events.py`, [switchboard/agents/chatgpt/ARCHITECTURE.md](agents/chatgpt/ARCHITECTURE.md)).
+- The session's rules are fixed text in the tools' descriptions (`switchboard/connector/guides.py`), which survive compaction.
+- The manager bot gets each bot's token with `getManagedBotToken`; tokens are never stored.
+- State is in files on the server (the relay's own format), snapshotted to Postgres.
+
+## Code
+
+Paths are under `switchboard/`.
+
+| File | What it does |
+|---|---|
+| `app.py` | The HTTP server: webhooks, `/mcp`, OAuth endpoints, Muse endpoints, `/whatsapp`, `/setup.md`, `/healthz`, the connector icon (`/icon.png`, `/favicon.ico`). Starts and stops the bots, and hands state over on a deploy. |
+| `bot.py` | One bot, in any messaging app: its relay (`R`, `relay.py`), the `next_events` long poll, the tools, the watchdog. Each app's side is a subclass in its own file. |
+| `apps/telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
+| `apps/telegram/api.py`, `apps/telegram/handler.py` | Telegram's side of the relay (a bot's `R.messenger` and `R.handler`): the Bot API, and one update in, events out. |
+| `apps/whatsapp/bot.py`, `apps/whatsapp/onboard.py`, `storage/keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
+| `apps/whatsapp/api.py`, `apps/whatsapp/handler.py`, `apps/whatsapp/format.py` | WhatsApp's side of the relay: the Agent Platform, the long-poll loops, and Markdown into WhatsApp's. |
+| `apps/*.py` | What every app shares: access rules, where events go, replies, the bot's name and picture ([README.md](README.md)). |
+| `connector/` | What agents call over MCP: the tools, the ANSWER block, each chat's history, the tool descriptions (`guides.py`), the prompts, and the setup page an agent reads at `/setup.md` (`SETUP.md`). |
+| `connector/mcp_events.py` | MCP events for ChatGPT: `events/list`, `events/subscribe`, `events/unsubscribe`, signed webhook delivery of `bot.message`, subscriptions in `_cloud/events.json`; a bot that moves to another chat ends the old chat's. |
+| `account/oauth.py` | OAuth 2.1 with PKCE and dynamic client registration, "Log in with Telegram" through the manager bot, the WhatsApp sign-in code, and the manager bot's `/start` and `/mybots`. |
+| `account/bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
+| `agents/grokbot/` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |
+| `agents/muse/` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |
+| `agents/claude/`, `agents/duet/`, `agents/chatgpt/` | How each agent is wired (`ARCHITECTURE.md`); Claude's avatar and `wait.py`, which turns new events into the ANSWER block. All agent platforms: [agents/README.md](agents/README.md). |
+| `storage/persist.py` | Snapshots each tenant's state directory into Postgres, and restores it at boot. |
+
+### One relay, a state per bot
+
+Every bot uses the one `switchboard/` package. What is a bot's own (its token, state directory, messaging app, event sink, group context buffer, locks) lives on its `R` (`switchboard/relay.py` `Relay`), and the relay's functions that need it take `R` first. `R.<module>` is that module for one bot: `self.R.access.load()` is `switchboard/apps/access.py`'s `load` for this bot, and setting `R.handler.CLAIMER` changes it for this bot only. A platform's run files join the same way (`R.add("wait", wait)`: Claude's `wait.py`, Grok Bot's and Muse's sinks).
+
+## Onboarding and sign-in
+
+1. **Create the bot.** A `t.me/newbot/<manager>/<suggested_username>?name=<name>` link opens Telegram's Create Bot dialog. The new bot belongs to the user and is managed by our manager bot (bot management mode). The manager gets a `managed_bot` update, fetches the token with `getManagedBotToken`, starts the tenant and points the bot's webhook at the server.
+2. **Connect the agent.** The agent adds the connector (`<public>/mcp`). Its OAuth sign-in page links to `t.me/<manager>?start=login_<nonce>`. In Telegram, creating a new bot approves the sign-in. Picking one of the user's own with "Use @x instead" asks once more ("Connect @x to the app at <host>?"), and the second tap approves it. The manager bot names the host the token goes to in both messages, because anyone can register an OAuth client under any name.
+3. The page polls `/authorize/poll` with its own page secret, gets the authorization code, and the agent trades it at `/token` (PKCE checked) for an access and a refresh token. They share a **grant**: one agent (Claude, ChatGPT, Grok Bot or Muse) and a set of bots, the sign-in's bot first. Tokens are stored only as SHA-256 hashes.
+
+**More bots, one connector.** One bot answers to one agent session, and a connector is added once per account. So a grant holds several bots: the agent's `add_bot` tool (`switchboard/account/bots.py`) returns a `t.me/newbot` link, and the bot the person creates from it joins the grant, with no sign-in. One of their other bots joins once they confirm it in Telegram (the manager bot names the app and host, as at sign-in). Each tool call names its bot (`bot`), or the server picks it: the bot that MCP session used last, or the grant's only one. When a session's `router_setup` has a bot to choose (the person has several or none yet, or the bot runs in another session right now), the manager bot asks the person in Telegram: move one of their bots here, use one, or create a new one (`CHOOSE`; `start_pick` in `switchboard/account/oauth.py`). The session waits for the tap, then runs the chosen bot. So only the person, never an agent, moves a bot: `take_over` from an agent is ignored, except for a WhatsApp sign-in, which has no Telegram and asks in the session. See the `bots` tool's guide (`BOTS` in `switchboard/connector/guides.py`).
+
+**No default agent or app.** Each sign-in records its agent (`platform`: `claude`, `chatgpt`, `grokbot`, `muse`, told by the OAuth callback the client registered) and its messaging app (`app`, its sign-in bot's). Each app's bot names its app (`TelegramBot.APP`, `WhatsAppBot.APP`; the shared `Bot` names none), and `bot_app` in `switchboard/account/oauth.py` reads a bot's app from how each app names its bots. A client whose callback names no agent we know gets a "Which AI are you connecting?" choice on the sign-in page (with `CLOUD_LAYERS=all`; before that, Claude as before). Records from before these fields were written get them once, at load (`_migrate`: Claude was the only agent then), so nothing at run time falls back to Claude or to Telegram.
+
+**Any app, one sign-in.** A grant can hold bots from any messaging app (Telegram bots, WhatsApp agents as tenants `wa<agent id>`), so one connector runs a Claude Code session on Telegram and another on WhatsApp. Behind `CLOUD_LAYERS` (without it, `add_bot` is as before), `add_bot` with no arguments returns `ADD`, a link to `/add?r=<request>` (`start_add_any` in `switchboard/account/oauth.py`, `add_page` in `switchboard/app.py`). The page offers each messaging app, as the sign-in page does, and each app runs its own flow, the one its sign-in uses: Telegram's is the manager bot (`/start add_<request>`: one of their bots, or a new one), WhatsApp's is `/whatsapp?add=<request>` (paste the agent's key, say hi). No app hands off to another, so a new app only needs its own flow and `tell_owner`.
+
+The link works for whoever opens it, so a bot joins at once only when its app shows it's the sign-in's own person (a Telegram sign-in's user, in Telegram). Otherwise the sign-in's existing bot sends its owner a 6-digit code, in its own app (`owner_tell` → `tell_owner` of each bot class), and the bot joins once the page gets it (`/add/code`). The code message names the bot it adds: a Telegram bot by its @username, a WhatsApp agent (which has no name the owner knows it by) by a two-word tag that the page where its key was pasted shows too. So the owner confirms their own bot, not one that someone else holding the link added meanwhile. Opening the link claims nothing: up to three bots can wait on one request, each with its own code, and three wrong codes in all end it. The page and its poll say nothing about the sign-in's bots. Each bot keeps its own app's owner, and stored grants don't change. Once a grant has bots in more than one app, `bots` names each one's `app`.
+
+WhatsApp has no manager bot: the user pastes their agent's API key on the sign-in page (or on `/whatsapp`) and sends the agent a message, or sends an already connected agent the 8-digit code the page shows. The agent then names the app and host the code is for, and the sign-in is approved only when the user replies "yes" (within 10 minutes).
+
+Only a bot's creator can claim it as owner, and after that only the people the owner allowed can talk to it. A bot handed to another owner in Telegram is wiped and onboarded again as new.
+
+## The long poll
+
+A cloud session has no background process to wake it, so `next_events` is the waiter:
+
+- The call is held open and streams an SSE `: ping` comment every 15 s, then returns the ACTIONS text `wait.py` makes, or `NO ACTIONS` when its time is up.
+- Claude Code moves a call still running at 120 s to the background and ends the turn; the call's result wakes the idle session.
+- Claude Code cuts a connector call at 60 s unless the session's `MCP_TOOL_TIMEOUT` is higher. `next_events` asks the session for that value (`CHECK_TIMEOUT`) and waits 50 s until it knows; setup asks the user to set `MCP_TOOL_TIMEOUT=2400000` on the environment.
+- The connector proxy ends any call at about 300 s, so a call returns at 270 s at the latest (`CLOUD_WAIT_MAX`).
+- A newer `next_events` call for the same bot supersedes an older one (`SUPERSEDED`), so events are never handed out twice.
+
+The session answers with the reply tools (`send`, `progress`, `skip`, `claim`) between `next_events` calls.
+
+## Watchdog
+
+A session's long poll dies with its container. When a bot has had no `next_events` call for 6 minutes (`CLOUD_WATCHDOG_S`), the bot DMs its owner once with a link to the session and how to restart it, and again when it's back. Events wait on the server meanwhile.
+
+## State
+
+Each tenant's state is a directory of files (the relay's own format), under `CLOUD_STATE_DIR`. `persist.py` stores each directory as one compressed snapshot row in Postgres, sealed with `CLOUD_KEY_SECRET` (unsealed when it isn't set), through Neon's HTTPS SQL endpoint: when it changed (at most every `CLOUD_SAVE_EVERY` seconds), at once after changes a restart must not lose (routing, sign-ins), and on SIGTERM. On a deploy, the new server first asks the old one to save and stop (`POST /_handover`), so a late save from the old server can't overwrite newer state. A snapshot that doesn't open with the current secret is left alone: that bot isn't restored or saved (and if the shared `cloud` snapshot doesn't open, the server stops). A restored file must stay inside its folder.
+
+Telegram bot tokens are never stored. WhatsApp keys are the only credentials Switchboard can't fetch again: sealed with `CLOUD_KEY_SECRET` (encrypt-then-MAC), and never logged or returned by a tool. Grok Bot's webhook signing keys are kept in the bot's state, which is sealed as a whole in its snapshot.
+
+A bot deleted in Telegram is forgotten within about 10 minutes, and one whose owner taps "Delete my data" in `/mybots` at once: its state, its snapshot and its sign-ins.
+
+## Running it
+
+```sh
+MANAGER_BOT_TOKEN=… DATABASE_URL=… CLOUD_PUBLIC_URL=https://… python3 -I switchboard/app.py [port]
+```
+
+It is stdlib only. It holds connections open for minutes, so it needs a long-running host, not serverless functions. `render.yaml` deploys it on Render, which sets `$PORT` and `$RENDER_EXTERNAL_URL`.
+
+| Variable | |
+|---|---|
+| `MANAGER_BOT_TOKEN` | The manager bot's token, with bot management mode on. Without it, Telegram sign-in is off. |
+| `CLOUD_PUBLIC_URL` | The server's public https URL (on Render, `$RENDER_EXTERNAL_URL` by default). |
+| `DATABASE_URL` | Postgres (Neon) for the snapshots. Without it, state lives on the local disk only. |
+| `CLOUD_KEY_SECRET` | 32+ random characters (16 at least) that seal WhatsApp keys and every state snapshot. Unset = WhatsApp is off and snapshots are stored unsealed. Never change it once set: sealed keys and snapshots would no longer open. |
+| `CLOUD_STATE_DIR` | Where tenant state lives on disk. Default `/tmp/switchboard-state`. |
+| `TELEGRAM_BOT_TOKEN` | Optional: one extra bot, not created through the manager bot, also run as a tenant. |
+| `CLOUD_LIST_TOKEN` | Optional: a fixed Bearer token that can only initialize and list the tools, for connector directories that health-check the server. |
+| `CLOUD_FORGET` | Optional: comma-separated tenant ids to delete at boot. |
+| `CLOUD_MAX_CONNECTIONS`, `CLOUD_SOCKET_TIMEOUT`, `CLOUD_BODY_DEADLINE` | Connection limits. Defaults 200, 30 s, 120 s. |
+| `CLOUD_MAX_LOGINS`, `CLOUD_MAX_UNUSED_CLIENTS` | Sign-ins and registered OAuth clients that may wait at once. Defaults 2000 and 1000. |
+| `CLOUD_WAIT_MAX`, `CLOUD_WAIT_SHORT`, `CLOUD_WATCHDOG_S` | The long poll's longest and short waits, and when a silent session counts as down. Defaults 270, 50, 360 s. |
+| `CLOUD_REWAKE_S` | How long Duet's waker waits before waking Duet again for an ANSWER block it hasn't fetched. Default 300 s. |
+| `CLOUD_LAYERS` | Guides split by agent and messaging app (`switchboard/connector/guides.py`): `all`, or a comma-separated list of Telegram user ids; unset (default) or `off`: every session reads every guide, as before. With layers on, `tools/list` gives each agent its own guide (Claude Code, Claude Duet, a ChatGPT Work chat/Codex, Dot, from `X-Anthropic-Client` or ChatGPT's User-Agent), `router_setup` adds the bot's `APP` block (its app's rules), and every ANSWER block starts with a one-line `APP` reminder. A Claude Code session's `router_setup` also carries the environment card. With `all`, `/setup.md` is the short page (`switchboard/connector/SETUP_LAYERED.md`: which agent, the connector, then `router_setup`); before that, `/setup.md?layers=1` shows it. |
+| `CLOUD_WATCHDOG_DUET_S` | When a silent Claude Duet bot counts as down, if neither its waker (`wake_duet`) nor Duet itself has called in. Default 4500 s. |
+| `POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST` | Optional: product analytics in PostHog (`switchboard/analytics.py`): onboarding steps, messages delivered or skipped, and MCP tool calls in MCP Analytics' shape, with the calling model when the client gives it (Codex `_meta`, or the optional `llm_model` argument every tool lists, which no tool ever sees). Ids, flags and timings only, never message text, names or other tool arguments. Unset = nothing is sent. Host default `https://eu.i.posthog.com`. |
+| `CLOUD_WEBHOOK_HOSTS` | Hosts Grok Bot webhook routines may point to. Default `cursor.sh,cursor.com`. |
+
+Every bot runs in this one process: each `next_events` call holds a connection (counted against `CLOUD_MAX_CONNECTIONS`), and each bot has its own relay state and a few threads. Size the host for the number of bots with a router listening at once.

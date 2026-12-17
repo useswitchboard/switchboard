@@ -1,6 +1,6 @@
 # End-to-end: Dot (ChatGPT's assistant)
 
-Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on chatgpt.com (or computer use on the ChatGPT app). How it works: [cloud/chatgpt/ARCHITECTURE.md](../../cloud/chatgpt/ARCHITECTURE.md).
+Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on chatgpt.com (or computer use on the ChatGPT app). How it works: [switchboard/agents/chatgpt/ARCHITECTURE.md](../../switchboard/agents/chatgpt/ARCHITECTURE.md).
 
 | Scenario | Telegram | WhatsApp |
 |---|---|---|

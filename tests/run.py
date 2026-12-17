@@ -16,7 +16,7 @@ ROOT = os.path.dirname(HERE)
 
 def run(name):
     env = {k: v for k, v in os.environ.items() if k != "TELEGRAM_BOT_TOKEN"}
-    env["PYTHONPATH"] = os.pathsep.join(p for p in (ROOT, env.get("PYTHONPATH")) if p)   # some files import cloud/
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (ROOT, env.get("PYTHONPATH")) if p)   # some files import switchboard/
     t0 = time.time()
     p = subprocess.run([sys.executable, "-m", "unittest", name], cwd=HERE, env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

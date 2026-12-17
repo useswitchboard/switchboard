@@ -8,7 +8,7 @@ from fake_whatsapp import FakeWhatsApp  # noqa: E402
 from test_relay_mcp import Proc  # noqa: E402
 
 sys.path.insert(0, ROOT)
-from cloud.whatsapp import format as whatsapp_format  # noqa: E402
+from switchboard.apps.whatsapp import format as whatsapp_format  # noqa: E402
 
 SCALE = 0.02          # RELAY_TIME_SCALE: the 60 s rate windows, 20 s typing refresh and progress throttle run 50x faster
 AGENT, AGENT2 = 777, 888

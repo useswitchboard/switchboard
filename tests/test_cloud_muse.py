@@ -1,5 +1,5 @@
 """Switchboard Cloud with Muse, offline: a Muse connection signing in with OAuth (dynamic registration, resource
-<cloud>/muse) and creating its bot through the manager bot, then the real `SB` (cloud/muse/cli.py) in cloud
+<cloud>/muse) and creating its bot through the manager bot, then the real `SB` (switchboard/agents/muse/cli.py) in cloud
 mode: hooks that ask the bell, take, send, files, status.
 Uses the fake Telegram API from test_cloud.py; never a real token."""
 import base64, hashlib, json, os, secrets, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_cloud import MGR, FakeTG, _post, load_app  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CLI = os.path.join(ROOT, "cloud", "muse", "sb.py")   # the Muse-side SB the cloud serves at /muse/sb
+CLI = os.path.join(ROOT, "switchboard", "agents", "muse", "sb.py")   # the Muse-side SB the cloud serves at /muse/sb
 MUSE_CB = "https://muse.example/oauth/callback"   # whatever Muse registers: the resource, not the host, marks it
 
 

@@ -1,4 +1,4 @@
-"""The connector's guides (cloud/guides.py), split into layers: core, agent and messaging app.
+"""The connector's guides (switchboard/connector/guides.py), split into layers: core, agent and messaging app.
 
 Today every session reads all layers, so joined together they must give exactly the text in tests/data/guides/ (a
 snapshot: change it only on purpose, with the guide). Built for one agent and one app, a guide leaves the others out."""
@@ -7,7 +7,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tests"))
-from cloud import guides as g  # noqa: E402
+from switchboard.connector import guides as g  # noqa: E402
 
 SNAPSHOTS = os.path.join(ROOT, "tests", "data", "guides")
 GUIDES = {"answer": (g.ANSWER, g.ANSWER_PARTS), "duet": (g.DUET, g.DUET_PARTS),
@@ -120,9 +120,9 @@ class TestLayered(unittest.TestCase):
             if not line.startswith("APP "): self.assertTrue(line.startswith("- "), line)
 
     def test_format_rules_for_one_app(self):
-        sys.path.insert(0, os.path.join(ROOT, "relay"))
+        sys.path.insert(0, ROOT)
         import importlib.util
-        spec = importlib.util.spec_from_file_location("sb_prompts_t", os.path.join(ROOT, "relay", "prompts.py"))
+        spec = importlib.util.spec_from_file_location("sb_prompts_t", os.path.join(ROOT, "switchboard", "connector", "prompts.py"))
         P = importlib.util.module_from_spec(spec); spec.loader.exec_module(P)
         text = lambda m: P.render("grokbot/cloud_routine", BOT="@b", SETUP="https://x/setup.md", MESSENGER=m)   # named: no default
         tg, wa = g.for_app(text("Telegram"), "telegram"), g.for_app(text("WhatsApp"), "whatsapp")
@@ -471,12 +471,12 @@ class TestOneSignInBothApps(unittest.TestCase):
 
 
 class TestCommandMenuRetries(unittest.TestCase):
-    """cloud/telegram/handler.set_commands on a bot of its own, against a scripted Telegram: what's left pending
+    """switchboard/apps/telegram/handler.set_commands on a bot of its own, against a scripted Telegram: what's left pending
     (COMMANDS_PENDING, for the cloud's 30-second loop) and what isn't."""
 
     def setUp(self):
         import tempfile, urllib.error, io
-        from cloud.bot import load_relay
+        from switchboard.bot import load_relay
         d = tempfile.mkdtemp()
         json.dump({"owner": "42", "allowFrom": ["42"], "groups": {"-100": {"title": "T"}}}, open(os.path.join(d, "access.json"), "w"))
         self.R, _ = load_relay("menu1", "1:x", d)
@@ -520,7 +520,7 @@ class TestCommandMenuRetries(unittest.TestCase):
 
 class TestMenuRetryThread(unittest.TestCase):
     def test_the_loop_retries_the_menu_on_its_own_thread_one_at_a_time(self):
-        from cloud.telegram.bot import TelegramBot
+        from switchboard.apps.telegram.bot import TelegramBot
         import threading
         gate, runs = threading.Event(), []
         t = TelegramBot.__new__(TelegramBot); t.username, t._menu_retry = "b", None
@@ -532,29 +532,29 @@ class TestMenuRetryThread(unittest.TestCase):
 class TestNoDefaults(unittest.TestCase):
     """No agent and no messaging app is the default: each sign-in and bot records its own."""
     def test_a_bot_is_in_the_app_that_names_it(self):
-        from cloud.oauth import bot_app
+        from switchboard.account.oauth import bot_app
         self.assertEqual(bot_app("123"), "telegram"); self.assertEqual(bot_app("wa779"), "whatsapp")
         for b in ("x1", "wa", "waX", "", None): self.assertIsNone(bot_app(b), b)
 
     def test_each_bot_kind_names_its_app(self):
-        from cloud.bot import Bot
-        from cloud.telegram.bot import TelegramBot
-        from cloud.whatsapp.bot import WhatsAppBot
+        from switchboard.bot import Bot
+        from switchboard.apps.telegram.bot import TelegramBot
+        from switchboard.apps.whatsapp.bot import WhatsAppBot
         self.assertIsNone(Bot.APP)   # the shared base is no app's
         self.assertEqual((TelegramBot.APP, WhatsAppBot.APP), ("telegram", "whatsapp"))
 
     def test_an_unknown_app_is_no_agent(self):
-        from cloud import bots
+        from switchboard.account import bots
         self.assertIsNone(bots.agent_of_grant({"platform": "somethingelse"}))
         self.assertEqual(bots.agent_of_grant({"platform": "claude"}), "Claude")
 
     def test_analytics_names_each_app(self):
-        from cloud import analytics
+        from switchboard import analytics
         self.assertEqual(analytics.person("42"), "tg:42"); self.assertEqual(analytics.person("user:7"), "wa:user:7")
 
     def test_an_app_we_cant_tell_asks_which_ai(self):
         import tempfile
-        from cloud.oauth import OAuth
+        from switchboard.account.oauth import OAuth
         A = OAuth(tempfile.mkdtemp(), "https://cloud.test", lambda: {}, lambda *a: None); A.manager_username = "bot1000"
         code, reg = A.register(json.dumps({"redirect_uris": ["https://example.org/cb"]}).encode())
         cid = reg["client_id"]
@@ -573,7 +573,7 @@ class TestNoDefaults(unittest.TestCase):
     def test_the_relay_names_its_app_and_agent(self):
         import subprocess
         env = {k: v for k, v in os.environ.items() if not k.startswith(("RELAY_", "TELEGRAM_"))}
-        bot = f"import sys; sys.path.insert(0, {ROOT!r}); from relay.bot import Relay; R = Relay.from_env(); "
+        bot = f"import sys; sys.path.insert(0, {ROOT!r}); from switchboard.relay import Relay; R = Relay.from_env(); "
         d = __import__("tempfile").mkdtemp()
         r = subprocess.run([sys.executable, "-I", "-c", bot], cwd=ROOT, env=dict(env, RELAY_STATE_DIR=d), capture_output=True, text=True, timeout=30)
         self.assertNotEqual(r.returncode, 0); self.assertIn("RELAY_MESSENGER isn't set", r.stderr)
@@ -587,7 +587,7 @@ class TestNoDefaults(unittest.TestCase):
 
     def test_old_records_get_their_agent_and_app_once(self):
         import tempfile
-        from cloud.oauth import OAuth
+        from switchboard.account.oauth import OAuth
         d = tempfile.mkdtemp()
         with open(os.path.join(d, "oauth.json"), "w") as f:
             json.dump({"clients": {}, "creators": {}, "tokens": {"h": {"kind": "access", "user": "5", "grant": "g1", "exp": 9e9}},

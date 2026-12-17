@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        A new platform is a small adapter in Switchboard Cloud, on the shared relay. [cloud/PLATFORMS.md](https://github.com/useswitchboard/switchboard/blob/main/cloud/PLATFORMS.md) shows how to add one.
+        A new platform is a small adapter in Switchboard Cloud, on the shared relay. [switchboard/agents/README.md](https://github.com/useswitchboard/switchboard/blob/main/switchboard/agents/README.md) shows how to add one.
   - type: input
     id: agent
     attributes:

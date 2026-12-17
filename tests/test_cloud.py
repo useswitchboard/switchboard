@@ -59,12 +59,12 @@ GROK_CB = "https://www.cursor.com/agents/mcp/oauth/callback"   # Grok Bot's conn
 
 
 def load_app(name):
-    """cloud/app.py, freshly imported. cloud.* modules read the environment when imported (e.g. the Telegram API
+    """switchboard/app.py, freshly imported. cloud.* modules read the environment when imported (e.g. the Telegram API
     address), so drop any copy an earlier test in this process loaded, or it would still use that test's fake API."""
     sys.path.insert(0, ROOT)
-    for m in [m for m in sys.modules if m == "cloud" or m.startswith("cloud.")]:
+    for m in [m for m in sys.modules if m == "switchboard" or m.startswith("switchboard.")]:
         del sys.modules[m]
-    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "cloud", "app.py"))
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "switchboard", "app.py"))
     app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
     return app
 
@@ -305,7 +305,7 @@ def _run():
     assert "echo" not in first and "Bash" not in first, first
     ne = next(t for t in t1.tools() if t["name"] == "next_events")
     assert "echo ${MCP_TOOL_TIMEOUT:-0}" in ne["description"]
-    tm = app.bot_mod if hasattr(app, "bot_mod") else sys.modules["cloud.bot"]
+    tm = app.bot_mod if hasattr(app, "bot_mod") else sys.modules["switchboard.bot"]
     t1.set_client_timeout("0")
     assert t1.wait_limit() == tm.WAIT_SHORT and not t1.needs_timeout_check()
     with t1.R.state.editing(tm.TIMEOUT_FILE) as x: x["at"] -= tm.RECHECK_S + 1

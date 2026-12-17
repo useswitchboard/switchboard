@@ -171,7 +171,7 @@ class TestCloudGrokBot(unittest.TestCase):
         self.assertEqual((code, body.strip()), (200, b"picture set"))
         self.assertEqual(len(tg.by("3001", "setMyProfilePhoto")), n + 1)
         saved = open(os.path.join(t.dir, "avatar.png"), "rb").read()
-        from relay import avatar as A
+        from switchboard.agents import avatar as A
         self.assertEqual(A._decode_png(saved)[2][0][0], (255, 255, 255, 255))   # transparent became white
         self.assertEqual(up(path, PNG)[0], 404)   # once
         self.assertTrue(call(base, tok, "identity", name=" ")[1])

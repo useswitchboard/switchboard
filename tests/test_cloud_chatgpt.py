@@ -12,7 +12,8 @@ from test_cloud_grokbot import call, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from cloud import bots, guides  # noqa: E402
+from switchboard.account import bots
+from switchboard.connector import guides  # noqa: E402
 
 CHATGPT_CB = "https://chatgpt.com/connector/oauth/TLp7SMa5DhYK"
 CODEX_UA, DOT_UA = "openai-mcp/1.0.0 (Codex)", "openai-mcp/1.0.0"   # a Work chat's MCP client, and Dot's
@@ -169,7 +170,7 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertLess(out.index("\nPICTURE "), out.index("\nLISTEN: "))
         url = re.search(r"'(https://cloud\.test/dot-avatar/3001/[^']+)'", line).group(1)
         path = url[len("https://cloud.test"):]
-        from relay import avatar as A
+        from switchboard.agents import avatar as A
         png = A._png(4, 4, [[200, 200, 0] * 4] * 4)
         photos = len(tg.by("3001", "setMyProfilePhoto"))
         code, _, body = _post(base + path, png, {"Content-Type": "application/octet-stream"})
@@ -242,13 +243,13 @@ class TestCloudChatGPT(unittest.TestCase):
         url, secret, sid, msg_id, body, ev = [x for x in posts if x[5].get("name") == "bot.message"][0]
         self.assertEqual((url, sid, msg_id, ev["data"]["bot"]), ("https://8.8.8.8/hook", r["id"], ev["eventId"], "@bot3001"))
         self.assertIn("FIG-9", ev["data"]["preview"]); self.assertIsNone(ev["cursor"])
-        from cloud import events as E   # Standard Webhooks: HMAC-SHA256 of "<id>.<ts>.<body>" with the key after whsec_
+        from switchboard.connector import mcp_events as E   # Standard Webhooks: HMAC-SHA256 of "<id>.<ts>.<body>" with the key after whsec_
         mac = _h.new(base64.b64decode(sec[6:]), f"{msg_id}.123.".encode() + body, hashlib.sha256).digest()
         self.assertEqual(E.sign(sec, msg_id, "123", body), "v1," + base64.b64encode(mac).decode())
         # Dot wasn't woken (best effort): the owner hears so, once for this wake
         def missed(): return [m for m in tg.by("3001", "sendMessage") if "didn't pick up new messages" in m["text"]]
         t._watchdog_tick(); self.assertEqual(missed(), [])   # not yet
-        t.wake_at -= sys.modules["cloud.bot"].DOT_MISSED_S + 1
+        t.wake_at -= sys.modules["switchboard.bot"].DOT_MISSED_S + 1
         t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])
         out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
@@ -256,7 +257,7 @@ class TestCloudChatGPT(unittest.TestCase):
         t._watchdog_tick(); self.assertEqual(len(missed()), 1)   # fetched: nothing more to say
         # a new batch is held with its own wake's time already set, so a watchdog looking in between never pairs it
         # with the last wake's (stale) time: that once alerted a second before the event even went out
-        t.wake_at -= sys.modules["cloud.bot"].DOT_MISSED_S + 1
+        t.wake_at -= sys.modules["switchboard.bot"].DOT_MISSED_S + 1
         ages, real, batch = [], t.inbox_lock, ["held text"]
         class Spy:   # inbox_lock: how old wake_at is each time the held batch is read or written
             def __enter__(s): ages.append(time.time() - t.wake_at); return real.__enter__()

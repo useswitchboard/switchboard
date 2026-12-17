@@ -4,7 +4,7 @@ import itertools, os, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from relay.bot import Relay  # noqa: E402  (a bot of its own, so this test's settings stay its own)
+from switchboard.relay import Relay  # noqa: E402  (a bot of its own, so this test's settings stay its own)
 
 
 _ids = itertools.count(7771)
