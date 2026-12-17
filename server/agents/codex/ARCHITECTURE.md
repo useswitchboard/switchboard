@@ -80,7 +80,7 @@ sequenceDiagram
     participant S as Switchboard
     P->>S: adds the connector in ChatGPT and signs in (Plugins → Add custom MCP server)
     P->>T: "Start Switchboard"
-    T->>S: router_setup {"session_id": "&lt;an id it makes up&gt;", "app": "codex"}
+    T->>S: router_setup {"session_id": "#lt;an id it makes up#gt;", "app": "codex"}
     S-->>T: RUNNING @bot (named Codex)
     Note over T: starts the loop, in the same turn
 ```

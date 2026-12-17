@@ -50,7 +50,7 @@ sequenceDiagram
     D->>S: router_setup {"session_id": "duet", "agent": "duet"}
     S-->>D: RUNNING @bot (Duet mode on, the bot named Claude Duet)
     D->>P: Start card for the waker
-    P->>W: Start: "SWITCHBOARD WAKER. Bot: @bot. Claude Duet session: &lt;id&gt;."
+    P->>W: Start: "SWITCHBOARD WAKER. Bot: @bot. Claude Duet session: #lt;id#gt;."
     W->>W: finds Duet's project (resolve_project_session)
     W->>S: wake_duet, with the project
     Note over W: from here, the loop. The first send_message asks once (Always allow)

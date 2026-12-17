@@ -98,7 +98,7 @@ sequenceDiagram
     S-->>D: RUNNING @bot (Dot's name and picture), the LISTEN line
     opt no picture given
         S-->>D: a PICTURE link
-        D->>S: POST /dot-avatar/&lt;bot&gt;/&lt;token&gt; (its PNG)
+        D->>S: POST /dot-avatar/#lt;bot#gt;/#lt;token#gt; (its PNG)
     end
     D->>G: subscribe to bot.message {"bot": "@bot"}
     G->>S: events/subscribe (webhook URL, whsec_ secret), challenge

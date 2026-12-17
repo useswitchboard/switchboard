@@ -61,14 +61,14 @@ sequenceDiagram
     participant W as Hook worker
     participant S as Switchboard
     loop every 5 s
-        H->>S: GET /muse-bell/&lt;bell&gt;/&lt;lane&gt;
+        H->>S: GET /muse-bell/#lt;bell#gt;/#lt;lane#gt;
         S-->>H: silent, or wake (a new event, or events waiting 5 min)
     end
     H->>W: wake: a worker with the hook's prompt
     loop until NOTHING
         W->>S: SB take
         S-->>W: CHAT, HISTORY and EVENT lines
-        W->>S: SB send &lt;target&gt; (the reply as stdin)
+        W->>S: SB send #lt;target#gt; (the reply as stdin)
     end
     W->>W: muse.nothing_to_do (nothing is posted in Muse)
 ```
@@ -105,7 +105,7 @@ sequenceDiagram
     participant S as Switchboard
     P->>M: pastes the setup message
     M->>S: curl /muse/sb → ~/switchboard-cloud/sb
-    M->>M: SB cloud &lt;url&gt;
+    M->>M: SB cloud #lt;url#gt;
     M->>P: connection card (credentials.request_api_access)
     P->>S: Connect: logs in with Telegram (the manager bot creates the bot)
     M->>S: SB bots

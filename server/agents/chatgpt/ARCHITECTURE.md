@@ -95,7 +95,7 @@ sequenceDiagram
     G->>S: OAuth sign-in (chatgpt.com callback)
     P->>S: Connect: signs in, picks Telegram or WhatsApp and the bot
     P->>C: "Start Switchboard"
-    C->>S: router_setup {"session_id": "&lt;an id it makes up&gt;"}
+    C->>S: router_setup {"session_id": "#lt;an id it makes up#gt;"}
     S-->>C: RUNNING @bot, and the LISTEN line
     C->>G: subscribe to bot.message {"bot": "@bot"}
     G->>S: events/subscribe (webhook URL, whsec_ secret)
