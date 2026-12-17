@@ -22,25 +22,25 @@ class NotSetUp(RuntimeError):
 
 # ---------------------------------------------------------------- router.json
 
-def config_():
-    return state.read_json(state.ROUTER, {})
+def config_(R):
+    return R.state.read_json(state.ROUTER, {})
 
 
-def agent_id():
+def agent_id(R):
     """Who answers this bot: the session id, or "webhook" when Grok Bot's routine does (cloud/grokbot/sink.py).
     None until it's set up."""
-    c = config_()
+    c = R.router.config_()
     return c.get("session_id") or ("webhook" if c.get("webhook") else None)
 
 
-def setup_webhook():
+def setup_webhook(R):
     """Grok Bot's routine answers this bot: next_events isn't used, but the ANSWER block and the chats' history are."""
-    with state.editing(state.ROUTER) as r: r["webhook"] = True
+    with R.state.editing(state.ROUTER) as r: r["webhook"] = True
 
 
-def duet():
+def duet(R):
     """Claude Duet answers this bot (it can't wait for messages: a waker session wakes it). "solo" is its older name."""
-    c = config_()
+    c = R.router.config_()
     return bool(c.get("duet") or c.get("solo"))
 
 
@@ -50,15 +50,15 @@ def _sid(v, what="session id"):
     return v
 
 
-def setup(session_id, duet=False):
+def setup(R, session_id, duet=False):
     """Record the bot's session. Every chat it already knows now points at it."""
     sid = _sid(session_id)
-    with state.editing(state.ROUTER) as r:
+    with R.state.editing(state.ROUTER) as r:
         r["session_id"] = sid
         r.pop("solo", None)
         if duet: r["duet"] = True
         else: r.pop("duet", None)
-    for k in list(state.routes()): state.set_route(k, sid, state.route(k)["name"])
+    for k in list(R.state.routes()): R.state.set_route(k, sid, R.state.route(k)["name"])
 
 
 # ---------------------------------------------------------------- chats
@@ -74,15 +74,15 @@ def title_of(ev, key):
     return str(base)
 
 
-def status_text():
+def status_text(R):
     """/status: who answers this bot."""
-    sid = config_().get("session_id")
-    if duet(): return "**Sessions**\n\nClaude Duet answers every chat with this bot."
+    sid = R.router.config_().get("session_id")
+    if R.router.duet(): return "**Sessions**\n\nClaude Duet answers every chat with this bot."
     if not sid: return "**Sessions**\n\nNo session yet."
     if str(sid).startswith("chatgpt:"):   # a ChatGPT chat (Codex or Dot): it has no link the relay knows
-        if config_().get("chatgpt") == "dot":
+        if R.router.config_().get("chatgpt") == "dot":
             return "**Sessions**\n\nDot answers every chat with this bot.\n\nIf it doesn't answer, open Dot in ChatGPT and send: continue"
-        who = ("Codex thread" if config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if config_().get("chatgpt") == "codex" else "ChatGPT chat"
+        who = ("Codex thread" if R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if R.router.config_().get("chatgpt") == "codex" else "ChatGPT chat"
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
                 "If it doesn't answer, open that chat in ChatGPT and send: continue")
     return (f"**Sessions**\n\nOne Claude session answers every chat with this bot: [open it](https://claude.ai/code/{sid})\n\n"
@@ -101,18 +101,17 @@ def group_task(ev):
 
 # ---------------------------------------------------------------- the ANSWER block
 
-def answer(items, send_text=None):
+def answer(R, items, send_text=None):
     """next_events' output: the new events per chat, with each chat's recent conversation. None when the batch needs
     nothing. items: (raw_line, event_dict) pairs."""
-    from relay import history
-    sid = agent_id()
+    sid = R.router.agent_id()
     if not sid: raise NotSetUp("router_setup has not been called")
     chats = {}   # key -> {"title", "history", "lines"}, in order of first event
 
     def chat(key, title):
         if key not in chats:
-            if not state.route(key): state.set_route(key, sid, title)
-            chats[key] = {"title": title, "history": history.recent(key), "lines": []}
+            if not R.state.route(key): R.state.set_route(key, sid, title)
+            chats[key] = {"title": title, "history": R.history.recent(key), "lines": []}
         return chats[key]
 
     for item in items:
@@ -121,23 +120,23 @@ def answer(items, send_text=None):
         if not isinstance(ev, dict) or any(k in ev for k in QUIET) or "group_migrated" in ev: continue
         if "group_added" in ev:
             key = str(ev["group_added"])
-            if not state.route(key): state.set_route(key, sid, str(ev.get("group") or key))
+            if not R.state.route(key): R.state.set_route(key, sid, str(ev.get("group") or key))
             continue
         if "group_removed" in ev:
-            state.drop_chat_routes(ev["group_removed"]); history.forget_chat(ev["group_removed"])
+            R.state.drop_chat_routes(ev["group_removed"]); R.history.forget_chat(ev["group_removed"])
             for k in [k for k in chats if state.chat_of(k) == str(ev["group_removed"])]: chats.pop(k)
             continue
         if "chat_id" not in ev: continue
         key = key_of(ev)
         cmd = ev.get("command")
         if cmd == "new":
-            history.forget(key); chats.pop(key, None)
+            R.history.forget(key); chats.pop(key, None)
             chat(key, title_of(ev, key))["lines"].append(
                 f"NEW {key}: the person started this chat over. Forget the earlier conversation in it, and send nothing for this line.")
             continue
         if cmd == "status":
             if send_text:
-                try: send_text(key, status_text())
+                try: send_text(key, R.router.status_text())
                 except Exception: pass
             continue
         if cmd == "stop":
@@ -151,11 +150,11 @@ def answer(items, send_text=None):
         c = chat(key, title_of(ev, key))
         c["lines"].append("EVENT " + raw)
         if not ev.get("maybe_for_you"):
-            history.remember(key, ev.get("from") or "?", ev.get("text") or ev.get("caption") or "[" + (ev.get("file_name") or "attachment") + "]")
+            R.history.remember(key, ev.get("from") or "?", ev.get("text") or ev.get("caption") or "[" + (ev.get("file_name") or "attachment") + "]")
     chats = {k: c for k, c in chats.items() if c["lines"]}
     if not chats: return None
     out = ["ANSWER"]
-    owner = state.owner_chat()
+    owner = R.state.owner_chat()
     for k, c in chats.items():
         mark = " OWNER" if owner and state.chat_of(k) == owner else ""   # the person the session works for
         out.append(f"CHAT {k} {json.dumps(c['title'], ensure_ascii=False)}{mark}")
@@ -164,20 +163,19 @@ def answer(items, send_text=None):
     return "\n".join(out)
 
 
-def remember_reply(target, text):
+def remember_reply(R, target, text):
     """A reply joins its chat's history (Claude, Duet, ChatGPT and Grok Bot; Muse keeps its own)."""
-    if not agent_id(): return
-    from relay import history
-    try: history.remember(state.resolve(str(target)), "you", text)
+    if not R.router.agent_id(): return
+    try: R.history.remember(R.state.resolve(str(target)), "you", text)
     except (ValueError, OSError): pass
 
 
-def check_target(target):
+def check_target(R, target):
     """The session may only answer chats that reached it. A group that became a supergroup is answered at its new id
     (the session may still know the old one)."""
     if not state.valid_key(target): raise ValueError(f"not a chat target: {target!r}. Nothing was sent.")
-    target = state.resolve(target)
-    chats = {state.chat_of(k) for k in state.routes()}
+    target = R.state.resolve(target)
+    chats = {state.chat_of(k) for k in R.state.routes()}
     if state.chat_of(target) not in chats:
         raise ValueError(f"chat {state.chat_of(target)} hasn't written to this bot. Nothing was sent.")
     return target

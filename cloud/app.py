@@ -5,8 +5,8 @@
     On Render, $PORT and $RENDER_EXTERNAL_URL are set for you.
 
 * Bots: each one created through the manager bot (Telegram's managed bots) becomes a tenant: the manager gets a
-  managed_bot update, fetches the bot's token with getManagedBotToken (tokens are never stored), and the bot's own
-  copy of the relay starts (cloud/bot.py). After a restart every tenant comes back from its saved state.
+  managed_bot update, fetches the bot's token with getManagedBotToken (tokens are never stored), and the bot's
+  relay starts (cloud/bot.py). After a restart every tenant comes back from its saved state.
   A TELEGRAM_BOT_TOKEN, for one bot not created through the manager bot, is also loaded as a tenant.
 * POST /tg/<bot_id>/<secret>   that bot's Telegram webhook.
 * POST /tg-manager/<secret>    the manager bot's webhook: new bots, and "Log in with Telegram" (cloud/oauth.py).
@@ -25,7 +25,7 @@
 The router's rules travel as the server instructions, so no repo, prompt paste or hook is needed.
 Stdlib only, like relay/. Never prints a bot token.
 """
-import hashlib, hmac, html, importlib.util, json, os, secrets, shutil, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+import hashlib, hmac, html, json, os, secrets, shutil, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +34,7 @@ if os.environ.get("RENDER_EXTERNAL_URL"): os.environ.setdefault("CLOUD_PUBLIC_UR
 from cloud import analytics, persist  # noqa: E402
 from cloud import bots, grokbot, guides  # noqa: E402
 from cloud.oauth import OAuth  # noqa: E402
+from relay import prompts  # noqa: E402
 from cloud.bot import Bot  # noqa: E402
 from cloud.telegram.bot import TelegramBot  # noqa: E402
 from cloud import keybox
@@ -86,19 +87,13 @@ BODY_DEADLINE = float(os.environ.get("CLOUD_BODY_DEADLINE", "120"))    # a body 
 MAX_CONNECTIONS = int(os.environ.get("CLOUD_MAX_CONNECTIONS", "200"))  # open connections at once; more are closed at once
 
 
-def _prompts():
-    """relay/prompts.py, loaded on its own: importing the shared relay package would read a bot's settings."""
-    spec = importlib.util.spec_from_file_location("sb_cloud_prompts", os.path.join(ROOT, "relay", "prompts.py"))
-    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
-
-
 MUSE_SB = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "muse", "sb.py"), "rb").read()   # served at /muse/sb
 
 
 def muse_prompt():
     """The Muse's setup steps (cloud/muse/prompts/cloud_setup.md), for this server: section 6 of /setup.md. Its
     worker prompt is cloud/muse/prompts/worker.md, with SB as the cloud's own client (~/switchboard-cloud/sb)."""
-    return _prompts().render("muse/cloud_setup", CLOUD=PUBLIC, HOST=urllib.parse.urlsplit(PUBLIC).hostname or "")
+    return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=urllib.parse.urlsplit(PUBLIC).hostname or "")
 
 INSTRUCTIONS = """Switchboard Chat puts the user's agents in Telegram and WhatsApp. This connector is its relay. One bot is one agent: one session runs a bot and answers every chat of it.
 - If you run a bot, or should start one (the user asked you to start or set up Switchboard): load this connector's next_events tool (ToolSearch "Switchboard next_events") and follow its description.
@@ -187,7 +182,7 @@ def forget_gone(now=None):
 
 
 def start_telegram_bot(bot_id):
-    """Restore the bot's state, load its relay copy and point its webhook here. Idempotent."""
+    """Restore the bot's state, load its relay and point its webhook here. Idempotent."""
     bot_id = str(bot_id)
     if bot_id.startswith("wa"): return start_whatsapp_bot(bot_id)
     with _bots_lock:

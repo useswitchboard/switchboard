@@ -4,10 +4,10 @@ Switchboard's messaging core, shared by every platform: each messaging app's log
 
 | Module | What it does |
 |---|---|
-| `config.py` | Settings from the environment, and the state dir (`RELAY_STATE_DIR`, default: the repo; the cloud gives each bot its own). |
+| `bot.py` | One bot's relay, `R`: each module for this bot (`R.access`, `R.handler`…), with the bot's own settings and state. The relay's functions that need the bot take `R` first. |
+| `config.py` | Settings: the relay's own from the environment, and each bot's (`settings()`: its state dir, messaging app and token). |
 | `telegram/api.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…. |
 | `whatsapp/api.py` | The WhatsApp Agent Platform: replies (Markdown turned into WhatsApp's, split into WhatsApp-sized messages), numbered choices for buttons and approvals, reactions, files, typing. |
-| `messenger.py` | Picks this copy's app from `RELAY_MESSENGER` (no default): `telegram/` or `whatsapp/` (each app's own folder). |
 | `replies.py` | What every app's replies share: `FILE:` blocks, the queue of messages a reply quotes, pending and typing markers, the `/stop` flag that drops late output, image squaring. |
 | `access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
 | `identity.py` | The bot's name and avatar on first setup and when its agent changes. A name its owner chose always stays; an agent's own name (a Muse's, a Grok Bot's, Dot's) replaces only ours. The generator is `cloud/<id>/avatar.py`, loaded through `avatar.py`. |
@@ -66,7 +66,7 @@ The tests never use a real token. They run against a fake Telegram HTTP server (
 - `test_relay_mcp.py` covers the relay through the test harness's stdio MCP server (`tests/harness/`), as a subprocess: the handshake and tools, the relay's behaviour through it (owner claim and identity, group membership, access and rate limits, bot loop guards, rich messages, Thinking… and streaming, receipts, buttons and approvals, progress, owner commands, `/stop` dropping late replies, topics, group photo and description), the inbox mode with `start_polling`, the router's tools (`forward_worker_message` and the route tools), the poll lock, reply-only mode next to another poller, the 409 stop, token redaction, and the official MCP SDK client if `mcp` is installed (`pip install -r tests/requirements-dev.txt`).
 - `test_avatar.py` covers the avatar loader and every platform's generator.
 - `test_codified.py` covers what used to be prompt instructions and is now code: the reply formatter, the prompt templates (each renders; scripts and tools they name exist), the Claude router's planner and `wait.py`, the state files, the docs' env-var and command tables against the code, and that every state path the code uses is git-ignored and listed in the docs.
-- `test_cloud*.py` cover Switchboard Cloud, with each bot's relay copy inside it.
+- `test_cloud*.py` cover Switchboard Cloud, with each bot's relay inside it.
 
 # Reference
 
@@ -90,7 +90,7 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR` (on Switchbo
 
 ## Environment variables
 
-The relay's own settings, read from its environment. You don't set any of them: on Switchboard Cloud, the service gives each bot's copy of the relay its token or WhatsApp keys, `RELAY_STATE_DIR` and `RELAY_MESSENGER` (see `cloud/bot.py`), and the agent once one connects; the rest keep their defaults. The service's own variables are in [cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md#running-it).
+The relay's own settings, read from its environment. You don't set any of them: on Switchboard Cloud, the service gives each bot its token or WhatsApp keys, its state dir and its app (`relay/bot.py`, from `cloud/bot.py`), and the agent once one connects; the rest keep their defaults. The service's own variables are in [cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md#running-it).
 
 | variable | meaning |
 |---|---|

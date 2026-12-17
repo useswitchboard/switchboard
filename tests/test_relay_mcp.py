@@ -1068,7 +1068,8 @@ class TestThinkingStreamingCommands(Base):
         code = """
 import json, os, sys, time
 sys.path.insert(0, %r)
-from relay.telegram import api as t
+from relay.bot import Relay
+t = Relay.from_env().messenger
 calls = []
 t.call = lambda method, **p: calls.append((method, p))
 t.mark_typing(111); t.progress("111", "searching")

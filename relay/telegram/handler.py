@@ -2,28 +2,23 @@
 smart mode, rate limits, bot loop guards, and the event fields every platform receives."""
 import html, json, os, random, re, string, sys, time, urllib.error
 
-from ..access import (BOTRUN, CONTEXT, RATE, _save_context, bot_guard, is_chatter, load, rate_ok,
-                     remember_context, save, take_context)
-from ..config import STATE, TIME_SCALE
-from ..events import emit, observe
-from ..identity import generates_avatars, set_avatar, setup_identity, track_bot
-from .api import (_ME, ack, call, remember_maybe, can_change_info, fetch_image, file_info, image_file_id, mark_typing, msg_text,
-                       set_group_photo, set_thread, square_image, clear_activity, mark_stopped, upload)
+from ..access import (is_chatter)
+from ..config import TIME_SCALE
+from .api import (file_info, image_file_id, msg_text,
+                  square_image)
 from .. import share, state
-from . import api as telegram
 
 
-def send(chat, text, **kw):
+def send(R, chat, text, **kw):
     """The relay's own replies (commands, /help, notices): never claim a pending smart-mode message."""
-    return telegram.send(chat, text, claim_pending=False, **kw)
+    return R.messenger.send(chat, text, claim_pending=False, **kw)
 
-BOT = os.environ.get("TELEGRAM_BOT_USERNAME", "").lower().lstrip("@")
 BOT_MAX = int(os.environ.get("RELAY_BOT_MAX", "5"))
 # owner commands the relay runs in a group (owner and co-owners only)
 OWNER_GROUP_CMDS = ("/new", "/stop", "/status", "/settings", "/mode", "/groupphoto", "/groupdesc", "/refreshgroup", "/newavatar")
 
 
-def mark_chosen(cm, label):
+def mark_chosen(R, cm, label):
     """After a button tap: remove the buttons and append label ("✅ Selected: …") to the message, keeping its formatting.
 
     * A text message is re-sent with its own entities. The label goes after the text, so their UTF-16 offsets
@@ -37,25 +32,25 @@ def mark_chosen(cm, label):
     try:
         if cm.get("text"):
             ent = {"entities": json.dumps(cm["entities"])} if cm.get("entities") else {}
-            call("editMessageText", text=cm["text"] + "\n\n" + label, **ids, **ent); return
+            R.messenger.call("editMessageText", text=cm["text"] + "\n\n" + label, **ids, **ent); return
         rm = cm.get("rich_message")
         if isinstance(rm, dict) and isinstance(rm.get("blocks"), list):
             new = {"blocks": rm["blocks"] + [{"type": "paragraph", "text": label}]}
             if rm.get("is_rtl"): new["is_rtl"] = True
-            call("editMessageText", rich_message=json.dumps(new), **ids); return
+            R.messenger.call("editMessageText", rich_message=json.dumps(new), **ids); return
     except Exception: pass
-    try: call("editMessageReplyMarkup", **ids)
+    try: R.messenger.call("editMessageReplyMarkup", **ids)
     except Exception: pass
 
 
-def _put_image(d, *msgs):
+def _put_image(R, d, *msgs):
     """The first of msgs with an image: image_file_id (the agent fetches it with the fetch_image tool) and,
     when the download works, image (a small copy in this container)."""
     for x in msgs:
         fid = image_file_id(x) if x else None
         if fid:
             d["image_file_id"] = fid
-            img = fetch_image(x)
+            img = R.messenger.fetch_image(x)
             if img: d["image"] = img
             return
     for x in msgs:   # no image: the first other file (a PDF, text, audio …), which the agent downloads with fetch_file
@@ -84,67 +79,67 @@ HELP_TEXT = """**Hi! I'm an AI assistant on Telegram.**
 - /groupphoto, /groupdesc: just one of the two
 - /help: this message"""
 
-def owner_command(m, text):
+def owner_command(R, m, text):
     """Owner-only DM commands handled by the relay itself. Returns True if handled."""
     cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
     if cmd == "/mode":
         chat = m["chat"]["id"]
         arg = (text.split() + [""])[1].lower() if len(text.split()) > 1 else ""
-        a = load(); default = a.get("mode", "mention")
+        a = R.access.load(); default = a.get("mode", "mention")
         if m["chat"]["type"] == "private":   # in the owner's DM: the default for every group without its own mode
             own = [g.get("title") or gid for gid, g in a.get("groups", {}).items() if g.get("mode")]
             note = f"\n\nGroups with their own mode (`/mode default` there to follow this): {', '.join(own)}" if own else ""
             if arg in ("smart", "mention"):
-                a["mode"] = arg; save(a); set_commands()
-                send(chat, f"{'🧠' if arg == 'smart' else '📌'} Default mode for all groups: **{arg}**.{note}")
+                a["mode"] = arg; R.access.save(a); R.handler.set_commands()
+                R.handler.send(chat, f"{'🧠' if arg == 'smart' else '📌'} Default mode for all groups: **{arg}**.{note}")
             else:
-                send(chat, f"Default mode for all groups: **{default}**. Use `/mode smart` or `/mode mention` here to change it, or `/mode` inside a group for just that group.{note}")
+                R.handler.send(chat, f"Default mode for all groups: **{default}**. Use `/mode smart` or `/mode mention` here to change it, or `/mode` inside a group for just that group.{note}")
             return True
         g = a.setdefault("groups", {}).setdefault(str(chat), {"title": m["chat"].get("title", "")})
         if arg in ("smart", "mention"):
-            g["mode"] = arg; save(a); set_commands()
-            send(chat, "🧠 **Smart mode** on: I'll read every message and reply when I judge it's meant for me (mentions and replies still always work)." if arg == "smart"
+            g["mode"] = arg; R.access.save(a); R.handler.set_commands()
+            R.handler.send(chat, "🧠 **Smart mode** on: I'll read every message and reply when I judge it's meant for me (mentions and replies still always work)." if arg == "smart"
                  else "📌 **Mention mode** on: I only reply when @mentioned or replied to.")
         elif arg == "default":
-            g.pop("mode", None); save(a)
-            send(chat, f"This group now follows the default mode: **{default}**.")
+            g.pop("mode", None); R.access.save(a)
+            R.handler.send(chat, f"This group now follows the default mode: **{default}**.")
         else:
             cur = g.get("mode")
-            send(chat, f"Current mode: **{cur or default}**{'' if cur else ' (the default)'}. Use `/mode smart`, `/mode mention`, or `/mode default` to follow the default set in my DM.")
+            R.handler.send(chat, f"Current mode: **{cur or default}**{'' if cur else ' (the default)'}. Use `/mode smart`, `/mode mention`, or `/mode default` to follow the default set in my DM.")
         return True
     if cmd in ("/groupphoto", "/groupdesc", "/refreshgroup"):
         chat = m["chat"]["id"]
         if m["chat"]["type"] == "private":
-            send(chat, "Use this inside a group where I'm an admin."); return True
-        if not can_change_info(chat):
-            send(chat, "I need to be a group **admin** with the *Change group info* permission for that."); return True
+            R.handler.send(chat, "Use this inside a group where I'm an admin."); return True
+        if not R.messenger.can_change_info(chat):
+            R.handler.send(chat, "I need to be a group **admin** with the *Change group info* permission for that."); return True
         th = m.get("message_thread_id") if m.get("is_topic_message") else None
-        telegram.clear_stopped(f"{chat}:{th}" if th else str(chat))   # a new request: an earlier /stop no longer drops the result
+        R.messenger.clear_stopped(f"{chat}:{th}" if th else str(chat))   # a new request: an earlier /stop no longer drops the result
         if cmd == "/groupphoto":
             r = m.get("reply_to_message") or {}
-            src = fetch_image(r) if r.get("photo") else None      # reply to a photo -> use it (square-cropped)
+            src = R.messenger.fetch_image(r) if r.get("photo") else None      # reply to a photo -> use it (square-cropped)
             if not src:
                 # the chat's agent designs a funny square image about what's going on in the group
                 ev = {"command": "groupphoto", "chat_id": chat, "from": m["from"].get("first_name", ""), "group": m["chat"].get("title")}
-                ctx = take_context(m)
+                ctx = R.access.take_context(m)
                 if ctx: ev["context"] = ctx
-                emit(ev, {}); send(chat, "🎨 Drawing something funny from the recent chat…"); return True
+                R.events.emit(ev, {}); R.handler.send(chat, "🎨 Drawing something funny from the recent chat…"); return True
             data = square_image(src)
             try:
-                set_group_photo(chat, data)
-                send(chat, "🖼️ New group photo set (square).")
-            except Exception as e: send(chat, f"Couldn't set the group photo: {str(e)[:120]}")
+                R.messenger.set_group_photo(chat, data)
+                R.handler.send(chat, "🖼️ New group photo set (square).")
+            except Exception as e: R.handler.send(chat, f"Couldn't set the group photo: {str(e)[:120]}")
             return True
         # /groupdesc, /refreshgroup: the chat's agent writes it from recent context; the router applies it
         ev = {"command": "groupupdate" if cmd == "/refreshgroup" else "groupdesc", "chat_id": chat, "from": m["from"].get("first_name", ""), "group": m["chat"].get("title")}
-        ctx = take_context(m)
+        ctx = R.access.take_context(m)
         if ctx: ev["context"] = ctx
-        emit(ev, {}); send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
+        R.events.emit(ev, {}); R.handler.send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
     if cmd in ("/help", "/start"):
-        send(m["chat"]["id"], HELP_TEXT); return True
+        R.handler.send(m["chat"]["id"], HELP_TEXT); return True
     if cmd == "/settings":
-        a = load()
-        send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
+        a = R.access.load()
+        R.handler.send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
             f"Owner: `{a.get('owner') or (a.get('allowFrom') or ['-'])[0]}`",
             f"Group members can use me: {'yes' if a.get('allowGroupMembers', True) else 'no'} (limit {os.environ.get('RELAY_MEMBER_RATE','20')}/hour)",
             f"Other bots can talk to me: {'yes' if a.get('allowAllBots', True) else 'allowlist only'} (max {os.environ.get('RELAY_BOT_MAX','5')} in a row)",
@@ -154,27 +149,27 @@ def owner_command(m, text):
         ev = {"command": cmd[1:], "chat_id": m["chat"]["id"], "from": m["from"].get("first_name", "")}
         if m.get("is_topic_message") and m.get("message_thread_id"): ev["thread_id"] = m["message_thread_id"]
         key = f"{m['chat']['id']}:{ev['thread_id']}" if ev.get("thread_id") else str(m["chat"]["id"])
-        if cmd in ("/new", "/stop"): clear_activity(key); telegram.clear_progress(key)   # no "⏳ …" left behind
-        if cmd == "/stop": mark_stopped(key)   # from now on the agent's late output for this conversation is dropped
-        answered = emit(ev, {}) is True
+        if cmd in ("/new", "/stop"): R.messenger.clear_activity(key); R.messenger.clear_progress(key)   # no "⏳ …" left behind
+        if cmd == "/stop": R.replies.mark_stopped(key)   # from now on the agent's late output for this conversation is dropped
+        answered = R.events.emit(ev, {}) is True
         if cmd == "/status" and answered: return True   # the platform's sink already sent the status: no "Checking…" after it
         if cmd != "/stop":
-            send(m["chat"]["id"], {"/new": "🆕 Starting this chat over…", "/status": "📊 Checking who answers…"}[cmd]); return True
-        ids = send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly
+            R.handler.send(m["chat"]["id"], {"/new": "🆕 Starting this chat over…", "/status": "📊 Checking who answers…"}[cmd]); return True
+        ids = R.handler.send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly
         # Nothing reports back when the agent has halted, but nothing it still sends for this task reaches the chat
         # (see telegram.late), so for the user it has stopped once the stop is recorded and passed on.
-        try: telegram.edit_message(m["chat"]["id"], ids[-1], "⏹ Stopped.", parse_mode=None)
+        try: R.messenger.edit_message(m["chat"]["id"], ids[-1], "⏹ Stopped.", parse_mode=None)
         except Exception: pass
         return True
     if cmd == "/newavatar":
-        if not generates_avatars():
-            send(m["chat"]["id"], "This bot uses its platform's own profile picture, so there's nothing to regenerate.")
+        if not R.identity.generates_avatars():
+            R.handler.send(m["chat"]["id"], "This bot uses its platform's own profile picture, so there's nothing to regenerate.")
         else:
-            data = set_avatar(force_generate=True)
+            data = R.identity.set_avatar(force_generate=True)
             if data:
-                try: upload("sendPhoto", "photo", "avatar.png", data, chat_id=m["chat"]["id"], caption="🎲 New profile picture set!")
-                except Exception: send(m["chat"]["id"], "🎲 New profile picture set!")
-            else: send(m["chat"]["id"], "Couldn't set a new profile picture, sorry.")
+                try: R.messenger.upload("sendPhoto", "photo", "avatar.png", data, chat_id=m["chat"]["id"], caption="🎲 New profile picture set!")
+                except Exception: R.handler.send(m["chat"]["id"], "🎲 New profile picture set!")
+            else: R.handler.send(m["chat"]["id"], "Couldn't set a new profile picture, sorry.")
         return True
     return False
 
@@ -185,23 +180,20 @@ def owner_command(m, text):
 # migrate_from_chat_id in the new chat, and the bot "joins" the new chat (my_chat_member, left -> member/admin).
 # The group keeps everything: its settings, its routes (so the same agent session), its buffered context.
 
-WELCOMED = {}   # chat id -> [(chat, message_id)] of the join notices sent this run (removed if the join was a migration)
 # A join into a supergroup may be a migration whose service messages Telegram delivers a moment later (seen live:
 # about 2s, in the next batch). Its welcome, owner notice and group_added wait JOIN_WAIT seconds; a migration in
-# that time cancels them, so nothing is posted and deleted again. chat id -> (due time, welcome args)
+# that time cancels them, so nothing is posted and deleted again (R.handler.PENDING_JOINS).
 JOIN_WAIT = 5 * TIME_SCALE
-CLAIMER = lambda: None   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
 
 
-def make_owner(uid, commands=True):
+def make_owner(R, uid, commands=True):
     """uid owns the bot: only they can DM it. The owner claim does this on the first DM; Switchboard Cloud does it as
     soon as it starts a bot whose creator it knows, so the creator's first message already reaches the agent.
     commands=False leaves the command menu to the caller (the cloud sets it later in start, after the webhook)."""
-    a = load()
-    a["allowFrom"] = [str(uid)]; a["owner"] = str(uid); a["dmPolicy"] = "allowlist"; a.setdefault("pending", {}); save(a)
-    if commands: set_commands()   # swap the /start-only menu for the full one
+    a = R.access.load()
+    a["allowFrom"] = [str(uid)]; a["owner"] = str(uid); a["dmPolicy"] = "allowlist"; a.setdefault("pending", {}); R.access.save(a)
+    if commands: R.handler.set_commands()   # swap the /start-only menu for the full one
     return a
-PENDING_JOINS = {}
 MOVE_DIRS = ("thread", "typing", "stopped")       # per-chat state that stays valid in the new chat
 DROP_DIRS = ("quote", "maybemsg", "progress")     # message ids of the old chat: they mean nothing in the new one
 
@@ -214,14 +206,14 @@ def migration_of(m):
     return None
 
 
-def migrate(old, new, title=""):
+def migrate(R, old, new, title=""):
     """Move what the relay keeps for group `old` to supergroup `new`: access.json (groups, botAllow), routes and
     GrokBot's direct-route files (state.migrate_chat), the context buffer and the per-chat files. Idempotent.
     Returns the state record, or None when `old` isn't a group the bot knows."""
     o, n = str(old), str(new)
-    a = load(); groups = a.setdefault("groups", {})
-    if not (o in groups or state.migrated_to(o) == n or any(state.chat_of(k) == o for k in state.routes())): return None
-    rec = state.migrate_chat(o, n)
+    a = R.access.load(); groups = a.setdefault("groups", {})
+    if not (o in groups or R.state.migrated_to(o) == n or any(state.chat_of(k) == o for k in R.state.routes())): return None
+    rec = R.state.migrate_chat(o, n)
     changed, joined_first = False, False
     if o in groups:
         prev = groups.get(n)
@@ -232,20 +224,20 @@ def migrate(old, new, title=""):
     allow = a.get("botAllow") or {}
     if o in allow:
         allow[n] = list(dict.fromkeys(allow.get(n, []) + allow.pop(o))); changed = True
-    if changed: save(a); set_commands()
-    PENDING_JOINS.pop(n, None)   # a join still waiting for its welcome was this migration: no welcome at all
+    if changed: R.access.save(a); R.handler.set_commands()
+    R.handler.PENDING_JOINS.pop(n, None)   # a join still waiting for its welcome was this migration: no welcome at all
     if joined_first:   # that join already sent a welcome and an owner notice: take the duplicates back
-        for chat, mid in WELCOMED.pop(n, []):
-            try: call("deleteMessage", chat_id=chat, message_id=mid)
+        for chat, mid in R.handler.WELCOMED.pop(n, []):
+            try: R.messenger.call("deleteMessage", chat_id=chat, message_id=mid)
             except Exception: pass
     keep = int(os.environ.get("RELAY_CONTEXT", "15"))
-    ctx = [k for k in CONTEXT if k == o or k.startswith(o + ":")]
+    ctx = [k for k in R.access.CONTEXT if k == o or k.startswith(o + ":")]
     for k in ctx:
         nk = n + k[len(o):]
-        CONTEXT[nk] = (CONTEXT.pop(k) + CONTEXT.get(nk, []))[-keep:] if keep > 0 else []
-    if ctx: _save_context()
+        R.access.CONTEXT[nk] = (R.access.CONTEXT.pop(k) + R.access.CONTEXT.get(nk, []))[-keep:] if keep > 0 else []
+    if ctx: R.access._save_context()
     for d in MOVE_DIRS + DROP_DIRS:
-        folder = f"{STATE}/{d}"
+        folder = f"{R.config.STATE}/{d}"
         for f in (os.listdir(folder) if os.path.isdir(folder) else []):
             if f != o and not f.startswith(o + ":"): continue
             src, dst = f"{folder}/{f}", f"{folder}/{n}{f[len(o):]}"
@@ -253,130 +245,129 @@ def migrate(old, new, title=""):
                 if d in MOVE_DIRS and not os.path.exists(dst): os.replace(src, dst)
                 else: os.remove(src)
             except OSError: pass
-    from .. import history
-    history.move_chat(o, n)   # the session's view of the chat carries on too
+    R.history.move_chat(o, n)   # the session's view of the chat carries on too
     return rec
 
 
-def on_migrate(m, u):
+def on_migrate(R, m, u):
     """A migration service message (either chat's): move the group once, and emit group_migrated once."""
     old, new = migration_of(m)
     title = m["chat"].get("title") or ""
-    rec = migrate(old, new, title)
+    rec = R.handler.migrate(old, new, title)
     if not rec or rec.get("announced"): return
     ev = {"group_migrated": new, "old_chat_id": old, "group": title}
     if rec.get("replaced"): ev["replaced"] = rec["replaced"]
-    emit(ev, u)
-    state.mark_migration_announced(old)
+    R.events.emit(ev, u)
+    R.state.mark_migration_announced(old)
 
 
-def migrations_first(updates):
+def migrations_first(R, updates):
     """Before a batch of updates is handled: apply its migrations, so the new supergroup's join (which Telegram may
     list first) is recognised as the same group, and the new chat's messages find its moved routes."""
     for u in updates:
         mig = migration_of(u.get("message"))
         if not mig: continue
-        try: migrate(*mig, title=u["message"]["chat"].get("title") or "")
+        try: R.handler.migrate(*mig, title=u["message"]["chat"].get("title") or "")
         except Exception as e: print(f"migration {mig} failed: {e}", file=sys.stderr, flush=True)
 
 
-def privacy_on():
+def privacy_on(R):
     """True when the bot's privacy mode is on (BotFather /setprivacy): then Telegram doesn't deliver @mentions in groups,
     only commands like /send@bot and replies to the bot. False when it's off, None when getMe can't tell."""
-    try: r = call("getMe")["result"]
+    try: r = R.messenger.call("getMe")["result"]
     except Exception: return None
     v = r.get("can_read_all_group_messages")
     return None if v is None else not v
 
 
-def privacy_notice_owner(title):
-    return (f"⚠️ My privacy mode is on, so I can't see @mentions in “{title}”, only /send@{BOT} and replies to me.\n"
-            f"To fix it: open @BotFather → /setprivacy → @{BOT} → Disable, then remove me from the group and add me back.")
+def privacy_notice_owner(R, title):
+    return (f"⚠️ My privacy mode is on, so I can't see @mentions in “{title}”, only /send@{R.handler.BOT} and replies to me.\n"
+            f"To fix it: open @BotFather → /setprivacy → @{R.handler.BOT} → Disable, then remove me from the group and add me back.")
 
 
-def _welcome(chat, title, wname, owner, u, admin=False):
+def _welcome(R, chat, title, wname, owner, u, admin=False):
     """Greet a group the owner added, tell the owner, and emit group_added. With privacy mode on (and not an admin, who
     gets every message anyway), @mentions never arrive: say so in the group, and tell the owner how to fix it."""
     sent = []
-    hidden = not admin and privacy_on()
-    hi = (f"👋 Hi! {wname} added me. My privacy mode is on, so I can't see @mentions yet: send /send@{BOT} with your message, "
+    hidden = not admin and R.handler.privacy_on()
+    hi = (f"👋 Hi! {wname} added me. My privacy mode is on, so I can't see @mentions yet: send /send@{R.handler.BOT} with your message, "
           f"or reply to one of mine." if hidden else
           f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")
-    try: sent.append((chat, call("sendMessage", chat_id=chat, text=html.escape(hi, quote=False) + share.welcome_line(), parse_mode="HTML",
+    try: sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=html.escape(hi, quote=False) + share.welcome_line(), parse_mode="HTML",
                                  link_preview_options=json.dumps({"is_disabled": True}))["result"]["message_id"]))
     except Exception:
-        try: sent.append((chat, call("sendMessage", chat_id=chat, text=hi)["result"]["message_id"]))
+        try: sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=hi)["result"]["message_id"]))
         except Exception: pass
     if owner:
-        try: sent.append((owner, call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")["result"]["message_id"]))
+        try: sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")["result"]["message_id"]))
         except Exception: pass
         if hidden:
-            try: sent.append((owner, call("sendMessage", chat_id=owner, text=privacy_notice_owner(title))["result"]["message_id"]))
+            try: sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=R.handler.privacy_notice_owner(title))["result"]["message_id"]))
             except Exception: pass
-    WELCOMED[str(chat)] = sent
-    emit({"group_added": chat, "group": title, "added_by": wname}, u)
+    R.handler.WELCOMED[str(chat)] = sent
+    R.events.emit({"group_added": chat, "group": title, "added_by": wname}, u)
 
 
-def flush_joins(now=None):
+def flush_joins(R, now=None):
     """Welcome the supergroup joins that waited JOIN_WAIT with no migration. Returns the seconds until the next one
     is due, or None when none is waiting."""
     now = time.time() if now is None else now
-    for k, (due, args) in list(PENDING_JOINS.items()):
+    for k, (due, args) in list(R.handler.PENDING_JOINS.items()):
         if due <= now:
-            PENDING_JOINS.pop(k, None)
-            if k in load().get("groups", {}): _welcome(*args)   # still a group of ours (not removed meanwhile)
-    return max(0.0, min(d for d, _ in PENDING_JOINS.values()) - now) if PENDING_JOINS else None
+            R.handler.PENDING_JOINS.pop(k, None)
+            if k in R.access.load().get("groups", {}): R.handler._welcome(*args)   # still a group of ours (not removed meanwhile)
+    return max(0.0, min(d for d, _ in R.handler.PENDING_JOINS.values()) - now) if R.handler.PENDING_JOINS else None
 
 
-def on_membership(mcm, u):
+def on_membership(R, mcm, u):
     """Bot added to or removed from a group. Owner-added: greet the group and notify the owner. Anyone else: leave."""
     ch = mcm["chat"]; who = mcm.get("from", {}); uid = str(who.get("id"))
     old, new = mcm["old_chat_member"]["status"], mcm["new_chat_member"]["status"]
     if ch["type"] == "private": return
-    a = load(); owner = a.get("owner") or (a["allowFrom"][0] if a.get("allowFrom") else None)
+    a = R.access.load(); owner = a.get("owner") or (a["allowFrom"][0] if a.get("allowFrom") else None)
     title = ch.get("title", str(ch["id"])); wname = who.get("first_name", "someone")
     if old in ("left", "kicked") and new in ("member", "administrator", "restricted"):
-        if state.migrated_from(ch["id"]):
+        if R.state.migrated_from(ch["id"]):
             # the supergroup a known group just became (migrate() moved it here): no second welcome, owner notice
             # or group_added, and no leaving, whoever made the change
             if str(ch["id"]) not in a.setdefault("groups", {}):
-                a["groups"][str(ch["id"])] = {"title": title, "added_by": uid}; save(a); set_commands()
+                a["groups"][str(ch["id"])] = {"title": title, "added_by": uid}; R.access.save(a); R.handler.set_commands()
             return
         if uid in a.get("allowFrom", []):
-            a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid}; save(a); set_commands()
+            a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid}; R.access.save(a); R.handler.set_commands()
             admin = new == "administrator"
             if ch["type"] == "supergroup":   # maybe a migration: welcome once JOIN_WAIT passes with none (flush_joins)
-                PENDING_JOINS[str(ch["id"])] = (time.time() + JOIN_WAIT, (ch["id"], title, wname, owner, u, admin)); return
-            _welcome(ch["id"], title, wname, owner, u, admin)
+                R.handler.PENDING_JOINS[str(ch["id"])] = (time.time() + JOIN_WAIT, (ch["id"], title, wname, owner, u, admin)); return
+            R.handler._welcome(ch["id"], title, wname, owner, u, admin)
         else:
-            try: call("leaveChat", chat_id=ch["id"])
+            try: R.messenger.call("leaveChat", chat_id=ch["id"])
             except Exception: pass
             if owner:
-                try: call("sendMessage", chat_id=owner, text=f"🚫 {wname} (id {uid}) tried to add me to “{title}”. I left, since only you can add me to groups.")
+                try: R.messenger.call("sendMessage", chat_id=owner, text=f"🚫 {wname} (id {uid}) tried to add me to “{title}”. I left, since only you can add me to groups.")
                 except Exception: pass
     elif new in ("left", "kicked"):
-        if state.migrated_to(ch["id"]): return   # the old basic group after its migration: everything moved already
-        state.drop_migrations(ch["id"])          # a later re-add is a new group
-        PENDING_JOINS.pop(str(ch["id"]), None)
-        a.get("groups", {}).pop(str(ch["id"]), None); save(a)
-        if owner and uid not in a.get("allowFrom", []) + [str(_ME.get("id"))]:
-            try: call("sendMessage", chat_id=owner, text=f"ℹ️ I was removed from “{title}” by {wname}.")
+        if R.state.migrated_to(ch["id"]): return   # the old basic group after its migration: everything moved already
+        R.state.drop_migrations(ch["id"])          # a later re-add is a new group
+        R.handler.PENDING_JOINS.pop(str(ch["id"]), None)
+        a.get("groups", {}).pop(str(ch["id"]), None); R.access.save(a)
+        if owner and uid not in a.get("allowFrom", []) + [str(R.messenger._ME.get("id"))]:
+            try: R.messenger.call("sendMessage", chat_id=owner, text=f"ℹ️ I was removed from “{title}” by {wname}.")
             except Exception: pass
         # forget this group's buffered context and per-chat state
-        for k in [k for k in CONTEXT if k == str(ch["id"]) or k.startswith(str(ch["id"]) + ":")]: CONTEXT.pop(k, None)
-        _save_context()
+        for k in [k for k in R.access.CONTEXT if k == str(ch["id"]) or k.startswith(str(ch["id"]) + ":")]: R.access.CONTEXT.pop(k, None)
+        R.access._save_context()
         for d in ("thread", "quote", "maybemsg", "progress", "thinking", "typing"):
-            for f in (os.listdir(f"{STATE}/{d}") if os.path.isdir(f"{STATE}/{d}") else []):
+            for f in (os.listdir(f"{R.config.STATE}/{d}") if os.path.isdir(f"{R.config.STATE}/{d}") else []):
                 if f == str(ch["id"]) or f.startswith(f"{ch['id']}:"):
-                    try: os.remove(f"{STATE}/{d}/{f}")
+                    try: os.remove(f"{R.config.STATE}/{d}/{f}")
                     except Exception: pass
-        emit({"group_removed": ch["id"], "group": title}, u)
+        R.events.emit({"group_removed": ch["id"], "group": title}, u)
 
-def _note_other_bots(m, acc, cid, cmd_target):
+def _note_other_bots(R, m, acc, cid, cmd_target):
     """Keep groups[cid]["bots"]: the other bots we've seen in this group (their messages, replies to them, bots
     joining or leaving, "/cmd@otherbot"). With another bot around, a plain /help may be meant for it.
     Telegram has no cheap "list the bots in this group" call (getChatAdministrators only lists admins)."""
-    us = {"", BOT}
+    us = {"", R.handler.BOT}
     seen = {(x.get("username") or "").lower() for x in [m.get("from") or {}, (m.get("reply_to_message") or {}).get("from") or {}]
             + list(m.get("new_chat_members") or []) if x.get("is_bot")}
     if cmd_target.endswith("bot"): seen.add(cmd_target)   # every bot username ends in "bot"; skips typos like /help@foo
@@ -386,24 +377,24 @@ def _note_other_bots(m, acc, cid, cmd_target):
     known = set(g.get("bots", []))
     new = (known | seen) - us - gone
     if new != known:
-        acc.setdefault("groups", {}).setdefault(cid, {"title": m["chat"].get("title", "")})["bots"] = sorted(new); save(acc)
+        acc.setdefault("groups", {}).setdefault(cid, {"title": m["chat"].get("title", "")})["bots"] = sorted(new); R.access.save(acc)
 
 def _put_bots(d, acc, cid):
     """The other bots we've seen in this group, as "@username": the agent mentions one by that, never by its name."""
     b = (acc.get("groups", {}).get(cid) or {}).get("bots")
     if b: d["bots"] = ["@" + x for x in b]
 
-def handle(u):
+def handle(R, u):
     smg = u.get("stopped_message_generation")
     if smg:
-        cid = smg["chat"]["id"]; clear_activity(cid); mark_stopped(str(cid))
-        emit({"command": "stop", "chat_id": cid, "from": "Stop button"}, u); return
+        cid = smg["chat"]["id"]; R.messenger.clear_activity(cid); R.replies.mark_stopped(str(cid))
+        R.events.emit({"command": "stop", "chat_id": cid, "from": "Stop button"}, u); return
     mcm = u.get("my_chat_member")
     if mcm:
-        on_membership(mcm, u); return
+        R.handler.on_membership(mcm, u); return
     cq = u.get("callback_query")
     if cq:
-        cm = cq.get("message") or {}; data = cq.get("data", ""); acc = load()
+        cm = cq.get("message") or {}; data = cq.get("data", ""); acc = R.access.load()
         tapper = str(cq["from"]["id"]); is_owner = tapper in acc.get("allowFrom", []) or tapper in [str(x) for x in acc.get("coowners", [])]
         approval = data.startswith("!")          # owner-only approval button
         if approval: data = data[1:]
@@ -411,37 +402,37 @@ def handle(u):
         is_approver = is_owner or tapper in [str(x) for x in acc.get("approvers", [])]   # approvers can tap APPROVAL buttons
         allowed = (is_approver if approval else is_owner) or (not approval and in_group and acc.get("allowGroupMembers", True) and not cq["from"].get("is_bot"))
         if not allowed:
-            try: call("answerCallbackQuery", callback_query_id=cq["id"], text="Only the owner can choose this." if approval else "Not allowed.", show_alert=approval)
+            try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], text="Only the owner can choose this." if approval else "Not allowed.", show_alert=approval)
             except Exception: pass
             return
-        try: call("answerCallbackQuery", callback_query_id=cq["id"], text="✅ " + data[:150])
+        try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], text="✅ " + data[:150])
         except Exception: pass
         if cm.get("message_id"):
             label = ("🔐 " if approval else "✅ ") + ("Approved" if approval and data.startswith("✅") else "Denied" if approval else "Selected") + ": " + data + ("" if not in_group else f" (by {cq['from'].get('first_name','')})")
-            mark_chosen(cm, label)
+            R.handler.mark_chosen(cm, label)
         if cm:
-            ch = cm["chat"]; mark_typing(ch["id"], cm.get("message_thread_id") if cm.get("is_topic_message") else None)
-            if ch["type"] != "private": set_thread(cm)
+            ch = cm["chat"]; R.messenger.mark_typing(ch["id"], cm.get("message_thread_id") if cm.get("is_topic_message") else None)
+            if ch["type"] != "private": R.messenger.set_thread(cm)
             d = {"chat_id": ch["id"], "from": cq["from"].get("first_name",""), "user_id": cq["from"]["id"],
                  "text": ("[approval] " if approval else "[button] ") + data}
             if approval: d["by_owner" if is_owner else "by_approver"] = True
             if ch["type"] != "private": d["group"] = ch.get("title")
-            emit(d, u)
+            R.events.emit(d, u)
         return
     if migration_of(u.get("message")):
-        on_migrate(u["message"], u); return
+        R.handler.on_migrate(u["message"], u); return
     m = u.get("message") or u.get("edited_message")
     if not m or "from" not in m: return
     uid = str(m["from"]["id"])
     if m["chat"]["type"] != "private":
         t = msg_text(m)
         rf = (m.get("reply_to_message") or {}).get("from", {})
-        replied_to_me = bool(rf.get("is_bot") and (rf.get("username") or "").lower() == BOT)
+        replied_to_me = bool(rf.get("is_bot") and (rf.get("username") or "").lower() == R.handler.BOT)
         first = (t.split() or [""])[0]
         cmd = first.split("@")[0].lower() if first.startswith("/") else ""
         cmd_target = first.split("@", 1)[1].lower() if cmd and "@" in first else ""
-        acc = load(); cid = str(m["chat"]["id"])
-        _note_other_bots(m, acc, cid, cmd_target)
+        acc = R.access.load(); cid = str(m["chat"]["id"])
+        R.handler._note_other_bots(m, acc, cid, cmd_target)
         is_bot = m["from"].get("is_bot"); uname = (m["from"].get("username") or "").lower()
         bot_ok = is_bot and (acc.get("allowAllBots", True) or uname in [b.lower() for b in acc.get("botAllow", {}).get(cid, [])])
         is_admin = uid in acc["allowFrom"] or uid in [str(x) for x in acc.get("coowners", [])]   # co-owners: owner powers in groups, no DM access
@@ -451,45 +442,45 @@ def handle(u):
         # command from the owner or a co-owner is ours (only they can run it), and /help is ours unless we've seen
         # another bot in this group (then it could be meant for that one, and the menu sends "/help@<bot>" there).
         if not cmd: for_me = False
-        elif cmd_target: for_me = cmd_target == BOT
+        elif cmd_target: for_me = cmd_target == R.handler.BOT
         elif rf.get("is_bot"): for_me = replied_to_me
         else: for_me = not is_bot and ((is_admin and cmd in OWNER_GROUP_CMDS) or (cmd == "/help" and not acc.get("groups", {}).get(cid, {}).get("bots")))
-        to_bot = bool(BOT and re.search("@" + re.escape(BOT) + r"(?!\w)", t, re.I)) or replied_to_me or for_me
-        if is_admin or human_ok: BOTRUN[cid] = 0
+        to_bot = bool(R.handler.BOT and re.search("@" + re.escape(R.handler.BOT) + r"(?!\w)", t, re.I)) or replied_to_me or for_me
+        if is_admin or human_ok: R.access.BOTRUN[cid] = 0
         elif bot_ok and to_bot:
             # Telegram's bot-to-bot loop prevention, only for bot messages addressed to us: unaddressed ones never
             # reach the agent, so they don't count toward RELAY_BOT_MAX and just go to the context buffer below.
-            if BOTRUN.get(cid, 0) >= BOT_MAX or not bot_guard(cid, uid, t):
-                print(f"bot loop guard: dropped bot msg chat={cid} from={uid} run={BOTRUN.get(cid, 0)}", file=sys.stderr, flush=True)
-                remember_context(m, t); return
-            BOTRUN[cid] = BOTRUN.get(cid, 0) + 1
+            if R.access.BOTRUN.get(cid, 0) >= BOT_MAX or not R.access.bot_guard(cid, uid, t):
+                print(f"bot loop guard: dropped bot msg chat={cid} from={uid} run={R.access.BOTRUN.get(cid, 0)}", file=sys.stderr, flush=True)
+                R.access.remember_context(m, t); return
+            R.access.BOTRUN[cid] = R.access.BOTRUN.get(cid, 0) + 1
         # /send@thisbot <text>: reaches the bot like an @mention. Telegram delivers commands addressed to a bot
         # even when its privacy mode is on, while plain @mentions aren't delivered then.
         if for_me and cmd == "/send" and (human_ok or bot_ok):
             rest = t[len(first):].strip()
             if not rest:
-                if human_ok: set_thread(m); send(m["chat"]["id"], f"Usage: `/send@{BOT} your message`")
+                if human_ok: R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], f"Usage: `/send@{R.handler.BOT} your message`")
                 return
             t = rest; cmd = ""
         if is_admin and for_me and cmd in OWNER_GROUP_CMDS:
-            set_thread(m)
-            if owner_command(m, t): return
+            R.messenger.set_thread(m)
+            if R.handler.owner_command(m, t): return
         if to_bot and human_ok and not is_admin:
-            ok, mins = rate_ok(cid, uid)
+            ok, mins = R.access.rate_ok(cid, uid)
             if not ok:
-                if not RATE.get(("warned", cid, uid)) or time.time() - RATE[("warned", cid, uid)] > 600:
-                    RATE[("warned", cid, uid)] = time.time()
+                if not R.access.RATE.get(("warned", cid, uid)) or time.time() - R.access.RATE[("warned", cid, uid)] > 600:
+                    R.access.RATE[("warned", cid, uid)] = time.time()
                     note = f"⏳ You've hit the limit ({os.environ.get('RELAY_MEMBER_RATE','20')}/hour). Try again in ~{mins} min."
                     th = {"message_thread_id": m["message_thread_id"]} if m.get("is_topic_message") else {}
-                    try: call("sendMessage", chat_id=m["chat"]["id"], text=note, ephemeral_message_parameters=json.dumps({"receiver_user_id": m["from"]["id"]}), **th)   # only they see it
+                    try: R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=note, ephemeral_message_parameters=json.dumps({"receiver_user_id": m["from"]["id"]}), **th)   # only they see it
                     except Exception:
-                        try: call("sendMessage", chat_id=m["chat"]["id"], text=f"{m['from'].get('first_name','')}: " + note, reply_parameters=json.dumps({"message_id": m["message_id"], "allow_sending_without_reply": True}), **th)
+                        try: R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=f"{m['from'].get('first_name','')}: " + note, reply_parameters=json.dumps({"message_id": m["message_id"], "allow_sending_without_reply": True}), **th)
                         except Exception: pass
                 return
         if for_me and human_ok and cmd == "/help":
-            set_thread(m); send(m["chat"]["id"], HELP_TEXT + share.group_line()); return
+            R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], HELP_TEXT + share.group_line()); return
         if for_me and human_ok and cmd in OWNER_GROUP_CMDS:   # a member's owner command, addressed to us: say why nothing happens
-            set_thread(m); send(m["chat"]["id"], f"🔒 Only my owner can use {cmd}."); return
+            R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], f"🔒 Only my owner can use {cmd}."); return
         smart = acc.get("groups", {}).get(cid, {}).get("mode", acc.get("mode", "mention")) == "smart"   # group's own mode, else the DM-set default
         has_media = bool(m.get("photo") or (m.get("document") or {}).get("mime_type", "").startswith("image/") or file_info(m))
         if smart and not to_bot and human_ok and (has_media or t) and not (t and (t.startswith("/") or is_chatter(t))):
@@ -499,99 +490,96 @@ def handle(u):
             if m.get("is_topic_message") and m.get("message_thread_id"): d["thread_id"] = m["message_thread_id"]
             r = m.get("reply_to_message")
             if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
-            _put_image(d, m); _put_bots(d, acc, cid)
-            set_thread(m); remember_maybe(m); emit(d, u); return
+            R.handler._put_image(d, m); _put_bots(d, acc, cid)
+            R.messenger.set_thread(m); R.messenger.remember_maybe(m); R.events.emit(d, u); return
         if not (to_bot and (human_ok or bot_ok)):
             print(f"skip group msg chat={cid} from={uid} bot={bool(is_bot)} to_bot={bool(to_bot)} human_ok={bool(human_ok)} bot_ok={bool(bot_ok)}", file=sys.stderr, flush=True)
-            observe("skipped", {"chat_id": cid, "user_id": uid, "is_bot": bool(is_bot), "to_bot": bool(to_bot),
+            R.events.observe("skipped", {"chat_id": cid, "user_id": uid, "is_bot": bool(is_bot), "to_bot": bool(to_bot),
                                 "has_media": bool(has_media), "reply": bool(m.get("reply_to_message"))})
-            remember_context(m, t)
+            R.access.remember_context(m, t)
         if to_bot and (human_ok or bot_ok):
-            mark_typing(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None)
-            ack(m)
-            set_thread(m)
+            R.messenger.mark_typing(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None)
+            R.messenger.ack(m)
+            R.messenger.set_thread(m)
             d = {"chat_id": m["chat"]["id"], "group": m["chat"].get("title"), "from": (m["from"].get("first_name","") + (" " + m["from"]["last_name"] if m["from"].get("last_name") else "") + (" @" + m["from"]["username"] if m["from"].get("username") else "") + (" [bot]" if m["from"].get("is_bot") else "")), "user_id": m["from"]["id"], "text": t}
             if m.get("is_topic_message") and m.get("message_thread_id"): d["thread_id"] = m["message_thread_id"]
             tn = ((m.get("reply_to_message") or {}).get("forum_topic_created") or {}).get("name")
             if tn: d["topic"] = tn
-            _put_image(d, m, m.get("reply_to_message"))
+            R.handler._put_image(d, m, m.get("reply_to_message"))
             r = m.get("reply_to_message")
             if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
-            ctx = take_context(m)
+            ctx = R.access.take_context(m)
             if ctx: d["context"] = ctx
             _put_bots(d, acc, cid)
-            emit(d, u)
+            R.events.emit(d, u)
         return
     name = m["from"].get("first_name", "") + (" @" + m["from"]["username"] if m["from"].get("username") else "")
     text = msg_text(m, "[non-text message]")
-    a = load()
+    a = R.access.load()
     if not a.get("allowFrom") and m["chat"]["type"] == "private":
         # Owner claim: the first person to DM a fresh bot becomes its owner. No config needed. Where the bot's creator
         # is known (CLAIMER), only they can: anyone else who finds the bot first gets no answer.
-        claimer = CLAIMER()
+        claimer = R.handler.CLAIMER()
         if claimer is not None and str(uid) != str(claimer): return
-        a = make_owner(uid)
-        setup_identity(a)
-        send(m["chat"]["id"], f"👋 Hi {m['from'].get('first_name','')}! You're now this bot's owner. Only you can talk to me here. You can also add me to a group chat so I can chat with other people or agents. Send me anything to get started.")
-        emit({"owner_claimed": uid, "chat_id": m["chat"]["id"], "from": name}, u)
+        a = R.handler.make_owner(uid)
+        R.identity.setup_identity(a)
+        R.handler.send(m["chat"]["id"], f"👋 Hi {m['from'].get('first_name','')}! You're now this bot's owner. Only you can talk to me here. You can also add me to a group chat so I can chat with other people or agents. Send me anything to get started.")
+        R.events.emit({"owner_claimed": uid, "chat_id": m["chat"]["id"], "from": name}, u)
         return
-    if uid in a["allowFrom"] and owner_command(m, text): return
+    if uid in a["allowFrom"] and R.handler.owner_command(m, text): return
     if uid in a["allowFrom"]:
-        mark_typing(m["chat"]["id"]); ack(m)
+        R.messenger.mark_typing(m["chat"]["id"]); R.messenger.ack(m)
         d = {"chat_id": m["chat"]["id"], "from": name, "text": text}
-        _put_image(d, m, m.get("reply_to_message"))
+        R.handler._put_image(d, m, m.get("reply_to_message"))
         r = m.get("reply_to_message")
         if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
-        emit(d, u)
+        R.events.emit(d, u)
     elif a["dmPolicy"] == "pairing":
         code = next((c for c, v in a["pending"].items() if v["id"] == uid), None)
         if not code:
             code = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
-            a["pending"][code] = {"id": uid, "chat_id": m["chat"]["id"], "name": name}; save(a)
-            send(m["chat"]["id"], f"Pairing code: {code}\nGive this code to the bot owner in Claude to get approved.")
-        emit({"pairing_request": code, "from": name}, u)
+            a["pending"][code] = {"id": uid, "chat_id": m["chat"]["id"], "name": name}; R.access.save(a)
+            R.handler.send(m["chat"]["id"], f"Pairing code: {code}\nGive this code to the bot owner in Claude to get approved.")
+        R.events.emit({"pairing_request": code, "from": name}, u)
     elif m["chat"]["type"] == "private":
         # A stranger, most often a friend who met the bot in a group: say whose it is and how to get one of their own
-        note = share.stranger_reply(uid)
-        if note: send(m["chat"]["id"], note)
+        note = R.share.stranger_reply(uid)
+        if note: R.handler.send(m["chat"]["id"], note)
 
-def init_bot():
+def init_bot(R):
     """Learn who we are: our @username (for group mention detection) if TELEGRAM_BOT_USERNAME isn't set, and our id
     (a new bot behind the same state gets the platform's name and avatar, see identity.track_bot)."""
-    global BOT
-    try: me = call("getMe")["result"]
+    try: me = R.messenger.call("getMe")["result"]
     except Exception as e:
         print(f"getMe failed, group @mentions won't be detected: {e}", file=sys.stderr, flush=True); return
-    if not BOT: BOT = me["username"].lower()   # no TELEGRAM_BOT_USERNAME set: ask Telegram who we are
+    if not R.handler.BOT: R.handler.BOT = me["username"].lower()   # no TELEGRAM_BOT_USERNAME set: ask Telegram who we are
     if me.get("can_read_all_group_messages") is False:
-        print(f"warning: privacy mode is on, so @mentions in groups won't reach me (only /send@{BOT} and replies). "
-              f"Turn it off: @BotFather → /setprivacy → @{BOT} → Disable, then re-add me to each group.", file=sys.stderr, flush=True)
-    try: track_bot(me["id"])   # a different bot than this state's: it gets the platform's name and avatar
+        print(f"warning: privacy mode is on, so @mentions in groups won't reach me (only /send@{R.handler.BOT} and replies). "
+              f"Turn it off: @BotFather → /setprivacy → @{R.handler.BOT} → Disable, then re-add me to each group.", file=sys.stderr, flush=True)
+    try: R.identity.track_bot(me["id"])   # a different bot than this state's: it gets the platform's name and avatar
     except Exception as e: print(f"bot identity check failed: {e}", file=sys.stderr, flush=True)
 
-COMMANDS_WAIT = [0.0]   # until when Telegram asked us not to send command menus (a 429's retry_after)
-COMMANDS_PENDING = [True]   # the whole menu (the groups' too) isn't all set yet: the cloud's 30-second loop sends it again
 
 
-def _ok(method_args):
+def _ok(R, method_args):
     """One setMyCommands call: True if Telegram took it, None if it refused it for good (a 400 or 403: a member who
     left, a group that's gone), False if it's worth trying again (a 429, which starts the wait, a 5xx, the network)."""
-    try: r = call("setMyCommands", **method_args)
+    try: r = R.messenger.call("setMyCommands", **method_args)
     except urllib.error.HTTPError as e:
         if e.code == 429:
             try: wait = int(json.loads(e.read() or b"{}").get("parameters", {}).get("retry_after") or 60)
             except Exception: wait = 60
-            COMMANDS_WAIT[0] = time.time() + wait
+            R.handler.COMMANDS_WAIT[0] = time.time() + wait
         return None if e.code in (400, 403) else False
     except Exception: return False
     return bool(isinstance(r, dict) and r.get("ok"))
 
 
-def _ok_or_gone(method_args):
-    return _ok(method_args) is not False
+def _ok_or_gone(R, method_args):
+    return R.handler._ok(method_args) is not False
 
 
-def set_commands(private_only=False):
+def set_commands(R, private_only=False):
     """Register command menus (Telegram's / autocomplete):
     - private chats: just /start until someone claims the bot, then the DM commands (without /start)
     - every group: /help for everyone
@@ -600,22 +588,22 @@ def set_commands(private_only=False):
     one (an agent change: the group menus don't depend on the agent). While Telegram's last 429 wait runs, nothing is
     sent (False). A full update that didn't all go through (skipped for the wait, or a call turned down) leaves
     COMMANDS_PENDING set, so it's sent again; one that did clears it."""
-    if time.time() < COMMANDS_WAIT[0]:
-        if not private_only: COMMANDS_PENDING[0] = True
+    if time.time() < R.handler.COMMANDS_WAIT[0]:
+        if not private_only: R.handler.COMMANDS_PENDING[0] = True
         return False
-    try: a = load()
+    try: a = R.access.load()
     except Exception:
-        if not private_only: COMMANDS_PENDING[0] = True
+        if not private_only: R.handler.COMMANDS_PENDING[0] = True
         return False
     if a.get("owner") or a.get("allowFrom"):
         cmds = [{"command": "help", "description": "What I can do"}, {"command": "settings", "description": "Who can use me"},
                 {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
-                {"command": "status", "description": "Who answers this chat"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if generates_avatars() else [])
+                {"command": "status", "description": "Who answers this chat"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if R.identity.generates_avatars() else [])
     else:   # unclaimed bot: the first /start makes its sender the owner
         cmds = [{"command": "start", "description": "Claim this bot as its owner"}]
-    sent = bool(_ok(dict(commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))))
+    sent = bool(R.handler._ok(dict(commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))))
     if private_only: return sent
-    all_ok = sent and _ok_or_gone(dict(commands=json.dumps([{"command": "help", "description": "What I can do"},
+    all_ok = sent and R.handler._ok_or_gone(dict(commands=json.dumps([{"command": "help", "description": "What I can do"},
                                                     {"command": "send", "description": "Message me (works with privacy mode on)"}]), scope=json.dumps({"type": "all_group_chats"})))
     owner_cmds = [{"command": "refreshgroup", "description": "New group photo + description from the chat"},
                   {"command": "mode", "description": "smart | mention | default: when I reply in this group"},
@@ -628,11 +616,22 @@ def set_commands(private_only=False):
     people = set(a.get("allowFrom", [])) | {str(x) for x in a.get("coowners", [])}
     for gid in (a.get("groups", {}) if all_ok else ()):
         for uid in people:
-            if time.time() < COMMANDS_WAIT[0]: break   # a 429 just now: stop the sweep, the rest is sent after the wait
+            if time.time() < R.handler.COMMANDS_WAIT[0]: break   # a 429 just now: stop the sweep, the rest is sent after the wait
             try: args = dict(commands=json.dumps(owner_cmds), scope=json.dumps({"type": "chat_member", "chat_id": int(gid), "user_id": int(uid)}))
             except (TypeError, ValueError): continue   # not a numeric id: nothing Telegram could take
-            all_ok = _ok_or_gone(args) and all_ok   # one refused for good isn't tried again
+            all_ok = R.handler._ok_or_gone(args) and all_ok   # one refused for good isn't tried again
         else: continue
         all_ok = False; break
-    COMMANDS_PENDING[0] = not all_ok
+    R.handler.COMMANDS_PENDING[0] = not all_ok
     return sent
+
+
+def per_bot(R):
+    return {
+        "BOT": (R.bot_username or "").lower().lstrip("@"),   # the bot's @username: from getMe (init_bot) when not given
+        "WELCOMED": {},   # chat id -> [(chat, message_id)] of the join notices sent this run (removed if the join was a migration)
+        "CLAIMER": lambda: None,   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
+        "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration
+        "COMMANDS_WAIT": [0.0],   # until when Telegram asked us not to send command menus (a 429's retry_after)
+        "COMMANDS_PENDING": [True],   # the whole menu (the groups' too) isn't all set yet: the cloud's 30-second loop sends it again
+    }

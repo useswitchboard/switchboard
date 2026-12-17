@@ -5,7 +5,7 @@ what every app's bot shares). What only Telegram does:
 * It can write first only to someone who started it, so its notes to its creator retry for a while.
 * Its token can change (BotFather): set_token points the webhook at the new one.
 """
-import json, os, re, secrets, sys, threading, time, traceback
+import json, os, re, secrets, threading, time, traceback
 
 from cloud import analytics
 from cloud.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR,
@@ -109,16 +109,10 @@ class TelegramBot(Bot):
 
     def set_token(self, token, public):
         """The owner made a new token (the old one stops working): use it from now on, and point the webhook here with
-        it. The relay copy keeps its state. True when the token was new."""
+        it. The bot keeps its state. True when the token was new."""
         C = self.R.config
-        old, old_api = C.TOKEN, C.API
-        if not token or token == old: return False
-        new_api = f"{C.BASE}/bot{token}/"
-        # relay modules took the token by value (from .config import TOKEN, API): every copy of this bot's
-        for m in list(sys.modules.values()) + [self.W, self.grok.P]:
-            v = getattr(m, "__dict__", None) or {}
-            if v.get("TOKEN") == old: m.TOKEN = token
-            if v.get("API") == old_api: m.API = new_api
+        if not token or token == C.TOKEN: return False
+        C.TOKEN, C.API = token, f"{C.BASE}/bot{token}/"   # the bot's settings: every relay call reads them there
         r = self.R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
                                  allowed_updates="[]")
         self.log("new token; setWebhook:", r.get("ok"), r.get("description", ""))
@@ -139,7 +133,7 @@ class TelegramBot(Bot):
             time.sleep(5)
 
     def set_agent(self, agent):
-        """Give this tenant's relay copy the agent's platform, and the bot that agent's name and picture (once per
+        """Give this tenant's relay the agent's platform, and the bot that agent's name and picture (once per
         agent: the relay's own owner-claim setup then leaves them alone). Grok Bot, Duet and ChatGPT use their own
         mark, never a generated picture; Claude gets the relay's generated Claude avatar."""
         agent, plat = self._use_agent(agent)
@@ -160,7 +154,7 @@ class TelegramBot(Bot):
         if changed: self.log("identity set for", agent)
 
     def _use_agent(self, agent):
-        """This relay copy answers for the agent: its platform and how its picture is made, here only (no Telegram call).
+        """This bot's relay answers for the agent: its platform and how its picture is made, here only (no Telegram call).
         start() does it first, so the first command menu it sends is already the agent's. (agent, platform), or (.., None)."""
         if agent == "Claude" and self.duet(): agent = DUET   # Duet signs in as Claude; its router_setup says it's Duet
         if agent == "ChatGPT" and self.chatgpt_kind(): agent = self.chatgpt_name()   # likewise ChatGPT (Work), Codex, Dot
@@ -168,7 +162,7 @@ class TelegramBot(Bot):
         if not plat: return agent, None
         self.agent = agent
         I = self.R.identity
-        I.platform = lambda: plat   # this copy of relay/ only: own_name, generates_avatars and /newavatar follow it
+        I.platform = lambda: plat   # this bot only: own_name, generates_avatars and /newavatar follow it
         own = {"duet": DUET_AVATAR, "chatgpt": CHATGPT_AVATAR, "codex": CODEX_AVATAR, "dot": DOT_AVATAR}.get(plat)
         if plat in ("grokbot", "dot"):   # its own picture (uploaded from a one-time link), else the platform's
             fallback = GROK_AVATAR if plat == "grokbot" else DOT_AVATAR

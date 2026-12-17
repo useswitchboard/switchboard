@@ -2,30 +2,30 @@
 images, forum topics, and the typing indicator / Thinking… placeholder."""
 import json, os, random, re, sys, time, urllib.parse, urllib.request
 
-from ..config import API, BASE, CTX, EFFECTS, STATE, TIME_SCALE, TOKEN, TYP
+from ..config import CTX, EFFECTS, TIME_SCALE
 from ..format import has_markdown, hard_breaks, normalize
-from ..replies import (QUOTE, STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401 (shared by every app)
+from ..replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401 (shared by every app)
                        extract_files, late, mark_stopped, queue_quote, square_image, stopped_at, take_quote)
 
 
-def call(method, **p):
-    if not TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
+def call(R, method, **p):
+    if not R.config.TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
     data = urllib.parse.urlencode(p).encode()
-    with urllib.request.urlopen(API + method, data, timeout=70, context=CTX) as r:
+    with urllib.request.urlopen(R.config.API + method, data, timeout=70, context=CTX) as r:
         return json.load(r)
 
-def upload(method, field, name, data, **p):
+def upload(R, method, field, name, data, **p):
     """multipart/form-data upload (sendDocument / sendPhoto)."""
-    if not TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
+    if not R.config.TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
     b = "----relay" + str(random.randint(10**9, 10**10)); body = b""
     for k, v in p.items():
         body += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
     body += f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
-    req = urllib.request.Request(API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
+    req = urllib.request.Request(R.config.API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
     with urllib.request.urlopen(req, timeout=120, context=CTX) as r: return json.load(r)
 
 
-def stream_draft(chat, text, markdown=True):
+def stream_draft(R, chat, text, markdown=True):
     """Simulated streaming (private chats): type the reply out via sendMessageDraft before the final send.
     Drafts are plain text, so Markdown markers (or HTML tags) are removed first."""
     if str(chat).startswith("-") or len(text) < 40: return
@@ -35,45 +35,45 @@ def stream_draft(chat, text, markdown=True):
         plain = re.sub(r"(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)", r"\1", plain)                  # _italic_
     else:
         plain = re.sub(r"<[^>]+>", "", text).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-    did = thinking_id(chat) or random.randint(1, 2**31 - 1); steps = 6
-    hold = _REFRESHED.setdefault(str(chat), [0, 0])
+    did = R.messenger.thinking_id(chat) or random.randint(1, 2**31 - 1); steps = 6
+    hold = R.messenger._REFRESHED.setdefault(str(chat), [0, 0])
     try:
         for k in range(1, steps):
             hold[1] = time.time() + 1   # keep typing_loop from resetting the draft to "Thinking…" mid-stream
-            call("sendMessageDraft", chat_id=chat, draft_id=did, text=plain[: max(1, len(plain) * k // steps)])
+            R.messenger.call("sendMessageDraft", chat_id=chat, draft_id=did, text=plain[: max(1, len(plain) * k // steps)])
             time.sleep(0.25)
     except Exception: pass
 
-def progress(chat, text, prefix="⏳ "):
+def progress(R, chat, text, prefix="⏳ "):
     """A status update for a chat or topic. In a private chat that's showing Thinking…, it becomes the text of
     that placeholder (which then turns into the reply), so nothing appears and disappears. Otherwise it's one
     status message per chat or topic, edited in place and removed when the final reply is sent.
     Returns False, sending nothing, when the user stopped this work (see late)."""
     key = str(chat); chat, th = (key.split(":", 1) + [None])[:2]
     if not th:
-        th = reply_thread(chat) or None; key = _key(chat, th)
-    if late(key): return False
-    claim(key, auto=True)
-    _touch(key)
-    if not th and thinking_id(chat):
-        _set_draft_text(chat, prefix + text)
-        try: call("sendMessageDraft", chat_id=chat, draft_id=thinking_id(chat), text=prefix + text, can_stop="true")
+        th = R.messenger.reply_thread(chat) or None; key = _key(chat, th)
+    if R.replies.late(key): return False
+    R.messenger.claim(key, auto=True)
+    R.replies._touch(key)
+    if not th and R.messenger.thinking_id(chat):
+        R.messenger._set_draft_text(chat, prefix + text)
+        try: R.messenger.call("sendMessageDraft", chat_id=chat, draft_id=R.messenger.thinking_id(chat), text=prefix + text, can_stop="true")
         except Exception: pass
         return True
-    os.makedirs(f"{STATE}/progress", exist_ok=True); fp = f"{STATE}/progress/{key}"
+    os.makedirs(f"{R.config.STATE}/progress", exist_ok=True); fp = f"{R.config.STATE}/progress/{key}"
     mid = open(fp).read().strip() if os.path.exists(fp) else ""
     if mid:
-        try: call("editMessageText", chat_id=chat, message_id=mid, text=prefix + text); return True
+        try: R.messenger.call("editMessageText", chat_id=chat, message_id=mid, text=prefix + text); return True
         except Exception: pass
     extra = {"message_thread_id": th} if th else {}
-    r = call("sendMessage", chat_id=chat, text=prefix + text, disable_notification="true", **extra)
+    r = R.messenger.call("sendMessage", chat_id=chat, text=prefix + text, disable_notification="true", **extra)
     open(fp, "w").write(str(r["result"]["message_id"]))
     return True
 
-def clear_progress(key):
-    key = str(key); fp = f"{STATE}/progress/{key}"
+def clear_progress(R, key):
+    key = str(key); fp = f"{R.config.STATE}/progress/{key}"
     if os.path.exists(fp):
-        try: call("deleteMessage", chat_id=key.split(":", 1)[0], message_id=open(fp).read().strip())
+        try: R.messenger.call("deleteMessage", chat_id=key.split(":", 1)[0], message_id=open(fp).read().strip())
         except Exception: pass
         os.remove(fp)
 
@@ -167,7 +167,7 @@ def md_parts(text, n=4096):
     if any(x.strip() for x in cur): parts.append(body(cur, fence))
     return parts
 
-def send_classic(chat, text, extra, parse_mode="HTML", markdown=False):
+def send_classic(R, chat, text, extra, parse_mode="HTML", markdown=False):
     """sendMessage with parse_mode, falling back to plain text if the markup is rejected.
     markdown: text is Markdown (the Rich fallback), converted to HTML, or stripped for plain text.
     Text over Telegram's 4096-char limit is split (reply/effect on the first part, buttons on the last);
@@ -179,13 +179,13 @@ def send_classic(chat, text, extra, parse_mode="HTML", markdown=False):
         ex = {k: v for k, v in extra.items()
               if (k != "reply_markup" or i == len(parts) - 1) and (k not in ("reply_parameters", "message_effect_id") or i == 0)}
         if parse_mode:
-            try: r = call("sendMessage", chat_id=chat, text=md_to_html(c) if markdown else c, parse_mode=parse_mode, **ex)
-            except Exception: r = call("sendMessage", chat_id=chat, text=md_to_plain(c) if markdown else c, **ex)  # bad markup -> plain text
-        else: r = call("sendMessage", chat_id=chat, text=c, **ex)
+            try: r = R.messenger.call("sendMessage", chat_id=chat, text=md_to_html(c) if markdown else c, parse_mode=parse_mode, **ex)
+            except Exception: r = R.messenger.call("sendMessage", chat_id=chat, text=md_to_plain(c) if markdown else c, **ex)  # bad markup -> plain text
+        else: r = R.messenger.call("sendMessage", chat_id=chat, text=c, **ex)
         ids.append(_mid(r))
     return ids
 
-def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
+def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     """Send a reply (Markdown/HTML + BUTTONS/APPROVAL/EFFECT/FILE directives). Returns the sent message ids.
     reply_to: quote this message id. parse_mode: None = Rich Markdown with HTML fallback (default);
     "HTML"/"MarkdownV2" = classic only; "none" = plain text.
@@ -210,20 +210,20 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     if lines and lines[-1].startswith("BUTTONS:"):
         btns = keyboard(lines[-1][8:].split("|"), approval)
         text = "\n".join(lines[:-1]) or "Choose:"
-    th = th_override or reply_thread(chat, agent=claim_pending)
+    th = th_override or R.messenger.reply_thread(chat, agent=claim_pending)
     key = _key(chat, th)
-    if claim_pending and late(key, reply_to): return []
+    if claim_pending and R.replies.late(key, reply_to): return []
     if claim_pending:   # no "typing" while the reply goes out: one sent after it would show under the reply for ~5 s
-        _REFRESHED.setdefault(key, [0, 0])[0] = time.time() + SEND_HOLD
+        R.messenger._REFRESHED.setdefault(key, [0, 0])[0] = time.time() + SEND_HOLD
     claimed = False   # this reply answers a smart-mode message it claims itself (never counted as pending)
     quote = None
     if claim_pending:
-        clear_progress(key)
+        R.messenger.clear_progress(key)
         # smart mode: answering a maybe_for_you message makes it a mention (👀 + quote)
-        if reply_to: claimed = claim(chat, message_id=reply_to, typing=False)
-        else: claimed = claim(key, typing=False, auto=True)
-        _maybe_sent(chat, th)
-        quote = take_quote(key, reply_to)   # the message this reply answers: reply_to, else the oldest waiting one
+        if reply_to: claimed = R.messenger.claim(chat, message_id=reply_to, typing=False)
+        else: claimed = R.messenger.claim(key, typing=False, auto=True)
+        R.messenger._maybe_sent(chat, th)
+        quote = R.replies.take_quote(key, reply_to)   # the message this reply answers: reply_to, else the oldest waiting one
     if reply_to: quote = str(reply_to)
     # Rich Markdown unless the caller asks for a classic parse_mode, or the reply has no Markdown at all: that goes
     # out as a plain message, so Telegram draws it like any chat message (a rich one shows its time under the text)
@@ -233,57 +233,57 @@ def send(chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     if text.strip() or not files:
         size = 30000 if not parse_mode else 4000   # rich, or plain (send_classic splits it at line and word ends)
         chunks = [text[i:i+size] for i in range(0, max(len(text),1), size)]
-        if claim_pending: stream_draft(chat, chunks[0], markdown=not parse_mode)
+        if claim_pending: R.messenger.stream_draft(chat, chunks[0], markdown=not parse_mode)
         for n, c in enumerate(chunks):
             extra = dict(base)
             if btns and n == len(chunks)-1: extra["reply_markup"] = btns
             if eff and n == 0 and not chat.startswith("-"): extra["message_effect_id"] = eff
             if quote and n == 0: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
             if rich:
-                try: ids.append(_mid(call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(c)}), **extra))); continue
+                try: ids.append(_mid(R.messenger.call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(c)}), **extra))); continue
                 except Exception as e: print(f"sendRichMessage failed, falling back to HTML: {e}", file=sys.stderr, flush=True)
-            ids += send_classic(chat, c, extra, pm, markdown=rich)
+            ids += R.messenger.send_classic(chat, c, extra, pm, markdown=rich)
     for name, data in files:
-        ids.append(_mid(upload("sendDocument", "document", name, data, chat_id=chat, **base)))
-    if claim_pending and not claimed: answered(key)
-    if claim_pending and key in _REFRESHED: _REFRESHED[key][0] = time.time()   # still pending: typing resumes in TYPING_EVERY
+        ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, **base)))
+    if claim_pending and not claimed: R.messenger.answered(key)
+    if claim_pending and key in R.messenger._REFRESHED: R.messenger._REFRESHED[key][0] = time.time()   # still pending: typing resumes in TYPING_EVERY
     return ids
 
-def send_file(chat, path, caption=None, thread_id=None):
+def send_file(R, chat, path, caption=None, thread_id=None):
     """The send_file tool: images up to 10 MB as photos, anything else as a document. Returns a status line."""
     chat = str(chat); th = str(thread_id) if thread_id else None
     if ":" in chat: chat, th = chat.split(":", 1)
-    if not th: th = reply_thread(chat) or None
+    if not th: th = R.messenger.reply_thread(chat) or None
     key = _key(chat, th)
-    if late(key): return STOPPED
+    if R.replies.late(key): return STOPPED
     photo = os.path.splitext(path)[1].lower() in (".jpg", ".jpeg", ".png", ".webp") and os.path.getsize(path) <= 10 * 1024 * 1024
     method, field = ("sendPhoto", "photo") if photo else ("sendDocument", "document")
     p = {"chat_id": chat}
     if caption: p["caption"] = caption[:1024]
     if th: p["message_thread_id"] = th
-    quote = take_quote(key)   # like send: the file answers the oldest request waiting in its chat or topic
+    quote = R.replies.take_quote(key)   # like send: the file answers the oldest request waiting in its chat or topic
     if quote: p["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
-    r = upload(method, field, os.path.basename(path).replace('"', "_"), open(path, "rb").read(), **p)
-    answered(key)
+    r = R.messenger.upload(method, field, os.path.basename(path).replace('"', "_"), open(path, "rb").read(), **p)
+    R.messenger.answered(key)
     return f"sent file, message_id={r['result']['message_id']}"
 
-def edit_message(chat, message_id, text, buttons=None, approval=False, parse_mode="HTML"):
+def edit_message(R, chat, message_id, text, buttons=None, approval=False, parse_mode="HTML"):
     """Edit a message the bot sent (classic HTML with plain-text fallback); buttons replace the keyboard."""
     extra = {"reply_markup": keyboard(buttons, approval)} if buttons else {}
     pm = None if (parse_mode or "").lower() in ("", "none", "plain") else parse_mode
     p = dict(chat_id=chat, message_id=message_id, text=(text or " ")[:4096], **extra)
     if pm:
-        try: return call("editMessageText", parse_mode=pm, **p)
+        try: return R.messenger.call("editMessageText", parse_mode=pm, **p)
         except Exception: pass
-    return call("editMessageText", **p)
+    return R.messenger.call("editMessageText", **p)
 
-def react(chat, message_id, emoji):
+def react(R, chat, message_id, emoji):
     """Set (or with an empty emoji, clear) the bot's reaction on a message."""
-    return call("setMessageReaction", chat_id=chat, message_id=message_id,
+    return R.messenger.call("setMessageReaction", chat_id=chat, message_id=message_id,
                 reaction=json.dumps([{"type": "emoji", "emoji": emoji}] if emoji else []))
 
 
-def reply_thread(chat, agent=True):
+def reply_thread(R, chat, agent=True):
     """The forum topic for a reply to a chat given without a thread ("" for none). Platforms that know the topic
     pass "<chat_id>:<thread_id>", and then this isn't used; a plain chat id from them means the General topic or
     a group without topics. So for an agent's reply: no topic if a request outside any topic is waiting, else
@@ -292,40 +292,40 @@ def reply_thread(chat, agent=True):
     chat = str(chat)
     if agent and not chat.startswith("-"): agent = False   # private chats have no topics
     if agent:
-        if _quotes(chat) or _pending(chat): return ""
+        if R.replies._quotes(chat) or R.replies._pending(chat): return ""
         heads = []
-        for f in os.listdir(QUOTE) if os.path.isdir(QUOTE) else []:
+        for f in os.listdir(R.replies.QUOTE) if os.path.isdir(R.replies.QUOTE) else []:
             if f.startswith(chat + ":"):
-                q = _quotes(f)
+                q = R.replies._quotes(f)
                 try: heads.append((int(q[0]), f.split(":", 1)[1]))
                 except (IndexError, ValueError): pass
         if heads: return min(heads)[1]   # message ids grow within a chat: the smallest is the oldest
-    try: return open(f"{STATE}/thread/{chat}").read().strip()
+    try: return open(f"{R.config.STATE}/thread/{chat}").read().strip()
     except Exception: return ""
 
-def ack(m):
+def ack(R, m):
     """Groups only: 👀 reaction on receipt + queue the message to quote in its reply.
     (Private chats already show the native Thinking… placeholder, so no reaction or quote there.)"""
     if m["chat"]["type"] == "private": return
-    queue_quote(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None, m["message_id"])
+    R.replies.queue_quote(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None, m["message_id"])
     try:
-        call("setMessageReaction", chat_id=m["chat"]["id"], message_id=m["message_id"], reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
+        R.messenger.call("setMessageReaction", chat_id=m["chat"]["id"], message_id=m["message_id"], reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
     except Exception: pass
 
 
-def _maybe_save(chat, st):
+def _maybe_save(R, chat, st):
     try:
-        os.makedirs(f"{STATE}/maybemsg", exist_ok=True)
-        json.dump(st, open(f"{STATE}/maybemsg/{chat}", "w"))
+        os.makedirs(f"{R.config.STATE}/maybemsg", exist_ok=True)
+        json.dump(st, open(f"{R.config.STATE}/maybemsg/{chat}", "w"))
     except Exception: pass
 
-def _maybe_sent(chat, th=""):
+def _maybe_sent(R, chat, th=""):
     """The agent replied in this chat or topic: its smart-mode messages received before now aren't claimed
     implicitly any more."""
-    st = _maybe_load(chat)
-    if st["pending"]: st["sent"][th] = time.time(); _maybe_save(chat, st)
+    st = R.replies._maybe_load(chat)
+    if st["pending"]: st["sent"][th] = time.time(); R.messenger._maybe_save(chat, st)
 
-def claim(chat, message_id=None, typing=True, auto=False):
+def claim(R, chat, message_id=None, typing=True, auto=False):
     """Smart mode: the agent decided a pending maybe_for_you message is for it. Treat it exactly like a
     mention from here on: 👀 on it, the typing indicator (and Thinking…), and quote it in the reply.
 
@@ -335,10 +335,10 @@ def claim(chat, message_id=None, typing=True, auto=False):
     for its reply (its quote wins)."""
     chat = str(chat); th = ""
     if ":" in chat: chat, th = chat.split(":", 1)
-    st = _maybe_load(chat)
+    st = R.replies._maybe_load(chat)
     if message_id is not None:
         pick = next((e for e in st["pending"] if str(e["id"]) == str(message_id)), None)
-    elif auto and _quotes(_key(chat, th)):
+    elif auto and R.replies._quotes(_key(chat, th)):
         pick = None
     elif auto:
         cands = [e for e in st["pending"] if e["th"] == th and e["t"] > st["sent"].get(th, 0)]
@@ -349,23 +349,23 @@ def claim(chat, message_id=None, typing=True, auto=False):
     if not pick: return False
     # this message is answered, and earlier ones in its topic were passed over
     st["pending"] = [e for e in st["pending"] if not (e["th"] == pick["th"] and e["t"] <= pick["t"])]
-    _maybe_save(chat, st)
-    key = _key(chat, pick["th"]); t = stopped_at(key)
+    R.messenger._maybe_save(chat, st)
+    key = _key(chat, pick["th"]); t = R.replies.stopped_at(key)
     if t is not None:
         if pick["t"] <= t: return False   # stopped work: no 👀, typing or quote for it
-        clear_stopped(key)                # a message received after the stop: a new request
-    queue_quote(chat, pick["th"] or None, pick["id"])
-    try: call("setMessageReaction", chat_id=chat, message_id=int(pick["id"]), reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
+        R.replies.clear_stopped(key)                # a message received after the stop: a new request
+    R.replies.queue_quote(chat, pick["th"] or None, pick["id"])
+    try: R.messenger.call("setMessageReaction", chat_id=chat, message_id=int(pick["id"]), reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
     except Exception: pass
-    if typing: mark_typing(chat, pick["th"] or None)
+    if typing: R.messenger.mark_typing(chat, pick["th"] or None)
     return True
 
-def remember_maybe(m):
+def remember_maybe(R, m):
     """Smart mode: remember a maybe_for_you group message, so it gets 👀 and a quote only if the agent answers it."""
-    chat = str(m["chat"]["id"]); st = _maybe_load(chat)
+    chat = str(m["chat"]["id"]); st = R.replies._maybe_load(chat)
     th = str(m["message_thread_id"]) if m.get("is_topic_message") and m.get("message_thread_id") else ""
     st["pending"] = (st["pending"] + [{"id": m["message_id"], "th": th, "t": time.time()}])[-50:]
-    _maybe_save(chat, st)
+    R.messenger._maybe_save(chat, st)
 
 def rich_text(rm):
     """Flatten a RichMessage (blocks of RichText) into plain text, so mentions and content are readable."""
@@ -418,18 +418,18 @@ def file_info(m):
         return {k: v for k, v in d.items() if v}
     return None
 
-def _download(fid, stem, default_ext=".jpg"):
+def _download(R, fid, stem, default_ext=".jpg"):
     """Download a file by file_id into the state dir's media/ folder. Returns the local path."""
-    r = call("getFile", file_id=fid)
+    r = R.messenger.call("getFile", file_id=fid)
     if not r.get("ok"): raise RuntimeError(f"Telegram refused the file: {r.get('description')}")
     fp = r["result"]["file_path"]
-    os.makedirs(f"{STATE}/media", exist_ok=True)
-    out = f"{STATE}/media/{stem}{os.path.splitext(fp)[1] or default_ext}"
-    with urllib.request.urlopen(f"{BASE}/file/bot{TOKEN}/{fp}", timeout=60, context=CTX) as r:
+    os.makedirs(f"{R.config.STATE}/media", exist_ok=True)
+    out = f"{R.config.STATE}/media/{stem}{os.path.splitext(fp)[1] or default_ext}"
+    with urllib.request.urlopen(f"{R.config.BASE}/file/bot{R.config.TOKEN}/{fp}", timeout=60, context=CTX) as r:
         open(out, "wb").write(r.read())
     return out
 
-def fetch_image(m):
+def fetch_image(R, m):
     """Download a photo (or image document) at a size small enough to base64 into a session message (~45KB)."""
     try:
         fid = None
@@ -440,25 +440,24 @@ def fetch_image(m):
         elif (m.get("document") or {}).get("mime_type", "").startswith("image/") and m["document"].get("file_size", 0) <= 45000:
             fid = m["document"]["file_id"]
         if not fid: return None
-        return _download(fid, f"{m['chat']['id']}_{m['message_id']}")
+        return R.messenger._download(fid, f"{m['chat']['id']}_{m['message_id']}")
     except Exception:
         return None
 
-def fetch_by_id(fid, prefix="img", default_ext=".jpg"):
+def fetch_by_id(R, fid, prefix="img", default_ext=".jpg"):
     """Download the file behind an event's image_file_id or file_id, full size (the fetch_image and fetch_file tools)."""
     fid = str(fid).strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{8,256}", fid): raise ValueError("that isn't a Telegram file_id")
     import hashlib
-    return _download(fid, f"{prefix}-" + hashlib.sha256(fid.encode()).hexdigest()[:16], default_ext)
+    return R.messenger._download(fid, f"{prefix}-" + hashlib.sha256(fid.encode()).hexdigest()[:16], default_ext)
 
-def set_thread(m):
+def set_thread(R, m):
     """Remember the forum topic of the latest forwarded message (thread/<chat>): the fallback topic for a reply
     to a chat given without a thread (see reply_thread)."""
-    os.makedirs(f"{STATE}/thread", exist_ok=True); fp = f"{STATE}/thread/{m['chat']['id']}"
+    os.makedirs(f"{R.config.STATE}/thread", exist_ok=True); fp = f"{R.config.STATE}/thread/{m['chat']['id']}"
     if m.get("is_topic_message") and m.get("message_thread_id"): open(fp, "w").write(str(m["message_thread_id"]))
     elif os.path.exists(fp): os.remove(fp)
 
-_ME = {}
 
 # Activity: while a chat (or forum topic) has requests waiting for an answer, it shows the typing indicator,
 # and a private chat also shows the native Thinking… placeholder with a Stop button.
@@ -471,112 +470,116 @@ _ME = {}
 TYPING_EVERY, DRAFT_EVERY, STILL_WORKING_AFTER = 4 * TIME_SCALE, 10 * TIME_SCALE, 180
 SEND_HOLD = 30   # longest a reply may take to go out before typing resumes anyway
 STILL_WORKING = "⏳ Still working…"
-_REFRESHED = {}
 
 
-def typing_loop():
+def typing_loop(R):
     while True:
-        for f in sorted(os.listdir(TYP)) if os.path.isdir(TYP) else []:
-            try: activity_tick(f)
+        for f in sorted(os.listdir(R.config.TYP)) if os.path.isdir(R.config.TYP) else []:
+            try: R.messenger.activity_tick(f)
             except Exception: pass   # one chat failing (left, blocked…) never stops the others
         time.sleep(TIME_SCALE)
 
-def activity_tick(key, now=None):
+def activity_tick(R, key, now=None):
     """Refresh one conversation's indicators: typing every 4 s, the Thinking… draft every 10 s."""
-    now = now or time.time(); fp = f"{TYP}/{key}"
+    now = now or time.time(); fp = f"{R.config.TYP}/{key}"
     idle = now - os.path.getmtime(fp)
-    if idle > _ttl(): clear_activity(key); return
-    chat, th = (key.split(":", 1) + [None])[:2]; last = _REFRESHED.setdefault(key, [0, 0])
+    if idle > _ttl(): R.messenger.clear_activity(key); return
+    chat, th = (key.split(":", 1) + [None])[:2]; last = R.messenger._REFRESHED.setdefault(key, [0, 0])
     if now - last[0] >= TYPING_EVERY:
         last[0] = now
-        call("sendChatAction", chat_id=chat, action="typing", **({"message_thread_id": th} if th else {}))
-    did = None if th else thinking_id(chat)
+        R.messenger.call("sendChatAction", chat_id=chat, action="typing", **({"message_thread_id": th} if th else {}))
+    did = None if th else R.messenger.thinking_id(chat)
     if did and now - last[1] >= DRAFT_EVERY:
         last[1] = now
-        text = STILL_WORKING if idle >= STILL_WORKING_AFTER else _draft_text(chat)
-        call("sendMessageDraft", chat_id=chat, draft_id=did, text=text, can_stop="true")
+        text = STILL_WORKING if idle >= STILL_WORKING_AFTER else R.messenger._draft_text(chat)
+        R.messenger.call("sendMessageDraft", chat_id=chat, draft_id=did, text=text, can_stop="true")
 
-def start_thinking(chat):
+def start_thinking(R, chat):
     """Private chats: native 'Thinking…' draft with a Stop button (sendMessageDraft with empty text).
     An existing placeholder is kept, so a second request doesn't make it flicker."""
-    if str(chat).startswith("-") or thinking_id(chat): return
-    os.makedirs(f"{STATE}/thinking", exist_ok=True); did = random.randint(1, 2**31 - 1)
-    open(f"{STATE}/thinking/{chat}", "w").write(str(did))
-    _REFRESHED.setdefault(str(chat), [0, 0])[1] = time.time()
-    try: call("sendMessageDraft", chat_id=chat, draft_id=did, text="", can_stop="true")
+    if str(chat).startswith("-") or R.messenger.thinking_id(chat): return
+    os.makedirs(f"{R.config.STATE}/thinking", exist_ok=True); did = random.randint(1, 2**31 - 1)
+    open(f"{R.config.STATE}/thinking/{chat}", "w").write(str(did))
+    R.messenger._REFRESHED.setdefault(str(chat), [0, 0])[1] = time.time()
+    try: R.messenger.call("sendMessageDraft", chat_id=chat, draft_id=did, text="", can_stop="true")
     except Exception: pass
 
-def thinking_id(chat):
-    try: return int(open(f"{STATE}/thinking/{chat}").read().split("\n", 1)[0].strip())
+def thinking_id(R, chat):
+    try: return int(open(f"{R.config.STATE}/thinking/{chat}").read().split("\n", 1)[0].strip())
     except Exception: return None
 
-def _draft_text(chat):
-    try: return open(f"{STATE}/thinking/{chat}").read().split("\n", 1)[1]
+def _draft_text(R, chat):
+    try: return open(f"{R.config.STATE}/thinking/{chat}").read().split("\n", 1)[1]
     except Exception: return ""
 
-def _set_draft_text(chat, text):
-    did = thinking_id(chat)
-    if did: open(f"{STATE}/thinking/{chat}", "w").write(f"{did}\n{text}")
+def _set_draft_text(R, chat, text):
+    did = R.messenger.thinking_id(chat)
+    if did: open(f"{R.config.STATE}/thinking/{chat}", "w").write(f"{did}\n{text}")
 
-def stop_thinking(chat):
-    try: os.remove(f"{STATE}/thinking/{chat}")
+def stop_thinking(R, chat):
+    try: os.remove(f"{R.config.STATE}/thinking/{chat}")
     except Exception: pass
 
-def mark_typing(chat, thread=None):
+def mark_typing(R, chat, thread=None):
     """A request arrived that the agent will answer: one more pending request for this chat or topic."""
-    key = _key(chat, thread); os.makedirs(TYP, exist_ok=True)
-    clear_stopped(key)   # a new request: the agent's answers count again
-    n = _pending(key) + 1
-    open(f"{TYP}/{key}", "w").write(str(n))
-    last = _REFRESHED.setdefault(key, [0, 0])
+    key = _key(chat, thread); os.makedirs(R.config.TYP, exist_ok=True)
+    R.replies.clear_stopped(key)   # a new request: the agent's answers count again
+    n = R.replies._pending(key) + 1
+    open(f"{R.config.TYP}/{key}", "w").write(str(n))
+    last = R.messenger._REFRESHED.setdefault(key, [0, 0])
     if time.time() - last[0] >= TYPING_EVERY:   # show typing at once, with the Thinking… bubble, not on the loop's next tick
         last[0] = time.time()
-        try: call("sendChatAction", chat_id=chat, action="typing", **({"message_thread_id": thread} if thread else {}))
+        try: R.messenger.call("sendChatAction", chat_id=chat, action="typing", **({"message_thread_id": thread} if thread else {}))
         except Exception: pass
-    if not thread: start_thinking(chat)
+    if not thread: R.messenger.start_thinking(chat)
 
-def answered(key):
+def answered(R, key):
     """An agent reply was sent: one request fewer. If more are pending, a fresh Thinking… appears under
     the reply (the old placeholder became the reply); otherwise the indicators stop."""
     key = str(key); chat, th = (key.split(":", 1) + [None])[:2]
-    n = _pending(key) - 1
-    if n <= 0: clear_activity(key); return
-    open(f"{TYP}/{key}", "w").write(str(n))
+    n = R.replies._pending(key) - 1
+    if n <= 0: R.messenger.clear_activity(key); return
+    open(f"{R.config.TYP}/{key}", "w").write(str(n))
     if not th:
-        text = _draft_text(chat)   # the remaining request's progress carries over to the new placeholder
-        stop_thinking(chat); start_thinking(chat)
+        text = R.messenger._draft_text(chat)   # the remaining request's progress carries over to the new placeholder
+        R.messenger.stop_thinking(chat); R.messenger.start_thinking(chat)
         if text:
-            _set_draft_text(chat, text)
-            try: call("sendMessageDraft", chat_id=chat, draft_id=thinking_id(chat), text=text, can_stop="true")
+            R.messenger._set_draft_text(chat, text)
+            try: R.messenger.call("sendMessageDraft", chat_id=chat, draft_id=R.messenger.thinking_id(chat), text=text, can_stop="true")
             except Exception: pass
 
-def clear_activity(key):
+def clear_activity(R, key):
     """Stop the typing indicator and Thinking… for a chat or topic (also used by Stop and /stop)."""
     key = str(key); chat, th = (key.split(":", 1) + [None])[:2]
-    try: os.remove(f"{TYP}/{key}")
+    try: os.remove(f"{R.config.TYP}/{key}")
     except Exception: pass
-    clear_quotes(key)
-    _REFRESHED.pop(key, None)
-    if not th: stop_thinking(chat)
+    R.replies.clear_quotes(key)
+    R.messenger._REFRESHED.pop(key, None)
+    if not th: R.messenger.stop_thinking(chat)
 
 
-def can_change_info(chat):
+def can_change_info(R, chat):
     """True if the bot is an admin allowed to change the group's photo and description."""
     try:
-        if "id" not in _ME: _ME["id"] = call("getMe")["result"]["id"]
-        r = call("getChatMember", chat_id=chat, user_id=_ME["id"])["result"]
+        if "id" not in R.messenger._ME: R.messenger._ME["id"] = R.messenger.call("getMe")["result"]["id"]
+        r = R.messenger.call("getChatMember", chat_id=chat, user_id=R.messenger._ME["id"])["result"]
         return r.get("status") == "creator" or (r.get("status") == "administrator" and r.get("can_change_info"))
     except Exception: return False
 
-def set_group_photo(chat, data, name="group.png"):
+def set_group_photo(R, chat, data, name="group.png"):
     """setChatPhoto with a square image (multipart upload)."""
     b = "----relay" + str(random.randint(10**9, 10**10))
     body = f'--{b}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat}\r\n'.encode()
     body += f'--{b}\r\nContent-Disposition: form-data; name="photo"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
-    req = urllib.request.Request(API + "setChatPhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
+    req = urllib.request.Request(R.config.API + "setChatPhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
     with urllib.request.urlopen(req, timeout=60, context=CTX) as r: return json.load(r)
 
-def set_group_description(chat, text):
+def set_group_description(R, chat, text):
     """setChatDescription (max 255 characters)."""
-    return call("setChatDescription", chat_id=chat, description=text.strip()[:255])
+    return R.messenger.call("setChatDescription", chat_id=chat, description=text.strip()[:255])
 
+
+
+def per_bot(R):
+    """_ME: who this bot is (getMe, once). _REFRESHED: per chat, when typing was last sent and a reply last went out."""
+    return {"_ME": {}, "_REFRESHED": {}}

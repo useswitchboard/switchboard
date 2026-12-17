@@ -12,7 +12,6 @@ migrated.json {"<old chat_id>": {"to": "<new chat_id>", "announced": bool, "repl
 """
 import contextlib, fcntl, json, os, re
 
-from relay import config
 
 ROUTES, ROUTER, MIGRATED = "routes.json", "router.json", "migrated.json"
 KEY = re.compile(r"-?\d+(:\d+)?")
@@ -23,24 +22,24 @@ class StateError(Exception):
     """A state file exists but can't be used (not JSON, or the wrong shape). Never silently overwritten."""
 
 
-def path(name):
-    return os.path.join(config.STATE, name)
+def path(R, name):
+    return os.path.join(R.config.STATE, name)
 
 
 @contextlib.contextmanager
-def locked():
+def locked(R):
     """Serialise read-modify-write of state files across processes (router tools, wait.py, the webhook handler)."""
-    os.makedirs(config.STATE, exist_ok=True)
-    with open(path("state.lock"), "a") as f:
+    os.makedirs(R.config.STATE, exist_ok=True)
+    with open(R.state.path("state.lock"), "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         try: yield
         finally: fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def read_json(name, default=None):
+def read_json(R, name, default=None):
     """The parsed file, or default when it doesn't exist. A broken file raises StateError."""
     try:
-        with open(path(name)) as f:
+        with open(R.state.path(name)) as f:
             data = json.load(f)
     except FileNotFoundError:
         return default
@@ -51,24 +50,24 @@ def read_json(name, default=None):
     return data
 
 
-def write_json(name, data):
+def write_json(R, name, data):
     """Write atomically (temp file + rename), mode 600."""
-    os.makedirs(config.STATE, exist_ok=True)
-    tmp = path(name) + ".tmp"
+    os.makedirs(R.config.STATE, exist_ok=True)
+    tmp = R.state.path(name) + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(data, f, indent=2, ensure_ascii=False); f.write("\n")
     os.chmod(tmp, 0o600)
-    os.replace(tmp, path(name))
+    os.replace(tmp, R.state.path(name))
 
 
 @contextlib.contextmanager
-def editing(name):
+def editing(R, name):
     """with editing("x.json") as d: ...   reads the dict, lets you change it, writes it back (locked)."""
-    with locked():
-        data = read_json(name, {})
+    with R.state.locked():
+        data = R.state.read_json(name, {})
         yield data
-        write_json(name, data)
+        R.state.write_json(name, data)
 
 
 def valid_key(key):
@@ -99,48 +98,48 @@ def _entry(v):
     return {"id": "", "name": ""}
 
 
-def routes():
+def routes(R):
     """{key: {"id", "name"}} for every usable route."""
     out = {}
-    for k, v in read_json(ROUTES, {}).items():
+    for k, v in R.state.read_json(ROUTES, {}).items():
         e = _entry(v)
         if valid_key(k) and e["id"]: out[str(k)] = e
     return out
 
 
-def route(key):
-    return routes().get(str(key))
+def route(R, key):
+    return R.state.routes().get(str(key))
 
 
-def set_route(key, rid, name=""):
+def set_route(R, key, rid, name=""):
     _need(valid_key(key), "route key (<chat_id> or <chat_id>:<thread_id>)", key)
     rid = str(rid or "").strip()
     _need(rid and not re.search(r"\s", rid), "id", rid)
-    with editing(ROUTES) as r:
+    with R.state.editing(ROUTES) as r:
         r[str(key)] = {"id": rid, "name": str(name or "").strip()}
 
 
-def drop_chat_routes(chat):
+def drop_chat_routes(R, chat):
     """Remove every key of this chat (the chat and its topics). Returns {key: entry} that were removed."""
     chat = str(chat); gone = {}
-    with editing(ROUTES) as r:
+    with R.state.editing(ROUTES) as r:
         for k in [k for k in r if k == chat or k.startswith(chat + ":")]:
             gone[k] = _entry(r.pop(k))
     return gone
 
 
-def drop_route(key):
-    with editing(ROUTES) as r:
+def drop_route(R, key):
+    with R.state.editing(ROUTES) as r:
         v = r.pop(str(key), None)
     return _entry(v) if v is not None else None
 
 
-def replace_id(old, new):
+def replace_id(R, old, new):
     """Point every key that uses id `old` at `new` (keeping names). Returns the keys changed."""
     new = str(new or "").strip()
     _need(new and not re.search(r"\s", new), "id", new)
     changed = []
-    with editing(ROUTES) as r:
+    with R.state.editing(ROUTES) as r:
         for k, v in list(r.items()):
             e = _entry(v)
             if e["id"] == str(old):
@@ -148,51 +147,51 @@ def replace_id(old, new):
     return changed
 
 
-def keys_for(rid):
-    return [k for k, e in routes().items() if e["id"] == str(rid)]
+def keys_for(R, rid):
+    return [k for k, e in R.state.routes().items() if e["id"] == str(rid)]
 
 
-def forget_chat(chat):
+def forget_chat(R, chat):
     """Everything about a chat the bot left: its routes and migration records. Returns removed routes."""
     _need(valid_chat(chat), "chat id", chat)
-    gone = drop_chat_routes(chat)
-    drop_migrations(chat)
+    gone = R.state.drop_chat_routes(chat)
+    R.state.drop_migrations(chat)
     return gone
 
 
 # ---------------------------------------------------------------- group -> supergroup migration
 
-def _migrations():
-    try: return read_json(MIGRATED, {})
+def _migrations(R):
+    try: return R.state.read_json(MIGRATED, {})
     except StateError: return {}
 
 
-def migrated_to(chat):
+def migrated_to(R, chat):
     """The supergroup id a migrated basic group became, or None."""
-    rec = _migrations().get(str(chat))
+    rec = R.state._migrations().get(str(chat))
     return str(rec["to"]) if isinstance(rec, dict) and valid_chat(rec.get("to")) else None
 
 
-def migrated_from(chat):
+def migrated_from(R, chat):
     """The basic group id this supergroup was migrated from, or None."""
-    return next((old for old, rec in _migrations().items() if isinstance(rec, dict) and str(rec.get("to")) == str(chat)), None)
+    return next((old for old, rec in R.state._migrations().items() if isinstance(rec, dict) and str(rec.get("to")) == str(chat)), None)
 
 
-def owner_chat(acc=None):
+def owner_chat(R, acc=None):
     """The owner's own chat with the bot, as a chat id string ("" if not claimed yet). On Telegram that's their
     DM, whose id is their user id; on WhatsApp, the agent chat they wrote to first (each agent is a chat)."""
-    acc = read_json("access.json", {}) if acc is None else acc
-    return str(acc.get("owner_chat") or "") if config.MESSENGER == "whatsapp" else str(acc.get("owner") or "")
+    acc = R.state.read_json("access.json", {}) if acc is None else acc
+    return str(acc.get("owner_chat") or "") if R.config.MESSENGER == "whatsapp" else str(acc.get("owner") or "")
 
 
-def resolve(target):
+def resolve(R, target):
     """A reply target ("<chat_id>" or "<chat_id>:<thread_id>") with a migrated group's old id replaced by its new one."""
     chat, sep, th = str(target).partition(":")
-    new = migrated_to(chat)
+    new = R.state.migrated_to(chat)
     return new + sep + th if new else str(target)
 
 
-def migrate_chat(old, new):
+def migrate_chat(R, old, new):
     """Telegram turned basic group `old` into supergroup `new`: move its routes (topics included) to the new id, and
     remember the move. Idempotent: a second call (Telegram
     sends a service message in each chat) changes nothing and returns the same record.
@@ -200,11 +199,11 @@ def migrate_chat(old, new):
     and the displaced ids are listed in the record's "replaced"."""
     o, n = str(old), str(new)
     _need(valid_chat(o) and valid_chat(n) and o != n, "chat id pair", (old, new))
-    with locked():
-        mig = read_json(MIGRATED, {})
+    with R.state.locked():
+        mig = R.state.read_json(MIGRATED, {})
         rec = mig.get(o)
         if isinstance(rec, dict) and str(rec.get("to")) == n: return rec
-        r = read_json(ROUTES, {}); replaced = []
+        r = R.state.read_json(ROUTES, {}); replaced = []
         keys = [k for k in r if k == o or k.startswith(o + ":")]
         for k in keys:
             nk = n + k[len(o):]
@@ -212,26 +211,26 @@ def migrate_chat(old, new):
                 gone, kept = _entry(r[nk])["id"], _entry(r[k])["id"]
                 if gone and gone != kept: replaced.append(gone)
             r[nk] = r.pop(k)
-        if keys: write_json(ROUTES, r)
+        if keys: R.state.write_json(ROUTES, r)
         rec = {"to": n, "announced": False, "replaced": list(dict.fromkeys(replaced))}
         for v in mig.values():   # a chain (a -> o -> n): a now leads to n
             if isinstance(v, dict) and str(v.get("to")) == o: v["to"] = n
         mig[o] = rec
-        write_json(MIGRATED, mig)
+        R.state.write_json(MIGRATED, mig)
     return rec
 
 
-def mark_migration_announced(old):
-    with editing(MIGRATED) as mig:
+def mark_migration_announced(R, old):
+    with R.state.editing(MIGRATED) as mig:
         if isinstance(mig.get(str(old)), dict): mig[str(old)]["announced"] = True
 
 
-def drop_migrations(chat):
+def drop_migrations(R, chat):
     """Forget every migration into or out of this chat (the bot left it, so a later re-add is a new group)."""
     def hit(k, v): return k == str(chat) or (isinstance(v, dict) and str(v.get("to")) == str(chat))
-    if not any(hit(k, v) for k, v in _migrations().items()): return
+    if not any(hit(k, v) for k, v in R.state._migrations().items()): return
     try:
-        with editing(MIGRATED) as mig:
+        with R.state.editing(MIGRATED) as mig:
             for k in [k for k, v in mig.items() if hit(k, v)]: mig.pop(k)
     except StateError: pass
 

@@ -471,7 +471,7 @@ class TestOneSignInBothApps(unittest.TestCase):
 
 
 class TestCommandMenuRetries(unittest.TestCase):
-    """relay/telegram/handler.set_commands on a private relay copy, against a scripted Telegram: what's left pending
+    """relay/telegram/handler.set_commands on a bot of its own, against a scripted Telegram: what's left pending
     (COMMANDS_PENDING, for the cloud's 30-second loop) and what isn't."""
 
     def setUp(self):
@@ -573,13 +573,15 @@ class TestNoDefaults(unittest.TestCase):
     def test_the_relay_names_its_app_and_agent(self):
         import subprocess
         env = {k: v for k, v in os.environ.items() if not k.startswith(("RELAY_", "TELEGRAM_"))}
-        r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {ROOT!r}); import relay.messenger"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+        bot = f"import sys; sys.path.insert(0, {ROOT!r}); from relay.bot import Relay; R = Relay.from_env(); "
+        d = __import__("tempfile").mkdtemp()
+        r = subprocess.run([sys.executable, "-I", "-c", bot], cwd=ROOT, env=dict(env, RELAY_STATE_DIR=d), capture_output=True, text=True, timeout=30)
         self.assertNotEqual(r.returncode, 0); self.assertIn("RELAY_MESSENGER isn't set", r.stderr)
-        r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {ROOT!r}); import relay.messenger as m; print(m.NAME)"], cwd=ROOT,
-                           env=dict(env, RELAY_MESSENGER="whatsapp"), capture_output=True, text=True, timeout=30)
+        r = subprocess.run([sys.executable, "-I", "-c", bot + "print(R.config.MESSENGER_NAME)"], cwd=ROOT,
+                           env=dict(env, RELAY_MESSENGER="whatsapp", RELAY_STATE_DIR=d), capture_output=True, text=True, timeout=30)
         self.assertEqual(r.stdout.strip(), "WhatsApp", r.stderr)
-        r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {ROOT!r}); from relay import identity as i; print(i.platform(), i.own_name())"], cwd=ROOT,
-                           env=dict(env, RELAY_MESSENGER="telegram", RELAY_STATE_DIR=__import__("tempfile").mkdtemp()),
+        r = subprocess.run([sys.executable, "-I", "-c", bot + "print(R.identity.platform(), R.identity.own_name())"], cwd=ROOT,
+                           env=dict(env, RELAY_MESSENGER="telegram", RELAY_STATE_DIR=d),
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.stdout.strip(), "None Switchboard", r.stderr)   # no agent yet: not "Claude"
 

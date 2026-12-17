@@ -1,7 +1,7 @@
 """A WhatsApp tenant: one WhatsApp agent in the shared Switchboard Cloud process. One agent is one bot, like a
 Telegram bot: each is answered by its own agent session.
 
-What every app's bot shares is cloud/bot.py; this is its WhatsApp side, with a relay copy loaded with RELAY_MESSENGER=whatsapp, so the tools and the
+What every app's bot shares is cloud/bot.py; this is its WhatsApp side, with a relay that speaks WhatsApp (R.messenger is relay/whatsapp/api.py), so the tools and the
 bot's session don't change. What differs:
 * No webhook: WhatsApp has none. Each agent key gets a poll thread here (relay/whatsapp/handler.py loop).
 * The keys are stored, sealed with cloud/keybox.py, in <state dir>/wa_keys.sealed.json: WhatsApp has no way to fetch an

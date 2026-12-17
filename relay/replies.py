@@ -3,7 +3,6 @@ markers, the /stop flag that drops late output, smart-mode bookkeeping that tell
 and image squaring. relay/telegram.py and relay/whatsapp.py both build on it; neither builds on the other."""
 import json, os, threading, time
 
-from .config import STATE, TYP
 
 
 def extract_files(text):
@@ -23,49 +22,46 @@ def extract_files(text):
 #   quote/<key>   key = "<chat_id>" or "<chat_id>:<thread_id>"; the waiting message ids, one per line, oldest first
 # An agent reply quotes its reply_to_message_id when given (and takes it off the queue), else the oldest waiting
 # message. The relay's own notices never touch the queue. Clearing a conversation's activity clears its queue.
-QUOTE = f"{STATE}/quote"
 
-_QLOCK = threading.Lock()
-
-def _quotes(key):
-    try: return open(f"{QUOTE}/{key}").read().split()
+def _quotes(R, key):
+    try: return open(f"{R.replies.QUOTE}/{key}").read().split()
     except Exception: return []
 
-def _quotes_save(key, q):
-    fp = f"{QUOTE}/{key}"
+def _quotes_save(R, key, q):
+    fp = f"{R.replies.QUOTE}/{key}"
     try:
         if not q:
             if os.path.exists(fp): os.remove(fp)
             return
-        os.makedirs(QUOTE, exist_ok=True); tmp = f"{QUOTE}/.{key}.tmp"
+        os.makedirs(R.replies.QUOTE, exist_ok=True); tmp = f"{R.replies.QUOTE}/.{key}.tmp"
         open(tmp, "w").write("\n".join(q[-50:]) + "\n"); os.replace(tmp, fp)
     except Exception: pass
 
-def queue_quote(chat, thread, message_id):
+def queue_quote(R, chat, thread, message_id):
     """A request in this chat or topic now waits for a reply that will quote it."""
     key = _key(chat, thread)
-    with _QLOCK:
-        q = _quotes(key)
-        if str(message_id) not in q: _quotes_save(key, q + [str(message_id)])
+    with R.replies._QLOCK:
+        q = R.replies._quotes(key)
+        if str(message_id) not in q: R.replies._quotes_save(key, q + [str(message_id)])
 
-def take_quote(key, message_id=None):
+def take_quote(R, key, message_id=None):
     """An agent reply in this conversation answers one waiting message: message_id if it's queued, else the oldest.
     Takes it off the queue and returns its id (None if nothing is waiting)."""
     key = str(key)
-    with _QLOCK:
-        q = _quotes(key)
+    with R.replies._QLOCK:
+        q = R.replies._quotes(key)
         if not q: return None
         pick = str(message_id) if message_id is not None and str(message_id) in q else q[0]
-        q.remove(pick); _quotes_save(key, q)
+        q.remove(pick); R.replies._quotes_save(key, q)
         return pick
 
-def clear_quotes(key):
-    with _QLOCK: _quotes_save(str(key), [])
+def clear_quotes(R, key):
+    with R.replies._QLOCK: R.replies._quotes_save(str(key), [])
 
 MAYBE_TTL = 900   # a smart-mode message not answered within 15 min is no longer claimed implicitly
 
-def _maybe_load(chat):
-    try: st = json.load(open(f"{STATE}/maybemsg/{chat}"))
+def _maybe_load(R, chat):
+    try: st = json.load(open(f"{R.config.STATE}/maybemsg/{chat}"))
     except Exception: st = {}
     now = time.time()
     sent = st.get("sent") if isinstance(st.get("sent"), dict) else {}   # per topic ("" = none): the agent's last reply
@@ -78,14 +74,14 @@ def _ttl():
 def _key(chat, thread=None):
     return f"{chat}:{thread}" if thread else str(chat)
 
-def _pending(key):
-    try: return int(open(f"{TYP}/{key}").read().strip() or 1)
+def _pending(R, key):
+    try: return int(open(f"{R.config.TYP}/{key}").read().strip() or 1)
     except FileNotFoundError: return 0
     except Exception: return 1
 
-def _touch(key):
-    if os.path.exists(f"{TYP}/{key}"):
-        try: os.utime(f"{TYP}/{key}")
+def _touch(R, key):
+    if os.path.exists(f"{R.config.TYP}/{key}"):
+        try: os.utime(f"{R.config.TYP}/{key}")
         except Exception: pass
 
 # Stop: /stop or the Stop button ends the work in a chat or topic. An agent can't always be halted mid-task
@@ -101,31 +97,31 @@ def _stop_ttl():
     try: return float(os.environ.get("RELAY_STOP_TTL", "1800"))
     except ValueError: return 1800.0
 
-def mark_stopped(key):
+def mark_stopped(R, key):
     """/stop or the Stop button: drop the agent's late output for this chat or topic until its next request."""
     try:
-        os.makedirs(f"{STATE}/stopped", exist_ok=True)
-        open(f"{STATE}/stopped/{key}", "w").write(str(time.time()))
+        os.makedirs(f"{R.config.STATE}/stopped", exist_ok=True)
+        open(f"{R.config.STATE}/stopped/{key}", "w").write(str(time.time()))
     except Exception: pass
 
-def clear_stopped(key):
-    try: os.remove(f"{STATE}/stopped/{key}")
+def clear_stopped(R, key):
+    try: os.remove(f"{R.config.STATE}/stopped/{key}")
     except Exception: pass
 
-def stopped_at(key):
+def stopped_at(R, key):
     """When the work in this chat or topic was stopped, or None (never, lifted, or older than RELAY_STOP_TTL)."""
-    try: t = float(open(f"{STATE}/stopped/{key}").read().strip())
+    try: t = float(open(f"{R.config.STATE}/stopped/{key}").read().strip())
     except Exception: return None
-    if time.time() - t > _stop_ttl(): clear_stopped(key); return None
+    if time.time() - t > _stop_ttl(): R.replies.clear_stopped(key); return None
     return t
 
-def late(key, reply_to=None):
+def late(R, key, reply_to=None):
     """True if agent output for this chat or topic belongs to work the user stopped. A smart-mode message received
     after the stop (reply_to, if given, else any in that topic) is a new request, so output for it goes out."""
-    key = str(key); t = stopped_at(key)
+    key = str(key); t = R.replies.stopped_at(key)
     if t is None: return False
     chat, th = (key.split(":", 1) + [""])[:2]
-    newer = [e for e in _maybe_load(chat)["pending"] if e["t"] > t and (str(e["id"]) == str(reply_to) if reply_to is not None else e["th"] == th)]
+    newer = [e for e in R.replies._maybe_load(chat)["pending"] if e["t"] > t and (str(e["id"]) == str(reply_to) if reply_to is not None else e["th"] == th)]
     return not newer
 
 def square_image(path):
@@ -137,3 +133,8 @@ def square_image(path):
         out = io.BytesIO(); im.save(out, "PNG"); return out.getvalue()
     except Exception:
         return open(path, "rb").read()
+
+
+def per_bot(R):
+    """QUOTE: this bot's quote queue folder, and the lock its changes take."""
+    return {"QUOTE": f"{R.config.STATE}/quote", "_QLOCK": threading.Lock()}

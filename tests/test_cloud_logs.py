@@ -1,12 +1,12 @@
 """Message text stays out of the server logs: next_events is logged by its kind and size, and an event dropped for
 want of a sink by its chat and fields (cloud/app.py _result_kind, relay/events.py emit)."""
-import contextlib, io, os, sys, unittest
+import contextlib, io, os, sys, tempfile, unittest
 
 from fake_telegram import ROOT
 from test_cloud import load_app
 
 sys.path.insert(0, ROOT)
-from relay import events  # noqa: E402
+from relay.bot import Relay  # noqa: E402
 
 SECRET = "my bank PIN is 4321"
 
@@ -22,11 +22,10 @@ class TestLogs(unittest.TestCase):
         self.assertEqual(app._result_kind({"content": [{"type": "image", "data": "x"}]}), "image")
 
     def test_a_dropped_event_is_logged_without_its_text(self):
-        saved, events.EMIT_SINK = events.EMIT_SINK, None
+        events = Relay(tempfile.mkdtemp(), "telegram", "1:x").events
+        events.EMIT_SINK = None
         err = io.StringIO()
-        try:
-            with contextlib.redirect_stderr(err): events.emit({"chat_id": 42, "from": "Ann", "text": SECRET}, {})
-        finally: events.EMIT_SINK = saved
+        with contextlib.redirect_stderr(err): events.emit({"chat_id": 42, "from": "Ann", "text": SECRET}, {})
         self.assertIn("chat 42", err.getvalue()); self.assertNotIn("4321", err.getvalue())
 
 

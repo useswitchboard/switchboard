@@ -2,21 +2,19 @@
 bot is a subclass in its own file (cloud/telegram/bot.py, cloud/whatsapp/bot.py) that names its app (APP) and does what
 only that app does: how messages arrive, how the bot talks first, its name and picture.
 
-relay/ was written for one bot per process: relay.config reads the token and state dir from the environment when it is
-imported, and every module keeps its own globals. So each tenant gets its own copy of the relay package, loaded under
-the name relay_t<bot_id> by a loader that rewrites the few absolute `relay` imports to that name. The copies share
-nothing but the interpreter, and relay/ itself is unchanged. A copy costs a few MB, not a process.
+Every bot shares the one relay package: each tenant's own settings and state live on its R (relay/bot.py Relay), which
+the relay's functions take first. self.R.access.load() is relay/access.py's load for this bot.
 """
-import base64, hashlib, importlib.abc, importlib.machinery, importlib.util, json, mimetypes, os, re, secrets, sys, threading, time, traceback
+import base64, hashlib, json, mimetypes, os, re, secrets, threading, time, traceback
 import urllib.parse, urllib.request
 
 from cloud import analytics, bots, guides, persist
 from cloud.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
 from cloud.muse import Muse
+from cloud.claude import wait
+from relay.bot import Relay
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RELAY_DIR = os.path.join(ROOT, "relay")
-WAIT_PY = os.path.join(ROOT, "cloud", "claude", "wait.py")
 GROK_AVATAR = os.path.join(ROOT, "cloud", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
 DUET_AVATAR = os.path.join(ROOT, "cloud", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
 CODEX_AVATAR = os.path.join(ROOT, "cloud", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
@@ -68,77 +66,16 @@ DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
 # throttled background save, so a restart or deploy right after setup can't lose them.
 SAVE_NOW = {"router_setup", "webhook_key", "set_router_webhook"}
-_import_lock = threading.Lock()   # the environment is per-tenant only while a copy is being imported
 
 
-# ---------------------------------------------------------------- loading a private copy of relay/
-
-class _RewritingLoader(importlib.machinery.SourceFileLoader):
-    def __init__(self, fullname, path, alias, modules=None):
-        super().__init__(fullname, path); self.alias = alias
-        self.modules = modules or {}   # other bare imports to point at a tenant's copy: {"spool": "sb_musespool_t<id>"}
-
-    def get_code(self, fullname):   # no bytecode cache: the cached code would import the shared `relay`
-        src = self.get_data(self.path).decode("utf-8")
-        src = re.sub(r"\bfrom relay(\.|\s+import)", lambda m: f"from {self.alias}{m.group(1)}", src)
-        src = re.sub(r"^(\s*)import relay\b", rf"\1import {self.alias}", src, flags=re.M)
-        for name, copy in self.modules.items():
-            src = re.sub(rf"^(\s*)import {name}\b", rf"\1import {copy} as {name}", src, flags=re.M)
-        return compile(src, self.path, "exec", dont_inherit=True)
-
-
-class _AliasFinder(importlib.abc.MetaPathFinder):
-    def __init__(self, alias): self.alias = alias
-
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == self.alias:
-            f = os.path.join(RELAY_DIR, "__init__.py")
-            return importlib.util.spec_from_file_location(fullname, f, loader=_RewritingLoader(fullname, f, self.alias),
-                                                          submodule_search_locations=[RELAY_DIR])
-        if fullname.startswith(self.alias + "."):
-            rel = os.path.join(RELAY_DIR, fullname[len(self.alias) + 1:].replace(".", os.sep))
-            pkg = os.path.join(rel, "__init__.py")   # a folder: each messaging app's own (relay/telegram/, relay/whatsapp/)
-            if os.path.exists(pkg):
-                return importlib.util.spec_from_file_location(fullname, pkg, loader=_RewritingLoader(fullname, pkg, self.alias),
-                                                              submodule_search_locations=[rel])
-            if os.path.exists(rel + ".py"):
-                return importlib.util.spec_from_file_location(fullname, rel + ".py", loader=_RewritingLoader(fullname, rel + ".py", self.alias))
-        return None
-
-
-ENV_KEYS = ("TELEGRAM_BOT_TOKEN", "RELAY_STATE_DIR", "TELEGRAM_BOT_USERNAME", "RELAY_MESSENGER", "WHATSAPP_AGENT_KEYS", "WHATSAPP_AGENT_KEY")
-
+# ---------------------------------------------------------------- a bot's relay
 
 def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
-    """A namespace of this tenant's relay modules, plus its wait.py. With whatsapp_keys (a list, possibly empty) the
-    copy speaks WhatsApp (RELAY_MESSENGER=whatsapp) and R.messenger is its relay/whatsapp/api.py, which offers the same calls."""
-    alias = f"relay_t{bot_id}"
-    with _import_lock:
-        saved = {k: os.environ.get(k) for k in ENV_KEYS}
-        for k in ENV_KEYS: os.environ.pop(k, None)
-        os.environ["RELAY_STATE_DIR"] = state_dir
-        if whatsapp_keys is None: os.environ.update(RELAY_MESSENGER="telegram", TELEGRAM_BOT_TOKEN=token)
-        else: os.environ.update(RELAY_MESSENGER="whatsapp", WHATSAPP_AGENT_KEYS=",".join(whatsapp_keys))
-        # a fresh copy each time: a bot forgotten and started again (a transfer) must not get the old copy's token or state
-        for m in [m for m in sys.modules if m == alias or m.startswith(alias + ".")]: del sys.modules[m]
-        if not any(isinstance(f, _AliasFinder) and f.alias == alias for f in sys.meta_path):
-            sys.meta_path.insert(0, _AliasFinder(alias))
-        try:
-            app = "telegram" if whatsapp_keys is None else "whatsapp"   # each copy loads its own app's modules only
-            names = ("config", "state", "events", "access", "identity", "router", "share", "server")
-            mods = {n: importlib.import_module(f"{alias}.{n}") for n in names}
-            # R.messenger / R.handler: this copy's app (relay/<app>/api.py, handler.py)
-            mods["messenger"] = importlib.import_module(f"{alias}.{app}.api")
-            mods["handler"] = importlib.import_module(f"{alias}.{app}.handler")
-            wname = f"sb_wait_t{bot_id}"
-            spec = importlib.util.spec_from_file_location(wname, WAIT_PY, loader=_RewritingLoader(wname, WAIT_PY, alias))
-            W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
-        finally:
-            for k, v in saved.items():
-                if v is None: os.environ.pop(k, None)
-                else: os.environ[k] = v
-            # the finder stays: relay code imports some modules lazily, inside functions
-    return type("Relay", (), mods)(), W
+    """(R, R.wait): this tenant's relay (relay/bot.py Relay) and its next_events reader (cloud/claude/wait.py). With
+    whatsapp_keys (a list, possibly empty) it speaks WhatsApp, and R.messenger is relay/whatsapp/api.py, which offers the
+    same calls."""
+    R = Relay(state_dir, "telegram" if whatsapp_keys is None else "whatsapp", token, whatsapp_keys or ())
+    return R, R.add("wait", wait)
 
 
 # ---------------------------------------------------------------- a tenant
@@ -167,7 +104,7 @@ class Bot:
         self.funcs = {k: v for k, v in self.rs.FUNCS.items() if k not in HIDDEN}
         self.funcs.update(fetch_image=self.t_fetch_image, fetch_file=self.t_fetch_file, router_setup=self.t_router_setup,
                           set_group_photo=self.t_set_group_photo)
-        self.grok = Grok(self, _RewritingLoader)
+        self.grok = Grok(self)
         self.grok_funcs = self.grok.funcs()
         self.agent = None          # "Claude", "ChatGPT", "Grok Bot" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dot); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
@@ -175,14 +112,14 @@ class Bot:
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
         self.noted = set()         # chats the bot told "setting up" on its own (setting_up_note): not told again
         self.public = ""           # this server's public URL (start)
-        self.muse = Muse(self, _RewritingLoader, _import_lock)
+        self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
         self.grant_users_fn = lambda: []   # the app sets it: the users of the sign-ins that hold this bot (CLOUD_LAYERS)
         self.R.events.OBSERVER = self._observe   # analytics: what happened to each message, never what it said
 
     # ------------------------------------------------------------ what each app's bot does its own way
     def _load_relay(self, state_dir):
-        """(this bot's copy of relay/, its copy of wait.py), loaded for its app (load_relay)."""
+        """(this bot's relay, R, and its R.wait), for its app (load_relay)."""
         raise NotImplementedError
 
     def start(self, public):
@@ -197,7 +134,7 @@ class Bot:
         return 404
 
     def set_agent(self, agent):
-        """The agent ("Claude", "Grok Bot"...) a sign-in connected: this relay copy answers for its platform."""
+        """The agent ("Claude", "Grok Bot"...) a sign-in connected: this bot's relay answers for its platform."""
         raise NotImplementedError
 
     def became_ready(self):
@@ -798,7 +735,7 @@ class Bot:
         return guides.layers_on(self.owner() or self.creator_fn()) or any(guides.layers_on(u) for u in self.grant_users_fn())
 
     def describe(self, e):
-        return self.rs.describe(e)
+        return self.R.config.describe(e)
 
     def redact(self, s):
         return self.R.config.redact(s)

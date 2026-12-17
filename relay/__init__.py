@@ -1,8 +1,8 @@
 """Switchboard's relay, shared by every platform and every messaging app. Each app has its own modules, named for it
-(relay/<app>/: api.py, handler.py…); relay/messenger.py picks the one RELAY_MESSENGER names.
+(relay/<app>/: api.py, handler.py…). One package serves every bot: relay/bot.py gives each its R, its own state.
 
-    config    settings from the environment, and the state dir
-    messenger the messaging app this relay talks to (RELAY_MESSENGER): relay/telegram/ or relay/whatsapp/
+    config    settings: the relay's own, and each bot's (its state dir, app and token)
+    bot       one bot's relay, R: each module for this bot (R.access, R.handler…), with its own settings
     telegram/ api.py, the Telegram Bot API (sending with Markdown, buttons, files, effects; editing, Thinking…,
               typing), and handler.py, one Telegram update in, events out (access, owner commands, groups)
     whatsapp/ api.py, the WhatsApp Agent Platform (sending, numbered choices, typing), handler.py, one long-poll

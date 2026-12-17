@@ -18,9 +18,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))   # the repo, so `relay` imports as a package
 sys.path.insert(0, HERE)
 import poller  # noqa: E402
-from relay import events  # noqa: E402
-from relay.config import TOKEN, describe, redact as red  # noqa: E402
-from relay.server import FUNCS, TOOLS, annotate, event_sink, inbox_write  # noqa: E402
+from relay.server import annotate  # noqa: E402
+
+R = poller.R   # the bot this process runs (relay/bot.py)
+events, TOKEN, describe, red = R.events, R.config.TOKEN, R.config.describe, R.config.redact
+FUNCS, TOOLS, event_sink, inbox_write = R.server.FUNCS, R.server.TOOLS, R.server.event_sink, R.server.inbox_write
 
 EVENTS = "channel" if os.environ.get("RELAY_EVENTS", "inbox").strip().lower() == "channel" else "inbox"
 NAME, VERSION = "telegram-relay", "2.0.0"

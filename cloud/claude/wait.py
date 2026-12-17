@@ -9,11 +9,7 @@
 """
 import json, os, re, time
 
-from relay import config, router
-from relay.messenger import M as telegram  # (relay.telegram, or relay.whatsapp)
 
-D = config.STATE
-INBOX, DONE = (os.path.join(D, n) for n in ("inbox.jsonl", "done"))
 UNFINISHED = re.compile(r"(,|:|;|-|\.\.\.|\b(and|or|so|but|also|with|the|a|an|to|of|if|because|that|for|is|are|it|we|im|i)\s*)$", re.I)
 
 
@@ -27,8 +23,8 @@ def _int_file(p):
     except (OSError, ValueError): return 0
 
 
-def _lines():
-    with open(INBOX, encoding="utf-8") as f: return f.read().splitlines()
+def _lines(R):
+    with open(R.wait.INBOX, encoding="utf-8") as f: return f.read().splitlines()
 
 
 def unfinished(line):
@@ -38,15 +34,15 @@ def unfinished(line):
     return bool(UNFINISHED.search(t))
 
 
-def collect(done):
+def collect(R, done):
     """Wait out a burst, then return all lines after `done`."""
     start = time.time()
     while True:
-        lines = _lines()
+        lines = R.wait._lines()
         gap = _num("RELAY_UNFINISHED_SECS", 9) if lines and unfinished(lines[-1]) else _num("RELAY_BATCH_SECS", 4)
         time.sleep(gap)
-        if len(_lines()) == len(lines) or time.time() - start >= _num("RELAY_BATCH_MAX", 25):
-            return _lines()[done:]
+        if len(R.wait._lines()) == len(lines) or time.time() - start >= _num("RELAY_BATCH_MAX", 25):
+            return R.wait._lines()[done:]
 
 
 def items_for(new):
@@ -57,6 +53,12 @@ def items_for(new):
     return items
 
 
-def output(items):
+def output(R, items):
     """The ANSWER block for the session, or None when the batch needs nothing (keep waiting)."""
-    return router.answer(items, send_text=lambda target, text: telegram.send(target, text, claim_pending=False))
+    return R.router.answer(items, send_text=lambda target, text: R.messenger.send(target, text, claim_pending=False))
+
+
+def per_bot(R):
+    """This bot's state dir (D), its inbox and the count of inbox lines already handed out (DONE)."""
+    D = R.config.STATE
+    return {"D": D, "INBOX": os.path.join(D, "inbox.jsonl"), "DONE": os.path.join(D, "done")}

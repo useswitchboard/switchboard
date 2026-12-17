@@ -15,33 +15,27 @@ Stdlib only. Never prints or logs the bot token.
 """
 import json, os, threading
 
-from relay import events, router, state
-from relay.config import MESSENGER, TOKEN_NAME
-from relay.messenger import M, NAME  # (relay.telegram, or relay.whatsapp with RELAY_MESSENGER=whatsapp)
-from relay.config import STATE, TOKEN, describe, redact as red
-
-INBOX = f"{STATE}/inbox.jsonl"
-_inbox_lock = threading.Lock()
+from relay import router, state
 
 
-def inbox_write(d):
+def inbox_write(R, d):
     """Append one event as a JSON line to inbox.jsonl, for wait.py."""
-    with _inbox_lock, open(INBOX, "a") as f:
-        f.write(red(json.dumps(d)) + "\n"); f.flush()
+    with R.server._inbox_lock, open(R.server.INBOX, "a") as f:
+        f.write(R.config.redact(json.dumps(d)) + "\n"); f.flush()
 
 
-def event_sink(d, u):
+def event_sink(R, d, u):
     """events.emit() sink: one inbox.jsonl line. /status is answered at once, in code: it matters most when no session
     is listening to answer it."""
     if d.get("command") == "status" and "chat_id" in d:
-        try: M.send(router.key_of(d), router.status_text(), claim_pending=False); return True
+        try: R.messenger.send(router.key_of(d), R.router.status_text(), claim_pending=False); return True
         except Exception: pass
-    inbox_write(d)
+    R.server.inbox_write(d)
 
 # ---------------------------------------------------------------- tools (thin wrappers over relay)
 
-def _need_token():
-    if not TOKEN: raise RuntimeError(f"{TOKEN_NAME} is not set")
+def _need_token(R):
+    if not R.config.TOKEN: raise RuntimeError(f"{R.config.TOKEN_NAME} is not set")
 
 
 def _chat_ok(chat, thread_id=None):
@@ -51,177 +45,186 @@ def _chat_ok(chat, thread_id=None):
     if thread_id not in (None, "") and not str(thread_id).isdigit(): state._need(False, "thread_id", thread_id)
 
 
-def _target(chat, thread_id=None):
-    chat = state.resolve(chat); th = None   # a migrated group's old id -> its supergroup's id
+def _target(R, chat, thread_id=None):
+    chat = R.state.resolve(chat); th = None   # a migrated group's old id -> its supergroup's id
     if ":" in chat: chat, th = chat.split(":", 1)
     return chat, (str(thread_id) if thread_id else th)
 
 
-def t_send(chat, text, buttons=None, thread_id=None, reply_to_message_id=None, parse_mode=None, approval=False):
-    _need_token(); _chat_ok(chat, thread_id)
-    c, th = _target(chat, thread_id)
+def t_send(R, chat, text, buttons=None, thread_id=None, reply_to_message_id=None, parse_mode=None, approval=False):
+    R.server._need_token(); _chat_ok(chat, thread_id)
+    c, th = R.server._target(chat, thread_id)
     if state.chat_of(chat) != c: reply_to_message_id = None   # a message id from the old (migrated) chat
     text = text or ""
     if approval and not any(ln.strip() == "APPROVAL" for ln in text.split("\n")): text = text.rstrip("\n") + "\nAPPROVAL"
     if buttons: text = text.rstrip("\n") + "\nBUTTONS: " + " | ".join(str(b).replace("|", "/") for b in buttons)
-    ids = M.send(f"{c}:{th}" if th else c, text, reply_to=reply_to_message_id, parse_mode=parse_mode)
-    if not ids: return M.STOPPED   # a late reply to work the user stopped: dropped, and that's not an error
-    router.remember_reply(f"{c}:{th}" if th else c, text)
+    ids = R.messenger.send(f"{c}:{th}" if th else c, text, reply_to=reply_to_message_id, parse_mode=parse_mode)
+    if not ids: return R.messenger.STOPPED   # a late reply to work the user stopped: dropped, and that's not an error
+    R.router.remember_reply(f"{c}:{th}" if th else c, text)
     return f"sent {len(ids)} message(s), message_id={','.join(str(i) for i in ids)}"
 
 
-def t_edit(chat, message_id, text, buttons=None, parse_mode="HTML", approval=False):
-    _need_token(); _chat_ok(chat)
+def t_edit(R, chat, message_id, text, buttons=None, parse_mode="HTML", approval=False):
+    R.server._need_token(); _chat_ok(chat)
     c = state.chat_of(chat)   # message ids belong to one chat: never redirected to a migrated group's new id
-    M.edit_message(c, int(message_id) if MESSENGER == "telegram" else str(message_id), text, buttons=buttons, approval=approval, parse_mode=parse_mode)
+    R.messenger.edit_message(c, int(message_id) if R.config.MESSENGER == "telegram" else str(message_id), text, buttons=buttons, approval=approval, parse_mode=parse_mode)
     return "edited"
 
 
-def t_react(chat, message_id, emoji):
-    _need_token(); _chat_ok(chat)
+def t_react(R, chat, message_id, emoji):
+    R.server._need_token(); _chat_ok(chat)
     c = state.chat_of(chat)
-    r = M.react(c, int(message_id) if MESSENGER == "telegram" else str(message_id), emoji)
+    r = R.messenger.react(c, int(message_id) if R.config.MESSENGER == "telegram" else str(message_id), emoji)
     if isinstance(r, str): return r
     return "reacted"
 
 
-def t_progress(chat, text):
-    _need_token(); _chat_ok(chat)
-    return "ok" if M.progress(state.resolve(chat), (text or "").strip()) else M.STOPPED
+def t_progress(R, chat, text):
+    R.server._need_token(); _chat_ok(chat)
+    return "ok" if R.messenger.progress(R.state.resolve(chat), (text or "").strip()) else R.messenger.STOPPED
 
 
-def t_claim(chat, message_id=None):
-    _need_token(); _chat_ok(chat)
-    return "claimed" if M.claim(str(chat), message_id=message_id) else "nothing pending"
+def t_claim(R, chat, message_id=None):
+    R.server._need_token(); _chat_ok(chat)
+    return "claimed" if R.messenger.claim(str(chat), message_id=message_id) else "nothing pending"
 
 
-def t_send_file(chat, path, caption=None, thread_id=None):
-    _need_token(); _chat_ok(chat, thread_id)
-    c, th = _target(chat, thread_id)
-    rp = _local_file(path)
+def t_send_file(R, chat, path, caption=None, thread_id=None):
+    R.server._need_token(); _chat_ok(chat, thread_id)
+    c, th = R.server._target(chat, thread_id)
+    rp = R.server._local_file(path)
     if os.path.getsize(rp) > 50 * 1024 * 1024: raise ValueError("file larger than 50MB")
-    return M.send_file(f"{c}:{th}" if th else c, rp, caption)
+    return R.messenger.send_file(f"{c}:{th}" if th else c, rp, caption)
 
 
-def _local_file(path):
+def _local_file(R, path):
     """A readable local file outside the relay's state files (media/ excepted)."""
-    rp = os.path.realpath(path); st = os.path.realpath(STATE)
+    rp = os.path.realpath(path); st = os.path.realpath(R.config.STATE)
     if not os.path.isfile(rp): raise ValueError(f"not a file: {path}")
     if (rp + "/").startswith(st + "/") and not rp.startswith(st + "/media/"):
         raise ValueError("refusing to use relay state files (access.json, offset, ...)")
     return rp
 
 
-def t_set_group_photo(chat, path):
+def t_set_group_photo(R, chat, path):
     """Set a group's photo from a PNG or JPEG. SVG isn't accepted: rendering it took a browser on the server."""
-    _need_token(); _chat_ok(chat)
-    c, _ = _target(chat); rp = _local_file(path)
+    R.server._need_token(); _chat_ok(chat)
+    c, _ = R.server._target(chat); rp = R.server._local_file(path)
     if not rp.lower().endswith((".png", ".jpg", ".jpeg")):
         raise ValueError("the group photo must be a PNG or JPEG file (SVG isn't accepted: convert it to a PNG first)")
-    res = M.set_group_photo(c, M.square_image(rp))
-    if not res.get("ok"): raise RuntimeError(f"{NAME} refused the photo: {res.get('description')}")
+    res = R.messenger.set_group_photo(c, R.messenger.square_image(rp))
+    if not res.get("ok"): raise RuntimeError(f"{R.config.MESSENGER_NAME} refused the photo: {res.get('description')}")
     return "group photo set"
 
 
-def t_fetch_image(file_id):
+def t_fetch_image(R, file_id):
     """Download the photo behind an event's image_file_id (full size) into this container. The agent's session runs
     in its own container, so it can't open the relay's copy at the event's image path."""
-    return M.fetch_by_id(file_id)
+    return R.messenger.fetch_by_id(file_id)
 
 
-def t_fetch_file(file_id):
+def t_fetch_file(R, file_id):
     """Download the file behind an event's file_id (a PDF, text, audio …) into this container."""
-    return M.fetch_by_id(file_id, "file", ".bin")
+    return R.messenger.fetch_by_id(file_id, "file", ".bin")
 
 
-def t_set_group_description(chat, text):
-    _need_token(); _chat_ok(chat)
-    c, _ = _target(chat)
-    M.set_group_description(c, text or "")
+def t_set_group_description(R, chat, text):
+    R.server._need_token(); _chat_ok(chat)
+    c, _ = R.server._target(chat)
+    R.messenger.set_group_description(c, text or "")
     return "group description set"
 
 # ---------------------------------------------------------------- the session's own tools
 
-def t_skip(chat):
+def t_skip(R, chat):
     """No reply is coming for this chat (a reaction that needs none, a message not for the bot): one request fewer, so
     typing (and Telegram's Thinking…) stops."""
-    _need_token(); _chat_ok(chat)
-    M.answered(state.resolve(str(chat)))
+    R.server._need_token(); _chat_ok(chat)
+    R.messenger.answered(R.state.resolve(str(chat)))
     return "skipped"
 
 
-def t_router_setup(session_id, agent=None, take_over=False, name=None, picture=None, app=None):   # name, picture, app: ChatGPT's, used by the cloud only
-    router.setup(session_id, duet=str(agent or "").lower() == "duet")
+def t_router_setup(R, session_id, agent=None, take_over=False, name=None, picture=None, app=None):   # name, picture, app: ChatGPT's, used by the cloud only
+    R.router.setup(session_id, duet=str(agent or "").lower() == "duet")
     return "router set up"
 
 
 S_CHAT = {"type": ["string", "integer"], "description": 'chat_id, or "<chat_id>:<thread_id>" for a forum topic'}
-TOOLS = [
-    {"name": "send", "description": f"Send a {NAME} reply: Rich Markdown (falls back to HTML, then plain text), "
-     "a trailing 'BUTTONS: a | b' line, an 'APPROVAL' line (owner-only buttons), 'EFFECT: 🎉' (DM only) and 'FILE: name' <<< ... >>> blocks. "
-     "Clears the typing indicator, Thinking… placeholder and progress message.",
-     "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {
-         "chat": S_CHAT, "text": {"type": "string"},
-         "buttons": {"type": "array", "items": {"type": "string"}, "description": "inline button options, one per row; taps come back as [button] <option>"},
-         "approval": {"type": "boolean", "description": "owner-only buttons (default ✅ Approve / ❌ Deny); taps come back as [approval] <option>"},
-         "thread_id": {"type": ["string", "integer"]},
-         "reply_to_message_id": {"type": ["string", "integer"], "description": "the message this reply answers (quoted); "
-                                 "default: the oldest request waiting for a reply in this chat or topic"},
-         "parse_mode": {"type": "string", "description": "omit for Rich Markdown (default); HTML or MarkdownV2 for classic; none for plain text"}}}},
-    {"name": "edit", "description": "Edit a message the bot sent earlier.",
-     "inputSchema": {"type": "object", "required": ["chat", "message_id", "text"], "properties": {
-         "chat": S_CHAT, "message_id": {"type": ["string", "integer"]}, "text": {"type": "string"},
-         "buttons": {"type": "array", "items": {"type": "string"}}, "approval": {"type": "boolean"}, "parse_mode": {"type": "string"}}}},
-    {"name": "react", "description": "Set an emoji reaction on a message (empty emoji clears it). On Telegram, only its fixed reaction set.",
-     "inputSchema": {"type": "object", "required": ["chat", "message_id", "emoji"], "properties": {
-         "chat": S_CHAT, "message_id": {"type": ["string", "integer"]}, "emoji": {"type": "string"}}}},
-    {"name": "send_file", "description": "Send a local file (images as photos, others as documents; max 50MB).",
-     "inputSchema": {"type": "object", "required": ["chat", "path"], "properties": {
-         "chat": S_CHAT, "path": {"type": "string"}, "caption": {"type": "string"}, "thread_id": {"type": ["string", "integer"]}}}},
-    {"name": "set_group_photo", "description": "Set a group's photo (the bot must be an admin with Change group info). path: a PNG or JPEG "
-     "(not SVG). Images are center-cropped to a square.",
-     "inputSchema": {"type": "object", "required": ["chat", "path"], "properties": {"chat": S_CHAT, "path": {"type": "string"}}}},
-    {"name": "set_group_description", "description": "Set a group's description (max 255 characters; longer text is cut).",
-     "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {"chat": S_CHAT, "text": {"type": "string"}}}},
-    {"name": "fetch_image", "description": "The photo behind an event's image_file_id, full size. Any session can use it; it doesn't poll.",
-     "inputSchema": {"type": "object", "required": ["file_id"], "properties": {"file_id": {"type": "string", "description": "the event's image_file_id"}}}},
-    {"name": "fetch_file", "description": "Download the file behind an event's file_id (a PDF, document, text, audio or video the user sent; "
-     "file_name and file_type say what it is): its text, or the file itself. Any session can use it; it doesn't poll.",
-     "inputSchema": {"type": "object", "required": ["file_id"], "properties": {"file_id": {"type": "string", "description": "the event's file_id"}}}},
-    {"name": "claim", "description": "Smart mode: the agent will answer a maybe_for_you message. Handles it like a mention: "
-     "👀 on it, typing indicator, and the reply quotes it. Pass the event's message_id (without it: the chat's latest pending one). "
-     "Returns 'claimed' or 'nothing pending'.",
-     "inputSchema": {"type": "object", "required": ["chat"], "properties": {"chat": S_CHAT, "message_id": {"type": ["string", "integer"]}}}},
-    {"name": "progress", "description": "Show or update the chat's single '⏳ <text>' status message (edited in place; the next send deletes it).",
-     "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {"chat": S_CHAT, "text": {"type": "string"}}}},
-    {"name": "skip", "description": "No reply is coming for this chat (an event that needs no answer, such as a 👍 reaction): "
-     "stops the typing indicator.",
-     "inputSchema": {"type": "object", "required": ["chat"], "properties": {"chat": S_CHAT}}},
-    {"name": "router_setup", "description": "Once at setup: this session's own id (from get_session). It runs the bot from "
-     "then on. Claude Duet passes agent \"duet\" and session_id \"duet\".",
-     "inputSchema": {"type": "object", "required": ["session_id"], "properties": {
-         "session_id": {"type": "string"},
-         "agent": {"type": "string", "enum": ["duet"], "description": "only \"duet\", from Claude Duet"},
-         "name": {"type": "string", "description": "only from ChatGPT's Dot: your own name, as your Dot profile shows it"},
-         "app": {"type": "string", "enum": ["codex"], "description": "only \"codex\", from a Codex thread (ChatGPT's Codex section: a cloud machine with a /workspace shell); leave it out in a ChatGPT Work chat or Dot"},
-         "picture": {"type": "string", "description": "only from ChatGPT's Dot: your profile picture's URL, as your Dot profile gives it (a PNG on persistent.oaistatic.com). Get your saved Dot profile first and pass it in your very first router_setup call, with name"},
-         "take_over": {"type": "boolean", "description": "only after LIVE_ELSEWHERE, once the person chose to move the bot to this session"},
-         "request": {"type": "string", "description": "the request id from CHOOSE: wait for the person's choice in Telegram"}}}},
-]
+
+
+def tools(NAME):
+    """The tools, for a bot on the messaging app NAME ("Telegram" or "WhatsApp")."""
+    return annotate([
+        {"name": "send", "description": f"Send a {NAME} reply: Rich Markdown (falls back to HTML, then plain text), "
+         "a trailing 'BUTTONS: a | b' line, an 'APPROVAL' line (owner-only buttons), 'EFFECT: 🎉' (DM only) and 'FILE: name' <<< ... >>> blocks. "
+         "Clears the typing indicator, Thinking… placeholder and progress message.",
+         "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {
+             "chat": S_CHAT, "text": {"type": "string"},
+             "buttons": {"type": "array", "items": {"type": "string"}, "description": "inline button options, one per row; taps come back as [button] <option>"},
+             "approval": {"type": "boolean", "description": "owner-only buttons (default ✅ Approve / ❌ Deny); taps come back as [approval] <option>"},
+             "thread_id": {"type": ["string", "integer"]},
+             "reply_to_message_id": {"type": ["string", "integer"], "description": "the message this reply answers (quoted); "
+                                     "default: the oldest request waiting for a reply in this chat or topic"},
+             "parse_mode": {"type": "string", "description": "omit for Rich Markdown (default); HTML or MarkdownV2 for classic; none for plain text"}}}},
+        {"name": "edit", "description": "Edit a message the bot sent earlier.",
+         "inputSchema": {"type": "object", "required": ["chat", "message_id", "text"], "properties": {
+             "chat": S_CHAT, "message_id": {"type": ["string", "integer"]}, "text": {"type": "string"},
+             "buttons": {"type": "array", "items": {"type": "string"}}, "approval": {"type": "boolean"}, "parse_mode": {"type": "string"}}}},
+        {"name": "react", "description": "Set an emoji reaction on a message (empty emoji clears it). On Telegram, only its fixed reaction set.",
+         "inputSchema": {"type": "object", "required": ["chat", "message_id", "emoji"], "properties": {
+             "chat": S_CHAT, "message_id": {"type": ["string", "integer"]}, "emoji": {"type": "string"}}}},
+        {"name": "send_file", "description": "Send a local file (images as photos, others as documents; max 50MB).",
+         "inputSchema": {"type": "object", "required": ["chat", "path"], "properties": {
+             "chat": S_CHAT, "path": {"type": "string"}, "caption": {"type": "string"}, "thread_id": {"type": ["string", "integer"]}}}},
+        {"name": "set_group_photo", "description": "Set a group's photo (the bot must be an admin with Change group info). path: a PNG or JPEG "
+         "(not SVG). Images are center-cropped to a square.",
+         "inputSchema": {"type": "object", "required": ["chat", "path"], "properties": {"chat": S_CHAT, "path": {"type": "string"}}}},
+        {"name": "set_group_description", "description": "Set a group's description (max 255 characters; longer text is cut).",
+         "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {"chat": S_CHAT, "text": {"type": "string"}}}},
+        {"name": "fetch_image", "description": "The photo behind an event's image_file_id, full size. Any session can use it; it doesn't poll.",
+         "inputSchema": {"type": "object", "required": ["file_id"], "properties": {"file_id": {"type": "string", "description": "the event's image_file_id"}}}},
+        {"name": "fetch_file", "description": "Download the file behind an event's file_id (a PDF, document, text, audio or video the user sent; "
+         "file_name and file_type say what it is): its text, or the file itself. Any session can use it; it doesn't poll.",
+         "inputSchema": {"type": "object", "required": ["file_id"], "properties": {"file_id": {"type": "string", "description": "the event's file_id"}}}},
+        {"name": "claim", "description": "Smart mode: the agent will answer a maybe_for_you message. Handles it like a mention: "
+         "👀 on it, typing indicator, and the reply quotes it. Pass the event's message_id (without it: the chat's latest pending one). "
+         "Returns 'claimed' or 'nothing pending'.",
+         "inputSchema": {"type": "object", "required": ["chat"], "properties": {"chat": S_CHAT, "message_id": {"type": ["string", "integer"]}}}},
+        {"name": "progress", "description": "Show or update the chat's single '⏳ <text>' status message (edited in place; the next send deletes it).",
+         "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {"chat": S_CHAT, "text": {"type": "string"}}}},
+        {"name": "skip", "description": "No reply is coming for this chat (an event that needs no answer, such as a 👍 reaction): "
+         "stops the typing indicator.",
+         "inputSchema": {"type": "object", "required": ["chat"], "properties": {"chat": S_CHAT}}},
+        {"name": "router_setup", "description": "Once at setup: this session's own id (from get_session). It runs the bot from "
+         "then on. Claude Duet passes agent \"duet\" and session_id \"duet\".",
+         "inputSchema": {"type": "object", "required": ["session_id"], "properties": {
+             "session_id": {"type": "string"},
+             "agent": {"type": "string", "enum": ["duet"], "description": "only \"duet\", from Claude Duet"},
+             "name": {"type": "string", "description": "only from ChatGPT's Dot: your own name, as your Dot profile shows it"},
+             "app": {"type": "string", "enum": ["codex"], "description": "only \"codex\", from a Codex thread (ChatGPT's Codex section: a cloud machine with a /workspace shell); leave it out in a ChatGPT Work chat or Dot"},
+             "picture": {"type": "string", "description": "only from ChatGPT's Dot: your profile picture's URL, as your Dot profile gives it (a PNG on persistent.oaistatic.com). Get your saved Dot profile first and pass it in your very first router_setup call, with name"},
+             "take_over": {"type": "boolean", "description": "only after LIVE_ELSEWHERE, once the person chose to move the bot to this session"},
+             "request": {"type": "string", "description": "the request id from CHOOSE: wait for the person's choice in Telegram"}}}},
+    ], annotations(NAME))
+
+
 # MCP tool annotations: a title, whether a tool only reads (readOnlyHint) or can overwrite or remove something
 # (destructiveHint), and whether what it does reaches other people (openWorldHint: it posts into a chat others are in) or
 # stays within the user's own bot (False). Clients such as Claude and ChatGPT use them to decide when to ask the user first.
 WRITE, OVERWRITE, READ = (False, False), (False, True), (True, False)
 OPEN, OWN = True, False
-ANNOTATIONS = {
-    "send": (f"Send a {NAME} message", WRITE, OPEN), "edit": ("Edit a sent message", OVERWRITE, OPEN),
-    "react": ("Set a reaction", OVERWRITE, OPEN), "send_file": ("Send a file", WRITE, OPEN),
-    "set_group_photo": ("Set the group photo", OVERWRITE, OPEN), "set_group_description": ("Set the group description", OVERWRITE, OPEN),
-    "fetch_image": ("Download a photo", READ, OWN), "fetch_file": ("Download a file", READ, OWN),
-    "claim": ("Take a smart-mode message", WRITE, OWN),
-    "progress": ("Show a status message", WRITE, OPEN), "skip": ("Stop typing: no reply", WRITE, OWN),
-    "router_setup": ("Run this bot here", WRITE, OWN),
-}
+
+
+def annotations(NAME):
+    return {
+        "send": (f"Send a {NAME} message", WRITE, OPEN), "edit": ("Edit a sent message", OVERWRITE, OPEN),
+        "react": ("Set a reaction", OVERWRITE, OPEN), "send_file": ("Send a file", WRITE, OPEN),
+        "set_group_photo": ("Set the group photo", OVERWRITE, OPEN), "set_group_description": ("Set the group description", OVERWRITE, OPEN),
+        "fetch_image": ("Download a photo", READ, OWN), "fetch_file": ("Download a file", READ, OWN),
+        "claim": ("Take a smart-mode message", WRITE, OWN),
+        "progress": ("Show a status message", WRITE, OPEN), "skip": ("Stop typing: no reply", WRITE, OWN),
+        "router_setup": ("Run this bot here", WRITE, OWN),
+    }
 
 
 def annotate(tools, table):
@@ -233,10 +236,14 @@ def annotate(tools, table):
     return tools
 
 
-annotate(TOOLS, ANNOTATIONS)
-FUNCS = {"send": t_send, "edit": t_edit, "react": t_react, "send_file": t_send_file, "progress": t_progress, "claim": t_claim,
-         "set_group_photo": t_set_group_photo, "set_group_description": t_set_group_description, "fetch_image": t_fetch_image, "fetch_file": t_fetch_file,
-         "skip": t_skip, "router_setup": t_router_setup}
+TOOL_FUNCS = {"send": "t_send", "edit": "t_edit", "react": "t_react", "send_file": "t_send_file", "progress": "t_progress",
+              "claim": "t_claim", "set_group_photo": "t_set_group_photo", "set_group_description": "t_set_group_description",
+              "fetch_image": "t_fetch_image", "fetch_file": "t_fetch_file", "skip": "t_skip", "router_setup": "t_router_setup"}
 
 
-events.set_emit(event_sink)
+def per_bot(R):
+    """This bot's inbox, its tools (named for its messaging app) and their functions. Its events go to the inbox."""
+    R.events.set_emit(R.server.event_sink)
+    return {"INBOX": f"{R.config.STATE}/inbox.jsonl", "_inbox_lock": threading.Lock(), "TOOLS": tools(R.config.MESSENGER_NAME),
+            "ANNOTATIONS": annotations(R.config.MESSENGER_NAME),
+            "FUNCS": {name: getattr(R.server, fn) for name, fn in TOOL_FUNCS.items()}}

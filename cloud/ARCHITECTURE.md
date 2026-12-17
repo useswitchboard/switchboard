@@ -13,7 +13,7 @@ flowchart LR
     subgraph cloud["Switchboard Cloud (one process)"]
         hook["webhooks<br/>/tg/&lt;bot_id&gt;/&lt;secret&gt;"]
         wapoll["WhatsApp poll threads<br/>one per agent key"]
-        relay["a copy of relay/ per bot<br/>access · routing · format"]
+        relay["relay/, a state per bot<br/>access · routing · format"]
         q[("per-bot state<br/>inbox, routes, access")]
         mcp["MCP connector /mcp<br/>OAuth · tools · instructions"]
         mgr["manager bot<br/>onboarding · /mybots · alerts"]
@@ -56,9 +56,9 @@ How the relay runs here:
 | `claude/`, `duet/`, `chatgpt/` | How each agent is wired (`ARCHITECTURE.md`); Claude's avatar and `wait.py`, which turns new events into the ANSWER block. All agent platforms: `PLATFORMS.md`. |
 | `SETUP.md` | The setup instructions an agent reads at `/setup.md`. |
 
-### One copy of `relay/` per bot
+### One relay, a state per bot
 
-`relay/` was written for one bot per process: it reads its token and state directory from the environment on import, and keeps module globals. So each tenant imports its own copy under the name `relay_t<bot_id>`, through a loader that rewrites the package's absolute imports. The copies share nothing but the interpreter.
+Every bot uses the one `relay/` package. What is a bot's own (its token, state directory, messaging app, event sink, group context buffer, locks) lives on its `R` (`relay/bot.py` `Relay`), and the relay's functions that need it take `R` first. `R.<module>` is that module for one bot: `self.R.access.load()` is `relay/access.py`'s `load` for this bot, and setting `R.handler.CLAIMER` changes it for this bot only. A platform's run files join the same way (`R.add("wait", wait)`: Claude's `wait.py`, Grok Bot's and Muse's sinks).
 
 ## Onboarding and sign-in
 
@@ -129,4 +129,4 @@ It is stdlib only, like `relay/`. It holds connections open for minutes, so it n
 | `POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST` | Optional: product analytics in PostHog (`cloud/analytics.py`): onboarding steps, messages delivered or skipped, and MCP tool calls in MCP Analytics' shape, with the calling model when the client gives it (Codex `_meta`, or the optional `llm_model` argument every tool lists, which no tool ever sees). Ids, flags and timings only, never message text, names or other tool arguments. Unset = nothing is sent. Host default `https://eu.i.posthog.com`. |
 | `CLOUD_WEBHOOK_HOSTS` | Hosts Grok Bot webhook routines may point to. Default `cursor.sh,cursor.com`. |
 
-Every bot runs in this one process: each `next_events` call holds a connection (counted against `CLOUD_MAX_CONNECTIONS`), and each bot has its own relay copy and a few threads. Size the host for the number of bots with a router listening at once.
+Every bot runs in this one process: each `next_events` call holds a connection (counted against `CLOUD_MAX_CONNECTIONS`), and each bot has its own relay state and a few threads. Size the host for the number of bots with a router listening at once.

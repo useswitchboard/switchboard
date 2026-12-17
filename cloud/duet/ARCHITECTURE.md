@@ -8,7 +8,7 @@ Claude Duet is Anthropic's proactive agent. It runs on Claude, shares the Claude
 flowchart TB
     tg["Telegram"]
     subgraph cloud["Switchboard Cloud"]
-        relay["the bot's copy of relay/<br/>access · typing · inbox.jsonl"]
+        relay["the bot's relay<br/>access · typing · inbox.jsonl"]
         answer["router.answer()<br/>events per chat + history/"]
         wake["wake_duet<br/>WAKE once per batch"]
     end

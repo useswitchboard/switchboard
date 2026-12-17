@@ -18,7 +18,7 @@ How the server itself works is in [cloud/ARCHITECTURE.md](../../cloud/ARCHITECTU
 flowchart TB
     tg["Telegram"]
     subgraph cloud["Switchboard Cloud"]
-        relay["the bot's copy of relay/<br/>access · Thinking…"]
+        relay["the bot's relay<br/>access · Thinking…"]
         mcp["Switchboard connector<br/>next_events · send · …"]
     end
     chat["ChatGPT chat<br/>(a Work chat, a Codex thread, or Dot)"]

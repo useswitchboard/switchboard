@@ -19,7 +19,6 @@ Nothing here talks to Telegram.
 """
 import json, os, re, time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LANE = "switchboard-1"   # the bot's one lane (its hook's bell asks about it). Setups before one lane per bot had
 LANES = [LANE]           # switchboard-2 and -3 too: their hooks now hear "no such lane", and old events move here
 KEEP_DONE = 50
@@ -30,12 +29,12 @@ BUSY_TTL = 180             # seconds
 HOOK_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
-def state_dir():
-    return os.environ.get("RELAY_STATE_DIR", ROOT)
+def state_dir(R):
+    return R.config.STATE
 
 
-def base(*parts):
-    return os.path.join(state_dir(), "muse", *parts)
+def base(R, *parts):
+    return os.path.join(R.spool.state_dir(), "muse", *parts)
 
 
 def _check(queue):
@@ -65,26 +64,26 @@ def lane_of(chat):
     return LANE
 
 
-def merge_old_lanes():
+def merge_old_lanes(R):
     """Events still waiting in a lane from before one lane per bot move to LANE. Returns how many."""
     n = 0
-    try: old = [d for d in os.listdir(base("q")) if d != LANE and HOOK_ID.match(d)]
+    try: old = [d for d in os.listdir(R.spool.base("q")) if d != LANE and HOOK_ID.match(d)]
     except FileNotFoundError: return 0
     for d in old:
-        for name, rec in pending(d):
-            put(LANE, rec)
-            try: os.remove(base("q", d, name)); n += 1
+        for name, rec in R.spool.pending(d):
+            R.spool.put(LANE, rec)
+            try: os.remove(R.spool.base("q", d, name)); n += 1
             except FileNotFoundError: pass
-    try: os.remove(base("lanes.json"))
+    try: os.remove(R.spool.base("lanes.json"))
     except FileNotFoundError: pass
     return n
 
 
 # ---------------------------------------------------------------- queues
 
-def put(queue, record):
+def put(R, queue, record):
     """Write one record to a queue, atomically (the hook never sees a half-written file)."""
-    d = base("q", _check(queue)); os.makedirs(d, exist_ok=True)
+    d = R.spool.base("q", _check(queue)); os.makedirs(d, exist_ok=True)
     name = f"{time.time_ns()}.json"
     tmp = os.path.join(d, "." + name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f: json.dump(record, f, ensure_ascii=False)
@@ -92,9 +91,9 @@ def put(queue, record):
     return name
 
 
-def pending(queue):
+def pending(R, queue):
     """[(file name, record)] waiting in a queue, oldest first. An unreadable file is skipped (and left in place)."""
-    d = base("q", _check(queue)); out = []
+    d = R.spool.base("q", _check(queue)); out = []
     try: names = sorted(n for n in os.listdir(d) if n.endswith(".json") and not n.startswith("."))
     except FileNotFoundError: return out
     for n in names:
@@ -104,9 +103,9 @@ def pending(queue):
     return out
 
 
-def done(queue, names):
+def done(R, queue, names):
     """Move taken files to done/<queue>/, keeping only the last KEEP_DONE."""
-    src, dst = base("q", _check(queue)), base("done", queue); os.makedirs(dst, exist_ok=True)
+    src, dst = R.spool.base("q", _check(queue)), R.spool.base("done", queue); os.makedirs(dst, exist_ok=True)
     for n in names:
         try: os.replace(os.path.join(src, n), os.path.join(dst, n))
         except FileNotFoundError: pass
@@ -115,40 +114,40 @@ def done(queue, names):
         except OSError: pass
 
 
-def drop_chat(chat):
+def drop_chat(R, chat):
     """Throw away a chat's waiting events (/stop, /new, or the bot left it). Returns how many."""
     chat = chat_key(chat); n = 0
     for lane in LANES:
-        for name, rec in pending(lane):
+        for name, rec in R.spool.pending(lane):
             if str((rec.get("event") or {}).get("chat_id")) == chat:
-                try: os.remove(base("q", lane, name)); n += 1
+                try: os.remove(R.spool.base("q", lane, name)); n += 1
                 except FileNotFoundError: pass
     return n
 
 
-def waiting_for(chat):
+def waiting_for(R, chat):
     chat = chat_key(chat)
-    return any(str((rec.get("event") or {}).get("chat_id")) == chat for lane in LANES for _, rec in pending(lane))
+    return any(str((rec.get("event") or {}).get("chat_id")) == chat for lane in LANES for _, rec in R.spool.pending(lane))
 
 
 # ---------------------------------------------------------------- busy lanes
 
-def set_busy(lane, chats):
-    _write_json(base("active", _check(lane)), sorted(set(chats) | set(active(lane))))
-    p = base("busy", lane); os.makedirs(os.path.dirname(p), exist_ok=True)
+def set_busy(R, lane, chats):
+    _write_json(R.spool.base("active", _check(lane)), sorted(set(chats) | set(R.spool.active(lane))))
+    p = R.spool.base("busy", lane); os.makedirs(os.path.dirname(p), exist_ok=True)
     open(p, "w").close()
 
 
-def active(lane):
+def active(R, lane):
     try:
-        with open(base("active", _check(lane)), encoding="utf-8") as f: return list(json.load(f))
+        with open(R.spool.base("active", _check(lane)), encoding="utf-8") as f: return list(json.load(f))
     except (OSError, ValueError): return []
 
 
-def clear_busy(lane):
+def clear_busy(R, lane):
     """The lane's worker is done. Returns the chats it had taken."""
-    chats = active(lane)
-    for p in (base("busy", _check(lane)), base("active", lane)):
+    chats = R.spool.active(lane)
+    for p in (R.spool.base("busy", _check(lane)), R.spool.base("active", lane)):
         try: os.remove(p)
         except FileNotFoundError: pass
     return chats
@@ -156,13 +155,13 @@ def clear_busy(lane):
 
 # ---------------------------------------------------------------- history
 
-def _history_path(chat):
-    return base("history", chat_key(chat).replace("-", "n") + ".jsonl")
+def _history_path(R, chat):
+    return R.spool.base("history", chat_key(chat).replace("-", "n") + ".jsonl")
 
 
-def remember(chat, who, text, **extra):
+def remember(R, chat, who, text, **extra):
     """Add a message to a chat's recent conversation (who: the sender's name, or "you" for the bot)."""
-    p = _history_path(chat); os.makedirs(os.path.dirname(p), exist_ok=True)
+    p = R.spool._history_path(chat); os.makedirs(os.path.dirname(p), exist_ok=True)
     entry = dict({"t": int(time.time()), "from": who, "text": str(text)[:2000]}, **{k: v for k, v in extra.items() if v})
     lines = []
     try:
@@ -174,10 +173,10 @@ def remember(chat, who, text, **extra):
     os.replace(tmp, p)
 
 
-def history(chat):
+def history(R, chat):
     """The chat's recent conversation, oldest first: at most SHOW_HISTORY entries and SHOW_CHARS of text."""
     try:
-        with open(_history_path(chat), encoding="utf-8") as f: rows = [json.loads(l) for l in f if l.strip()]
+        with open(R.spool._history_path(chat), encoding="utf-8") as f: rows = [json.loads(l) for l in f if l.strip()]
     except (OSError, ValueError): return []
     out, size = [], 0
     for e in reversed(rows[-SHOW_HISTORY:]):
@@ -187,6 +186,6 @@ def history(chat):
     return out[::-1]
 
 
-def forget_history(chat):
-    try: os.remove(_history_path(chat))
+def forget_history(R, chat):
+    try: os.remove(R.spool._history_path(chat))
     except FileNotFoundError: pass

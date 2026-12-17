@@ -13,14 +13,14 @@ SHOW = 20          # entries shown
 SHOW_CHARS = 8000  # and at most this much text
 
 
-def _path(key):
+def _path(R, key):
     if not state.valid_key(key): raise ValueError(f"not a chat key: {key!r}")
-    return state.path(os.path.join("history", str(key).replace("-", "n").replace(":", "_") + ".jsonl"))
+    return R.state.path(os.path.join("history", str(key).replace("-", "n").replace(":", "_") + ".jsonl"))
 
 
-def remember(key, who, text):
+def remember(R, key, who, text):
     """Add a message to a chat's recent conversation (who: the sender's name, or "you" for the bot)."""
-    p = _path(key); os.makedirs(os.path.dirname(p), exist_ok=True)
+    p = R.history._path(key); os.makedirs(os.path.dirname(p), exist_ok=True)
     entry = {"t": int(time.time()), "from": str(who), "text": str(text)[:2000]}
     try:
         with open(p, encoding="utf-8") as f: lines = f.read().splitlines()
@@ -31,10 +31,10 @@ def remember(key, who, text):
     os.replace(tmp, p)
 
 
-def recent(key):
+def recent(R, key):
     """The chat's recent conversation, oldest first: at most SHOW entries and SHOW_CHARS of text."""
     try:
-        with open(_path(key), encoding="utf-8") as f: rows = [json.loads(l) for l in f if l.strip()]
+        with open(R.history._path(key), encoding="utf-8") as f: rows = [json.loads(l) for l in f if l.strip()]
     except (OSError, ValueError): return []
     out, size = [], 0
     for e in reversed(rows[-SHOW:]):
@@ -44,14 +44,14 @@ def recent(key):
     return out[::-1]
 
 
-def forget(key):
-    try: os.remove(_path(key))
+def forget(R, key):
+    try: os.remove(R.history._path(key))
     except (FileNotFoundError, ValueError): pass
 
 
-def forget_chat(chat):
+def forget_chat(R, chat):
     """Every history of a chat: its own and its topics'."""
-    d = state.path("history")
+    d = R.state.path("history")
     prefix = str(chat).replace("-", "n")
     try: names = os.listdir(d)
     except FileNotFoundError: return
@@ -61,9 +61,9 @@ def forget_chat(chat):
             except FileNotFoundError: pass
 
 
-def move_chat(old, new):
+def move_chat(R, old, new):
     """A group became a supergroup: its history (topics included) carries on under the new chat id."""
-    folder = state.path("history")
+    folder = R.state.path("history")
     o, n = (str(x).replace("-", "n") for x in (old, new))
     for f in (os.listdir(folder) if os.path.isdir(folder) else []):
         if not (f == o + ".jsonl" or f.startswith(o + "_")): continue

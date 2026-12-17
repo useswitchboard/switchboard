@@ -62,8 +62,8 @@ def load_app(name):
     """cloud/app.py, freshly imported. cloud.* modules read the environment when imported (e.g. the Telegram API
     address), so drop any copy an earlier test in this process loaded, or it would still use that test's fake API."""
     sys.path.insert(0, ROOT)
-    for m in [m for m in sys.modules if m == "cloud" or m.startswith(("cloud.", "relay_t", "sb_groksink_t", "sb_muse"))]:
-        del sys.modules[m]   # also each bot's relay copy: one bound to an earlier test's fake API would be reused
+    for m in [m for m in sys.modules if m == "cloud" or m.startswith("cloud.")]:
+        del sys.modules[m]
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "cloud", "app.py"))
     app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
     return app

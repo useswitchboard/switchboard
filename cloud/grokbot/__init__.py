@@ -18,13 +18,13 @@ as a Muse's are (cloud/muse/__init__.py identity). Without a picture the bot kee
 State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at"},
 "pending": {"router": key}, "v": VERSION, "update_sent": bool}.
 """
-import hashlib, hmac, importlib.util, json, os, secrets, threading, time, urllib.parse
+import hashlib, hmac, json, os, secrets, threading, time, urllib.parse
 
 from cloud import guides
-from relay import avatar
+from relay import avatar, prompts
+from . import sink
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SINK_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sink.py")
 GROK_FILE = "grok.json"
 # Where routine webhooks may point: Grok Bot's routine URLs are https://api2.cursor.sh/automations/webhook/<id>.
 HOSTS = tuple(h.strip().lower() for h in os.environ.get("CLOUD_WEBHOOK_HOSTS", "cursor.sh,cursor.com").split(",") if h.strip())
@@ -63,12 +63,10 @@ def check_url(url):
 class Grok:
     """One tenant's Grok Bot side. Inactive (events stay in the inbox) until the routine's webhook is set."""
 
-    def __init__(self, tenant, loader):
+    def __init__(self, tenant):
         self.t = tenant
         self.R = tenant.R
-        name = f"sb_groksink_t{tenant.id}"
-        spec = importlib.util.spec_from_file_location(name, SINK_PY, loader=loader(name, SINK_PY, f"relay_t{tenant.id}"))
-        P = importlib.util.module_from_spec(spec); spec.loader.exec_module(P)
+        P = self.R.add("grok_sink", sink)   # this bot's sink.py: its webhook, key and the overrides below are its own
         P.auth_header = sign
         P.bot = self._handle
         P._post = self._logged_post(P._post)
@@ -191,7 +189,7 @@ class Grok:
 
     def t_prompt(self, name):
         if name not in PROMPTS: raise ValueError(f"unknown prompt {name!r}: one of {', '.join(PROMPTS)}")
-        text = self.P.prompts.render(PROMPTS[name], **({"BOT": self._handle(), "SETUP": guides.SETUP_LINK} if name == "routine" else {}))
+        text = prompts.render(PROMPTS[name], self.R.config.MESSENGER, **({"BOT": self._handle(), "SETUP": guides.SETUP_LINK} if name == "routine" else {}))
         return guides.for_app(text, self.t.app()) if name == "routine" and self.t.layers_on() else text
 
     def funcs(self):

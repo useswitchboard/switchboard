@@ -7,10 +7,14 @@ polls; Claude's wait.py reads that lock to tell whether the relay is up. After 3
 """
 import fcntl, os, sys, threading, time, traceback, urllib.error
 
-from relay import share
-from relay.telegram import api as telegram, handler
-from relay.config import MESSENGER, STATE, TIME_SCALE, TOKEN, TYP, describe, redact
+from relay.bot import Relay
+from relay.config import TIME_SCALE
 from relay.events import DeliveryError
+
+R = Relay.from_env()   # the one bot this process runs, from RELAY_STATE_DIR, RELAY_MESSENGER and its token
+share, telegram, handler = R.share, R.messenger, R.handler   # (telegram: R.messenger, Telegram's or WhatsApp's)
+MESSENGER, STATE, TOKEN, TYP = R.config.MESSENGER, R.config.STATE, R.config.TOKEN, R.config.TYP
+describe, redact = R.config.describe, R.config.redact
 
 _LOCK = None
 
@@ -164,8 +168,7 @@ def run(status=_log):
 
 def run_whatsapp(status=_log):
     """Poll every key in WHATSAPP_AGENT_KEYS (blocking) until all of them stop."""
-    from relay.whatsapp import api as whatsapp, handler as whatsapp_handler
-    from relay.config import WA_KEYS
+    whatsapp, whatsapp_handler, WA_KEYS = R.messenger, R.handler, R.config.WA_KEYS
     os.makedirs(TYP, exist_ok=True)
     threading.Thread(target=whatsapp.typing_loop, daemon=True).start()
     if not WA_KEYS:

@@ -18,12 +18,12 @@ How a Muse reaches the cloud:
 
 State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell", "on", "hooks_at"}; the spool under muse/.
 """
-import base64, importlib.util, json, os, re, secrets, shutil, sys, tempfile, time
+import base64, json, os, re, secrets, shutil, tempfile, time
 
 from cloud import persist
+from . import cli, sink, spool
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RUN = os.path.dirname(os.path.abspath(__file__))   # sink.py, spool.py, cli.py
 MUSE_FILE = "muse.json"
 STILL_WAITING = 300   # wake again when events have waited this long since the last wake
 MAX_UPLOAD = 20 * 1024 * 1024
@@ -32,30 +32,15 @@ MAX_UPLOAD = 20 * 1024 * 1024
 SAVE_NOW = {"hooks", "forget", "identity"}
 
 
-def _load(name, path, loader, alias, modules=None):
-    spec = importlib.util.spec_from_file_location(name, path, loader=loader(name, path, alias, modules))
-    m = importlib.util.module_from_spec(spec); sys.modules[name] = m
-    spec.loader.exec_module(m)
-    return m
-
-
 class Muse:
     """One tenant's Muse side. Inactive (events stay on the Claude inbox) until a Muse connection signs in."""
 
-    def __init__(self, tenant, loader, import_lock):
+    def __init__(self, tenant):
         self.t, self.R = tenant, tenant.R
-        alias = f"relay_t{tenant.id}"
-        sname = f"sb_musespool_t{tenant.id}"
-        with import_lock:   # loading a copy must leave the process's environment and sys.path as they were
-            saved = dict(os.environ); path = list(sys.path)
-            try:
-                S = _load(sname, os.path.join(RUN, "spool.py"), loader, alias)
-                S.state_dir = lambda d=tenant.dir: d
-                self.P = _load(f"sb_musesink_t{tenant.id}", os.path.join(RUN, "sink.py"), loader, alias, {"spool": sname})
-                self.C = _load(f"sb_musecli_t{tenant.id}", os.path.join(RUN, "cli.py"), loader, alias, {"spool": sname})
-            finally:
-                os.environ.clear(); os.environ.update(saved); sys.path[:] = path
-        self.S = S
+        # this bot's spool (in its state dir), sink and `SB take`: R.spool, R.muse_sink, R.muse_cli
+        self.S = self.R.add("spool", spool)
+        self.P = self.R.add("muse_sink", sink)
+        self.C = self.R.add("muse_cli", cli)
         self.woke = {}   # lane -> (newest event file it woke for, when)
         st = self._state(); self.on, self.bell = bool(st.get("on")), st.get("bell")   # read on every hook poll: kept here
 
@@ -176,9 +161,7 @@ class Muse:
             name = stdin.strip().splitlines()[0][:64] if stdin.strip() else ""
             if name:
                 with open(os.path.join(self.t.dir, "name.txt"), "w", encoding="utf-8") as out: out.write(name + "\n")
-            from importlib import import_module
-            access, identity = (import_module(f"relay_t{self.t.id}.{m}") for m in ("access", "identity"))
-            identity.setup_identity(access.load(), force=True)
+            self.R.identity.setup_identity(self.R.access.load(), force=True)
             with self.R.state.editing(MUSE_FILE) as m: m["identity_at"] = int(time.time())
             return {"out": "identity set"}
         raise ValueError(f"unknown command: {cmd} {' '.join(args)}".strip())

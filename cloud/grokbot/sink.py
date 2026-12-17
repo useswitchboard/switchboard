@@ -15,11 +15,9 @@ The webhook is retried 3 times and then raised, so Telegram sends the update aga
 """
 import json, sys, time, urllib.error, urllib.request
 
-from relay import events, prompts, router  # noqa: F401 (prompts: cloud/grokbot/__init__.py renders with this copy)
-from relay.messenger import M as telegram  # (relay.telegram, or relay.whatsapp)
-from relay.config import CTX, TIME_SCALE, describe
+from relay import events, router
+from relay.config import CTX, TIME_SCALE
 
-WEBHOOK = SECRET = None   # the routine's URL and key: set by cloud/grokbot/__init__.py
 STATUS = ("**Status**\n\nOne Grok Bot answers every chat with this bot: the Bot Switchboard was set up in, "
           "in the Grok Bot app.")
 WORK = ("EVENT ", "GROUP PHOTO TASK ", "GROUP DESCRIPTION TASK ")   # lines a routine run is woken for
@@ -35,10 +33,10 @@ def auth_header(secret, body):
     raise NotImplementedError("set by cloud/grokbot/__init__.py")
 
 
-def _post(url, secret, body):
+def _post(R, url, secret, body):
     """POST body to url. A 4xx is not retried. Raises DeliveryError when every attempt fails."""
     hdr = {"Content-Type": "application/json"}
-    if secret: hdr["Authorization"] = auth_header(secret, body)
+    if secret: hdr["Authorization"] = R.grok_sink.auth_header(secret, body)
     last = None
     for attempt in range(3):
         code = None
@@ -55,14 +53,19 @@ def _post(url, secret, body):
     raise events.DeliveryError(last)
 
 
-def deliver(d, u):
+def deliver(R, d, u):
     """The relay's event sink. True when the event was answered here (/status)."""
     if not isinstance(d, dict): return None
     if d.get("command") == "status" and "chat_id" in d:
-        try: telegram.send(router.key_of(d), STATUS, claim_pending=False)
-        except Exception as e: print(f"[sink] /status failed: {describe(e)}", file=sys.stderr, flush=True)
+        try: R.messenger.send(router.key_of(d), STATUS, claim_pending=False)
+        except Exception as e: print(f"[sink] /status failed: {R.config.describe(e)}", file=sys.stderr, flush=True)
         return True
-    block = router.answer([(json.dumps(d, ensure_ascii=False), d)])
+    block = R.router.answer([(json.dumps(d, ensure_ascii=False), d)])
     if block and any(ln.startswith(WORK) for ln in block.splitlines()):
-        _post(WEBHOOK, SECRET, json.dumps({"bot": bot(), "answer": block}, ensure_ascii=False).encode())
+        R.grok_sink._post(R.grok_sink.WEBHOOK, R.grok_sink.SECRET, json.dumps({"bot": R.grok_sink.bot(), "answer": block}, ensure_ascii=False).encode())
     return None
+
+
+def per_bot(R):
+    """The routine's URL and key, for this bot: set by cloud/grokbot/__init__.py."""
+    return {"WEBHOOK": None, "SECRET": None}

@@ -8,8 +8,8 @@ Switchboard Cloud holds the bot, receives its Telegram webhooks, and keeps the b
 flowchart TB
     tg["Telegram"]
     subgraph cloud["Switchboard Cloud"]
-        relay["the bot's copy of relay/<br/>access · typing"]
-        sink["its copy of sink.py<br/>/status · /new · /stop"]
+        relay["the bot's relay<br/>access · typing"]
+        sink["its sink.py<br/>/status · /new · /stop"]
         spool["muse/q/&lt;lane&gt;/<br/>event spool + muse/history/"]
         bell["/muse-bell/&lt;bell&gt;/&lt;lane&gt;<br/>wake or silent"]
         cmds["POST /muse/&lt;command&gt;<br/>take · send · …"]
