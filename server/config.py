@@ -1,0 +1,59 @@
+"""Settings: the relay's own, from the environment, and each bot's (settings(): its state dir, messaging app and
+token), which server/relay.py keeps as R.config."""
+import os, ssl
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repo
+MESSENGERS = {"telegram": "Telegram", "whatsapp": "WhatsApp"}   # each messenger's id -> its name
+CA = os.environ.get("RELAY_CA_BUNDLE", "/root/.ccr/ca-bundle.crt")
+CTX = ssl.create_default_context(cafile=CA) if os.path.exists(CA) else None
+# Tests only: shrinks the relay's fixed waits (a supergroup join's welcome hold, typing refresh, delivery retries).
+TIME_SCALE = float(os.environ.get("RELAY_TIME_SCALE") or 1)
+EFFECTS = {"🔥": "5104841245755180586", "👍": "5107584321108051014", "👎": "5104858069142078462",
+           "❤️": "5159385139981059251", "🎉": "5046509860389126442", "💩": "5046589136895476101"}
+
+
+def redact(R, s):
+    """Text with the bot token removed (for logs, errors and status notices)."""
+    s = str(s)
+    import urllib.parse
+    for t in ([R.config.TOKEN] if R.config.TOKEN else []) + (R.config.WA_KEYS if R.config.MESSENGER == "whatsapp" else []):
+        s = s.replace(t, "***").replace(urllib.parse.quote(t, safe=""), "***")
+    return s
+
+
+def describe(R, e):
+    """Readable, redacted error text (includes Telegram's description for HTTP errors)."""
+    import json, urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        try: desc = json.load(e).get("description")
+        except Exception: desc = None
+        return R.config.redact(f"Telegram {e.code}: {desc or e.reason}")
+    if isinstance(e, urllib.error.URLError): return R.config.redact(f"network error: {e.reason}")
+    return R.config.redact(e)
+
+
+def settings(state_dir, messenger, token="", whatsapp_keys=()):
+    """One bot's settings (R.config): where its state lives, its messaging app ("telegram" or "whatsapp": the
+    WhatsApp Agent Platform, one API key per agent chat) and its token or keys."""
+    if messenger not in MESSENGERS:
+        raise ValueError(f"the messenger is {messenger!r}: it's one of {', '.join(MESSENGERS)}")
+    keys = [k.strip() for k in whatsapp_keys or () if k and k.strip()]
+    token = (token or "").strip() if messenger == "telegram" else (keys[0] if keys else "")   # whatsapp picks the key per agent
+    # the apps' API addresses, read when the bot is made: tests point each bot at a fake API
+    base = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")
+    wa_base = os.environ.get("WHATSAPP_API_BASE", "https://api.whatsapp.com").rstrip("/") + "/agent/v1"
+    return {"BASE": base, "WA_BASE": wa_base,"STATE": state_dir, "MESSENGER": messenger, "MESSENGER_NAME": MESSENGERS[messenger],
+            "WA_KEYS": keys if messenger == "whatsapp" else [],
+            "TOKEN_NAME": {"telegram": "TELEGRAM_BOT_TOKEN", "whatsapp": "WHATSAPP_AGENT_KEYS"}[messenger],
+            "TOKEN": token, "API": f"{base}/bot{token}/",
+            "ACC": f"{state_dir}/access.json", "TYP": f"{state_dir}/typing"}
+
+
+def from_env():
+    """settings() from the environment, for a relay run as its own process (the tests' harness): RELAY_STATE_DIR,
+    RELAY_MESSENGER (no default: whoever runs the relay names its app), TELEGRAM_BOT_TOKEN, WHATSAPP_AGENT_KEYS."""
+    messenger = os.environ.get("RELAY_MESSENGER", "").strip().lower()
+    if not messenger:
+        raise RuntimeError("RELAY_MESSENGER isn't set: set it to " + " or ".join(MESSENGERS) + ", the app this relay talks to")
+    keys = (os.environ.get("WHATSAPP_AGENT_KEYS") or os.environ.get("WHATSAPP_AGENT_KEY") or "").split(",")
+    return settings(os.environ.get("RELAY_STATE_DIR", ROOT), messenger, os.environ.get("TELEGRAM_BOT_TOKEN", ""), keys)

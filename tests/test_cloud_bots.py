@@ -1,6 +1,6 @@
 """Switchboard Cloud, offline: one connector runs several bots, one per agent session. A sign-in's grant holds a set of
 bots; add_bot adds one without signing in again (a new bot from a t.me/newbot link, or one of the person's own once
-they confirm it in Telegram); each call names its bot, or the cloud picks it (switchboard/account/bots.py)."""
+they confirm it in Telegram); each call names its bot, or the cloud picks it (server/account/bots.py)."""
 import base64, hashlib, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs

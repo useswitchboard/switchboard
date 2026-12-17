@@ -9,5 +9,5 @@
 ## Checklist
 
 - [ ] No tokens, chat IDs or personal data in the code, docs or screenshots
-- [ ] Docs updated if behaviour or setup changed (README, docs/messaging-apps/, switchboard/README.md, platform ARCHITECTURE.md)
-- [ ] For a new platform: followed [Adding a new platform](https://github.com/useswitchboard/switchboard/blob/main/switchboard/agents/README.md#adding-a-new-platform)
+- [ ] Docs updated if behaviour or setup changed (README, docs/messaging-apps/, server/README.md, platform ARCHITECTURE.md)
+- [ ] For a new platform: followed [Adding a new platform](https://github.com/useswitchboard/switchboard/blob/main/server/agents/README.md#adding-a-new-platform)

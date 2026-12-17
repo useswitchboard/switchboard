@@ -1,4 +1,4 @@
-"""Tests for the relay's MCP server (switchboard/connector/tools.py) against a fake Telegram API. Never touches the real bot.
+"""Tests for the relay's MCP server (server/connector/tools.py) against a fake Telegram API. Never touches the real bot.
 
 Run (always without a real token): env -u TELEGRAM_BOT_TOKEN python3 -m unittest discover -s tests -v
 """
@@ -7,7 +7,7 @@ from unittest import mock
 
 from fake_telegram import FAKE_TOKEN, ROOT, TIME_SCALE, FakeTelegram, clean_env, reply_text
 
-SERVER = os.path.join(ROOT, "tests", "harness", "server.py")
+SERVER = os.path.join(ROOT, "tests", "harness", "mcp_server.py")
 OWNER, STRANGER, GROUP, MEMBER = 111, 222, -1009, 333
 G = {"id": GROUP, "type": "supergroup", "title": "Team"}
 ANN = {"id": OWNER, "first_name": "Ann", "username": "ann"}
@@ -354,7 +354,7 @@ class TestInbound(Base):
 
 
 class TestShare(Base):
-    """Get your own: the pointers to Switchboard where people meet a bot that isn't theirs (switchboard/apps/share.py)."""
+    """Get your own: the pointers to Switchboard where people meet a bot that isn't theirs (server/apps/share.py)."""
 
     def test_stranger_dm_gets_one_pointer_a_week(self):
         self.tg.push({"update_id": 1, **dm(STRANGER, "hi", frm={"id": STRANGER, "first_name": "Bo"})})
@@ -855,8 +855,8 @@ def joined(uid, chat, by=ANN, old="left", new="administrator"):
 
 
 def handler_join_wait():
-    """switchboard/apps/telegram/handler.py's JOIN_WAIT under test: how long a supergroup join's welcome waits for a migration."""
-    return int(re.search(r"^JOIN_WAIT = (\d+)", open(os.path.join(ROOT, "switchboard", "apps", "telegram", "handler.py")).read(), re.M).group(1)) * TIME_SCALE
+    """server/apps/telegram/handler.py's JOIN_WAIT under test: how long a supergroup join's welcome waits for a migration."""
+    return int(re.search(r"^JOIN_WAIT = (\d+)", open(os.path.join(ROOT, "server", "apps", "telegram", "handler.py")).read(), re.M).group(1)) * TIME_SCALE
 
 
 class TestSupergroupMigration(Base):
@@ -1068,7 +1068,7 @@ class TestThinkingStreamingCommands(Base):
         code = """
 import json, os, sys, time
 sys.path.insert(0, %r)
-from switchboard.relay import Relay
+from server.relay import Relay
 t = Relay.from_env().messenger
 calls = []
 t.call = lambda method, **p: calls.append((method, p))
@@ -1279,7 +1279,7 @@ class TestPollerSafety(Base):
         """In-process: the shared poller with sleep patched out; three 409s -> one status event, polling stops, lock released."""
         self.tg.fail["getUpdates"] = (409, "Conflict: terminated by other getUpdates request")
         env = self.env
-        drop = lambda: [sys.modules.pop(m) for m in list(sys.modules) if m == "switchboard" or m.startswith("switchboard.")]
+        drop = lambda: [sys.modules.pop(m) for m in list(sys.modules) if m == "server" or m.startswith("server.")]
         sys.path.insert(0, ROOT)
         try:
             with mock.patch.dict(os.environ, env, clear=True):

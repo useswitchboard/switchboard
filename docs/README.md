@@ -6,20 +6,20 @@ Switchboard connects agents to messaging apps. The docs follow the same split:
 |---|---|
 | **Owner** of a bot or agent | [messaging-apps/telegram.md](messaging-apps/telegram.md) or [messaging-apps/whatsapp.md](messaging-apps/whatsapp.md): setup, commands, what works there |
 | **Tester** | [e2e/](e2e/README.md): one manual end-to-end script per agent |
-| **Developer** | the relay, its settings, state files and event and reply formats: [switchboard/README.md](../switchboard/README.md); each agent: [switchboard/agents/README.md](../switchboard/agents/README.md); the hosted service: [switchboard/ARCHITECTURE.md](../switchboard/ARCHITECTURE.md) |
+| **Developer** | the relay, its settings, state files and event and reply formats: [server/README.md](../server/README.md); each agent: [server/agents/README.md](../server/agents/README.md); the hosted service: [server/ARCHITECTURE.md](../server/ARCHITECTURE.md) |
 
 ## Repo layout
 
 ```
-switchboard/        the server: every bot runs here, one process (see switchboard/ARCHITECTURE.md)
+server/             the server: every bot runs here, one process (see server/ARCHITECTURE.md)
   app.py            the HTTP and MCP endpoint, sign-in pages, boot
   bot.py            one bot: its agent's tools, the watchdog, setup
   relay.py          R, one bot's relay: each module for this bot, with its own settings and state
   config.py · analytics.py · static/
-  apps/             the messaging apps (see switchboard/README.md)
+  apps/             the messaging apps (see server/README.md)
     telegram/ whatsapp/   api.py (its API) · handler.py (messages in, events out) · bot.py (a bot on the cloud)
     access.py · events.py · replies.py · format.py · identity.py · share.py   what every app shares
-  agents/           the agent platforms (see switchboard/agents/README.md); avatar.py loads each one's avatar
+  agents/           the agent platforms (see server/agents/README.md); avatar.py loads each one's avatar
     claude/         ARCHITECTURE.md · avatar.py (pixel mascot) · wait.py
     duet/           ARCHITECTURE.md
     chatgpt/        ARCHITECTURE.md (Work chats, Codex threads and Dot: woken by MCP events, or Claude's loop)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests only: switchboard/agents/claude/wait.py as a command line, the way the cloud's next_events uses it (switchboard/bot.py):
+"""Tests only: server/agents/claude/wait.py as a command line, the way the cloud's next_events uses it (server/bot.py):
 waits for new inbox.jsonl lines, then prints an ANSWER block, NO ACTIONS or ROUTER_NOT_SET_UP.
 RELAY_WAIT_POLL_SECS (default 5) and RELAY_WAIT_MAX_SECS (default 7000) set how often it looks and how long it waits.
 """
@@ -7,9 +7,9 @@ import os, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-from switchboard.agents.claude import wait  # noqa: E402
-from switchboard.connector import router  # noqa: E402
-from switchboard.relay import Relay  # noqa: E402
+from server.agents.claude import wait  # noqa: E402
+from server.connector import router  # noqa: E402
+from server.relay import Relay  # noqa: E402
 
 W = Relay.from_env().add("wait", wait)   # the bot in RELAY_STATE_DIR, as the cloud's next_events reads it
 

@@ -106,7 +106,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         try: urllib.request.urlopen(urllib.request.Request(f"{self.base}/tg/wa777/x", b"{}", {"Content-Type": "application/json"}))
         except urllib.error.HTTPError as e: self.assertEqual(e.code, 404)
         else: self.fail("/tg/ answered for a WhatsApp agent")
-        from switchboard.storage import persist
+        from server.storage import persist
         self.assertEqual(persist._stores["bot:wa777"]["dir"], t.dir)   # saved to the database, so a restart keeps it
         self.assertTrue(self.said(key, "/setup.md"))
         self.assertEqual(t.owner(), wa.keys[key].user)
@@ -153,7 +153,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.assertEqual(app._wa_agents()["888"], "wa888"); self.assertEqual(app.BOTS["wa888"].keys, [key2])
 
         # 6. after a restart the sealed keys open again; with another secret they don't
-        from switchboard.apps.whatsapp.bot import load_keys
+        from server.apps.whatsapp.bot import load_keys
         self.assertEqual(load_keys(t.dir), [new])
         os.environ["CLOUD_KEY_SECRET"] = "another-secret-" + "y" * 32
         self.assertEqual(load_keys(t.dir), [])
@@ -204,7 +204,7 @@ class TestCloudWhatsApp(unittest.TestCase):
     def test_deleted_agents_are_forgotten(self):
         """A key WhatsApp keeps rejecting (its agent deleted) is dropped after the grace period, and its tenant, left with
         no key, is forgotten with all its data, like a deleted Telegram bot."""
-        from switchboard.apps.whatsapp import bot as whatsapp_bot
+        from server.apps.whatsapp import bot as whatsapp_bot
         app, wa = self.app, self.wa
         key = wa.agent(777, name="Ann"); self.connect(key)
         t = app.BOTS["wa777"]
@@ -227,7 +227,7 @@ class TestCloudWhatsApp(unittest.TestCase):
 
     def test_a_key_accepted_again_is_kept(self):
         """WhatsApp rejects a key once, then takes it again after a restart: it is no longer dropped after the grace period."""
-        from switchboard.apps.whatsapp import bot as whatsapp_bot
+        from server.apps.whatsapp import bot as whatsapp_bot
         app, wa = self.app, self.wa
         key = wa.agent(777, name="Ann"); self.connect(key)
         t = app.BOTS["wa777"]; kid = t.Wa.key_id(key)

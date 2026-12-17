@@ -1,6 +1,6 @@
 # End-to-end: ChatGPT Work chats and Codex threads
 
-Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on chatgpt.com (or computer use on the ChatGPT app). How it works: [switchboard/agents/chatgpt/ARCHITECTURE.md](../../switchboard/agents/chatgpt/ARCHITECTURE.md).
+Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on chatgpt.com (or computer use on the ChatGPT app). How it works: [server/agents/chatgpt/ARCHITECTURE.md](../../server/agents/chatgpt/ARCHITECTURE.md).
 
 | Scenario | Telegram | WhatsApp |
 |---|---|---|

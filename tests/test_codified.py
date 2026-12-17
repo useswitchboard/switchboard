@@ -7,14 +7,14 @@ import ast, glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from fake_telegram import ROOT, FakeTelegram, clean_env, reply_text
 
 sys.path.insert(0, ROOT)
-from switchboard.apps import format as fmt
-from switchboard.connector import prompts
-from switchboard.storage import state  # noqa: E402
-from switchboard.relay import Relay  # noqa: E402
+from server.apps import format as fmt
+from server.connector import prompts
+from server.storage import state  # noqa: E402
+from server.relay import Relay  # noqa: E402
 
 WAIT = os.path.join(ROOT, "tests", "harness", "wait.py")
 # the relay's modules: a bot's messaging, routing and state (not the service around it), and the agents' run files
-RELAY_FILES = [os.path.join(ROOT, "switchboard", p) for p in (
+RELAY_FILES = [os.path.join(ROOT, "server", p) for p in (
     "relay.py", "config.py", "apps/access.py", "apps/events.py", "apps/replies.py", "apps/format.py", "apps/identity.py",
     "apps/share.py", "apps/telegram/api.py", "apps/telegram/handler.py", "apps/whatsapp/api.py", "apps/whatsapp/handler.py",
     "apps/whatsapp/format.py", "agents/avatar.py", "connector/tools.py", "connector/router.py", "connector/history.py",
@@ -35,7 +35,7 @@ def ev(**kw):
 
 
 class TempState(unittest.TestCase):
-    """A private state dir for in-process tests: a bot of its own (switchboard/relay.py), whose parts the tests use."""
+    """A private state dir for in-process tests: a bot of its own (server/relay.py), whose parts the tests use."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -89,8 +89,8 @@ class TestFormat(unittest.TestCase):
 # ---------------------------------------------------------------- prompt templates
 
 def all_templates():
-    names = [os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(ROOT, "switchboard", "connector", "templates", "*.md"))]
-    for p in glob.glob(os.path.join(ROOT, "switchboard", "agents", "*", "prompts", "*.md")):
+    names = [os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(ROOT, "server", "connector", "templates", "*.md"))]
+    for p in glob.glob(os.path.join(ROOT, "server", "agents", "*", "prompts", "*.md")):
         names.append(p.split(os.sep)[-3] + "/" + os.path.splitext(os.path.basename(p))[0])
     return sorted(names)
 
@@ -125,16 +125,16 @@ class TestPrompts(unittest.TestCase):
         with self.assertRaises(KeyError): prompts.render("grokbot/cloud_routine")
 
     def test_cli_prints_and_lists_variables(self):
-        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "switchboard", "connector", "prompts.py"), "grokbot/cloud_routine", "--vars"],
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "server", "connector", "prompts.py"), "grokbot/cloud_routine", "--vars"],
                            capture_output=True, text=True, timeout=20, env=dict(os.environ, RELAY_MESSENGER="telegram"))
         self.assertEqual(r.stdout.split(), ["BOT", "SETUP"])
-        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "switchboard", "connector", "prompts.py"), "grokbot/cloud_routine", "BOT=@bot_s1", "SETUP=https://x.test/setup.md"],
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "server", "connector", "prompts.py"), "grokbot/cloud_routine", "BOT=@bot_s1", "SETUP=https://x.test/setup.md"],
                            capture_output=True, text=True, timeout=20, env=dict(os.environ, RELAY_MESSENGER="telegram"))
         self.assertIn("@bot_s1", r.stdout)
 
     def test_prompts_name_only_commands_and_tools_that_exist(self):
         """A prompt that runs a script names a file in the repo; one that calls a router tool names a real tool."""
-        tools = set(re.findall(r'"name": "(\w+)"', read("switchboard", "connector", "tools.py")))
+        tools = set(re.findall(r'"name": "(\w+)"', read("server", "connector", "tools.py")))
         for name in all_templates():
             text = prompts.source(name)
             for path in re.findall(r"(?:/workspace/switchboard/|~/switchboard/|\s)((?:relay|platforms|cloud)/[\w/]+\.(?:py|sh))", text):
@@ -162,7 +162,7 @@ class TestDocsMatchCode(unittest.TestCase):
         return found - self.NOT_ENV
 
     def doc_env_vars(self):
-        ref = read("switchboard", "README.md")
+        ref = read("server", "README.md")
         table = ref[ref.index("## Environment variables"):]
         table = table[:table.index("\n## ", 5)]
         return set(re.findall(r"`((?:RELAY|TELEGRAM|WHATSAPP)_[A-Z0-9_]+)`", "\n".join(l.split("|")[1] for l in table.splitlines() if l.startswith("| `"))))
@@ -177,10 +177,10 @@ class TestDocsMatchCode(unittest.TestCase):
         ref = read("docs", "messaging-apps", "telegram.md")
         table = ref[ref.index("## Commands"):ref.index("## Group photo and description")]
         documented = set(re.findall(r"`/(\w+)", table))
-        menu = set(re.findall(r'"command": "(\w+)", "description"', read("switchboard", "apps", "telegram", "handler.py")))
+        menu = set(re.findall(r'"command": "(\w+)", "description"', read("server", "apps", "telegram", "handler.py")))
         self.assertGreater(len(menu), 8)
         self.assertEqual(menu - documented, set())
-        handler = read("switchboard", "apps", "telegram", "handler.py")
+        handler = read("server", "apps", "telegram", "handler.py")
         for cmd in documented:
             self.assertRegex(handler, rf'["/]{cmd}\b', f"/{cmd} is documented but the handler doesn't know it")
 
@@ -249,11 +249,11 @@ class TestStateFiles(unittest.TestCase):
         self.assertEqual([p for p, probe in zip(paths, probes) if probe not in ignored], [], "add these to .gitignore")
 
     def test_every_state_path_is_documented(self):
-        ref = read("switchboard", "README.md")
+        ref = read("server", "README.md")
         line = next(l for l in ref.splitlines() if l.startswith("The runtime state lives in the repo folder"))
         documented = set(re.findall(r"`([\w.\-]+/?)`", line)) - {"RELAY_STATE_DIR"}
         code = {p for p in self.code_paths() if not p.endswith(".tmp")}   # temp files of atomic writes (*.tmp)
-        self.assertEqual(sorted(code - documented), [], "add these to the state-file sentence in switchboard/README.md")
+        self.assertEqual(sorted(code - documented), [], "add these to the state-file sentence in server/README.md")
         self.assertEqual(sorted(documented - code), [], "documented, but the code doesn't use them")
 
 
@@ -339,7 +339,7 @@ class TestSnapshotKeys(unittest.TestCase):
     def test_the_service_snapshot_key_stays_cloud(self):
         """Postgres holds the sign-ins and the bot list under the key "cloud" (each bot's under "bot:<id>"): renaming it
         would boot without them, so it stays "cloud" whatever the folders are called."""
-        app = read("switchboard", "app.py")
+        app = read("server", "app.py")
         keys = re.findall(r'persist\.(?:save|save_now|restore)\((?:[^,()]+,\s*)?(f?"[^"]*")', app)
         self.assertIn('"cloud"', keys)
         self.assertEqual([k for k in keys if k != '"cloud"' and not k.startswith('f"bot:')], [])

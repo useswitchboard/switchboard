@@ -1,6 +1,6 @@
 """Switchboard Cloud state across restarts and deploys, offline: routing changes are saved to the database at once,
-a deploy's new server takes the old one's state over before restoring (switchboard/app.py take_over and /_handover), and
-each Grok Bot delivery is logged with its path. The database is an in-memory fake of the one table switchboard/storage/persist.py
+a deploy's new server takes the old one's state over before restoring (server/app.py take_over and /_handover), and
+each Grok Bot delivery is logged with its path. The database is an in-memory fake of the one table server/storage/persist.py
 uses; Telegram is the fake API from test_cloud.py."""
 import json, os, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
@@ -11,7 +11,7 @@ from test_cloud_grokbot import Routine, wait_for  # noqa: E402
 
 
 class FakeDB:
-    """The snapshots table, as switchboard/storage/persist.py queries it."""
+    """The snapshots table, as server/storage/persist.py queries it."""
     def __init__(self): self.rows = {}; self.writes = []
 
     def sql(self, query, params=()):

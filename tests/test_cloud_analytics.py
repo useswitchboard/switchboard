@@ -1,4 +1,4 @@
-"""Switchboard Cloud, offline: product analytics (switchboard/analytics.py). With a PostHog token set, onboarding steps,
+"""Switchboard Cloud, offline: product analytics (server/analytics.py). With a PostHog token set, onboarding steps,
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
@@ -7,7 +7,7 @@ import json, os, sys, time, unittest, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_cloud as T   # noqa: E402
 import test_cloud_managed_changes as MC   # noqa: E402
-from switchboard import analytics   # noqa: E402
+from server import analytics   # noqa: E402
 BOT, OWNER = MC.BOT, MC.OWNER
 
 SECRET = "my bank PIN is 4321"

@@ -1,9 +1,9 @@
-"""A rename Telegram turns down for now (429) is kept and set once its wait is over (switchboard/apps/identity.py)."""
+"""A rename Telegram turns down for now (429) is kept and set once its wait is over (server/apps/identity.py)."""
 import io, json, os, sys, tempfile, time, unittest, urllib.error
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from switchboard.relay import Relay  # noqa: E402
+from server.relay import Relay  # noqa: E402
 
 
 def too_many(wait):

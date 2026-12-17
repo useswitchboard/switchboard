@@ -1,5 +1,5 @@
 """Tests only: a Telegram poller (getUpdates -> handler.handle()) that drives the relay in the stdio test server
-(tests/harness/server.py). Switchboard Cloud gets updates by webhook (switchboard/apps/telegram/bot.py) and never polls Telegram.
+(tests/harness/mcp_server.py). Switchboard Cloud gets updates by webhook (server/apps/telegram/bot.py) and never polls Telegram.
 
 One poller per bot token. It holds an exclusive flock on $RELAY_STATE_DIR/poll.lock for as long as it
 polls; Claude's wait.py reads that lock to tell whether the relay is up. After 3 consecutive
@@ -7,9 +7,9 @@ polls; Claude's wait.py reads that lock to tell whether the relay is up. After 3
 """
 import fcntl, os, sys, threading, time, traceback, urllib.error
 
-from switchboard.relay import Relay
-from switchboard.config import TIME_SCALE
-from switchboard.apps.events import DeliveryError
+from server.relay import Relay
+from server.config import TIME_SCALE
+from server.apps.events import DeliveryError
 
 R = Relay.from_env()   # the one bot this process runs, from RELAY_STATE_DIR, RELAY_MESSENGER and its token
 share, telegram, handler = R.share, R.messenger, R.handler   # (telegram: R.messenger, Telegram's or WhatsApp's)
@@ -49,7 +49,7 @@ def lock_held_elsewhere():
     except OSError: return True
 
 
-POLLER_SCRIPTS = (b"relay.py", b"poller.py")   # relay.py: installs from before the switchboard/ package
+POLLER_SCRIPTS = (b"relay.py", b"poller.py")   # relay.py: installs from before the server/ package
 
 
 def _read_nul(path):
@@ -127,7 +127,7 @@ def _log(*a):
 def run(status=_log):
     """Poll until polling stops for good (blocking). The caller holds the lock (acquire_lock).
     status(msg): poller notices (errors for 2+ minutes, recovery, the 409 stop)."""
-    if MESSENGER == "whatsapp":   # one long-poll loop per agent key (switchboard/apps/whatsapp/handler.py)
+    if MESSENGER == "whatsapp":   # one long-poll loop per agent key (server/apps/whatsapp/handler.py)
         return run_whatsapp(status)
     os.makedirs(TYP, exist_ok=True)
     threading.Thread(target=telegram.typing_loop, daemon=True).start()
