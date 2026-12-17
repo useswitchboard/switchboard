@@ -2,6 +2,7 @@
 images, forum topics, and the typing indicator / Thinking… placeholder."""
 import json, os, random, re, sys, time, urllib.parse, urllib.request
 
+from server import plugins
 from server.config import CTX, EFFECTS, TIME_SCALE
 from server.apps.format import has_markdown, hard_breaks, normalize
 from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl,  # noqa: F401 (shared by every app)
@@ -12,8 +13,13 @@ from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, 
 def call(R, method, **p):
     if not R.config.TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
     data = urllib.parse.urlencode(p).encode()
-    with urllib.request.urlopen(R.config.API + method, data, timeout=70, context=CTX) as r:
-        return json.load(r)
+    try:
+        with urllib.request.urlopen(R.config.API + method, data, timeout=70, context=CTX) as r:
+            out = json.load(r)
+    except Exception as e:
+        plugins.outbound(R, "telegram", method, p, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
+    plugins.outbound(R, "telegram", method, p, out)
+    return out
 
 def upload(R, method, field, name, data, **p):
     """multipart/form-data upload (sendDocument / sendPhoto)."""
@@ -23,7 +29,13 @@ def upload(R, method, field, name, data, **p):
         body += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
     body += f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
     req = urllib.request.Request(R.config.API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
-    with urllib.request.urlopen(req, timeout=120, context=CTX) as r: return json.load(r)
+    sent = dict(p, **{field: {"name": name, "size": len(data)}})   # the file's name and size, never its bytes
+    try:
+        with urllib.request.urlopen(req, timeout=120, context=CTX) as r: out = json.load(r)
+    except Exception as e:
+        plugins.outbound(R, "telegram", method, sent, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
+    plugins.outbound(R, "telegram", method, sent, out)
+    return out
 
 
 def stream_draft(R, chat, text, markdown=True):

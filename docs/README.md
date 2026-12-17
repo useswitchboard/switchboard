@@ -15,6 +15,7 @@ server/             the server: every bot runs here, one process (see server/ARC
   app.py            the HTTP and MCP endpoint, sign-in pages, boot
   bot.py            one bot: its agent's tools, the watchdog, setup
   relay.py          R, one bot's relay: each module for this bot, with its own settings and state
+  plugins.py        CLOUD_PLUGINS: private modules' hooks (updates in, requests out, events) and routes; off when unset
   config.py · analytics.py · static/
   apps/             the messaging apps (see server/README.md)
     telegram/ whatsapp/   api.py (its API) · handler.py (messages in, events out) · bot.py (a bot on the cloud)

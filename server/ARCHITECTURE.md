@@ -49,6 +49,7 @@ Paths are under `server/`.
 | `bot.py` | One bot, in any messaging app: its relay (`R`), the `next_events` long poll, the tools, the watchdog. Each app's side is a subclass in its own file. |
 | `relay.py`, `config.py` | One bot's relay, `R` (below), and its settings. The relay's modules are listed in [README.md](README.md). |
 | `analytics.py` | Product analytics in PostHog (see `POSTHOG_PROJECT_TOKEN` below). |
+| `plugins.py` | Plugins: private modules a deployment adds with `CLOUD_PLUGINS` (below). Off when unset. |
 | `apps/telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
 | `apps/telegram/api.py`, `apps/telegram/handler.py` | Telegram's side of the relay (a bot's `R.messenger` and `R.handler`): the Bot API, and one update in, events out. |
 | `apps/whatsapp/bot.py`, `apps/whatsapp/onboard.py`, `storage/keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
@@ -129,6 +130,8 @@ It is stdlib only. It holds connections open for minutes, so it needs a long-run
 | `TELEGRAM_BOT_TOKEN` | Optional: one extra bot, not created through the manager bot, also run as a tenant. |
 | `CLOUD_LIST_TOKEN` | Optional: a fixed Bearer token that can only initialize and list the tools, for connector directories that health-check the server. |
 | `CLOUD_FORGET` | Optional: comma-separated tenant ids to delete at boot. |
+| `CLOUD_PLUGINS` | Optional: comma-separated Python modules to load at boot (`server/plugins.py`). Each gets every update a bot receives, every API request it makes (its fields, never a token, key or webhook secret) and the server's events (messages delivered or skipped, tool calls, ChatGPT wakes, log lines), on its own thread, and may answer HTTP under a prefix of its own. A module that isn't installed or fails is logged and skipped. Unset = nothing loads. |
+| `CLOUD_PLUGINS_QUEUE` | Optional: how many hook items wait for the plugins before new ones are dropped (counted in the log). Default 10000. |
 | `CLOUD_MAX_CONNECTIONS`, `CLOUD_SOCKET_TIMEOUT`, `CLOUD_BODY_DEADLINE` | Connection limits. Defaults 200, 30 s, 120 s. |
 | `CLOUD_MAX_LOGINS`, `CLOUD_MAX_UNUSED_CLIENTS` | Sign-ins and registered OAuth clients that may wait at once. Defaults 2000 and 1000. |
 | `CLOUD_WAIT_MAX`, `CLOUD_WAIT_SHORT`, `CLOUD_WATCHDOG_S` | The long poll's longest and short waits, and when a silent session counts as down. Defaults 270, 50, 360 s. |

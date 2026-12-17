@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 if os.environ.get("RENDER_EXTERNAL_URL"): os.environ.setdefault("CLOUD_PUBLIC_URL", os.environ["RENDER_EXTERNAL_URL"])
-from server import analytics, bot as bot_mod  # noqa: E402
+from server import analytics, bot as bot_mod, plugins  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.account import bots  # noqa: E402
 from server.account.oauth import OAuth  # noqa: E402
@@ -542,7 +542,30 @@ def hand_over():
     analytics.flush()
 
 
+def _plugin_bots():
+    """The running bots, for plugins: id, app, @username, agent and owner (never a token)."""
+    out = []
+    for bid, t in list(BOTS.items()):
+        try: out.append({"id": bid, "app": t.APP, "username": t.username, "agent": AUTH.agent_of(bid), "owner": t.owner()})
+        except Exception: pass
+    return out
+
+
+def _plugin_fetch(bot_id, file_id):
+    """A file's bytes through that bot (Telegram file_id or WhatsApp media id); the plugin never holds its token."""
+    t = BOTS.get(bot_id)
+    if not t: raise KeyError(f"no bot {bot_id}")
+    path = t.R.messenger.fetch_by_id(file_id, "plugin")
+    try:
+        with open(path, "rb") as f: return f.read()
+    finally:
+        try: os.remove(path)
+        except OSError: pass
+
+
 def boot():
+    # CLOUD_PLUGINS: private modules a hosted deployment adds (server/plugins.py); unset, nothing loads
+    plugins.load(os.environ.get("CLOUD_PLUGINS"), log, _plugin_bots, _plugin_fetch)
     take_over()
     if not persist.restore(CLOUD_DIR, "cloud"):   # sign-ins and the bot list: no use running without them
         sys.exit("the cloud snapshot is sealed with another CLOUD_KEY_SECRET: set the one it was saved with")
@@ -703,7 +726,18 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, add_page(rid, wa_page), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/add/poll":
             return self._json(AUTH.add_status(urllib.parse.parse_qs(query).get("r", [""])[0]), {"Cache-Control": "no-store"})
-        self._send(405 if path == "/mcp" else 404)
+        if path == "/mcp": return self._send(405)
+        if self._plugin("GET", path, query, b""): return
+        self._send(404)
+
+    def _plugin(self, method, path, query, body):
+        """A plugin's route (server/plugins.py), after all of the server's own. True when a plugin answered."""
+        got = plugins.http(method, path, query, self.headers, body)
+        if not got: return False
+        code, hdrs, out = got
+        ctype = hdrs.pop("Content-Type", "application/octet-stream")
+        self._send(code, out, ctype, hdrs)
+        return True
 
     def do_DELETE(self):
         self._send(200 if self.path.split("?")[0] == "/mcp" else 404)
@@ -760,6 +794,7 @@ class H(BaseHTTPRequestHandler):
             platform = grant["platform"]
             if platform == "muse": return self._send(403, b'{"error":"a Muse sign-in works on /muse, not MCP"}')
         else:
+            if self._plugin("POST", path, self.path.partition("?")[2], body): return
             return self._send(404)
         try: msg = json.loads(body or b"{}")
         except ValueError: return self._send(400)
@@ -930,6 +965,8 @@ class H(BaseHTTPRequestHandler):
             tenant.log(f"tool {name} failed:", traceback.format_exc(limit=3))
             res = {"content": [{"type": "text", "text": f"error: {tenant.describe(e)}"}], "isError": True}
         report("internal" if res.get("isError") else None)
+        plugins.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),
+                      "ok": not res.get("isError"), **({"result": _result_kind(res)} if name in ("next_events", "wake_duet") else {})})
         line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": res})
         try:
             with lk: self.wfile.write(b"event: message\ndata: " + tenant.redact(line).encode() + b"\n\n"); self.wfile.flush()

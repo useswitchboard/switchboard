@@ -24,7 +24,10 @@ class TestCloudWhatsApp(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "WHATSAPP_"))}
         env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=self.dir,
                    CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
-                   WHATSAPP_API_BASE=self.wa.base, CLOUD_KEY_SECRET="test-secret-" + "x" * 32, CLOUD_WA_CONFLICT_RETRY="1", RELAY_TIME_SCALE="0.05")
+                   WHATSAPP_API_BASE=self.wa.base, CLOUD_KEY_SECRET="test-secret-" + "x" * 32, CLOUD_WA_CONFLICT_RETRY="1", RELAY_TIME_SCALE="0.05",
+                   CLOUD_PLUGINS="fake_plugin")   # every WhatsApp test runs with a plugin on: it must change nothing
+        import fake_plugin
+        for x in (fake_plugin.INBOUND, fake_plugin.OUTBOUND, fake_plugin.EVENTS): x.clear()
         os.environ.clear(); os.environ.update(env)
         self.app = load_app("cloud_app_whatsapp")
         os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
@@ -200,6 +203,14 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.assertEqual(ev["data"]["bot"], handle); self.assertIn("KIWI-3", ev["data"]["preview"])
         self.assertNotIn("Telegram", ev["data"]["summary"])
         self.assertIn("KIWI-3", tool("next_events", bot=handle))
+
+        # the plugin saw it all: the update in, the API requests out (never the key), the wake's POST and its status
+        import fake_plugin
+        self.assertTrue(wait(lambda: any(a == "whatsapp" and b == "wa778" and "KIWI-3" in json.dumps(u) for b, a, u in fake_plugin.INBOUND)))
+        self.assertTrue(any(a == "whatsapp" and b == "wa778" and p.get("path") for b, a, m, p, r in fake_plugin.OUTBOUND))
+        self.assertTrue(wait(lambda: any(k == "wake" and d["status"] == 200 for b, k, d in fake_plugin.EVENTS if b == "wa778")))
+        self.assertTrue(wait(lambda: any(k == "tool" and d["name"] == "next_events" for b, k, d in fake_plugin.EVENTS)))
+        self.assertNotIn(key, json.dumps([fake_plugin.INBOUND, fake_plugin.OUTBOUND, fake_plugin.EVENTS], default=str))
 
     def test_deleted_agents_are_forgotten(self):
         """A key WhatsApp keeps rejecting (its agent deleted) is dropped after the grace period, and its tenant, left with

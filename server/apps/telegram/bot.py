@@ -7,7 +7,7 @@ what every app's bot shares). What only Telegram does:
 """
 import json, os, re, secrets, threading, time, traceback
 
-from server import analytics
+from server import analytics, plugins
 from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, GROK_AVATAR, READY_FILE, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
@@ -314,6 +314,7 @@ class TelegramBot(Bot):
         if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403
         try: u = json.loads(body)
         except ValueError: return 400
+        plugins.inbound(self.id, "telegram", u)
         try: self.log(update_line(u, self.ready()))
         except Exception: pass   # a log line must never cost an update
         try: self._first_steps(u)

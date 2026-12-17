@@ -56,6 +56,21 @@ Settings: none are needed. All of them are [below](#environment-variables).
 - The Claude session's tools: `skip(chat)` (no reply is coming: stops the typing indicator), `claim(chat, message_id)` (smart mode: 👀, typing, and the reply quotes the message) and `router_setup(session_id, agent?)`. A Claude session may answer only chats that reached its bot. See [server/agents/claude/ARCHITECTURE.md](agents/claude/ARCHITECTURE.md).
 - `claim(chat, message_id)`: smart mode, when the agent will answer a `maybe_for_you` message (pass the event's `message_id`; without it, the latest pending one): it's handled like a mention from then on (👀, typing indicator, quoted reply). If `claim` wasn't called, `send` with `reply_to_message_id` claims that message, and `send`/`progress` otherwise claim the latest one in the same chat or topic received since the agent's last reply there, unless a request there is waiting for its reply. Messages left unanswered for 15 minutes are no longer claimed implicitly.
 
+## Plugins (`plugins.py`)
+
+A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>…]`; the hosted service uses it for a private support viewer. Unset, nothing loads and every hook returns at once. Each module has `setup(api)`:
+
+| `api.` | Gets |
+|---|---|
+| `on_inbound(fn)` | `fn(bot_id, app, update)`: every update that reached a bot, as received (WhatsApp: `{"agent", "value"}` per change) |
+| `on_outbound(fn)` | `fn(bot_id, app, method, params, result)`: every API request a bot made, and its answer or `{"error"}`. Its fields only: never the URL, a token, a key or the webhook secret |
+| `on_event(fn)` | `fn(bot_id, kind, data)`: `emitted` and `skipped` (a message delivered to the agent, or not), `tool` (name, platform, seconds, ok), `wake` (a ChatGPT event POST and its status), `log` (a bot's log line) |
+| `route(prefix, fn)` | HTTP under `prefix` (like `/support/`), after every route of the server's own: `fn(req) -> (status, headers, body)` |
+| `bots()` | the running bots: `id`, `app`, `username`, `agent`, `owner` |
+| `fetch_file(bot_id, file_id)` | a file's bytes, through that bot |
+
+The hooks put an item on a bounded queue and return; one thread hands it to the plugins, and a full queue drops it: delivery never waits. A plugin's exception is logged, never raised into the server. Fields are only added to this contract. Tests: `tests/test_cloud_plugins.py` (and the WhatsApp tests, which run with a plugin on).
+
 ## Tests
 
 ```bash

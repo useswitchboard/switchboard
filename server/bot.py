@@ -8,7 +8,7 @@ the relay's functions take first. self.R.access.load() is server/apps/access.py'
 import base64, hashlib, json, mimetypes, os, re, secrets, threading, time, traceback
 import urllib.parse, urllib.request
 
-from server import analytics
+from server import analytics, plugins
 from server.account import bots
 from server.connector import guides
 from server.storage import persist
@@ -78,6 +78,7 @@ def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
     whatsapp_keys (a list, possibly empty) it speaks WhatsApp, and R.messenger is server/apps/whatsapp/api.py, which offers the
     same calls."""
     R = Relay(state_dir, "telegram" if whatsapp_keys is None else "whatsapp", token, whatsapp_keys or ())
+    R.bot_id = str(bot_id)   # for the plugin hooks (server/plugins.py)
     return R, R.add("wait", wait)
 
 
@@ -162,7 +163,9 @@ class Bot:
 
     # ------------------------------------------------------------ shared
     def log(self, *a):
-        self._log(f"[{self.id}]", *(self.R.config.redact(str(x)) for x in a))
+        parts = [self.R.config.redact(str(x)) for x in a]
+        self._log(f"[{self.id}]", *parts)
+        plugins.event(self.id, "log", {"line": " ".join(parts)})
 
     def owner(self):
         return str(self.R.access.load().get("owner") or "") or None

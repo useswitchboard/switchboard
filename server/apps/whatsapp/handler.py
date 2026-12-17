@@ -8,6 +8,7 @@ reply_to = the quoted message's text when the person replied to one. There are n
 """
 import sys, time, traceback
 
+from server import plugins
 from server.agents import avatar
 from server.config import TIME_SCALE
 from server.apps.events import DeliveryError
@@ -82,6 +83,7 @@ def _media_fields(msg):
 def handle_change(R, kid, agent, value):
     """One entry's change from GET /updates: contacts (names), messages, and statuses (ignored)."""
     agent = str(agent)
+    plugins.inbound(R.bot_id if hasattr(R, "bot_id") else agent, "whatsapp", {"agent": agent, "value": value})
     names = {c.get("wa_id"): (c.get("profile") or {}).get("name") for c in value.get("contacts") or [] if c.get("wa_id")}
     since = R.handler.key_state(kid).get("since") or 0
     for msg in value.get("messages") or []:

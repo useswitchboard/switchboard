@@ -1,10 +1,13 @@
 """Where events go. Each bot's sink is set by the cloud (server/bot.py); relay code calls emit()."""
 import sys
 
+from server import plugins
+
 
 
 def observe(R, kind, d):
-    """Tell the observer what happened (kind: "emitted" or "skipped"). Never raises."""
+    """Tell the observer what happened (kind: "emitted" or "skipped"), and the plugins. Never raises."""
+    plugins.bot_event(R, kind, d)
     if R.events.OBSERVER is None: return
     try: R.events.OBSERVER(kind, d)
     except Exception: pass
