@@ -34,7 +34,7 @@ How the relay runs here:
 - It runs on the server; the agent reaches it as a remote MCP **custom connector**.
 - Telegram sends updates to the server by **webhook**, so the agent's container needs no network access.
 - The `next_events` tool is the session's waiter: it is held open, and its result wakes the session. It uses `server/agents/claude/wait.py` to turn events into `ANSWER` blocks.
-- ChatGPT (a Work chat or Dot) is woken by **MCP events** instead: it subscribes to `bot.message`, and the server POSTs a signed event to ChatGPT's webhook when messages arrive; the chat then calls `next_events`, which returns at once (`events.py`, [server/agents/chatgpt/ARCHITECTURE.md](agents/chatgpt/ARCHITECTURE.md)).
+- ChatGPT (a Work chat or Dot) is woken by **MCP events** instead: it subscribes to `bot.message`, and the server POSTs a signed event to ChatGPT's webhook when messages arrive; the chat then calls `next_events`, which returns at once (`connector/mcp_events.py`, [server/agents/chatgpt/ARCHITECTURE.md](agents/chatgpt/ARCHITECTURE.md)).
 - The session's rules are fixed text in the tools' descriptions (`server/connector/guides.py`), which survive compaction.
 - The manager bot gets each bot's token with `getManagedBotToken`; tokens are never stored.
 - State is in files on the server (the relay's own format), snapshotted to Postgres.
@@ -45,8 +45,10 @@ Paths are under `server/`.
 
 | File | What it does |
 |---|---|
-| `app.py` | The HTTP server: webhooks, `/mcp`, OAuth endpoints, Muse endpoints, `/whatsapp`, `/setup.md`, `/healthz`, the connector icon (`/icon.png`, `/favicon.ico`). Starts and stops the bots, and hands state over on a deploy. |
-| `bot.py` | One bot, in any messaging app: its relay (`R`, `relay.py`), the `next_events` long poll, the tools, the watchdog. Each app's side is a subclass in its own file. |
+| `app.py` | The HTTP server: webhooks (each bot's, and the manager bot's `/tg-manager/<hook>`), `/mcp`, OAuth endpoints, `/add` (adding a bot), `/claude` (the add-to-Claude link), Muse endpoints, `/whatsapp`, `/setup.md`, `/healthz`, the one-time picture uploads (`/grok-avatar/…`, `/dot-avatar/…`), `/assets/…`, the connector icon (`/icon.png`, `/favicon.ico`). Starts and stops the bots, and hands state over on a deploy. |
+| `bot.py` | One bot, in any messaging app: its relay (`R`), the `next_events` long poll, the tools, the watchdog. Each app's side is a subclass in its own file. |
+| `relay.py`, `config.py` | One bot's relay, `R` (below), and its settings. The relay's modules are listed in [README.md](README.md). |
+| `analytics.py` | Product analytics in PostHog (see `POSTHOG_PROJECT_TOKEN` below). |
 | `apps/telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
 | `apps/telegram/api.py`, `apps/telegram/handler.py` | Telegram's side of the relay (a bot's `R.messenger` and `R.handler`): the Bot API, and one update in, events out. |
 | `apps/whatsapp/bot.py`, `apps/whatsapp/onboard.py`, `storage/keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
@@ -60,6 +62,8 @@ Paths are under `server/`.
 | `agents/muse/` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |
 | `agents/claude/`, `agents/duet/`, `agents/chatgpt/` | How each agent is wired (`ARCHITECTURE.md`); Claude's avatar and `wait.py`, which turns new events into the ANSWER block. All agent platforms: [agents/README.md](agents/README.md). |
 | `storage/persist.py` | Snapshots each tenant's state directory into Postgres, and restores it at boot. |
+| `storage/state.py` | Routing state files, written atomically under a lock. |
+| `connector/local.py` | The connector's tools as a local stdio MCP server, for directories that check servers that way (Glama). |
 
 ### One relay, a state per bot
 
@@ -87,7 +91,7 @@ Only a bot's creator can claim it as owner, and after that only the people the o
 
 A cloud session has no background process to wake it, so `next_events` is the waiter:
 
-- The call is held open and streams an SSE `: ping` comment every 15 s, then returns the ACTIONS text `wait.py` makes, or `NO ACTIONS` when its time is up.
+- The call is held open and streams an SSE `: ping` comment every 15 s, then returns the ANSWER block `wait.py` makes, or `NO ACTIONS` when its time is up (or `MOVED`, `ROUTER_NOT_SET_UP`, `SUPERSEDED`, `CHECK_TIMEOUT`).
 - Claude Code moves a call still running at 120 s to the background and ends the turn; the call's result wakes the idle session.
 - Claude Code cuts a connector call at 60 s unless the session's `MCP_TOOL_TIMEOUT` is higher. `next_events` asks the session for that value (`CHECK_TIMEOUT`) and waits 50 s until it knows; setup asks the user to set `MCP_TOOL_TIMEOUT=2400000` on the environment.
 - The connector proxy ends any call at about 300 s, so a call returns at 270 s at the latest (`CLOUD_WAIT_MAX`).
@@ -128,10 +132,17 @@ It is stdlib only. It holds connections open for minutes, so it needs a long-run
 | `CLOUD_MAX_CONNECTIONS`, `CLOUD_SOCKET_TIMEOUT`, `CLOUD_BODY_DEADLINE` | Connection limits. Defaults 200, 30 s, 120 s. |
 | `CLOUD_MAX_LOGINS`, `CLOUD_MAX_UNUSED_CLIENTS` | Sign-ins and registered OAuth clients that may wait at once. Defaults 2000 and 1000. |
 | `CLOUD_WAIT_MAX`, `CLOUD_WAIT_SHORT`, `CLOUD_WATCHDOG_S` | The long poll's longest and short waits, and when a silent session counts as down. Defaults 270, 50, 360 s. |
-| `CLOUD_REWAKE_S` | How long Duet's waker waits before waking Duet again for an ANSWER block it hasn't fetched. Default 300 s. |
+| `CLOUD_REWAKE_S` | How long before waking Duet again, or re-sending a ChatGPT `bot.message` event, for an ANSWER block not yet fetched. Default 300 s. |
+| `CLOUD_TIMEOUT_RECHECK` | While a Claude session's `MCP_TOOL_TIMEOUT` is short, how often `next_events` asks again (`CHECK_TIMEOUT`). Default 600 s. |
+| `CLOUD_CHATGPT_WAIT` | How long `next_events` waits for a ChatGPT session (ChatGPT ends a connector call at ~120 s). Default 90 s. |
+| `CLOUD_DOT_MISSED_S`, `CLOUD_DOT_PICTURE_HOSTS` | Dot: a wake not fetched after this long counts as missed (default 150 s); the hosts its profile picture may come from (default `persistent.oaistatic.com`). |
+| `CLOUD_EVENTS_TTL_S` | How long a ChatGPT MCP events subscription lasts unless ChatGPT asks for less. Default 86400 s. |
+| `CLOUD_SAVE_EVERY`, `CLOUD_HANDOVER_TIMEOUT` | How often state is snapshotted to Postgres (default 600 s), and how long a new server waits for the old one's `/_handover` save (default 20 s). |
+| `CLOUD_WA_ONBOARD_WAIT`, `CLOUD_WA_CONFLICT_RETRY`, `CLOUD_WA_FORGET_AFTER` | WhatsApp: how long a pasted key waits for its first message (default 1800 s), the retry after a long-poll conflict (60 s), and a rejected key's grace to be replaced before the bot is forgotten (86400 s). |
 | `CLOUD_LAYERS` | Guides split by agent and messaging app (`server/connector/guides.py`): `all`, or a comma-separated list of Telegram user ids; unset (default) or `off`: every session reads every guide, as before. With layers on, `tools/list` gives each agent its own guide (Claude Code, Claude Duet, a ChatGPT Work chat/Codex, Dot, from `X-Anthropic-Client` or ChatGPT's User-Agent), `router_setup` adds the bot's `APP` block (its app's rules), and every ANSWER block starts with a one-line `APP` reminder. A Claude Code session's `router_setup` also carries the environment card. With `all`, `/setup.md` is the short page (`server/connector/SETUP_LAYERED.md`: which agent, the connector, then `router_setup`); before that, `/setup.md?layers=1` shows it. |
 | `CLOUD_WATCHDOG_DUET_S` | When a silent Claude Duet bot counts as down, if neither its waker (`wake_duet`) nor Duet itself has called in. Default 4500 s. |
 | `POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST` | Optional: product analytics in PostHog (`server/analytics.py`): onboarding steps, messages delivered or skipped, and MCP tool calls in MCP Analytics' shape, with the calling model when the client gives it (Codex `_meta`, or the optional `llm_model` argument every tool lists, which no tool ever sees). Ids, flags and timings only, never message text, names or other tool arguments. Unset = nothing is sent. Host default `https://eu.i.posthog.com`. |
 | `CLOUD_WEBHOOK_HOSTS` | Hosts Grok Bot webhook routines may point to. Default `cursor.sh,cursor.com`. |
+| `CLOUD_EVENTS_ALLOW_PRIVATE`, `RELAY_DIRECT_ALLOW_HTTP`, `SB_ANALYTICS_DRY_RUN` | Tests only: allow ChatGPT event callbacks and Grok Bot webhooks on local addresses, and send no analytics. |
 
 Every bot runs in this one process: each `next_events` call holds a connection (counted against `CLOUD_MAX_CONNECTIONS`), and each bot has its own relay state and a few threads. Size the host for the number of bots with a router listening at once.

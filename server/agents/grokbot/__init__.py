@@ -233,7 +233,7 @@ ACCOUNT_TOOLS = [
      "(state \"live\": a Grok Bot's routine answers it; \"free\": none yet), or NO_BOT.", "inputSchema": _S(),
      "title": "List your bots", "annotations": {"title": "List your bots", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
     {"name": "add_bot", "description": "A new Telegram bot for this Grok Bot, without signing in again. No arguments: CREATE "
-     "{\"link\", \"request\"} (the person taps the link in Telegram). Then call it with request to wait: ADDED @bot, "
+     "or ADD {\"link\", \"request\"} (the person opens the link and makes the bot). Then call it with request to wait: ADDED @bot, "
      "WAITING (call again) or EXPIRED.", "inputSchema": _S(request=_str),
      "title": "Add a bot", "annotations": {"title": "Add a bot", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
 ]

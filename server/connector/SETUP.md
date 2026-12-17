@@ -59,7 +59,7 @@ When they say done, check that the Switchboard tools are there (ToolSearch "Swit
 
 One Telegram bot is one agent: this session runs one bot and answers every chat of it itself. The connector can run several (one per session), and adds a bot without signing in again.
 
-1. Start right away: call `get_session` with no session_id, and pass its id to the Switchboard `router_setup` tool. If it starts with `RUNNING @<bot>`, that's this session's bot. Any other answer (the connector has no bot yet, several, or the bot runs in another session): load the Switchboard `bots` tool (ToolSearch "Switchboard bots") and do as its description says, then go on here.
+1. Start right away: call `get_session` with no session_id, and pass its id to the Switchboard `router_setup` tool. If it starts with `RUNNING @<bot>` or `ALREADY_RUNNING @<bot>`, that's this session's bot. Any other answer (the connector has no bot yet, several, or the bot runs in another session): load the Switchboard `bots` tool (ToolSearch "Switchboard bots") and do as its description says, then go on here.
 2. Tell the person in one line: "✅ Switchboard is running. Message @<bot> in Telegram (or your agent in WhatsApp), and keep this session open."
 3. If you haven't shown the environment card yet in this chat (you already had the connector), show it now, as in section 2, without waiting on it.
 4. Start the `next_events` loop, following the guide in `next_events`' description, and keep it running.
@@ -89,7 +89,7 @@ Already running Switchboard in this chat? The person pasted this link again to u
 
 1. **The connector.** If you don't have the Switchboard tools (ToolSearch "Switchboard router_setup"), send the person exactly this, and wait for "done":
    > [Add Switchboard to Claude]({{CLAUDE_ADD_LINK}}): tap Connect, and pick Telegram or WhatsApp.
-2. Call the Switchboard `router_setup` tool with `{"session_id": "duet", "agent": "duet"}`, and from then on follow its description: it has the setup's next step (the waker's Start card) and the rules for answering. If it doesn't start with `RUNNING @<bot>` (the connector has no bot for you yet, several, or the bot runs in a Claude Code session), do as the Switchboard `bots` tool's description says: you get a bot of your own without signing in again.
+2. Call the Switchboard `router_setup` tool with `{"session_id": "duet", "agent": "duet"}`, and from then on follow its description: it has the setup's next step (the waker's Start card) and the rules for answering. On `DUET_RUNNING @<bot>`, do as its description says. If it doesn't start with `RUNNING @<bot>` (the connector has no bot for you yet, several, or the bot runs in a Claude Code session), do as the Switchboard `bots` tool's description says: you get a bot of your own without signing in again.
 3. Tell the person in one line: "✅ Switchboard is running. Message @<bot> in Telegram (or your agent in WhatsApp)."
 
 ## 8. ChatGPT: run the bot

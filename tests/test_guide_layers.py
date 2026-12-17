@@ -129,6 +129,9 @@ class TestLayered(unittest.TestCase):
         self.assertIn("render natively", tg); self.assertNotIn("WhatsApp", tg.split("If someone asks how to connect")[0])
         self.assertNotIn("render natively", wa); self.assertIn("Markdown headings, tables and code blocks become", wa)
         self.assertIn("never offer or mention them.", wa)
+        self.assertNotIn("On WhatsApp", tg); self.assertNotIn("delete this agent", tg); self.assertIn("/mybots", tg)   # its own steps only
+        self.assertNotIn("/mybots", wa); self.assertNotIn("On Telegram", wa); self.assertIn("disconnect you: delete this agent in WhatsApp", wa)
+        self.assertIn('On WhatsApp: "Create another agent in WhatsApp', wa)
 
     def test_layers_on(self):
         with mock.patch.dict(os.environ, {"CLOUD_LAYERS": ""}): self.assertFalse(g.layers_on("42"))

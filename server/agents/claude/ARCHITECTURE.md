@@ -22,13 +22,13 @@ flowchart TB
     relay -- replies --> tg
 ```
 
-Everything around the conversation is code. `next_events` batches the new events (`wait.py`) and `server/connector/router.py` turns them into an `ANSWER` block: per chat, a `CHAT` line, its recent conversation (`server/connector/history.py`) and the new `EVENT` lines. Commands (`/new`, `/stop`, `/status`) and a group's comings and goings are handled there too. The session reads the block, answers each chat with the reply tools, and calls `next_events` again. How to read and answer a block is fixed text in `next_events`' description (`ANSWER` in [server/connector/guides.py](../../connector/guides.py)), so compaction never loses it and no result carries instructions.
+Everything around the conversation is code. `next_events` batches the new events (`server/agents/claude/wait.py`) and `server/connector/router.py` turns them into an `ANSWER` block: per chat, a `CHAT` line, its recent conversation (`server/connector/history.py`) and the new `EVENT` lines. Commands (`/new`, `/stop`, `/status`) and a group's comings and goings are handled there too. The session reads the block, answers each chat with the reply tools, and calls `next_events` again. How to read and answer a block is fixed text in `next_events`' description (`ANSWER` in [server/connector/guides.py](../../connector/guides.py)), so compaction never loses it and no result carries instructions.
 
 | Component | Where it runs | Role |
 |---|---|---|
 | `server/bot.py` | the cloud | One bot, in any messaging app: its own relay (`R`), the `next_events` long poll, the connector's tools and the watchdog. Each app's side is its own file: `server/apps/telegram/bot.py` (the webhook), `server/apps/whatsapp/bot.py`. |
-| `server/connector/tools.py` (the bot's copy) | the cloud | The relay's tools: `send`, `edit`, `react`, `progress`, `skip`, `claim`, `set_group_description`, `fetch_image`, `fetch_file`, and `router_setup`. Each webhook update goes through the relay's access rules, typing indicator and Thinking…, and lands in the bot's `inbox.jsonl`. The connector offers `set_group_photo` with the picture base64-encoded (the session can't pass a path on the server), and doesn't offer `send_file`. |
-| `wait.py` | the cloud, one copy per bot | `next_events` uses it to batch the new events and hand them to `server/connector/router.py`. |
+| `server/connector/tools.py` (`R.tools`) | the cloud, one module, state per bot | The relay's tools: `send`, `edit`, `react`, `progress`, `skip`, `claim`, `set_group_description`, `fetch_image`, `fetch_file`, and `router_setup`. Each webhook update goes through the app's handler (`server/apps/telegram/handler.py`: access rules, typing indicator, Thinking…), and `event_sink` writes it to the bot's `inbox.jsonl`. The connector offers `set_group_photo` with the picture base64-encoded (the session can't pass a path on the server), and doesn't offer `send_file`. |
+| `server/agents/claude/wait.py` (`R.wait`) | the cloud | `next_events` uses it to batch the new events and hand them to `server/connector/router.py`. |
 | `server/connector/router.py` | the cloud | The ANSWER block, the commands, and which chats the session may answer (only chats that reached the bot: `routes.json`). |
 | **The session** | the Claude Code cloud session the setup link was pasted into | Calls `router_setup`, then loops on `next_events` and answers every chat in each ANSWER block. The person in it is the bot's owner, and can talk to it there too. |
 
@@ -57,7 +57,7 @@ EVENT {"chat_id": -100123, "thread_id": 7, "group": "Team", "text": "@mybot …"
 
 The session has no background process to wake it, so `next_events` is the waiter. The call is held open (with a ping every 15 s) until events need the session. Claude Code moves a call still running at 120 s to the background and ends the turn; the call's result wakes the idle session.
 
-How long a call waits depends on the session's `MCP_TOOL_TIMEOUT`: Claude Code cuts a connector call at 60 s unless it's higher. Until the session reports it (`CHECK_TIMEOUT`), and while it's short, a call waits 50 s. Setup shows the user an environment card that sets `MCP_TOOL_TIMEOUT=2400000`; then a call waits up to 270 s (the connector proxy ends any call at about 300 s). A call that gets cut drops back to short waits until the session reports the variable again.
+How long a call waits depends on the session's `MCP_TOOL_TIMEOUT`: Claude Code cuts a connector call at 60 s unless it's higher. Until the session reports it (`CHECK_TIMEOUT`), and while it's short, a call waits 50 s, and the server asks again every 10 minutes. Setup shows the user an environment card that sets `MCP_TOOL_TIMEOUT=2400000`; then a call waits up to 270 s (the connector proxy ends any call at about 300 s). A call that gets cut drops back to short waits until the session reports the variable again.
 
 The session never ends a turn without a `next_events` call open. If errors keep it from opening one, it calls `send_later` first, so it resumes by itself in 5 minutes.
 
@@ -101,3 +101,5 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into a Claude Code cloud sessio
 ## Guides
 
 The session's rules are fixed text in tool descriptions, read when the tool loads, so no session retypes or paraphrases them and compaction keeps them: `next_events`' description (`ANSWER` in [server/connector/guides.py](../../connector/guides.py)) for running the bot and answering, `bots`' (`BOTS`) for choosing and adding bots. The connector's server instructions (`INSTRUCTIONS` in `server/app.py`) only say which tool to load. The setup page is [server/connector/SETUP.md](../../connector/SETUP.md), served at `/setup.md`.
+
+**With `CLOUD_LAYERS`** on for the person, the guides are split by agent and messaging app: `/setup.md` serves the short [SETUP_LAYERED.md](../../connector/SETUP_LAYERED.md) (once it's `all`, or with `?layers=1`), `next_events`' description holds only the agent's own parts (`next_events_tool`), `router_setup` returns the environment card and an `APP <app>` block with that app's rules, and each ANSWER block starts with a one-line `APP <app>:` reminder.

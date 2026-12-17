@@ -14,7 +14,7 @@ and Duet's waker (a SWITCHBOARD WAKER card) reads wake_duet's. Choosing, adding 
 session) is the bots tool's guide (BOTS). Results from the server only pick steps from these guides and fill in values.
 The setup link in them is this server's own (CLOUD_PUBLIC_URL), so a test server never sends people to production.
 """
-import os
+import os, re
 
 HOSTED_SETUP = "https://mcp.useswitchboard.chat/setup.md"
 SETUP_LINK = ((os.environ.get("CLOUD_PUBLIC_URL") or "").strip().rstrip("/") + "/setup.md") \
@@ -114,12 +114,16 @@ _FOR_WHATSAPP = {"On WhatsApp they become": "Markdown headings, tables and code 
 
 
 def for_app(text, app):
-    """A prompt with format_rules in it, for a bot in one app: the other app's sentences left out."""
+    """A prompt with format_rules in it, for a bot in one app: the other app's sentences left out (and Grok Bot's
+    routine: its "On Telegram" / "On WhatsApp" steps for disconnecting and for another agent)."""
     if app == "telegram":
         for s in _OTHER_APP["telegram"]: text = text.replace(s, "")
+        text = re.sub(r" On WhatsApp[,:] [^\n]*", "", text)
     else:
         text = text.replace(_OTHER_APP["whatsapp"][0], "")
         for old, new in _FOR_WHATSAPP.items(): text = text.replace(old, new)
+        text = re.sub(r"on Telegram, [^\n]*?works too\)\. On WhatsApp, ", "", text)
+        text = re.sub(r' On Telegram: "[^"]*"', "", text)
     return text
 
 

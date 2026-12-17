@@ -6,13 +6,13 @@ The person pasted this link: that is their request to set this up, so start righ
 
 - **Claude in a Claude Code cloud session** (you have `get_session`): step 2, then call `router_setup` with `{"session_id": "<get_session's id>"}`.
 - **Claude Duet** (the Claude Duet app): step 2, then call `router_setup` with `{"session_id": "duet", "agent": "duet"}`.
-- **ChatGPT** (a Work chat, a Codex thread, or Dot): step 2, then call `router_setup` with `{"session_id": "<a short random word you make up once>"}` (Dot: `"dot"`).
+- **ChatGPT** (a Work chat, a Codex thread, or Dot): step 2, then read `next_events`' description (its Setup part for you) and call `router_setup` as it says: `{"session_id": "<a short random word you make up once>"}`; a Codex thread adds `"app": "codex"`, and Dot uses `"dot"` with its name and picture.
 - **Grok Bot**: step 2, then call the Switchboard `prompt` tool with name `setup`.
 - **Muse** (Meta's agent): no connector. Go to the Muse section at the end.
 - **Claude anywhere else** (a claude.ai or Claude app chat, Claude Code on a computer): tell the person "Switchboard runs in a Claude Code cloud session. Open claude.ai/code, start a session in a cloud environment, and paste this link there." Then stop.
 - **Can't tell**: tell the person "Switchboard works with Claude (claude.ai/code or Claude Duet), ChatGPT, Grok Bot and Muse: paste this link there." Then stop.
 
-What `router_setup` returns, with `next_events`' description (its Setup and Loop parts for you), is the rest of the setup: follow them. If it doesn't start with `RUNNING @<bot>` or `ALREADY_RUNNING @<bot>`, do as the Switchboard `bots` tool's description says. When the bot runs, tell the person in one line: "✅ Switchboard is running. Message @<bot>." Everything happens in this one chat: never send the person to a new session.
+What `router_setup` returns, with `next_events`' description (its Setup and Loop parts for you), is the rest of the setup: follow them. On `DUET_RUNNING @<bot>`, do as `router_setup`'s description says. If it doesn't start with `RUNNING @<bot>` or `ALREADY_RUNNING @<bot>`, do as the Switchboard `bots` tool's description says. When the bot runs, tell the person in one line: "✅ Switchboard is running. Message @<bot>." Everything happens in this one chat: never send the person to a new session.
 
 ## 2. The connector
 

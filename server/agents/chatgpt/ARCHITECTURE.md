@@ -50,7 +50,7 @@ The waiter task Dot used before events (`wait_dot`, removed 2026-12-16) is gone;
 
 **ChatGPT caches a connector's tools.** After a server change, open Settings → Plugins → the connector → Settings → **Refresh tools**.
 
-**Work chats: MCP events wake them too.** A Work chat has a subscribe tool for the connector's events (`mcp__codex_apps__<connector>_subscribe_to_events`: a title, a prompt, and triggers `{event: "bot.message", params: {bot}}`); each event runs that prompt as a new turn in the same chat. `router_setup` gives a Work chat a LISTEN line with the prompt ("call next_events … and handle what it returns"), and the chat may end its turn. While it's subscribed, the server does the event tick for it as for Dot: `next_events` returns at once, the tick counts as listening, and a missed event DMs the owner ("Codex didn't pick up new messages…"). Tested on staging, 2026-12-15 (GPT-6.2 Sol Light): "Start Switchboard" in a new Work chat set up the bot, subscribed 5 s later and ended its turn; DMs were answered in 31-41 s, each in a new turn of that chat.
+**Work chats: MCP events wake them too.** A Work chat has a subscribe tool for the connector's events (`mcp__codex_apps__<connector>_subscribe_to_events`: a title, a prompt, and triggers `{event: "bot.message", params: {bot}}`); each event runs that prompt as a new turn in the same chat. `router_setup` gives a Work chat a LISTEN line with the prompt ("call next_events … and handle what it returns"), and the chat may end its turn. While it's subscribed, the server does the event tick for it as for Dot: `next_events` returns at once, the tick counts as listening, and a missed event DMs the owner ("ChatGPT didn't pick up new messages… open the bot's ChatGPT Work chat and send: continue"). Tested on staging, 2026-12-15 (GPT-6.2 Sol Light): "Start Switchboard" in a new Work chat set up the bot, subscribed 5 s later and ended its turn; DMs were answered in 31-41 s, each in a new turn of that chat.
 
 **A Codex thread can't subscribe.** It has `next_events` but no subscribe tool (checked 2026-12-16), so it runs the loop below. A Work chat that didn't subscribe does the same.
 
@@ -66,7 +66,7 @@ The waiter task Dot used before events (`wait_dot`, removed 2026-12-16) is gone;
 |---|---|---|
 | `server/account/oauth.py` | the cloud | `_platform_of`: a chatgpt.com callback makes a `chatgpt` token; the sign-in page shows ChatGPT's mark (`server/static/chatgpt-mark.svg`, the OpenAI mark). |
 | `server/app.py` | the cloud | A `chatgpt` token gets the session tools (`router_setup`, `next_events`, the reply tools) and the account tools (`bots`, `add_bot`), with its `session_id` stored as `chatgpt:<id>`. |
-| `server/bot.py` | the cloud | `next_events(chatgpt=True)`: waits of `CHATGPT_WAIT`, no `CHECK_TIMEOUT`. The watchdog's DM tells the owner how to restart a ChatGPT chat. |
+| `server/bot.py` | the cloud | `next_events(chatgpt=True)`: returns at once for a subscribed chat or Dot (Dot gets `NOT_SUBSCRIBED` if it isn't), otherwise waits up to `CHATGPT_WAIT`; no `CHECK_TIMEOUT`. The watchdog's DM tells the owner how to restart a ChatGPT chat. |
 | `server/connector/mcp_events.py` | the cloud | MCP events: `events/list`, `events/subscribe` (challenge-verified webhook, `whsec_` secret), `events/unsubscribe`; signed delivery with retries; subscriptions and `_revoked` in `_cloud/events.json`; `moved` when a bot changes chat. |
 | `server/app.py` `_events_loop` | the cloud | Every second, each subscribed bot's `event_tick` (in `server/bot.py`) holds a new batch and delivers it as `bot.message`, again after `REWAKE_S` if it isn't fetched. |
 | `server/connector/guides.py` | the cloud | `Setup (ChatGPT)`, `Loop (Codex)` and `Loop (Dot)` in the ANSWER guide (`next_events`' description). |
@@ -82,13 +82,13 @@ The same as Claude's: one chat runs a bot and answers every chat of it. The diff
 | Wait per call | up to 270 s, set from `MCP_TOOL_TIMEOUT` | up to 90 s (ChatGPT ends a call at ~120 s) |
 | Session id | `get_session`'s id | an id the chat makes up, stored as `chatgpt:<id>` |
 | When the loop stops | Claude Code resumes it from the alarm | with events, there's no loop to stop; otherwise the owner sends "continue" in that chat |
-| `/status` | links the session | names the ChatGPT chat by its id |
+| `/status` | links the session | names the Work chat or Codex thread by its id; for Dot, says Dot answers every chat |
 
 **One Dot per ChatGPT account.** Dot is one assistant per account, so it runs one bot. More bots run in Work chats or Codex threads, one per chat.
 
 ## Setup
 
-1. In ChatGPT: **Plugins → Add → Add custom MCP server**: name `Switchboard`, URL `https://mcp.useswitchboard.chat/mcp`, authentication OAuth. ChatGPT opens the sign-in page: **Log in with Telegram** (the manager bot creates the bot, or the person picks one of theirs).
+1. In ChatGPT: open chatgpt.com/plugins → **Add** → **Add custom MCP server**: name `Switchboard Chat`, URL `https://mcp.useswitchboard.chat/mcp`; tick "I understand" and **Create as a plugin**, then say "@Switchboard Chat installed" (in Dot: "done, start listening"). ChatGPT opens the sign-in page: **Log in with Telegram** (the manager bot creates the bot, or the person picks one of theirs).
 2. In a new Work chat or Codex thread with the connector on, or to Dot: "Start Switchboard". The connector's instructions point the chat at `next_events`' guide, so no setup link is needed (ChatGPT's chats often can't fetch `/setup.md` anyway).
 3. The chat calls `router_setup` with its id (a Codex thread adds `app: "codex"`). `RUNNING @<bot>` means it runs the bot. A Work chat or Dot then subscribes to `bot.message` (the LISTEN line) and ends its turn; a Codex thread loops.
 
