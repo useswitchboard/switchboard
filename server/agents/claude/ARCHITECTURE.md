@@ -5,7 +5,7 @@
 One Telegram bot is one agent: **one Claude Code session runs a bot and answers every chat of it itself**, the owner's DM, every group and every forum topic. Switchboard Cloud runs the relay. The session is a Claude Code cloud session on the user's own subscription, and it reaches the relay through the **Switchboard connector** (a remote MCP server). Nothing is installed in the session: no repo, no `.mcp.json`, no bot token. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph sb["Switchboard"]
         inbox[("the bot's events<br/>inbox.jsonl")]
         ne["next_events<br/>ANSWER blocks"]

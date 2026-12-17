@@ -5,7 +5,7 @@
 Claude Duet is Anthropic's proactive agent. It runs on Claude, shares the Claude account's connectors (so it signs in to Switchboard like Claude does), and works in a main thread and channels. Like a Claude Code session, Duet runs one bot and answers every chat of it itself ([server/agents/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md)). What sets it apart: **Duet can't wait for messages**. So a small Claude Code session, the **waker**, waits for Telegram and wakes Duet when messages arrive.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph sb["Switchboard"]
         wake["wake_duet"]
         answer["ANSWER block<br/>held for Duet"]

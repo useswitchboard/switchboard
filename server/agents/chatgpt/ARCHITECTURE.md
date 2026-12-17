@@ -9,7 +9,7 @@ ChatGPT's plain chat mode can't subscribe to events (its Automations have no eve
 How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block and the reply tools are Claude's: see [server/agents/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md).
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph sb["Switchboard"]
         tick["event_tick (every second)<br/>holds a new batch"]
         ne["next_events"]

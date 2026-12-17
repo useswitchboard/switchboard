@@ -7,7 +7,7 @@ A **Codex thread** is a thread in ChatGPT's Codex section; it runs on a Codex Cl
 How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block and the reply tools are Claude's: see [server/agents/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md). `codex exec --cloud` tasks started from the CLI are out of scope.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph sb["Switchboard"]
         ne["next_events<br/>waits up to 90 s"]
         tools["reply tools"]

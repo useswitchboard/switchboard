@@ -5,7 +5,7 @@
 Switchboard Cloud holds the bot and receives its Telegram webhooks; Grok Bot answers through the **Switchboard connector** (a remote MCP server) and is woken through its own **webhook routines**. Nothing runs on the Bot's computer: no repo, no poller, no bot token. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph sb["Switchboard"]
         sink["the bot's sink.py<br/>the ANSWER block · /status"]
         mcp["Switchboard connector<br/>reply and setup tools"]
