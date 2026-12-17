@@ -471,7 +471,7 @@ class TestOneSignInBothApps(unittest.TestCase):
 
 
 class TestCommandMenuRetries(unittest.TestCase):
-    """relay/telegram/handler.set_commands on a bot of its own, against a scripted Telegram: what's left pending
+    """cloud/telegram/handler.set_commands on a bot of its own, against a scripted Telegram: what's left pending
     (COMMANDS_PENDING, for the cloud's 30-second loop) and what isn't."""
 
     def setUp(self):

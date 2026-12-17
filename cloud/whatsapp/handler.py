@@ -8,9 +8,9 @@ reply_to = the quoted message's text when the person replied to one. There are n
 """
 import sys, time, traceback
 
-from .. import avatar
-from ..config import TIME_SCALE
-from ..events import DeliveryError
+from relay import avatar
+from relay.config import TIME_SCALE
+from relay.events import DeliveryError
 
 POLL_TIMEOUT, POLL_LIMIT = 25, 50   # "GET /agent/v1/updates": timeout 0-25 s, limit <= 100
 SEEN_MAX = 500

@@ -1,32 +1,32 @@
 # The relay (`relay/`)
 
-Switchboard's messaging core, shared by every platform: each messaging app's logic (Telegram, WhatsApp), the reply tools, and the Claude router's planner. Switchboard Cloud runs one copy of it per bot ([cloud/bot.py](../cloud/bot.py)) and exposes its tools through the cloud's MCP connector ([cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md)). Stdlib only; never prints or logs the bot token. Each platform's own event sink and helpers live in `cloud/<id>/run/`.
+Switchboard's messaging core, shared by every platform: each messaging app's logic (Telegram, WhatsApp), the reply tools, and the Claude router's planner. One package serves every bot: each has its own `R` (`bot.py`), and Switchboard Cloud ([cloud/bot.py](../cloud/bot.py)) exposes its tools through the cloud's MCP connector ([cloud/ARCHITECTURE.md](../cloud/ARCHITECTURE.md)). Stdlib only; never prints or logs the bot token. Each messaging app's own modules are in `cloud/telegram/` and `cloud/whatsapp/` (below), and each platform's event sink and helpers in `cloud/<id>/`.
 
 | Module | What it does |
 |---|---|
 | `bot.py` | One bot's relay, `R`: each module for this bot (`R.access`, `R.handler`…), with the bot's own settings and state. The relay's functions that need the bot take `R` first. |
 | `config.py` | Settings: the relay's own from the environment, and each bot's (`settings()`: its state dir, messaging app and token). |
-| `telegram/api.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…. |
-| `whatsapp/api.py` | The WhatsApp Agent Platform: replies (Markdown turned into WhatsApp's, split into WhatsApp-sized messages), numbered choices for buttons and approvals, reactions, files, typing. |
+| `cloud/telegram/api.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…. |
+| `cloud/whatsapp/api.py` | The WhatsApp Agent Platform: replies (Markdown turned into WhatsApp's, split into WhatsApp-sized messages), numbered choices for buttons and approvals, reactions, files, typing. |
 | `replies.py` | What every app's replies share: `FILE:` blocks, the queue of messages a reply quotes, pending and typing markers, the `/stop` flag that drops late output, image squaring. |
 | `access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
 | `identity.py` | The bot's name and avatar on first setup and when its agent changes. A name its owner chose always stays; an agent's own name (a Muse's, a Grok Bot's, Dot's) replaces only ours. The generator is `cloud/<id>/avatar.py`, loaded through `avatar.py`. |
 | `events.py` | Where events go: a sink the cloud sets for each bot. |
 | `share.py` | Get your own: says how to get a Switchboard agent where people meet one that isn't theirs (profile text, group welcome and `/help`, a stranger's DM). `RELAY_SHARE=0` turns it off. |
-| `telegram/handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |
-| `whatsapp/handler.py` | WhatsApp in: one long-poll loop per agent key, each message turned into the same events as Telegram's. |
+| `cloud/telegram/handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |
+| `cloud/whatsapp/handler.py` | WhatsApp in: one long-poll loop per agent key, each message turned into the same events as Telegram's. |
 | `server.py` | The tools: the reply tools for every platform, and the Claude router's tools. The cloud uses its tool functions and `TOOLS` list. |
 | `router.py` | The Claude session's view of a batch of events: the `ANSWER` block (each chat's `CHAT` line, history and events, and the commands), and which chats the session may answer. |
 | `state.py` | Routing state in code: `routes.json`, `router.json`, `migrated.json` (groups that became supergroups). Atomic writes, mode 600, under a lock; a broken file raises instead of being overwritten. |
 | `format.py` | Repairs a reply before it's rendered: a literal `\n`, and items joined with ` • `. `hard_breaks()` keeps single newlines as line breaks in Rich Markdown. |
-| `whatsapp/format.py` | Markdown into WhatsApp's formatting, and a reply split into WhatsApp-sized messages. |
+| `cloud/whatsapp/format.py` | Markdown into WhatsApp's formatting, and a reply split into WhatsApp-sized messages. |
 | `prompts.py` | Renders the prompt templates (`{{VAR}}` and `{{> include}}`, strict). `python3 -I relay/prompts.py <name> [VAR=value …]`. Shared pieces are in `templates/`, platform prompts in `cloud/<id>/prompts/`. |
 
 How each platform uses it: see [cloud/PLATFORMS.md](../cloud/PLATFORMS.md).
 
 ## The tools (`server.py`)
 
-Each bot's copy of `server.py` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The cloud lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `cloud/bot.py`). It adds `next_events` and the account's `bots` and `add_bot` (`cloud/bots.py`), gives every bot's tool an optional `bot` argument (one connector may run several bots), and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. A Grok Bot gets only the reply tools, plus its own routing tools (`cloud/grokbot/__init__.py`); a Muse reaches the same code through `POST /muse/<command>` (`cloud/muse/__init__.py`).
+Each bot's `R.server` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The cloud lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `cloud/bot.py`). It adds `next_events` and the account's `bots` and `add_bot` (`cloud/bots.py`), gives every bot's tool an optional `bot` argument (one connector may run several bots), and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. A Grok Bot gets only the reply tools, plus its own routing tools (`cloud/grokbot/__init__.py`); a Muse reaches the same code through `POST /muse/<command>` (`cloud/muse/__init__.py`).
 
 Events reach the router through `inbox.jsonl`: `event_sink` appends each event as one JSON line, and the cloud's `next_events` turns new ones into the router's tool calls with `cloud/claude/wait.py`.
 

@@ -1,14 +1,14 @@
 """The relay's tools for one bot: Telegram (or WhatsApp) reply tools for every platform, and the Claude session's setup.
 
-Each messaging app's behaviour is the relay package's own code (relay/telegram/, relay/whatsapp/,
-access, ...). This file adds:
+Each messaging app's behaviour is its own code (cloud/telegram/, cloud/whatsapp/: api.py, handler.py), and the rest
+is the relay's (access, ...). This file adds:
 
 * Tools: send, edit, react, send_file, progress, skip, claim, set_group_photo, set_group_description, fetch_image,
   fetch_file, and router_setup (the Claude session that runs the bot).
 * The event sink: every event is appended to $RELAY_STATE_DIR/inbox.jsonl as one JSON line, which the cloud's
   next_events turns into the session's ANSWER blocks (cloud/claude/wait.py, relay/router.py).
 
-Switchboard Cloud loads one copy of this module per bot (cloud/bot.py) and serves its FUNCS and TOOLS on its
+Switchboard Cloud serves each bot's R.server.FUNCS and TOOLS (relay/bot.py, cloud/bot.py) on its
 connector. The tests also drive it through a stdio MCP server (tests/harness/server.py).
 
 Stdlib only. Never prints or logs the bot token.

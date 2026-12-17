@@ -148,7 +148,8 @@ class TestDocsMatchCode(unittest.TestCase):
 
     def code_env_vars(self):
         found = set()
-        for path in glob.glob(os.path.join(ROOT, "relay", "**", "*.py"), recursive=True) + [os.path.join(ROOT, "cloud", p) for p in ("claude/wait.py", "grokbot/sink.py", "muse/sink.py", "muse/spool.py", "muse/cli.py")]:
+        for path in glob.glob(os.path.join(ROOT, "relay", "**", "*.py"), recursive=True) + [os.path.join(ROOT, "cloud", p) for p in ("claude/wait.py", "grokbot/sink.py", "muse/sink.py", "muse/spool.py", "muse/cli.py",
+                                                     "telegram/api.py", "telegram/handler.py", "whatsapp/api.py", "whatsapp/handler.py")]:
             found |= set(re.findall(r"\b((?:RELAY|TELEGRAM|WHATSAPP)_[A-Z0-9_]+)\b", open(path, encoding="utf-8").read()))
         return found - self.NOT_ENV
 
@@ -168,10 +169,10 @@ class TestDocsMatchCode(unittest.TestCase):
         ref = read("docs", "messaging-apps", "telegram.md")
         table = ref[ref.index("## Commands"):ref.index("## Group photo and description")]
         documented = set(re.findall(r"`/(\w+)", table))
-        menu = set(re.findall(r'"command": "(\w+)", "description"', read("relay", "telegram", "handler.py")))
+        menu = set(re.findall(r'"command": "(\w+)", "description"', read("cloud", "telegram", "handler.py")))
         self.assertGreater(len(menu), 8)
         self.assertEqual(menu - documented, set())
-        handler = read("relay", "telegram", "handler.py")
+        handler = read("cloud", "telegram", "handler.py")
         for cmd in documented:
             self.assertRegex(handler, rf'["/]{cmd}\b', f"/{cmd} is documented but the handler doesn't know it")
 
@@ -186,9 +187,10 @@ class TestStateFiles(unittest.TestCase):
     )
 
     def code_paths(self):
-        """{name or dir/} for every state path written or read in relay/ and the platforms' run modules in cloud/, found in the code."""
+        """{name or dir/} for every state path written or read in relay/, each app's relay modules and the platforms' run modules in cloud/, found in the code."""
         found, sources = {}, []
-        files = glob.glob(os.path.join(ROOT, "relay", "**", "*.py"), recursive=True) + [os.path.join(ROOT, "cloud", p) for p in ("claude/wait.py", "grokbot/sink.py", "muse/sink.py", "muse/spool.py", "muse/cli.py")]
+        files = glob.glob(os.path.join(ROOT, "relay", "**", "*.py"), recursive=True) + [os.path.join(ROOT, "cloud", p) for p in ("claude/wait.py", "grokbot/sink.py", "muse/sink.py", "muse/spool.py", "muse/cli.py",
+                                                     "telegram/api.py", "telegram/handler.py", "whatsapp/api.py", "whatsapp/handler.py")]
         for p in files:
             src = open(p, encoding="utf-8").read()
             hits = [m.groups() for pat in self.PATTERNS for m in re.finditer(pat, src)]

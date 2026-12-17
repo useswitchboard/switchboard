@@ -8,7 +8,7 @@ it take R first.
 
 Each R.<part> is one module for one bot (Part): its functions that take R first come bound to this bot, its per-bot
 values (from the module's per_bot(R)) are attributes, and anything else is the module's own. R.messenger and
-R.handler are the bot's app: relay/telegram/ or relay/whatsapp/ (api.py, handler.py).
+R.handler are the bot's app: cloud/telegram/ or cloud/whatsapp/ (api.py, handler.py).
 """
 import importlib, inspect, types
 
@@ -51,8 +51,8 @@ class Relay:
         app = self._settings["MESSENGER"]
         mods = {"config": config, "state": state, "events": events, "replies": replies, "history": history,
                 "access": access, "identity": identity, "router": router, "share": share, "server": server,
-                "messenger": importlib.import_module(f"relay.{app}.api"),
-                "handler": importlib.import_module(f"relay.{app}.handler")}
+                "messenger": importlib.import_module(f"cloud.{app}.api"),
+                "handler": importlib.import_module(f"cloud.{app}.handler")}
         for name in self.PARTS: setattr(self, name, Part(self, mods[name]))
         self.config.__dict__.update(self._settings)
         for name in self.PARTS:   # in order: each part's per-bot values may use the parts before it

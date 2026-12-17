@@ -2,9 +2,9 @@
 images, forum topics, and the typing indicator / Thinking… placeholder."""
 import json, os, random, re, sys, time, urllib.parse, urllib.request
 
-from ..config import CTX, EFFECTS, TIME_SCALE
-from ..format import has_markdown, hard_breaks, normalize
-from ..replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401 (shared by every app)
+from relay.config import CTX, EFFECTS, TIME_SCALE
+from relay.format import has_markdown, hard_breaks, normalize
+from relay.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401 (shared by every app)
                        extract_files, late, mark_stopped, queue_quote, square_image, stopped_at, take_quote)
 
 

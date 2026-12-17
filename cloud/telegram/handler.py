@@ -2,11 +2,11 @@
 smart mode, rate limits, bot loop guards, and the event fields every platform receives."""
 import html, json, os, random, re, string, sys, time, urllib.error
 
-from ..access import (is_chatter)
-from ..config import TIME_SCALE
+from relay.access import is_chatter
+from relay.config import TIME_SCALE
 from .api import (file_info, image_file_id, msg_text,
                   square_image)
-from .. import share, state
+from relay import share, state
 
 
 def send(R, chat, text, **kw):

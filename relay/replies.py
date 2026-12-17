@@ -1,6 +1,6 @@
 """What every messaging app's replies share: FILE: blocks, the queue of messages a reply quotes, the typing/pending
 markers, the /stop flag that drops late output, smart-mode bookkeeping that tells a late reply from a new request,
-and image squaring. relay/telegram.py and relay/whatsapp.py both build on it; neither builds on the other."""
+and image squaring. cloud/telegram/api.py and cloud/whatsapp/api.py both build on it; neither builds on the other."""
 import json, os, threading, time
 
 

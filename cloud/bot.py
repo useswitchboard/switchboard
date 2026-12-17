@@ -72,7 +72,7 @@ SAVE_NOW = {"router_setup", "webhook_key", "set_router_webhook"}
 
 def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
     """(R, R.wait): this tenant's relay (relay/bot.py Relay) and its next_events reader (cloud/claude/wait.py). With
-    whatsapp_keys (a list, possibly empty) it speaks WhatsApp, and R.messenger is relay/whatsapp/api.py, which offers the
+    whatsapp_keys (a list, possibly empty) it speaks WhatsApp, and R.messenger is cloud/whatsapp/api.py, which offers the
     same calls."""
     R = Relay(state_dir, "telegram" if whatsapp_keys is None else "whatsapp", token, whatsapp_keys or ())
     return R, R.add("wait", wait)

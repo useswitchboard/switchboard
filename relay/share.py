@@ -11,8 +11,8 @@ import json, os, time
 
 
 def call(R, method, **p):
-    """The Telegram Bot API (the bot's profile is a Telegram feature): loaded when used, so a WhatsApp copy of the
-    relay never loads relay.telegram."""
+    """The Telegram Bot API (the bot's profile is a Telegram feature). A WhatsApp bot has none: there the call fails,
+    and its callers log it like any failed call."""
     return R.messenger.call(method, **p)
 
 ON = os.environ.get("RELAY_SHARE", "1").strip().lower() not in ("0", "false", "no", "off")

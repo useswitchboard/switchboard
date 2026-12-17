@@ -1,9 +1,9 @@
 """A WhatsApp tenant: one WhatsApp agent in the shared Switchboard Cloud process. One agent is one bot, like a
 Telegram bot: each is answered by its own agent session.
 
-What every app's bot shares is cloud/bot.py; this is its WhatsApp side, with a relay that speaks WhatsApp (R.messenger is relay/whatsapp/api.py), so the tools and the
+What every app's bot shares is cloud/bot.py; this is its WhatsApp side, with a relay that speaks WhatsApp (R.messenger is whatsapp/api.py, here), so the tools and the
 bot's session don't change. What differs:
-* No webhook: WhatsApp has none. Each agent key gets a poll thread here (relay/whatsapp/handler.py loop).
+* No webhook: WhatsApp has none. Each agent key gets a poll thread here (whatsapp/handler.py loop).
 * The keys are stored, sealed with cloud/keybox.py, in <state dir>/wa_keys.sealed.json: WhatsApp has no way to fetch an
   agent's key again (Telegram's getManagedBotToken). Snapshots in Postgres only ever hold the sealed boxes.
 * Notices (not set up yet, ready, router down) go in the agent chat itself: there's no manager bot.
@@ -56,7 +56,7 @@ class WhatsAppBot(Bot):
     # ------------------------------------------------------------ keys
     @property
     def keys(self):
-        return self.R.config.WA_KEYS   # the list relay/whatsapp/api.py and handler.py read: changed in place
+        return self.R.config.WA_KEYS   # the list api.py and handler.py read: changed in place
 
     def _save_keys(self):
         p = os.path.join(self.dir, KEYS_FILE); tmp = p + ".tmp"

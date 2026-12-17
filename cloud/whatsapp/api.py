@@ -1,5 +1,5 @@
 """The WhatsApp Agent Platform (https://api.whatsapp.com/agent/v1), with the same functions the relay calls on
-relay.telegram: send, send_file, progress, typing, stop, files. Built to Meta's developer manual (Version 1,
+cloud/telegram/api.py: send, send_file, progress, typing, stop, files. Built to Meta's developer manual (Version 1,
 2026-08-25); section names in comments refer to it.
 
 How it maps:
@@ -21,9 +21,9 @@ The keys themselves are never written anywhere: only their hashes.
 """
 import sys, hashlib, json, mimetypes, os, random, threading, time, urllib.error, urllib.parse, urllib.request
 
-from ..config import CTX, TIME_SCALE
-from ..format import normalize
-from ..replies import (STOPPED, _key, _pending, _touch, _ttl, clear_quotes, clear_stopped, extract_files, late,  # noqa: F401
+from relay.config import CTX, TIME_SCALE
+from relay.format import normalize
+from relay.replies import (STOPPED, _key, _pending, _touch, _ttl, clear_quotes, clear_stopped, extract_files, late,  # noqa: F401
                       mark_stopped, queue_quote, square_image, stopped_at, take_quote, _quotes)
 from .format import numbered, split, to_whatsapp
 
@@ -289,7 +289,7 @@ def _quote_for(R, key, reply_to, claim_pending):
 
 
 def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
-    """Send a reply (Markdown + BUTTONS / APPROVAL / EFFECT / FILE directives), as relay.telegram.send does.
+    """Send a reply (Markdown + BUTTONS / APPROVAL / EFFECT / FILE directives), as cloud/telegram/api.py's send does.
     Returns the sent wamids; [] when the user stopped this work (see late)."""
     key = str(chat).split(":", 1)[0]
     text, files = extract_files(text)

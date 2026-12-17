@@ -2,7 +2,7 @@
 
 Switchboard Cloud is the hosted relay. A person gets their own Telegram bot (or WhatsApp agent) answered by Claude, ChatGPT, Grok Bot or Muse, without cloning a repo, pasting a bot token or opening network access. One server runs every bot; each user's agent runs on that user's own subscription, and the server never sees an Anthropic (or other agent) credential.
 
-Switchboard is hosted only. Self-hosting (the relay in your own Claude Code session, Grok Bot box or Muse computer) was removed; the last version with it is the git tag `last-self-hosted`. Cloud runs a copy of `relay/` per bot.
+Switchboard is hosted only. Self-hosting (the relay in your own Claude Code session, Grok Bot box or Muse computer) was removed; the last version with it is the git tag `last-self-hosted`. Every bot shares `relay/`, each with its own state (`R`).
 
 ## How it fits together
 
@@ -45,9 +45,11 @@ How the relay runs here:
 |---|---|
 | `app.py` | The HTTP server: webhooks, `/mcp`, OAuth endpoints, Muse endpoints, `/whatsapp`, `/setup.md`, `/healthz`, the connector icon (`/icon.png`, `/favicon.ico`). Starts and stops the bots, and hands state over on a deploy. |
 | `oauth.py` | OAuth 2.1 with PKCE and dynamic client registration, "Log in with Telegram" through the manager bot, the WhatsApp sign-in code, and the manager bot's `/start` and `/mybots`. |
-| `bot.py` | One bot, in any messaging app: its own copy of `relay/`, the `next_events` long poll, the tools, the watchdog. Each app's side is a subclass in its own file. |
+| `bot.py` | One bot, in any messaging app: its relay (`R`), the `next_events` long poll, the tools, the watchdog. Each app's side is a subclass in its own file. |
 | `telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
+| `telegram/api.py`, `telegram/handler.py` | Telegram's side of the relay (a bot's `R.messenger` and `R.handler`): the Bot API, and one update in, events out. |
 | `whatsapp/bot.py`, `whatsapp/onboard.py`, `keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; the page where a key is pasted; the keys sealed at rest. |
+| `whatsapp/api.py`, `whatsapp/handler.py`, `whatsapp/format.py` | WhatsApp's side of the relay: the Agent Platform, the long-poll loops, and Markdown into WhatsApp's. |
 | `bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
 | `events.py` | MCP events for ChatGPT: `events/list`, `events/subscribe`, `events/unsubscribe`, signed webhook delivery of `bot.message`, subscriptions in `_cloud/events.json`; a bot that moves to another chat ends the old chat's. |
 | `grokbot/` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |

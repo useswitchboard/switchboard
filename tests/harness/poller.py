@@ -127,7 +127,7 @@ def _log(*a):
 def run(status=_log):
     """Poll until polling stops for good (blocking). The caller holds the lock (acquire_lock).
     status(msg): poller notices (errors for 2+ minutes, recovery, the 409 stop)."""
-    if MESSENGER == "whatsapp":   # one long-poll loop per agent key (relay/whatsapp/handler.py)
+    if MESSENGER == "whatsapp":   # one long-poll loop per agent key (cloud/whatsapp/handler.py)
         return run_whatsapp(status)
     os.makedirs(TYP, exist_ok=True)
     threading.Thread(target=telegram.typing_loop, daemon=True).start()

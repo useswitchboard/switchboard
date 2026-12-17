@@ -1,6 +1,6 @@
 # Platforms
 
-Switchboard is hosted: Switchboard Cloud (`cloud/`) runs every bot, with its own copy of [`relay/`](../relay/README.md), and each agent platform plugs into it. Each platform has its own folder in `cloud/`, next to each messaging app's (`cloud/telegram/`, `cloud/whatsapp/`). Claude Duet and ChatGPT have no adapter of their own: they use `cloud/bot.py`'s tools, like Claude.
+Switchboard is hosted: Switchboard Cloud (`cloud/`) runs every bot on [`relay/`](../relay/README.md), each with its own state, and each agent platform plugs into it. Each platform has its own folder in `cloud/`, next to each messaging app's (`cloud/telegram/`, `cloud/whatsapp/`). Claude Duet and ChatGPT have no adapter of their own: they use `cloud/bot.py`'s tools, like Claude.
 
 ```
 cloud/<id>/

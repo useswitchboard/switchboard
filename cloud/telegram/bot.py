@@ -47,7 +47,7 @@ class TelegramBot(Bot):
         self._menu_retry = None   # the thread of the loop's last menu retry (_housekeeping): one at a time
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
         super().__init__(bot_id, state_dir, log)
-        self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (relay/telegram/handler.py)
+        self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
 
     def _load_relay(self, state_dir):
         return load_relay(self.id, self._token, state_dir)
