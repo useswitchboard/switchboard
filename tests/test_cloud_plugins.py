@@ -117,6 +117,24 @@ class TestCloudPlugins(unittest.TestCase):
         return _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(u).encode(),
                      {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})[0]
 
+    def test_a_delivered_event_names_its_message_for_the_plugins_only(self):
+        import fake_plugin, types
+        from server import plugins
+        from server.apps import events
+        plugins.load("fake_plugin"); fake_plugin.EVENTS.clear()
+        try:
+            seen = []
+            R = types.SimpleNamespace(bot_id="3001", events=types.SimpleNamespace(OBSERVER=lambda k, d: seen.append(d)))
+            R.events.observe = lambda kind, d, u=None: events.observe(R, kind, d, u)
+            d = {"chat_id": -5, "text": "hi"}
+            events.observe(R, "emitted", d, {"update_id": 1, "message": {"message_id": 77, "chat": {"id": -5}}})
+            self.assertTrue(until(lambda: fake_plugin.EVENTS))
+            self.assertEqual(fake_plugin.EVENTS[0][:2], ("3001", "emitted"))
+            self.assertEqual(fake_plugin.EVENTS[0][2]["message_id"], 77)
+            self.assertNotIn("message_id", d); self.assertNotIn("message_id", seen[0])   # the agent's event and analytics: as they were
+        finally:
+            plugins.load(None)
+
     def test_the_plugin_sees_updates_requests_and_events(self):
         import fake_plugin
         for x in (fake_plugin.INBOUND, fake_plugin.OUTBOUND, fake_plugin.EVENTS): x.clear()
