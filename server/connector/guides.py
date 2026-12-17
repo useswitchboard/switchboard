@@ -21,10 +21,10 @@ SETUP_LINK = ((os.environ.get("CLOUD_PUBLIC_URL") or "").strip().rstrip("/") + "
     if (os.environ.get("CLOUD_PUBLIC_URL") or "").strip() else HOSTED_SETUP
 
 AGENTS = ("claude_code", "duet", "codex", "dot")
-# An agent value that stands for several agents, when the caller can't tell which one it is: ChatGPT lists the tools
-# once, at sign-in, with a plain User-Agent (a Plugins page sign-in), and every chat on that connector keeps that list,
-# so it must hold both ChatGPT loops (server/app.py agent_of).
-GROUPS = {"chatgpt": ("codex", "dot")}
+# The tool list's guides, one per connector platform: a client lists the tools once (ChatGPT: at sign-in) and every
+# chat or session on that connector keeps that list, whichever kind it is, so the list holds every kind's parts
+# (server/app.py agent_of). router_setup's result and next_events' replies still tell the kinds apart on each call.
+GROUPS = {"claude": ("claude_code", "duet"), "chatgpt": ("codex", "dot")}
 APPS = ("telegram", "whatsapp")
 
 
@@ -94,6 +94,7 @@ _CHATGPT = [("call get_session and router_setup again;", "call router_setup agai
 AGENT_EDITS = {
     "claude_code": [(_NEW_SESSION, 'start a new Claude Code session and paste the setup link there."')] + _NOT_DUET,
     "duet": [(_NEW_SESSION, 'start a new Claude Code session and paste the setup link there."')],
+    "claude": [(_NEW_SESSION, 'start a new Claude Code session and paste the setup link there."')],
     "codex": _CHATGPT, "dot": _CHATGPT, "chatgpt": _CHATGPT,
 }
 

@@ -117,8 +117,8 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertIn("If you are ChatGPT", init)
         names = {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]}
         self.assertTrue({"router_setup", "next_events", "send", "bots", "add_bot"} <= names, names)
-        # ChatGPT lists the tools once, at sign-in, and every chat on the connector keeps that list. From the Plugins
-        # page its User-Agent is plain, so the list holds both ChatGPT loops; from a Codex thread, only the Codex one
+        # ChatGPT lists the tools once, at sign-in (a plain User-Agent from the Plugins page, "(Codex)" from a Codex
+        # thread), and every chat on the connector keeps that list: it holds every ChatGPT chat's loop either way
         def guide(ua):
             code, _, body = _post(f"{base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(),
                                   {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": ua})
@@ -127,7 +127,7 @@ class TestCloudChatGPT(unittest.TestCase):
             return next(x for x in msg["result"]["tools"] if x["name"] == "next_events")["description"]
         plain, codex = guide(DOT_UA), guide(CODEX_UA)
         for loop in ("Loop (Codex)", "Loop (Dot)", "Setup (ChatGPT"): self.assertIn(loop, plain)
-        self.assertIn("Loop (Codex)", codex); self.assertNotIn("Loop (Dot)", codex)
+        self.assertEqual(codex, plain)
         for other in ("Loop (Claude Code)", "CHECK_TIMEOUT:", "get_session and router_setup again"):
             self.assertNotIn(other, plain)   # no Claude ways, and ChatGPT's own wording
 

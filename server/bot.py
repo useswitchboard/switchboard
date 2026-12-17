@@ -732,7 +732,7 @@ class Bot:
         if platform == "grokbot":
             from server.agents.grokbot import ACCOUNT_TOOLS as GROK_ACCOUNT
             return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS] + GROK_ACCOUNT
-        duet = agent in (None, "duet")
+        duet = agent in (None, "duet", "claude")
         own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
             ([WAKE_DUET_TOOL] if duet else [])
         return [_with_bot(t) for t in own] + [bots.bots_tool(agent, app), bots.add_bot_tool()]

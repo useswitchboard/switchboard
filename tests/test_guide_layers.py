@@ -141,8 +141,9 @@ def layered_hashes():
     tests/data/guides/layered.json after a deliberate change."""
     import hashlib
     h = lambda t: hashlib.sha256(hosted(t).encode()).hexdigest()[:16]
-    out = {f"next_events/{a}": h(g.build(g.ANSWER_PARTS, a, layered=True)) for a in g.AGENTS + (None,)}
-    out.update({f"bots/{a}/{app}": h(g.build(g.BOTS_PARTS, a, app, layered=True)) for a in g.AGENTS + (None,) for app in g.APPS})
+    agents = g.AGENTS + tuple(g.GROUPS) + (None,)   # the groups are what the tool list serves
+    out = {f"next_events/{a}": h(g.build(g.ANSWER_PARTS, a, layered=True)) for a in agents}
+    out.update({f"bots/{a}/{app}": h(g.build(g.BOTS_PARTS, a, app, layered=True)) for a in agents for app in g.APPS})
     out.update({f"app_rules/{app}": h(g.app_rules(app)) for app in g.APPS})
     out.update({f"app_reminder/{app}": h(g.app_reminder(app)) for app in g.APPS})
     out["env_card"] = h(g.ENV_CARD)
@@ -178,15 +179,15 @@ class TestLayeredConnector(unittest.TestCase):
 
 
     def test_claude_code_on_telegram(self):
+        # a client lists the tools once and every session on the connector keeps that list, so it is the same for
+        # Claude Code, Claude Duet and any other Claude client: both Claude ways, and no other agent's
         cc = self.tools("ClaudeCode")
-        self.assertNotIn("wake_duet", cc)
+        self.assertEqual(self.tools("PersonalAgent"), cc); self.assertEqual(self.tools(), cc)
+        self.assertIn("wake_duet", cc); self.assertIn("Claude Duet only", cc["router_setup"]["description"])
         d = cc["next_events"]["description"]
-        self.assertIn("Loop (Claude Code)", d); self.assertNotIn("Loop (Dot)", d); self.assertNotIn("WhatsApp", d)
-        self.assertNotIn("Claude Duet only", cc["router_setup"]["description"])
+        self.assertIn("Loop (Claude Code)", d); self.assertIn("Setup (Claude Code)", d)
+        for other in ("Loop (Dot)", "Loop (Codex)", "Setup (ChatGPT", "WhatsApp"): self.assertNotIn(other, d)
         self.assertNotIn("WhatsApp", own_app(cc["bots"]["description"])); self.assertIn("- CHOOSE", cc["bots"]["description"])
-        duet = self.tools("PersonalAgent")
-        self.assertIn("wake_duet", duet); self.assertIn("Claude Duet only", duet["router_setup"]["description"])
-        self.assertIn("wake_duet", self.tools())   # an unknown client gets every agent's guide
 
         out = self.h.call(self.tok, "router_setup", {"session_id": "session_A"})
         self.assertTrue(out.startswith("RUNNING @bot5001\nTITLE "), out)

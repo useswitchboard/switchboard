@@ -855,7 +855,7 @@ class H(BaseHTTPRequestHandler):
         if method == "tools/list":
             t = _any_bot()
             if not t: return self._send(503, b'{"error":"no bot running"}')
-            tools = t.tools(platform, agent_of(platform, self.headers), bots.grant_app(AUTH, grant))
+            tools = t.tools(platform, agent_of(platform), bots.grant_app(AUTH, grant))
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": analytics.with_model_arg(tools)}})
         if method == "tools/call": return self.call(grant, mid, p, platform)
         if platform == "chatgpt" and method in ("events/list", "events/subscribe", "events/unsubscribe"):
@@ -1016,16 +1016,13 @@ SESSIONS = {}   # (grant id, Mcp-Session-Id) -> the bot that MCP session used la
 SESSION_PLATFORMS = ("claude", "chatgpt")   # an agent session runs a bot and sets it up with router_setup
 
 
-def agent_of(platform, headers):
-    """Which agent calls, for its own guide (server/connector/guides.py AGENTS or GROUPS), or None (not known: every agent's).
-    ChatGPT: its User-Agent. It lists the tools once, at sign-in, and every chat on the connector keeps that list: from
-    the Plugins page the User-Agent is plain, so it gets both ChatGPT loops ("chatgpt"); from a Codex thread, "codex". Claude: X-Anthropic-Client, ClaudeCode for Claude Code (cloud sessions too), PersonalAgent for Claude
-    Duet and its waker (seen 2026-12-16); claude.ai's chat and others send something else."""
-    if platform == "chatgpt":   # a Codex thread says so; a plain User-Agent may be any ChatGPT chat (guides.GROUPS)
-        return "codex" if chatgpt_kind(headers.get("User-Agent")) == "codex" else "chatgpt"
-    if platform == "claude":
-        return {"claudecode": "claude_code", "personalagent": "duet"}.get((headers.get("X-Anthropic-Client") or "").strip().lower())
-    return None
+def agent_of(platform):
+    """Whose guides the tool list holds (server/connector/guides.py GROUPS), or None (every agent's). Not the caller's
+    headers: a client lists the tools once and every session on the connector keeps that list. ChatGPT lists them at
+    sign-in, with a plain User-Agent from the Plugins page or "(Codex)" from a Codex thread, and its Work chats, Codex
+    threads and Dot all use the one list; Claude Code (X-Anthropic-Client ClaudeCode) and Claude Duet (PersonalAgent)
+    can share a claude.ai connector the same way. So it's every kind of the platform's agent."""
+    return {"claude": "claude", "chatgpt": "chatgpt"}.get(platform)
 
 
 def chatgpt_kind(user_agent):
