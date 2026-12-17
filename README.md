@@ -2,6 +2,8 @@
 <h1 align="center">Switchboard</h1>
 <p align="center"><b>Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 In your messaging apps 💬</b></p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-useswitchboard-switchboard-c0479668/badge.svg)](https://www.tensorblock.co/mcp/servers/github-useswitchboard-switchboard-c0479668)
+
 ```
 Set up https://mcp.useswitchboard.chat/setup.md
 ```
