@@ -2,7 +2,7 @@
 
 ## Architecture
 
-Claude Duet is Anthropic's proactive agent. It runs on Claude, shares the Claude account's connectors (so it signs in to Switchboard like Claude does), and works in a main thread and channels. Like a Claude Code session, Duet runs one bot and answers every chat of it itself ([server/agents/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md)). What sets it apart: **Duet can't wait for messages**. So a small Claude Code session, the **waker**, waits for Telegram and wakes Duet when messages arrive.
+Claude Duet is Anthropic's proactive agent. It runs on Claude, shares the Claude account's connectors (so it signs in to Switchboard like Claude does), and works in a main thread and channels. Duet runs one bot and answers every chat of it itself. What sets it apart: **Duet can't wait for messages**. So a small Claude Code session, the **waker**, waits for messages and wakes Duet when messages arrive.
 
 ```mermaid
 flowchart TB
@@ -28,7 +28,7 @@ flowchart TB
 
 **The waker.** A Claude Code session that loops on `wake_duet` (`WAKER` in guides.py). It finds Duet's project id once (`resolve_project_session` for each of the person's projects, keeping the one whose session is Duet's) and hands it to the server, which keeps it with the bot. `wake_duet` waits up to 270 s. When events arrive, the server turns them into Duet's `ANSWER` block itself and holds it; a batch that needs nothing (the bot added to a group, a group message not for the bot, `/status`) is handled in code and wakes no one. Otherwise it returns `WAKE {"bot","project"}` (again after `CLOUD_REWAKE_S`, 5 minutes, if Duet still hasn't fetched the block), never the messages; Duet's next `next_events` returns the held block at once. The waker then resolves the project's *current* session (Duet replaces its session every few hours; the project id stays) and `send_message`s it "Switchboard: new Telegram messages for @x. Call next_events." The person allows that once, on the first message ("Always allow" covers the project's later sessions too). `NOT_DUET` tells the waker to stop when Duet no longer runs the bot. A second Duet chat that sets up while a waker has called in within 5 minutes gets `DUET_RUNNING @bot`, and offers no waker of its own.
 
-**Answering.** Woken, Duet calls `next_events` with `wait_s` 5 and gets the same `ANSWER` block a Claude Code session gets ([server/agents/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md)): per chat a `CHAT` line, its `HISTORY` and its `EVENT` lines. It answers with the same reply tools, by the same rules (`next_events`' description), and when `next_events` says `NO ACTIONS` it ends its turn. No loop and no self-scheduling: a Duet check can't book the next one, and each would post a message in the chat (seen live, December 13).
+**Answering.** Woken, Duet calls `next_events` with `wait_s` 5 and gets the `ANSWER` block ([its format](../claude/ARCHITECTURE.md#what-next_events-returns)): per chat a `CHAT` line, its `HISTORY` and its `EVENT` lines. It answers with the same reply tools, by the same rules (`next_events`' description), and when `next_events` says `NO ACTIONS` it ends its turn. No loop and no self-scheduling: a Duet check can't book the next one, and each would post a message in the chat (seen live, December 13).
 
 **The watchdog** counts the waker's calls as listening. Without a waker (the person skipped the Start card), Duet answers whenever the person talks to it, and the watchdog allows `CLOUD_WATCHDOG_DUET_S` (75 minutes) before it tells the owner to ask Claude Duet to restart Switchboard.
 
@@ -91,13 +91,13 @@ On a real Duet channel: `next_events` held its full 50 s; two owner DMs were ans
 
 ## Session model
 
-| | Claude | Claude Duet |
-|---|---|---|
-| Runs the bot | a Claude Code session, waiting on `next_events` | Duet itself, woken by a Claude Code waker session |
-| Every chat | one session answers every chat, with each chat's history from the cloud | the same, from Duet |
-| Event in | `next_events` → `ANSWER` block | waker: `wake_duet` → `send_message` (a wake signal only); Duet: `next_events` → `ANSWER` block |
-| Reply out | `send`, `progress`, `skip`, `claim` | the same |
-| `/new` | clear the chat's history (`NEW <key>`) | the same |
-| `/stop` | a `STOP <key>` line in the next ANSWER block | the same |
-| `/status` | links the session | says Claude Duet answers every chat |
-| Handing over | `router_setup` from a new session | while Duet is listening, a Claude Code session's `router_setup` answers `CHOOSE`, and the person moves the bot (or creates a new one) in the manager bot in Telegram. Usually Duet and Claude Code each get a bot of their own (`add_bot`) |
+| | Claude Duet |
+|---|---|
+| Runs the bot | Duet itself, woken by a Claude Code waker session |
+| Every chat | Duet answers every chat, with each chat's history from the cloud |
+| Event in | waker: `wake_duet` → `send_message` (a wake signal only); Duet: `next_events` → `ANSWER` block |
+| Reply out | `send`, `progress`, `skip`, `claim` |
+| `/new` | clears the chat's history; the block says `NEW <key>` |
+| `/stop` | a `STOP <key>` line in the next ANSWER block |
+| `/status` | says Claude Duet answers every chat |
+| Handing over | while Duet is listening, another session's `router_setup` answers `CHOOSE`, and the person moves the bot (or creates a new one) in the Switchboard manager bot. Usually each agent gets a bot of its own (`add_bot`) |

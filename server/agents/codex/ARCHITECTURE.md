@@ -4,7 +4,7 @@
 
 A **Codex thread** is a thread in ChatGPT's Codex section; it runs on a Codex Cloud Linux machine (`/workspace`). It runs a bot through the **Switchboard connector**, a custom MCP server added in ChatGPT, and answers every chat of it itself. Nothing can wake it: it has no subscribe tool for MCP events (checked 2026-12-16), so it **loops on `next_events` inside its own turn**. The bot is named Codex.
 
-How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block and the reply tools are Claude's: see [server/agents/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md). `codex exec --cloud` tasks started from the CLI are out of scope.
+How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block's format and the reply tools: [What `next_events` returns](../claude/ARCHITECTURE.md#what-next_events-returns). `codex exec --cloud` tasks started from the CLI are out of scope.
 
 ```mermaid
 flowchart TB
@@ -59,15 +59,15 @@ sequenceDiagram
 
 ## Session model
 
-The same as Claude's: one thread runs a bot and answers every chat of it. The differences:
+One Codex thread runs a bot and answers every chat of it.
 
-| | Claude Code | Codex thread |
-|---|---|---|
-| Waking | `next_events` moved to the background wakes the session | nothing: the loop runs inside one turn |
-| Wait per call | up to 270 s, set from `MCP_TOOL_TIMEOUT` | up to 90 s (ChatGPT ends a call at ~120 s) |
-| Session id | `get_session`'s id | an id the thread makes up, stored as `chatgpt:<id>` |
-| When the loop stops | Claude Code resumes it from the alarm | the owner sends "continue" in that thread |
-| `/status` | links the session | names the Codex thread by its id |
+| | Codex thread |
+|---|---|
+| Waking | nothing: the loop runs inside one turn |
+| Wait per call | up to 90 s (ChatGPT ends a call at ~120 s) |
+| Session id | an id the thread makes up, stored as `chatgpt:<id>` |
+| When the loop stops | the owner sends "continue" in that thread |
+| `/status` | names the Codex thread by its id |
 
 ## Setup
 

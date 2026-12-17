@@ -4,7 +4,7 @@
 
 **Dot** is ChatGPT's personal assistant, which uses the account's connectors. It runs a bot through the **Switchboard connector**, a custom MCP server added in ChatGPT, and answers every chat of it itself. A message to the bot wakes Dot with an **MCP event**, in its own chat. The bot takes Dot's own name and picture.
 
-How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block and the reply tools are Claude's: see [server/agents/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md).
+How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block's format and the reply tools: [What `next_events` returns](../claude/ARCHITECTURE.md#what-next_events-returns).
 
 ```mermaid
 flowchart TB
@@ -67,15 +67,15 @@ sequenceDiagram
 
 ## Session model
 
-The same as Claude's: Dot runs a bot and answers every chat of it. The differences:
+Dot runs a bot and answers every chat of it.
 
-| | Claude Code | Dot |
-|---|---|---|
-| Waking | `next_events` moved to the background wakes the session | MCP events: each starts a new turn in Dot's chat |
-| Wait per call | up to 270 s, set from `MCP_TOOL_TIMEOUT` | none: `next_events` always returns at once |
-| Session id | `get_session`'s id | `dot`, stored as `chatgpt:dot` |
-| When it stops answering | Claude Code resumes it from the alarm | a missed event DMs the owner to send "continue" to Dot |
-| `/status` | links the session | says Dot answers every chat |
+| | Dot |
+|---|---|
+| Waking | MCP events: each starts a new turn in Dot's chat |
+| Wait per call | none: `next_events` always returns at once |
+| Session id | `dot`, stored as `chatgpt:dot` |
+| When it stops answering | a missed event DMs the owner to send "continue" to Dot |
+| `/status` | says Dot answers every chat |
 
 **One Dot per ChatGPT account.** Dot is one assistant per account, so it runs one bot.
 

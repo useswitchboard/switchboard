@@ -19,7 +19,7 @@ flowchart TB
 
 Incoming events and replies take different paths. GrokBot has no session that stays alive: each event starts a fresh routine run, so the cloud pushes every event to a webhook. Each bot adds `sink.py` to its `R` as its event sink (`server/agents/grokbot/__init__.py`).
 
-**One bot is one agent.** The Bot the owner set Switchboard up in owns one webhook routine, and that routine answers every chat of the bot: the owner's DM, every group and every topic. Each wake carries the same ANSWER block a Claude session gets from `next_events` (`server/connector/router.py`): the chat's key, `OWNER` on the owner's DM, the chat's recent conversation (`HISTORY`) and the new event. A routine run starts fresh, so `HISTORY` is its memory of the chat; each `send` adds its reply to it. For another agent, the person creates another Bot in Grok Bot and pastes the setup link there: it gets a bot of its own.
+**One bot is one agent.** The Bot the owner set Switchboard up in owns one webhook routine, and that routine answers every chat of the bot: the owner's DM, every group and every topic. Each wake carries the ANSWER block (`server/connector/router.py`): the chat's key, `OWNER` on the owner's DM, the chat's recent conversation (`HISTORY`) and the new event. A routine run starts fresh, so `HISTORY` is its memory of the chat; each `send` adds its reply to it. For another agent, the person creates another Bot in Grok Bot and pastes the setup link there: it gets a bot of its own.
 
 The bookkeeping is code, not prompt: the cloud handles system events, `/status`, `/new` and `/stop` itself, and only wakes the routine for messages and group tasks.
 
@@ -27,7 +27,7 @@ The bookkeeping is code, not prompt: the cloud handles system events, `/status`,
 
 | Component | Where it runs | Role |
 |---|---|---|
-| `server/bot.py` | the cloud | One bot and its own relay, `R` (each app's side: `server/apps/telegram/bot.py`, `server/apps/whatsapp/bot.py`), with the same access rules, typing indicator, Thinking…, loop guards and owner commands as on Claude. |
+| `server/bot.py` | the cloud | One bot and its own relay, `R` (each app's side: `server/apps/telegram/bot.py`, `server/apps/whatsapp/bot.py`), with its access rules, typing indicator, Thinking…, loop guards and owner commands. |
 | `server/agents/grokbot/__init__.py` | the cloud | GrokBot's side of a bot: adds `sink.py` to the bot's `R` (`R.add`), makes it the event sink once the routine's webhook is set, signs every POST, and offers the setup tools (below). Until then, messages wait in the inbox, and a DM gets "⏳ Grok Bot is setting me up…" (on WhatsApp, "⏳ Connecting Grok Bot to me…"). |
 | `sink.py` (`R.grok_sink`) | the cloud | Answers `/status` itself, and POSTs `{"bot": "@<bot>", "answer": "<ANSWER block>"}` for every message and group task. System events, `/new` and `/stop` only update the chats and their history (`server/connector/router.py`), with no wake. A network error or a 5xx answer is tried 3 times, a 4xx once; then the cloud answers Telegram with an error, so Telegram sends the update again. |
 | The connector | the cloud | The reply tools (`send`, `progress`, `skip`, `claim`, `edit`, `react`, `fetch_image`, `fetch_file`, `set_group_description`) the setup tools (`prompt`, `identity`, `webhook_key`, `set_router_webhook`), and the account's `bots` and `add_bot`. Every bot tool takes an optional `bot`, so one connector can run several bots. A reply can only go to a chat that reached the bot. `webhook_key` returns a key once, when it issues it; no tool returns a webhook URL. |
@@ -50,18 +50,18 @@ sequenceDiagram
 
 ## Session model
 
-| | Claude | GrokBot |
-|---|---|---|
-| Who answers | the bot's one session, every chat and topic | the bot's one webhook routine, every chat and topic |
-| Key | `<chat_id>`, or `<chat_id>:<thread_id>` for a topic | the same |
-| Event in | `next_events` → an `ANSWER` block | the cloud POSTs the `ANSWER` block to the routine |
-| Memory | the session's own context, plus `HISTORY` | `HISTORY` only: each run starts fresh |
-| Reply out | `send` | `send` |
-| `/new` | the chat's history is cleared, and the session gets `NEW <key>` | the chat's history is cleared (no wake) |
-| `/stop`, or the Stop button | a `STOP <key>` line; the relay drops what the session still sends there | the relay drops what a running wake still sends there (no wake) |
-| `/status` | the relay links the session | the cloud says the setup Bot answers |
-| Removed from a group | the group's history is forgotten | the same |
-| Group became a supergroup | the relay moves its routes and history | the same |
+| | GrokBot |
+|---|---|
+| Who answers | the bot's one webhook routine, every chat and topic |
+| Key | `<chat_id>`, or `<chat_id>:<thread_id>` for a topic |
+| Event in | the cloud POSTs the `ANSWER` block to the routine |
+| Memory | `HISTORY` only: each run starts fresh |
+| Reply out | `send` |
+| `/new` | the chat's history is cleared (no wake) |
+| `/stop`, or the Stop button | the relay drops what a running wake still sends there (no wake) |
+| `/status` | the cloud says the setup Bot answers |
+| Removed from a group | the group's history is forgotten |
+| Group became a supergroup | the relay moves its routes and history |
 
 ## Setup
 

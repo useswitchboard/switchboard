@@ -2,11 +2,11 @@
 
 ## Architecture
 
-ChatGPT runs a bot through the same **Switchboard connector** Claude uses: the person adds it in ChatGPT as a custom MCP server, and one chat runs the bot and answers every chat of it itself. This page is the **Work chat**: a chat in Work mode, in the ChatGPT app or chatgpt.com, with the connector on. A message to the bot wakes it with an **MCP event**. The bot is named ChatGPT.
+ChatGPT runs a bot through the **Switchboard connector**: the person adds it in ChatGPT as a custom MCP server, and one chat runs the bot and answers every chat of it itself. This page is the **Work chat**: a chat in Work mode, in the ChatGPT app or chatgpt.com, with the connector on. A message to the bot wakes it with an **MCP event**. The bot is named ChatGPT.
 
 ChatGPT's plain chat mode can't subscribe to events (its Automations have no event sources) and isn't a target.
 
-How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block and the reply tools are Claude's: see [server/agents/claude/ARCHITECTURE.md](../claude/ARCHITECTURE.md).
+How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block's format and the reply tools: [What `next_events` returns](../claude/ARCHITECTURE.md#what-next_events-returns).
 
 ```mermaid
 flowchart TB
@@ -71,15 +71,15 @@ sequenceDiagram
 
 ## Session model
 
-The same as Claude's: one chat runs a bot and answers every chat of it. The differences:
+One Work chat runs a bot and answers every chat of it.
 
-| | Claude Code | ChatGPT Work chat |
-|---|---|---|
-| Waking | `next_events` moved to the background wakes the session | MCP events: each starts a new turn |
-| Wait per call | up to 270 s, set from `MCP_TOOL_TIMEOUT` | none while subscribed (`next_events` returns at once); up to 90 s otherwise |
-| Session id | `get_session`'s id | an id the chat makes up, stored as `chatgpt:<id>` |
-| When the loop stops | Claude Code resumes it from the alarm | there's no loop to stop; a missed event DMs the owner to send "continue" |
-| `/status` | links the session | names the Work chat by its id |
+| | ChatGPT Work chat |
+|---|---|
+| Waking | MCP events: each starts a new turn |
+| Wait per call | none while subscribed (`next_events` returns at once); up to 90 s otherwise |
+| Session id | an id the chat makes up, stored as `chatgpt:<id>` |
+| When it stops answering | there's no loop to stop; a missed event DMs the owner to send "continue" |
+| `/status` | names the Work chat by its id |
 
 ## Setup
 
@@ -111,4 +111,4 @@ sequenceDiagram
 ## Limits
 
 - **Models.** Use a model that keeps tool-calling. Tests used GPT-6.2 Sol.
-- **WhatsApp.** The sign-in offers WhatsApp too, as for Claude; tests so far used Telegram.
+- **WhatsApp.** The sign-in offers WhatsApp too; tests so far used Telegram.
