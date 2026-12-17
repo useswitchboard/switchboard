@@ -544,11 +544,34 @@ def hand_over():
 
 def _plugin_bots():
     """The running bots, for plugins: id, app, @username, agent and owner (never a token)."""
-    out = []
+    out, reg = [], _registry()
     for bid, t in list(BOTS.items()):
-        try: out.append({"id": bid, "app": t.APP, "username": t.username, "agent": AUTH.agent_of(bid), "owner": t.owner()})
+        try: out.append({"id": bid, "app": t.APP, "username": t.username, "agent": AUTH.agent_of(bid), "owner": t.owner(),
+                         "added": (reg.get(bid) or {}).get("added")})
         except Exception: pass
     return out
+
+
+def _plugin_chat_info(bot_id, chat_id):
+    """A user's or group's public name, as that bot sees it (Telegram getChat), for plugins: name, username, type."""
+    t = BOTS.get(bot_id)
+    if not t: raise KeyError(f"no bot {bot_id}")
+    if t.APP != "telegram": return {"name": None, "username": None, "type": None}
+    c = t.R.messenger.call("getChat", chat_id=chat_id).get("result")
+    if not isinstance(c, dict): c = {}
+    return {"name": " ".join(x for x in (c.get("first_name"), c.get("last_name")) if x) or c.get("title") or None,
+            "username": c.get("username"), "type": c.get("type")}
+
+
+def _plugin_bot_groups(bot_id):
+    """A bot's group settings, for plugins: its default mode (set in the owner's DM), and per group it's in, the
+    group's own mode (None: the default) and the other bots seen there."""
+    t = BOTS.get(bot_id)
+    if not t: raise KeyError(f"no bot {bot_id}")
+    a = t.R.access.load()
+    return {"mode": a.get("mode") or "mention",
+            "groups": {str(g): {"mode": v.get("mode"), "bots": v.get("bots") or [], "title": v.get("title")}
+                       for g, v in (a.get("groups") or {}).items() if isinstance(v, dict)}}
 
 
 def _plugin_fetch(bot_id, file_id):
@@ -582,7 +605,8 @@ def _plugin_profile(bot_id):
 
 def boot():
     # CLOUD_PLUGINS: private modules a hosted deployment adds (server/plugins.py); unset, nothing loads
-    plugins.load(os.environ.get("CLOUD_PLUGINS"), log, _plugin_bots, _plugin_fetch, _plugin_profile)
+    plugins.load(os.environ.get("CLOUD_PLUGINS"), log, _plugin_bots, _plugin_fetch, _plugin_profile,
+                 chat_info=_plugin_chat_info, bot_groups=_plugin_bot_groups)
     take_over()
     if not persist.restore(CLOUD_DIR, "cloud"):   # sign-ins and the bot list: no use running without them
         sys.exit("the cloud snapshot is sealed with another CLOUD_KEY_SECRET: set the one it was saved with")

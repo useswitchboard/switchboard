@@ -66,8 +66,10 @@ A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>â
 | `on_outbound(fn)` | `fn(bot_id, app, method, params, result)`: every API request a bot made, and its answer or `{"error"}`. Its fields only: never the URL, a token, a key or the webhook secret |
 | `on_event(fn)` | `fn(bot_id, kind, data)`: `emitted` and `skipped` (a message delivered to the agent, or not), `tool` (name, platform, seconds, ok, and `chat` when the call names one), `wake` (a ChatGPT event POST and its status), `log` (a bot's log line) |
 | `route(prefix, fn)` | HTTP under `prefix` (like `/support/`), after every route of the server's own: `fn(req) -> (status, headers, body)` |
-| `bots()` | the running bots: `id`, `app`, `username`, `agent`, `owner` |
+| `bots()` | the running bots: `id`, `app`, `username`, `agent`, `owner`, `added` |
 | `fetch_file(bot_id, file_id)` | a file's bytes, through that bot |
+| `chat_info(bot_id, chat_id)` | `{"name", "username", "type"}`: a user's or group's public name, as that bot sees it |
+| `bot_groups(bot_id)` | `{"mode", "groups"}`: the bot's default group mode, and per group its own mode and the other bots seen there |
 | `bot_profile(bot_id)` | `{"name", "photo"}`: the bot's display name and profile picture (bytes), from its app (WhatsApp: none) |
 
 The hooks put an item on a bounded queue and return; one thread hands it to the plugins, and a full queue drops it: delivery never waits. A plugin's exception is logged, never raised into the server. Fields are only added to this contract. Tests: `tests/test_cloud_plugins.py` (and the WhatsApp tests, which run with a plugin on).

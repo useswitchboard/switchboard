@@ -12,8 +12,10 @@ Each module has setup(api), where api is an Api: it registers its hooks and rout
         api.bots()                       # the running bots: [{"id", "app", "username", "agent", "owner"}]
         api.fetch_file(bot_id, file_id)  # a file's bytes, through that bot (a plugin never holds a token)
         api.bot_profile(bot_id)          # {"name", "photo"}: its display name and profile picture (bytes), from the app
+        api.chat_info(bot_id, chat_id)   # {"name", "username", "type"}: a user's or group's public name, through that bot
+        api.bot_groups(bot_id)           # {"mode", "groups"}: its group mode, and each group's mode and other bots
 
-Event kinds: "emitted" (a message delivered to the agent), "skipped" (one that wasn't, and why), "tool" (a tool call:
+Event kinds: "emitted" (a message delivered to the agent), "skipped" (one that wasn't, and why, with its message_id), "tool" (a tool call:
 name, platform, seconds, ok, and its chat when it names one), "wake" (an MCP event POSTed to ChatGPT, and its HTTP status), "log" (a bot's log line).
 
 Safety. The hooks put an item on a bounded queue and return; one thread hands it to the plugins. A full queue drops the
@@ -43,8 +45,8 @@ def _say(*a):
 class Api:
     """What a plugin's setup(api) gets. bots and fetch_file come from the server (app.py)."""
 
-    def __init__(self, bots=None, fetch_file=None, bot_profile=None):
-        self._bots, self._fetch, self._profile = bots, fetch_file, bot_profile
+    def __init__(self, bots=None, fetch_file=None, bot_profile=None, chat_info=None, bot_groups=None):
+        self._bots, self._fetch, self._profile, self._chat, self._groups = bots, fetch_file, bot_profile, chat_info, bot_groups
 
     def on_inbound(self, fn): _inbound.append(fn)
     def on_outbound(self, fn): _outbound.append(fn)
@@ -73,8 +75,18 @@ class Api:
         if not self._profile: raise RuntimeError("no server to ask")
         return self._profile(str(bot_id))
 
+    def chat_info(self, bot_id, chat_id):
+        """{"name", "username", "type"}: a user's or group's public name, as that bot sees it. Asks the app: cache it."""
+        if not self._chat: raise RuntimeError("no server to ask")
+        return self._chat(str(bot_id), str(chat_id))
 
-def load(names, log=None, bots=None, fetch_file=None, bot_profile=None):
+    def bot_groups(self, bot_id):
+        """{"mode", "groups": {chat_id: {"mode", "bots", "title"}}}: the bot's default group mode, and each group it's in."""
+        if not self._groups: raise RuntimeError("no server to ask")
+        return self._groups(str(bot_id))
+
+
+def load(names, log=None, bots=None, fetch_file=None, bot_profile=None, chat_info=None, bot_groups=None):
     """Load each module in names (CLOUD_PLUGINS) and run its setup(api). A module that isn't installed, or whose setup
     fails, is logged and skipped: the server starts anyway. Returns the names that loaded."""
     global ACTIVE, _q, _thread, _log, _api
@@ -85,7 +97,7 @@ def load(names, log=None, bots=None, fetch_file=None, bot_profile=None):
     # CLOUD_PLUGINS_PATH: folders to import them from (a checkout, for a local run); else they are installed packages
     for d in reversed([d for d in os.environ.get("CLOUD_PLUGINS_PATH", "").split(os.pathsep) if d.strip()]):
         if d not in sys.path: sys.path.insert(0, d)
-    _api = Api(bots, fetch_file, bot_profile); loaded = []
+    _api = Api(bots, fetch_file, bot_profile, chat_info, bot_groups); loaded = []
     for name in names:
         try:
             mod = importlib.import_module(name)

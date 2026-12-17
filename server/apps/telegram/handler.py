@@ -495,7 +495,7 @@ def handle(R, u):
         if not (to_bot and (human_ok or bot_ok)):
             print(f"skip group msg chat={cid} from={uid} bot={bool(is_bot)} to_bot={bool(to_bot)} human_ok={bool(human_ok)} bot_ok={bool(bot_ok)}", file=sys.stderr, flush=True)
             R.events.observe("skipped", {"chat_id": cid, "user_id": uid, "is_bot": bool(is_bot), "to_bot": bool(to_bot),
-                                "has_media": bool(has_media), "reply": bool(m.get("reply_to_message"))})
+                                "has_media": bool(has_media), "reply": bool(m.get("reply_to_message")), "message_id": m.get("message_id")})
             R.access.remember_context(m, t)
         if to_bot and (human_ok or bot_ok):
             R.messenger.mark_typing(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None)

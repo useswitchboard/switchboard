@@ -15,6 +15,8 @@ def setup(api):
         if req["path"] == "/fake/bots": return 200, {"Content-Type": "application/json"}, json.dumps(api.bots()).encode()
         if req["path"] == "/fake/profile": return 200, {"Content-Type": "application/json"}, json.dumps(
             {k: (v if k == "name" else v is not None) for k, v in api.bot_profile("3001").items()}).encode()
+        if req["path"] == "/fake/groups": return 200, {"Content-Type": "application/json"}, json.dumps(
+            {"groups": api.bot_groups("3001"), "owner": api.chat_info("3001", "52")}).encode()
         if req["path"] == "/fake/echo": return 200, {"Content-Type": "text/plain"}, req["body"]
         if req["path"] == "/fake/boom": raise RuntimeError("boom")
         return 404, {}, b"no"
