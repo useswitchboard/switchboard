@@ -1,7 +1,7 @@
 """The /setup.md page: connector/SETUP.md holds what every agent shares, and each agent's own
 lines are in server/agents/<agent>/SETUP.md, under up to three headings:
   ## Which agent   its bullet in "1. Which agent are you?"
-  ## Connector     its bullet in "2. The connector" (only where the agent hosts the connector: Claude, ChatGPT, Grok Bot)
+  ## Connector     its bullet in "2. The connector" (only where the agent hosts the connector: Claude, Claude Duet, ChatGPT, Grok Bot)
   ## Page          a section of its own at the end of the page (Muse)
 HTML comments (<!-- -->) are notes for whoever edits the files, never served."""
 import os, re
