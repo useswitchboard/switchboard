@@ -1,6 +1,6 @@
 """The Telegram Bot API: calls, uploads, replies (Markdown, buttons, files, effects), edits, reactions,
 images, forum topics, and the typing indicator / Thinking… placeholder."""
-import json, os, random, re, sys, time, urllib.parse, urllib.request
+import io, json, os, random, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 from server import plugins
 from server.config import CTX, EFFECTS, TIME_SCALE
@@ -10,12 +10,27 @@ from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, 
                                       queue_quote, square_image, stopped_at, take_quote)
 
 
+def _refused(e):
+    """Telegram's refusal as an HTTPError that says why: "HTTP Error 400: Bad Request: chat not found", its JSON
+    still readable (e.read()) for callers that want retry_after, plus .description. Its result for plugins, in
+    Telegram's own error shape."""
+    try: body = e.read()
+    except Exception: body = b""
+    try: desc = str(json.loads(body or b"{}").get("description") or "")[:200]
+    except Exception: desc = ""
+    err = urllib.error.HTTPError(e.url, e.code, f"{e.msg}: {desc.split(': ', 1)[-1]}" if desc else e.msg, e.hdrs, io.BytesIO(body))
+    err.description = desc
+    return err, {"ok": False, "error_code": e.code, "description": desc or f"HTTP {e.code}", "error": f"HTTPError: {err}"[:300]}
+
 def call(R, method, **p):
     if not R.config.TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
     data = urllib.parse.urlencode(p).encode()
     try:
         with urllib.request.urlopen(R.config.API + method, data, timeout=70, context=CTX) as r:
             out = json.load(r)
+    except urllib.error.HTTPError as e:
+        err, out = _refused(e)
+        plugins.outbound(R, "telegram", method, p, out); raise err from None
     except Exception as e:
         plugins.outbound(R, "telegram", method, p, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
     plugins.outbound(R, "telegram", method, p, out)
@@ -32,6 +47,9 @@ def upload(R, method, field, name, data, **p):
     sent = dict(p, **{field: {"name": name, "size": len(data)}})   # the file's name and size, never its bytes
     try:
         with urllib.request.urlopen(req, timeout=120, context=CTX) as r: out = json.load(r)
+    except urllib.error.HTTPError as e:
+        err, out = _refused(e)
+        plugins.outbound(R, "telegram", method, sent, out); raise err from None
     except Exception as e:
         plugins.outbound(R, "telegram", method, sent, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
     plugins.outbound(R, "telegram", method, sent, out)
@@ -254,7 +272,7 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
             if quote and n == 0: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
             if rich:
                 try: ids.append(_mid(R.messenger.call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(c)}), **extra))); continue
-                except Exception as e: print(f"sendRichMessage failed, falling back to HTML: {e}", file=sys.stderr, flush=True)
+                except Exception as e: print(f"sendRichMessage failed, falling back to HTML: {R.config.describe(e)}", file=sys.stderr, flush=True)
             ids += R.messenger.send_classic(chat, c, extra, pm, markdown=rich)
     for name, data in files:
         ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, **base)))

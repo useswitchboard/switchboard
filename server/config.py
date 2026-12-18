@@ -32,6 +32,15 @@ def describe(R, e):
     return R.config.redact(e)
 
 
+def unreachable(e):
+    """True when Telegram refused because this person can't get the bot's messages at all (they blocked it, deleted
+    their account, or never opened a chat with it), so sending again later fails the same way."""
+    import urllib.error
+    if not isinstance(e, urllib.error.HTTPError): return False
+    desc = (getattr(e, "description", "") or str(e)).lower()
+    return e.code == 403 or (e.code == 400 and any(s in desc for s in ("chat not found", "user not found", "user is deactivated")))
+
+
 def settings(state_dir, messenger, token="", whatsapp_keys=()):
     """One bot's settings (R.config): where its state lives, its messaging app ("telegram" or "whatsapp": the
     WhatsApp Agent Platform, one API key per agent chat) and its token or keys."""

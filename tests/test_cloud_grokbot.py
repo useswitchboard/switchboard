@@ -1,7 +1,7 @@
 """Switchboard Cloud with Grok Bot, offline: a bot created through the manager bot, Grok Bot's connector signing in
 (it registers Cursor's OAuth callback), the server-issued routine keys, and signed wakes to fake routine webhooks.
 Uses the fake Telegram API from test_cloud.py; never a real token."""
-import base64, hashlib, hmac, importlib.util, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
+import base64, hashlib, hmac, importlib.util, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
@@ -256,6 +256,23 @@ class TestCloudGrokBot(unittest.TestCase):
         sent = tg.by("3001", "reply")[n:]
         self.assertEqual(len(sent), 1); self.assertIn("https://cloud.test/setup.md", reply_text(sent[0]))
         self.assertEqual(sent[0]["chat_id"], "52"); self.assertIn("Messages wait", reply_text(sent[0])); self.assertIn("```", reply_text(sent[0]))
+        # Telegram's refusal says why, in the error and in the log; a refusal for good (the owner can't get the bot's
+        # messages) isn't asked again at every start, and one that may pass is
+        tg.refuse, tg.refuse_why = {"sendRichMessage", "sendMessage"}, "Bad Request: chat not found"
+        with self.assertRaises(urllib.error.HTTPError) as cm: t.R.messenger.call("sendMessage", chat_id="52", text="x")
+        self.assertIn("chat not found", str(cm.exception)); self.assertEqual(cm.exception.code, 400)
+        self.assertEqual(json.loads(cm.exception.read())["error_code"], 400)   # the body is still there for retry_after
+        self.assertTrue(t.R.config.unreachable(cm.exception))
+        with t.grok._edit() as g: g.pop("update_sent")
+        n = len(tg.calls); t.grok.start(); tried = len(tg.calls) - n
+        self.assertGreater(tried, 0); self.assertEqual(t.grok._load()["update_sent"], "unreachable")
+        n = len(tg.calls); t.grok.start(); self.assertEqual(len(tg.calls), n)   # not asked again
+        tg.refuse_why = "Bad Request: message is too long"   # not about the owner: tried again at the next start
+        with t.grok._edit() as g: g.pop("update_sent")
+        t.grok.start(); self.assertNotIn("update_sent", t.grok._load())
+        n = len(tg.calls); t.grok.start(); self.assertGreater(len(tg.calls), n)
+        tg.refuse = ()
+        t.grok.start(); self.assertIs(t.grok._load()["update_sent"], True)
         # its old routine can't read today's events: they wait, and go to the new routine once it's set up
         self.assertIsNot(t.R.events.EMIT_SINK, P.deliver)
         n = len(router.posts)

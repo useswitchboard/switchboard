@@ -35,8 +35,8 @@ class FakeH(BaseHTTPRequestHandler):
         with self.server.lock: self.server.calls.append((bot, method, p)); self.server.mid += 1; mid = self.server.mid
         res = True
         if method in getattr(self.server, "refuse", ()):   # a test makes Telegram turn this method down
-            wait = getattr(self.server, "retry_after", None)   # with a wait: a 429 (Too Many Requests); else a 400
-            out = json.dumps({"ok": False, "error_code": 429 if wait else 400, "description": "Too Many Requests" if wait else "Bad Request",
+            wait = getattr(self.server, "retry_after", None)   # with a wait: a 429 (Too Many Requests); else a 400 (refuse_why)
+            out = json.dumps({"ok": False, "error_code": 429 if wait else 400, "description": "Too Many Requests" if wait else getattr(self.server, "refuse_why", "Bad Request"),
                               **({"parameters": {"retry_after": wait}} if wait else {})}).encode()
             self.send_response(429 if wait else 400); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
         if method == "getManagedBotToken" and p["user_id"] in self.server.deleted:
