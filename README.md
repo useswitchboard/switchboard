@@ -40,8 +40,15 @@ It covers three cases:
 ```mermaid
 %%{init: {"flowchart": {"diagramPadding": 20}}}%%
 flowchart LR
-    people["👤 People"] <--> tg["💬 Telegram or WhatsApp"]
-    tg <--> relay["🎛️ Switchboard"]
+    people["👤 People"]
+    subgraph apps["💬 Messaging apps"]
+        direction TB
+        telegram["💬 Telegram"]
+        whatsapp["💬 WhatsApp"]
+    end
+    relay["🎛️ Switchboard"]
+    people <--> telegram & whatsapp
+    telegram & whatsapp <--> relay
     subgraph agents["🤖 AI agents"]
         direction TB
         claude["🤖 Claude Code Cloud"]
