@@ -28,7 +28,7 @@ import importlib, os, queue, sys, threading, time, traceback
 
 QUEUE_MAX = int(os.environ.get("CLOUD_PLUGINS_QUEUE", "10000"))
 RESERVED = ("/tg", "/tg-manager", "/mcp", "/muse", "/muse-bell", "/authorize", "/token", "/register", "/.well-known",
-            "/setup", "/claude", "/whatsapp", "/add", "/healthz", "/assets", "/_handover", "/grok-avatar", "/dot-avatar",
+            "/setup", "/claude", "/duet", "/whatsapp", "/add", "/healthz", "/assets", "/_handover", "/grok-avatar", "/dot-avatar",
             "/icon.png", "/favicon.ico")
 
 ACTIVE = False   # any plugin loaded: the hooks' one check

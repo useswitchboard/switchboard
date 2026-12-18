@@ -118,7 +118,7 @@ sequenceDiagram
     participant S as Switchboard
     P->>C: pastes the setup link
     C->>S: GET /setup.md
-    C->>P: "Add Switchboard to Claude" link
+    C->>P: "Install Switchboard Chat" link (the plugin)
     P->>S: Connect: signs in, picks Telegram or WhatsApp and the bot
     C->>P: environment card (MCP_TOOL_TIMEOUT)
     C->>S: router_setup {"session_id": get_session's id}
