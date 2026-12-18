@@ -112,6 +112,14 @@ class TestDuet(unittest.TestCase):
         self.assertIn("Nothing was sent", self.call(tok, "forward_worker_message", {"text": "REPLY -100999\nhi"}))   # a chat that never reached it
         self.assertIn("Nothing was sent", self.call(tok, "forward_worker_message", {"text": "hello"}))
         self.assertEqual(len([m for m in self.tg.by("4001", "reply") if "Switchboard update" in reply_text(m)]), 1)
+        # an owner who can't get the bot's messages isn't asked again at every start; a refusal that may pass is
+        self.tg.refuse, self.tg.refuse_why = {"sendRichMessage", "sendMessage"}, "Bad Request: chat not found"
+        os.remove(t.R.state.path("legacy_update.json")); t._legacy_update()
+        n = len(self.tg.calls); t._legacy_update(); self.assertEqual(len(self.tg.calls), n)
+        self.tg.refuse_why = "Bad Request: message is too long"
+        os.remove(t.R.state.path("legacy_update.json")); t._legacy_update()
+        n = len(self.tg.calls); t._legacy_update(); self.assertGreater(len(self.tg.calls), n)
+        self.tg.refuse = ()
 
     def test_the_waker_wakes_duet_once_per_batch_and_never_sees_messages(self):
         tok = self.login(); t = self.app.BOTS["4001"]

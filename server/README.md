@@ -63,7 +63,7 @@ A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>â
 | `api.` | Gets |
 |---|---|
 | `on_inbound(fn)` | `fn(bot_id, app, update)`: every update that reached a bot, as received (WhatsApp: `{"agent", "value"}` per change) |
-| `on_outbound(fn)` | `fn(bot_id, app, method, params, result)`: every API request a bot made, and its answer or `{"error"}`. Its fields only: never the URL, a token, a key or the webhook secret |
+| `on_outbound(fn)` | `fn(bot_id, app, method, params, result)`: every API request a bot made, and its answer: a refusal in Telegram's shape (`{"ok": false, "error_code", "description"}`, plus `"error"`), a request that got no answer as `{"error"}`. Its fields only: never the URL, a token, a key or the webhook secret |
 | `on_event(fn)` | `fn(bot_id, kind, data)`: `emitted` and `skipped` (a message delivered to the agent, or not), `tool` (name, platform, seconds, ok, and `chat` when the call names one), `wake` (a ChatGPT event POST and its status), `log` (a bot's log line) |
 | `route(prefix, fn)` | HTTP under `prefix` (like `/support/`), after every route of the server's own: `fn(req) -> (status, headers, body)` |
 | `bots()` | the running bots: `id`, `app`, `username`, `agent`, `owner`, `added` |

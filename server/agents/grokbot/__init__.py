@@ -112,7 +112,13 @@ class Grok:
             owner = self.t.owner()
             if not owner: return
             try: self.R.messenger.send(owner, UPDATE, claim_pending=False)
-            except Exception as e: self.t.log("grokbot: update DM failed:", type(e).__name__); return
+            except Exception as e:
+                if not self.R.config.unreachable(e):   # worth trying again at the next start
+                    self.t.log("grokbot: update DM failed:", self.R.config.describe(e)); return
+                # the owner can't get this bot's messages: asking again at every start fails the same way
+                self.t.log("grokbot: update DM failed for good, not asking again:", self.R.config.describe(e))
+                with _lock, self._edit() as w: w["update_sent"] = "unreachable"
+                return
             with _lock, self._edit() as w: w["update_sent"] = True
             self.t.log("grokbot: owner asked to set up again (one routine per bot)")
 

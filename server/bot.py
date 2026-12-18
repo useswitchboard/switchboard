@@ -724,8 +724,10 @@ class Bot:
             w["sent"] = int(time.time())
         try: R.messenger.send(owner, self.DUET_UPDATE, claim_pending=False)
         except Exception as e:
+            if R.config.unreachable(e):   # the owner can't get this bot's messages: asking again fails the same way
+                self.log("duet: update DM failed for good, not asking again:", self.describe(e)); return
             with R.state.editing(LEGACY_FILE) as w: w.pop("sent", None)
-            self.log("duet: update DM failed:", type(e).__name__); return
+            self.log("duet: update DM failed:", self.describe(e)); return
         self.log("duet: owner asked to set up again (set up before the waker)")
 
     def _ours(self, out):
