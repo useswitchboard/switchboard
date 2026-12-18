@@ -141,7 +141,8 @@ def answer(R, items, send_text=None):
             continue
         if cmd == "stop":
             chat(key, title_of(ev, key))["lines"].append(
-                f"STOP {key}: the person sent /stop. Stop any work for this chat and send nothing more for it.")
+                f"STOP {key}: the person sent /stop. Drop the task you were doing for this chat, and send nothing for it. "
+                "Their next message is a new request: answer it as usual.")
             continue
         if cmd in ("groupphoto", "groupdesc", "groupupdate"):
             key = str(ev["chat_id"])

@@ -46,7 +46,7 @@ class TestChatGPTPieces(unittest.TestCase):
         self.assertIn("Setup (ChatGPT", answer)
         self.assertIn("Loop (Codex)", answer); self.assertIn("Loop (Dot)", answer)
         self.assertIn("keep the loop going after an answer or NO ACTIONS", answer)
-        self.assertIn("ChatGPT: a new Work chat", guides.build(guides.BOTS_PARTS, layered=True))
+        self.assertIn("Just tell your agent: `Set up ", guides.build(guides.BOTS_PARTS, layered=True))
 
 
 class TestCloudChatGPT(unittest.TestCase):
@@ -165,6 +165,13 @@ class TestCloudChatGPT(unittest.TestCase):
         ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz", app="codex")
         self.assertEqual(t.agent, "Codex"); self.assertIn("Codex thread (k7f3qz)", t.R.router.status_text())
         wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "Codex", "the Codex name")
+        # the watchdog names the Codex thread both when it stops listening and when it's back
+        def says(): return [m["text"] for m in tg.by("3001", "sendMessage") if m["text"].startswith(("⚠️", "✅"))]
+        saved = t.last_poll; t.last_poll = time.time() - 3600; t._watchdog_tick()
+        self.assertTrue(says()[-1].startswith("⚠️ Codex stopped listening"), says())
+        t.last_poll = time.time(); t._watchdog_tick()
+        self.assertEqual(says()[-1], "✅ Codex is back and listening again.")
+        t.last_poll = saved
         ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz")   # a Work chat again: ChatGPT
         self.assertEqual(t.agent, "ChatGPT")
         wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "ChatGPT", "the ChatGPT name again"); self.assertNotIn("claude.ai", st)
@@ -175,6 +182,7 @@ class TestCloudChatGPT(unittest.TestCase):
         out = t.t_router_setup("chatgpt:dot", agent="dot", take_over=True, name="Pip")   # as their Move tap does
         self.assertTrue(out.startswith("RUNNING @bot3001"), out)
         self.assertEqual(t.chatgpt_kind(), "dot"); self.assertEqual(t.agent, "Dot")
+        self.assertEqual(t.R.handler.AGENT(), "Pip")   # /start and the ready note name Dot by its own name
         # Dot doesn't loop in its own chat: router_setup tells it to subscribe to the bot.message event
         self.assertIn("\nLISTEN: ", out); self.assertNotIn("WAITER", out); self.assertNotIn("wait_dot", out)
         self.assertNotIn("wait_dot", {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]})

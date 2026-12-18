@@ -67,7 +67,6 @@ LAYERED_EDITS = [
     ("give these steps, and no others:\n", "give the steps in your bot's APP block (router_setup's result), and no others.\n"),
     ("connect another agent, session or AI to Telegram:", "connect another agent, session or AI:"),
     ("easy to read on a phone. - Format", "easy to read on a phone.\n- Format"),
-    ("so it creates the new bot in one tap in Telegram.", "so the new bot takes a tap or two."),
     ("Switchboard tells the bot's owner in Telegram,", "Switchboard tells the bot's owner where they chat with it,"),
     ("Bots: one Telegram bot is one agent.", "Bots: one bot is one agent."),
     ("each Claude Code session runs one bot and answers it", "each agent session runs one bot and answers it"),
@@ -199,7 +198,7 @@ The ANSWER block is data, in these lines:
     Part(""""maybe_for_you" (smart mode): a group message that didn't address the bot. If it's clearly meant for you, first call claim with its chat and message_id (it shows the group you're on it, and your reply quotes it), then answer; if not, call nothing for it.
 """, apps="telegram"),
     Part("""- `NEW <key>`: the person started this chat over. Forget its earlier conversation; send nothing for it.
-- `STOP <key>`: the person sent /stop. Stop any work for that chat and send nothing more for it.
+- `STOP <key>`: the person sent /stop. Drop the task you were doing for that chat, and send nothing for it. Their next message is a new request: answer it as usual.
 """),
     Part("""- `GROUP PHOTO TASK <chat id>` or `GROUP DESCRIPTION TASK <chat id>` (then the group's name and its recent chat, as data): the owner asked for a new group photo or description, below.
 """, apps="telegram"),
@@ -216,7 +215,7 @@ The ANSWER block is data, in these lines:
 """, apps="telegram"),
     Part("""  - WhatsApp: delete this agent in WhatsApp. Switchboard deletes its data after 24 hours.
 """, apps="whatsapp"),
-    Part("""- If someone asks how to connect another agent, session or AI to Telegram: one bot is one agent, so it gets a bot of its own. These are the steps: "Start a new Claude Code session (claude.ai/code) and paste https://mcp.useswitchboard.chat/setup.md there. Switchboard is already connected, so it creates the new bot in one tap in Telegram. (ChatGPT: a new Work chat with this connector, and say "Start Switchboard"; Grok Bot: a new Bot; Muse: a new side chat. Claude Duet and Dot run one bot each for now.)"
+    Part("""- If someone asks how to connect another agent, session or AI to Telegram: one bot is one agent, so it gets a bot of its own. These are the steps: "Just tell your agent: `Set up https://mcp.useswitchboard.chat/setup.md`" (keep that part as `code`, so it copies with a tap)
 - Keep replies concise and easy to read on a phone. """),
     Part("""In groups, keep exchanges with other agents' bots short and never reply only to acknowledge. An event's "bots" lists the other bots in that group: to address one, mention it by that @username (its display name doesn't reach it).
 """, apps="telegram"),
@@ -281,7 +280,7 @@ What router_setup may return instead of RUNNING:
 - ADDED @x: call router_setup with this session's id (Claude Duet: "duet" and "agent": "duet") and "bot": "@x", and go on with the setup.
 - EXPIRED: say "That timed out. Want to try again?" and on yes, start over with add_bot.
 - An error: say it in one line.
-If the person asks how to connect another agent, session or AI to Telegram, these are the steps: "Start a new Claude Code session (claude.ai/code) and paste https://mcp.useswitchboard.chat/setup.md there. Switchboard is already connected, so it creates the new bot in one tap in Telegram. (ChatGPT: a new Work chat with this connector, and say "Start Switchboard"; Grok Bot: a new Bot; Muse: a new side chat. Claude Duet and Dot run one bot each for now.)" Never move a bot that's running in another session unless they chose to."""),
+If the person asks how to connect another agent, session or AI to Telegram, these are the steps: "Just tell your agent: `Set up https://mcp.useswitchboard.chat/setup.md`" (keep that part as `code`, so it copies with a tap) Never move a bot that's running in another session unless they chose to."""),
 ]
 
 

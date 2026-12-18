@@ -156,6 +156,13 @@ class Bot:
         """The watchdog's notice to the owner."""
         raise NotImplementedError
 
+    def _clear_activity(self):
+        """Stop every chat's typing indicator and Thinking… placeholder (the agent is gone, so none is true)."""
+        R = self.R
+        for key in os.listdir(R.config.TYP) if os.path.isdir(R.config.TYP) else []:
+            try: R.messenger.clear_activity(key)
+            except Exception: pass   # one chat failing (left, blocked…) never stops the others
+
     def session_title(self):
         """The title the bot's agent session gives itself."""
         return f"{guides.APP_NAMES.get(self.APP, 'Switchboard')} {self.handle()}"
@@ -238,6 +245,11 @@ class Bot:
         return f"@{self.username}" if self.username else self.id
 
     # ------------------------------------------------------------ the agent this bot answers to
+    def own_name(self):
+        """The agent's own name, if it gave one (name.txt: Dot's from its profile, a Muse's), else ""."""
+        try: return open(os.path.join(self.dir, "name.txt"), encoding="utf-8").readline().strip()
+        except OSError: return ""
+
     def apply_identity(self):
         """The agent gave its own name or picture (name.txt, avatar.png in the state dir): the bot takes them now."""
         with self.update_lock:
@@ -786,6 +798,7 @@ class Bot:
             self.log(f"watchdog: {who} missed a wake, owner alerted")
             return
         if down and r.get("down_alerted") != sid:
+            self._clear_activity()   # nothing is working on them now: no typing, and no "Still working…" over the alert
             try:
                 if self.duet():
                     self._owner_alert("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
@@ -803,7 +816,7 @@ class Bot:
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = True
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router down, owner alerted (once)")
         elif not down and r.get("back_pending") and self.seen():   # a real poll, not just a fresh start after a deploy
-            back = "Claude Duet" if self.duet() else (CHATGPT_KINDS.get(self.chatgpt_kind(), "ChatGPT") if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
+            back = "Claude Duet" if self.duet() else (self.chatgpt_name() if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
             try: self._owner_alert(f"✅ {back} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None)

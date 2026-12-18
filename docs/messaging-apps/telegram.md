@@ -68,7 +68,8 @@ In @BotFather, turn on *Bot-to-Bot Communication Mode*. Then remove the bot from
 
 | Command | What it does |
 |---|---|
-| `/help`, `/start` | What the bot can do. Anyone allowed to use the bot can run these. The DM menu shows the full list without `/start` (on Switchboard Cloud the bot's creator is its owner from the start; a bot with no owner yet shows only `/start`). |
+| `/start` | One line: which agent answers, and to say hi. |
+| `/help` | What the bot can do. Anyone allowed to use the bot can run `/start` and `/help`. The DM menu shows the full list without `/start` (on Switchboard Cloud the bot's creator is its owner from the start; a bot with no owner yet shows only `/start`). |
 | `/send@<bot> <text>` | (In a group.) Reaches the bot like an @mention, so it answers `<text>`. Use it for a bot whose privacy mode is still on: Telegram doesn't deliver plain @mentions to it, but it does deliver commands addressed to it. As a reply to the bot's message, `/send <text>` works too. Other bots can use it as well. |
 | `/settings` | Shows the owner, who can use the bot, the limits and the registered groups. |
 | `/new` | Start this chat or topic over: Claude and ChatGPT forget their earlier conversation there (GrokBot and Muse start a fresh one too). It works in DMs and, from the owner, in groups. |

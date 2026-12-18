@@ -467,7 +467,7 @@ def on_ready(t, told=()):
     who = AUTH.creator(t.id)
     if who: AUTH.step(who, f"{t.agent or 'agent'} set up, bot ready" + (", the bot told them" if str(who) in told else ""), t.id)
     if not who or not t.username or str(who) in told: return
-    AUTH.tell(who, f"🟢 @{t.username} is ready. {t.agent or 'Your agent'} is listening: say hi!", what="bot ready",
+    AUTH.tell(who, f"🟢 @{t.username} is ready. {t.own_name() or t.agent or 'Your agent'} is listening: say hi!", what="bot ready",
               reply_markup={"inline_keyboard": [[{"text": f"💬 Open @{t.username}", "url": f"https://t.me/{t.username}"}]]})
 
 

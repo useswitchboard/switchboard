@@ -266,6 +266,8 @@ def _run():
     code, _, _ = _post(f"{base}/tg/2001/{t1.webhook_path}", json.dumps(dm).encode(),
                        {"X-Telegram-Bot-Api-Secret-Token": t1.webhook_secret, "Content-Type": "application/json"})
     assert code == 200 and t1.owner() == "42" and t2.owner() == "43"
+    start = [m["text"] for m in tg.by("2001", "sendMessage") if m["chat_id"] == "42"][-1]
+    assert start == "🟢 Claude is listening: say hi!", start   # short, and names the agent
     hi = dict(dm, update_id=6, message=dict(dm["message"], message_id=2, text="hello"))
     _post(f"{base}/tg/2001/{t1.webhook_path}", json.dumps(hi).encode(),
           {"X-Telegram-Bot-Api-Secret-Token": t1.webhook_secret, "Content-Type": "application/json"})
@@ -336,8 +338,11 @@ def _run():
     def alerts(): return [m for m in tg.by("2001", "sendMessage") if m["chat_id"] == "42" and m["text"].startswith(("⚠️ Your Claude", "✅ Your Claude"))]
     saved_poll = t1.last_poll
     t1.last_poll = time.time() - 3600
+    t1.R.messenger.mark_typing("42")   # a DM the agent never answered: typing and Thinking… are up
+    assert os.listdir(t1.R.config.TYP)
     t1._watchdog_tick(); t1._watchdog_tick()
     assert [m["text"][:1] for m in alerts()] == ["⚠"]
+    assert not os.listdir(t1.R.config.TYP)   # cleared before the alert: no "Still working…" over it
     t1.watch = {"since": time.time()}   # as after a restart
     t1._watchdog_tick()
     assert len(alerts()) == 1

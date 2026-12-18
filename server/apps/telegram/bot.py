@@ -47,6 +47,7 @@ class TelegramBot(Bot):
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
         super().__init__(bot_id, state_dir, log)
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
+        self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
 
     def _load_relay(self, state_dir):
         return load_relay(self.id, self._token, state_dir)
@@ -221,7 +222,7 @@ class TelegramBot(Bot):
         creator = self.creator_fn()
         for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
             try:
-                self.R.messenger.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {DUET if self.duet() else (self.agent or 'Your agent')} is listening: say hi!")
+                self.R.messenger.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {self.R.handler.AGENT() or 'Your agent'} is listening: say hi!")
                 told.add(str(chat)); self.log(f"ready notice to {chat}: sent")
             except Exception as e:   # mostly "bot can't initiate conversation": they never started it (the manager tells them)
                 self.log(f"ready notice to {chat} failed: {_tg_error(e)}")

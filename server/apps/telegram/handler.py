@@ -79,6 +79,11 @@ HELP_TEXT = """**Hi! I'm an AI assistant on Telegram.**
 - /groupphoto, /groupdesc: just one of the two
 - /help: this message"""
 
+
+def start_text(agent):
+    """/start: one short line naming the agent (/help lists the commands)."""
+    return f"🟢 {agent or 'Your agent'} is listening: say hi!"
+
 def owner_command(R, m, text):
     """Owner-only DM commands handled by the relay itself. Returns True if handled."""
     cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
@@ -136,7 +141,7 @@ def owner_command(R, m, text):
         if ctx: ev["context"] = ctx
         R.events.emit(ev, {}); R.handler.send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
     if cmd in ("/help", "/start"):
-        R.handler.send(m["chat"]["id"], HELP_TEXT); return True
+        R.handler.send(m["chat"]["id"], HELP_TEXT if cmd == "/help" else start_text(R.handler.AGENT())); return True
     if cmd == "/settings":
         a = R.access.load()
         R.handler.send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
@@ -630,7 +635,8 @@ def per_bot(R):
     return {
         "BOT": (R.bot_username or "").lower().lstrip("@"),   # the bot's @username: from getMe (init_bot) when not given
         "WELCOMED": {},   # chat id -> [(chat, message_id)] of the join notices sent this run (removed if the join was a migration)
-        "CLAIMER": lambda: None,   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
+        "CLAIMER": lambda: None,
+        "AGENT": lambda: None,   # the agent's name for /start ("Codex", "Claude Duet"…): Switchboard Cloud sets it   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
         "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration
         "COMMANDS_WAIT": [0.0],   # until when Telegram asked us not to send command menus (a 429's retry_after)
         "COMMANDS_PENDING": [True],   # the whole menu (the groups' too) isn't all set yet: the cloud's 30-second loop sends it again

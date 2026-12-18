@@ -112,7 +112,8 @@ def command(R, agent, msg, text, name):
     if not cmd: return False
     R.messenger.mark_read(agent, msg["id"])
     if cmd in ("/help", "/start"):
-        R.handler.say(agent, HELP_TEXT); return True
+        R.handler.say(agent, HELP_TEXT if cmd == "/help" else
+                      f"🟢 {R.handler.AGENT() or 'Your agent'} is listening: say hi!"); return True
     if cmd in GROUP_ONLY:
         R.handler.say(agent, f"{cmd} isn't available on WhatsApp: agents here have no groups."); return True
     if cmd in ("/new", "/stop", "/status"):
@@ -246,4 +247,4 @@ def loop(R, key, n, status, stop=None, accepted=None):
 
 def per_bot(R):
     """INTERCEPT: the cloud's hook for a message before it becomes an event (Switchboard Cloud sets it), or None."""
-    return {"INTERCEPT": None}
+    return {"INTERCEPT": None, "AGENT": lambda: None}   # AGENT: the agent's name for /start

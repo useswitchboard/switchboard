@@ -40,6 +40,7 @@ class WhatsAppBot(Bot):
         super().__init__(tid, state_dir, log)
         self.Wa, self.H = self.R.messenger, self.R.handler
         self.H.INTERCEPT = self._intercept
+        self.H.AGENT = lambda: self.own_name() or self.agent   # named in the /start reply
         self.on_code = None      # set by the app: (tenant, agent, user, code) -> agent name if a sign-in took it, else None
         self.on_code_check = None   # set by the app: (tenant, code) -> (agent name, app host) of that sign-in, else None
         self._confirm = {}       # agent -> (code, when): a sign-in code it got, waiting for the owner's "yes"
@@ -223,7 +224,7 @@ class WhatsAppBot(Bot):
         self.log("agent set up: ready")
         chats = set(self.waiting) or ({st.owner_chat()} - {""})
         for chat in chats:
-            try: self.H.say(chat, f"🟢 I'm ready. {self.agent or 'Your agent'} is listening: say hi!")
+            try: self.H.say(chat, f"🟢 I'm ready. {self.H.AGENT() or 'Your agent'} is listening: say hi!")
             except Exception: self.log("ready notice failed:", traceback.format_exc(limit=2))
         self.waiting.clear()
         if self.on_ready:
