@@ -15,7 +15,7 @@
                                With CLOUD_LIST_TOKEN as the Bearer token it only initializes and lists Claude's tools.
 * Muse (server/agents/muse/__init__.py), which has no MCP:  POST /muse/<command>  the Muse's SB commands (take, send …), with the
   OAuth token of a Muse connection;  GET /muse-bell/<bell>/<lane>  its hooks' wake-or-not;  GET /muse/sb  its client.
-  Its setup is the last section of /setup.md, the page every agent reads.
+  Its setup is /setup-muse.md, which /setup.md (the page every agent reads) links Muse to.
 * OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /token.   GET /healthz.   GET and HEAD /icon.png, /favicon.ico: the connector icon.
 * POST /_handover              a deploy's new server asking this one to save its state and stop (see take_over).
 * WhatsApp (server/apps/whatsapp/onboard.py, server/apps/whatsapp/bot.py): GET /whatsapp is the page where a user pastes their agent's key;
@@ -91,7 +91,7 @@ MUSE_SB = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "agents"
 
 
 def muse_prompt():
-    """The Muse's setup steps (server/agents/muse/prompts/cloud_setup.md), for this server: the last section of /setup.md. Its
+    """The Muse's setup steps (server/agents/muse/prompts/cloud_setup.md), for this server: the page /setup-muse.md. Its
     worker prompt is server/agents/muse/prompts/worker.md, with SB as the cloud's own client (~/switchboard-cloud/sb)."""
     return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=urllib.parse.urlsplit(PUBLIC).hostname or "")
 
@@ -727,8 +727,12 @@ class H(BaseHTTPRequestHandler):
             text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
                 "{{DUET_ADD_LINK}}", f"{PUBLIC}/duet").replace(
                 "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC)
-            text = text.replace("{{MUSE_SETUP}}", muse_prompt())
             analytics.setup_fetched(self.headers, query, "short")
+            return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
+        if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other
+            # agents reading /setup.md never take Muse's script and hooks for steps of their own)
+            text = "# Switchboard setup for Muse (Meta's agent)\n\n" + muse_prompt()
+            analytics.setup_fetched(self.headers, query, "muse")
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/muse/sb": return self._send(200, MUSE_SB, "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         parts = path.split("/")

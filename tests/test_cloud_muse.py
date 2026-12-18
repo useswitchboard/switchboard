@@ -99,15 +99,16 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(_post(f"{base}/mcp", b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
                                {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})[0], 403)
 
-        # Muse's setup is the last section of /setup.md, the link every agent gets; there's no separate page
+        # /setup.md, the link every agent gets, sends Muse to /setup-muse.md: its script and hooks stay off the shared page
         setup = urllib.request.urlopen(f"{base}/setup.md").read().decode()
-        self.assertIn("**Muse** (Meta's agent): no connector. Go to the Muse section at the end.", setup)
-        prompt = setup.split("## Muse: set it up with your hooks", 1)[1]
+        self.assertIn("**Muse** (Meta's agent): no connector. Fetch https://cloud.test/setup-muse.md and follow it.", setup)
+        for muse_only in ("curl", "hooks.add", "You are my Muse", "Their own words"): self.assertNotIn(muse_only, setup)
+        prompt = urllib.request.urlopen(f"{base}/setup-muse.md").read().decode()
         self.assertIn("SB cloud https://cloud.test", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
-        self.assertTrue(setup.rstrip().endswith(prompt.rstrip()))   # the worker prompt runs "to the end of this message"
+        self.assertTrue(prompt.rstrip().endswith("SB group-desc <chat_id>  with the text as stdin, then send the group one line: the new description is set, or the error."))   # the worker prompt runs "to the end of this message"
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{base}{gone}")
-        self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertIn("You are my Muse", prompt); self.assertNotIn("{{", setup)
+        self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertIn("You are my Muse", prompt); self.assertNotIn("{{", setup + prompt)
         self.assertIn("SB means  ~/switchboard-cloud/sb BOT", prompt); self.assertIn("1. Run  SB take . It prints", prompt); self.assertNotIn("~/switchboard/cloud/muse/sb", prompt)
         self.assertNotIn("POLLER DOWN", prompt); self.assertIn("   - NOTHING: you're done.", prompt)
         self.assertEqual(urllib.request.urlopen(f"{base}/muse/sb").read(), open(CLI, "rb").read())
