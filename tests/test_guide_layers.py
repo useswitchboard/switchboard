@@ -204,11 +204,11 @@ class TestLayeredConnector(unittest.TestCase):
         import urllib.request
         short = urllib.request.urlopen(f"{self.h.base}/setup.md").read().decode()
         self.assertNotIn("{{", short); self.assertIn("`https://cloud.test/mcp`", short); self.assertIn("(https://cloud.test/claude)", short)
-        head = short.split("## Muse: set it up with your hooks")[0]
+        head = short
         self.assertLess(len(head.splitlines()), 45)
         self.assertNotIn("MCP_TOOL_TIMEOUT", head)   # the environment card is in router_setup's result now
         for sid in ('"session_id": "duet", "agent": "duet"', '"dot"', "get_session"): self.assertIn(sid, head)
-        self.assertIn("SB cloud https://cloud.test", short)   # Muse's prompt still runs to the end of the page
+        self.assertNotIn("SB cloud", short)   # Muse's steps are a page of their own: /setup-muse.md
         self.assertNotIn("<!--", short)   # the files' notes for editors are never served
 
     def test_setup_page_from_agent_files(self):
@@ -222,7 +222,7 @@ class TestLayeredConnector(unittest.TestCase):
         hosts = [a for a in setup_page.AGENTS if "CONNECTORS" in setup_page.parts(a)]
         self.assertEqual(hosts, ["claude", "duet", "chatgpt", "grokbot"])   # the agents with their own connector line
         self.assertNotIn("{{AGENTS}}", page); self.assertNotIn("{{CONNECTORS}}", page); self.assertNotIn("{{PAGES}}", page)
-        self.assertTrue(page.rstrip().endswith("{{MUSE_SETUP}}"))
+        self.assertNotIn("Muse:", page.split("## Rules", 1)[1])   # Muse's steps are /setup-muse.md, not this page
 
     def test_environment_card_moves_to_router_setup(self):
         out = self.h.call(self.tok, "router_setup", {"session_id": "session_A"})

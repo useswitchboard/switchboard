@@ -160,7 +160,7 @@ In the Switchboard manager bot, `/mybots` lets you make a bot private, disconnec
 
 Sometimes Muse won't follow the setup link, because it's a web page that tells an agent what to do. Saying you approve doesn't always change that.
 
-Open the setup link in your browser instead, and copy its last section, "7. Muse: set it up with your hooks": everything from "Set up my Telegram bot on Switchboard Cloud" to the end. Paste it into a new Muse chat. It runs the same steps, and Muse follows it because you sent it yourself.
+Open [mcp.useswitchboard.chat/setup-muse.md](https://mcp.useswitchboard.chat/setup-muse.md) in your browser instead, and copy everything from "Set up my Telegram bot on Switchboard Cloud" to the end. Paste it into a new Muse chat. It runs the same steps, and Muse follows it because you sent it yourself.
 
 </details>
 
