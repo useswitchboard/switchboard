@@ -1,7 +1,7 @@
 """Switchboard Cloud on WhatsApp, offline, against the fake Agent Platform API (tests/fake_whatsapp.py): a user pastes
 their agent's key, says hi, signs Claude in with a code sent to the agent, and talks to it; then a rotated key, a
 second agent, and a restart that opens the sealed keys again."""
-import base64, hashlib, json, os, re, secrets, shutil, tempfile, threading, time, unittest, urllib.parse, urllib.request
+import base64, hashlib, json, os, re, secrets, shutil, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer
 
 from fake_whatsapp import FakeWhatsApp
@@ -24,7 +24,10 @@ class TestCloudWhatsApp(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "WHATSAPP_"))}
         env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=self.dir,
                    CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
-                   WHATSAPP_API_BASE=self.wa.base, CLOUD_KEY_SECRET="test-secret-" + "x" * 32, CLOUD_WA_CONFLICT_RETRY="1", RELAY_TIME_SCALE="0.05")
+                   WHATSAPP_API_BASE=self.wa.base, CLOUD_KEY_SECRET="test-secret-" + "x" * 32, CLOUD_WA_CONFLICT_RETRY="1", RELAY_TIME_SCALE="0.05",
+                   CLOUD_PLUGINS="fake_plugin")   # every WhatsApp test runs with a plugin on: it must change nothing
+        import fake_plugin
+        for x in (fake_plugin.INBOUND, fake_plugin.OUTBOUND, fake_plugin.EVENTS): x.clear()
         os.environ.clear(); os.environ.update(env)
         self.app = load_app("cloud_app_whatsapp")
         os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
@@ -102,7 +105,11 @@ class TestCloudWhatsApp(unittest.TestCase):
         time.sleep(0.3); wa.say(key, "hi")
         self.assertEqual(wait(lambda: self.status(page) if self.status(page) != "waiting" else None), "connected")
         t = app.BOTS["wa777"]
-        from cloud import persist
+        # a WhatsApp agent has no Telegram webhook: /tg/ for it is a plain 404
+        try: urllib.request.urlopen(urllib.request.Request(f"{self.base}/tg/wa777/x", b"{}", {"Content-Type": "application/json"}))
+        except urllib.error.HTTPError as e: self.assertEqual(e.code, 404)
+        else: self.fail("/tg/ answered for a WhatsApp agent")
+        from server.storage import persist
         self.assertEqual(persist._stores["bot:wa777"]["dir"], t.dir)   # saved to the database, so a restart keeps it
         self.assertTrue(self.said(key, "/setup.md"))
         self.assertEqual(t.owner(), wa.keys[key].user)
@@ -119,13 +126,13 @@ class TestCloudWhatsApp(unittest.TestCase):
 
         # 3. the session sets up: "ready" in the chat; a message reaches it in an ANSWER block; replies are WhatsApp-formatted
         out = self.tool(token, "router_setup", session_id="session_router")
-        self.assertTrue(out.startswith("RUNNING "), out); self.assertTrue(out.endswith('\nTITLE "WhatsApp Ann"'), out)
+        self.assertTrue(out.startswith("RUNNING "), out); self.assertIn('\nTITLE "WhatsApp Ann"\n', out); self.assertIn("\nAPP whatsapp: ", out)
         # no Telegram to choose in: another session is asked in Claude, and take_over is the person's choice there
         self.assertTrue(self.tool(token, "router_setup", session_id="session_other").startswith("LIVE_ELSEWHERE "))
         self.assertTrue(self.said(key, "🟢 I'm ready"))
         wa.say(key, "build me a site")
         out = self.tool(token, "next_events", wait_s=10)
-        self.assertTrue(out.startswith("ANSWER\nCHAT 777 "), out); self.assertIn("build me a site", out)
+        self.assertTrue(out.startswith("APP whatsapp: ") and "\nANSWER\nCHAT 777 " in out, out); self.assertIn("build me a site", out)
         self.assertFalse(any("Starting a new session" in x for x in self.texts(key)))
         self.tool(token, "send", chat="777", text="**Done**")
         self.assertTrue(wait(lambda: self.texts(key)[-1] == "*Done*"))
@@ -149,7 +156,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.assertEqual(app._wa_agents()["888"], "wa888"); self.assertEqual(app.BOTS["wa888"].keys, [key2])
 
         # 6. after a restart the sealed keys open again; with another secret they don't
-        from cloud.wa_bot import load_keys
+        from server.apps.whatsapp.bot import load_keys
         self.assertEqual(load_keys(t.dir), [new])
         os.environ["CLOUD_KEY_SECRET"] = "another-secret-" + "y" * 32
         self.assertEqual(load_keys(t.dir), [])
@@ -197,24 +204,32 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.assertNotIn("Telegram", ev["data"]["summary"])
         self.assertIn("KIWI-3", tool("next_events", bot=handle))
 
+        # the plugin saw it all: the update in, the API requests out (never the key), the wake's POST and its status
+        import fake_plugin
+        self.assertTrue(wait(lambda: any(a == "whatsapp" and b == "wa778" and "KIWI-3" in json.dumps(u) for b, a, u in fake_plugin.INBOUND)))
+        self.assertTrue(any(a == "whatsapp" and b == "wa778" and p.get("path") for b, a, m, p, r in fake_plugin.OUTBOUND))
+        self.assertTrue(wait(lambda: any(k == "wake" and d["status"] == 200 for b, k, d in fake_plugin.EVENTS if b == "wa778")))
+        self.assertTrue(wait(lambda: any(k == "tool" and d["name"] == "next_events" for b, k, d in fake_plugin.EVENTS)))
+        self.assertNotIn(key, json.dumps([fake_plugin.INBOUND, fake_plugin.OUTBOUND, fake_plugin.EVENTS], default=str))
+
     def test_deleted_agents_are_forgotten(self):
         """A key WhatsApp keeps rejecting (its agent deleted) is dropped after the grace period, and its tenant, left with
         no key, is forgotten with all its data, like a deleted Telegram bot."""
-        from cloud import wa_bot
+        from server.apps.whatsapp import bot as whatsapp_bot
         app, wa = self.app, self.wa
         key = wa.agent(777, name="Ann"); self.connect(key)
         t = app.BOTS["wa777"]
 
         # nothing rejected: nothing goes, however late it is
-        app.forget_gone(time.time() + 10 * wa_bot.FORGET_AFTER_S)
+        app.forget_gone(time.time() + 10 * whatsapp_bot.FORGET_AFTER_S)
         self.assertEqual(t.keys, [key])
 
         # agent 777 deleted: its key is rejected and kept through the grace period, then the tenant is forgotten
         wa.rotate(key)
         self.assertTrue(wait(lambda: t.H.key_state(t.Wa.key_id(key)).get("rejected_at"), timeout=10))
-        app.forget_gone(time.time() + wa_bot.FORGET_AFTER_S - 60)
+        app.forget_gone(time.time() + whatsapp_bot.FORGET_AFTER_S - 60)
         self.assertIn(key, t.keys); self.assertIn("wa777", app.BOTS)
-        app.forget_gone(time.time() + wa_bot.FORGET_AFTER_S + 1)
+        app.forget_gone(time.time() + whatsapp_bot.FORGET_AFTER_S + 1)
         self.assertNotIn("wa777", app.BOTS)
         self.assertFalse(os.path.exists(t.dir))
         self.assertEqual(app._wa_agents(), {})
@@ -223,7 +238,7 @@ class TestCloudWhatsApp(unittest.TestCase):
 
     def test_a_key_accepted_again_is_kept(self):
         """WhatsApp rejects a key once, then takes it again after a restart: it is no longer dropped after the grace period."""
-        from cloud import wa_bot
+        from server.apps.whatsapp import bot as whatsapp_bot
         app, wa = self.app, self.wa
         key = wa.agent(777, name="Ann"); self.connect(key)
         t = app.BOTS["wa777"]; kid = t.Wa.key_id(key)
@@ -232,7 +247,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         wait(lambda: not t.loops.get(kid) or not t.loops[kid].is_alive() or None, timeout=5)
         t._start_loop(key)   # what a restart does
         self.assertTrue(wait(lambda: not t.H.key_state(kid).get("rejected_at") or None, timeout=10))
-        app.forget_gone(time.time() + wa_bot.FORGET_AFTER_S + 1)
+        app.forget_gone(time.time() + whatsapp_bot.FORGET_AFTER_S + 1)
         self.assertEqual(t.keys, [key])
         self.assertIn("wa777", app.BOTS)
 

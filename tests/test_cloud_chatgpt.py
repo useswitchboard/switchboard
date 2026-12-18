@@ -12,7 +12,8 @@ from test_cloud_grokbot import call, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from cloud import bots, guides  # noqa: E402
+from server.account import bots
+from server.connector import guides  # noqa: E402
 
 CHATGPT_CB = "https://chatgpt.com/connector/oauth/TLp7SMa5DhYK"
 CODEX_UA, DOT_UA = "openai-mcp/1.0.0 (Codex)", "openai-mcp/1.0.0"   # a Work chat's MCP client, and Dot's
@@ -38,13 +39,14 @@ class TestChatGPTPieces(unittest.TestCase):
     def test_a_chatgpt_grant_is_chatgpts_agent(self):
         self.assertEqual(bots.agent_of_grant({"platform": "chatgpt"}), "ChatGPT")
         self.assertEqual(bots.agent_of_grant({"platform": "claude"}), "Claude")
-        self.assertEqual(bots.agent_of_grant({}), "Claude")
+        self.assertIsNone(bots.agent_of_grant({}))   # no agent is the default
 
     def test_the_guide_tells_chatgpt_to_keep_its_loop_in_the_turn(self):
-        self.assertIn("Setup (ChatGPT", guides.ANSWER)
-        self.assertIn("Loop (Codex)", guides.ANSWER); self.assertIn("Loop (Dot)", guides.ANSWER)
-        self.assertIn("keep the loop going after an answer or NO ACTIONS", guides.ANSWER)
-        self.assertIn("ChatGPT: a new Work chat", guides.BOTS)
+        answer = guides.build(guides.ANSWER_PARTS, layered=True)   # next_events' guide when the agent isn't known
+        self.assertIn("Setup (ChatGPT", answer)
+        self.assertIn("Loop (Codex)", answer); self.assertIn("Loop (Dot)", answer)
+        self.assertIn("keep the loop going after an answer or NO ACTIONS", answer)
+        self.assertIn("Just tell your agent: `Set up ", guides.build(guides.BOTS_PARTS, layered=True))
 
 
 class TestCloudChatGPT(unittest.TestCase):
@@ -115,11 +117,25 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertIn("If you are ChatGPT", init)
         names = {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]}
         self.assertTrue({"router_setup", "next_events", "send", "bots", "add_bot"} <= names, names)
+        # ChatGPT lists the tools once, at sign-in (a plain User-Agent from the Plugins page, "(Codex)" from a Codex
+        # thread), and every chat on the connector keeps that list: it holds every ChatGPT chat's loop either way
+        def guide(ua):
+            code, _, body = _post(f"{base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(),
+                                  {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": ua})
+            text = body.decode()
+            msg = json.loads(text if text.startswith("{") else [l for l in text.splitlines() if l.startswith("data: ")][-1][6:])
+            return next(x for x in msg["result"]["tools"] if x["name"] == "next_events")["description"]
+        plain, codex = guide(DOT_UA), guide(CODEX_UA)
+        for loop in ("Loop (Codex)", "Loop (Dot)", "Setup (ChatGPT"): self.assertIn(loop, plain)
+        self.assertEqual(codex, plain)
+        for other in ("Loop (Claude Code)", "CHECK_TIMEOUT:", "get_session and router_setup again"):
+            self.assertNotIn(other, plain)   # no Claude ways, and ChatGPT's own wording
 
         # a chat sets the bot up with the id it made up: no session title, and its session is a ChatGPT chat's
         out, err = ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz", name="Not Codex")
         self.assertFalse(err, out)
-        head, listen = out.split("\n")
+        head, listen = out.split("\n")[:2]
+        self.assertIn("\nAPP telegram: ", out)   # then the bot's app
         self.assertEqual(head, "RUNNING @bot3001")
         # a Codex chat subscribes to the bot's messages, with the prompt that fetches them: no loop holds its turn
         self.assertTrue(listen.startswith("LISTEN: this connector has an event, bot.message."), listen)
@@ -149,6 +165,13 @@ class TestCloudChatGPT(unittest.TestCase):
         ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz", app="codex")
         self.assertEqual(t.agent, "Codex"); self.assertIn("Codex thread (k7f3qz)", t.R.router.status_text())
         wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "Codex", "the Codex name")
+        # the watchdog names the Codex thread both when it stops listening and when it's back
+        def says(): return [m["text"] for m in tg.by("3001", "sendMessage") if m["text"].startswith(("⚠️", "✅"))]
+        saved = t.last_poll; t.last_poll = time.time() - 3600; t._watchdog_tick()
+        self.assertTrue(says()[-1].startswith("⚠️ Codex stopped listening"), says())
+        t.last_poll = time.time(); t._watchdog_tick()
+        self.assertEqual(says()[-1], "✅ Codex is back and listening again.")
+        t.last_poll = saved
         ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz")   # a Work chat again: ChatGPT
         self.assertEqual(t.agent, "ChatGPT")
         wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "ChatGPT", "the ChatGPT name again"); self.assertNotIn("claude.ai", st)
@@ -159,6 +182,7 @@ class TestCloudChatGPT(unittest.TestCase):
         out = t.t_router_setup("chatgpt:dot", agent="dot", take_over=True, name="Pip")   # as their Move tap does
         self.assertTrue(out.startswith("RUNNING @bot3001"), out)
         self.assertEqual(t.chatgpt_kind(), "dot"); self.assertEqual(t.agent, "Dot")
+        self.assertEqual(t.R.handler.AGENT(), "Pip")   # /start and the ready note name Dot by its own name
         # Dot doesn't loop in its own chat: router_setup tells it to subscribe to the bot.message event
         self.assertIn("\nLISTEN: ", out); self.assertNotIn("WAITER", out); self.assertNotIn("wait_dot", out)
         self.assertNotIn("wait_dot", {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]})
@@ -169,7 +193,7 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertLess(out.index("\nPICTURE "), out.index("\nLISTEN: "))
         url = re.search(r"'(https://cloud\.test/dot-avatar/3001/[^']+)'", line).group(1)
         path = url[len("https://cloud.test"):]
-        from relay import avatar as A
+        from server.agents import avatar as A
         png = A._png(4, 4, [[200, 200, 0] * 4] * 4)
         photos = len(tg.by("3001", "setMyProfilePhoto"))
         code, _, body = _post(base + path, png, {"Content-Type": "application/octet-stream"})
@@ -180,7 +204,7 @@ class TestCloudChatGPT(unittest.TestCase):
 
         # or its profile picture's URL in router_setup: fetched from OpenAI's image host only, once per URL
         out = t.t_router_setup("chatgpt:dot", agent="dot", picture="https://evil.example/p.png")
-        self.assertIn("PICTURE (not set: the URL must be https on persistent.oaistatic.com)", out)
+        self.assertIn("PICTURE (not set: the URL must be https on persistent.oaistatic.com, not https://evil.example)", out)
         got = []
         class R:
             def __init__(s, d): s.d = d
@@ -242,18 +266,33 @@ class TestCloudChatGPT(unittest.TestCase):
         url, secret, sid, msg_id, body, ev = [x for x in posts if x[5].get("name") == "bot.message"][0]
         self.assertEqual((url, sid, msg_id, ev["data"]["bot"]), ("https://8.8.8.8/hook", r["id"], ev["eventId"], "@bot3001"))
         self.assertIn("FIG-9", ev["data"]["preview"]); self.assertIsNone(ev["cursor"])
-        from cloud import events as E   # Standard Webhooks: HMAC-SHA256 of "<id>.<ts>.<body>" with the key after whsec_
+        from server.connector import mcp_events as E   # Standard Webhooks: HMAC-SHA256 of "<id>.<ts>.<body>" with the key after whsec_
         mac = _h.new(base64.b64decode(sec[6:]), f"{msg_id}.123.".encode() + body, hashlib.sha256).digest()
         self.assertEqual(E.sign(sec, msg_id, "123", body), "v1," + base64.b64encode(mac).decode())
         # Dot wasn't woken (best effort): the owner hears so, once for this wake
         def missed(): return [m for m in tg.by("3001", "sendMessage") if "didn't pick up new messages" in m["text"]]
         t._watchdog_tick(); self.assertEqual(missed(), [])   # not yet
-        t.wake_at -= sys.modules[type(t).__module__].DOT_MISSED_S + 1
+        t.wake_at -= sys.modules["server.bot"].DOT_MISSED_S + 1
         t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])
         out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
         self.assertIn("FIG-9", out); self.assertNotIn("NOT_SUBSCRIBED", out)
         t._watchdog_tick(); self.assertEqual(len(missed()), 1)   # fetched: nothing more to say
+        # a new batch is held with its own wake's time already set, so a watchdog looking in between never pairs it
+        # with the last wake's (stale) time: that once alerted a second before the event even went out
+        t.wake_at -= sys.modules["server.bot"].DOT_MISSED_S + 1
+        ages, real, batch = [], t.inbox_lock, ["held text"]
+        class Spy:   # inbox_lock: how old wake_at is each time the held batch is read or written
+            def __enter__(s): ages.append(time.time() - t.wake_at); return real.__enter__()
+            def __exit__(s, *a): return real.__exit__(*a)
+        with mock.patch.object(t, "_take_batch", lambda: batch.pop() if batch else None), \
+                mock.patch.object(app.EVENTS, "fire", lambda *a: None):
+            t.inbox_lock = Spy()
+            try: t.event_tick()
+            finally: t.inbox_lock = real
+        self.assertLess(ages[-1], 1)   # written: wake_at was already this wake's
+        t._watchdog_tick(); self.assertEqual(len(missed()), 1)
+        t._held_answer(take=True)
         self.assertGreater(t.seen(), time.time() - 30)   # the event tick counts as listening (the watchdog stays quiet)
         n = len(posts); time.sleep(2); self.assertEqual(len(posts), n)   # fetched: not sent again
         self.assertEqual(_mcp(base, tok, "events/unsubscribe", {k: sub[k] for k in ("name", "arguments")} |

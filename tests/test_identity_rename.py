@@ -1,10 +1,9 @@
-"""A rename Telegram turns down for now (429) is kept and set once its wait is over (relay/identity.py)."""
+"""A rename Telegram turns down for now (429) is kept and set once its wait is over (server/apps/identity.py)."""
 import io, json, os, sys, tempfile, time, unittest, urllib.error
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-os.environ.setdefault("RELAY_STATE_DIR", tempfile.mkdtemp())
-from relay import identity
+from server.relay import Relay  # noqa: E402
 
 
 def too_many(wait):
@@ -18,7 +17,8 @@ class TestRename(unittest.TestCase):
             calls.append((method, p)); r = answers.pop(0)
             if r: raise r
         a = {}
-        with mock.patch.object(identity, "call", call), mock.patch.object(identity, "save", lambda a: None):
+        R = Relay(tempfile.mkdtemp(), "telegram", "1:x"); identity = R.identity
+        with mock.patch.object(identity, "call", call), mock.patch.object(R.access, "save", lambda a: None):
             self.assertFalse(identity._set_name(a, "Arik"))
             self.assertEqual(a["name_pending"][0], "Arik"); self.assertNotIn("name_set", a)
             self.assertFalse(identity.retry_name(a)); self.assertEqual(len(calls), 1)   # still waiting: no call
@@ -29,6 +29,7 @@ class TestRename(unittest.TestCase):
 
     def test_other_errors_go_up(self):
         def call(method, **p): raise urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(b"{}"))
+        identity = Relay(tempfile.mkdtemp(), "telegram", "1:x").identity
         with mock.patch.object(identity, "call", call):
             with self.assertRaises(urllib.error.HTTPError): identity._set_name({}, "Arik")
 

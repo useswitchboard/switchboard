@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Tests only: platforms/claude/run/wait.py as a command line, the way the cloud's next_events uses it (cloud/bot.py):
+"""Tests only: server/agents/claude/wait.py as a command line, the way the cloud's next_events uses it (server/bot.py):
 waits for new inbox.jsonl lines, then prints an ANSWER block, NO ACTIONS or ROUTER_NOT_SET_UP.
 RELAY_WAIT_POLL_SECS (default 5) and RELAY_WAIT_MAX_SECS (default 7000) set how often it looks and how long it waits.
 """
-import importlib.util, os, sys, time
+import os, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-spec = importlib.util.spec_from_file_location("wait", os.path.join(ROOT, "platforms", "claude", "run", "wait.py"))
-W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
+from server.agents.claude import wait  # noqa: E402
+from server.connector import router  # noqa: E402
+from server.relay import Relay  # noqa: E402
+
+W = Relay.from_env().add("wait", wait)   # the bot in RELAY_STATE_DIR, as the cloud's next_events reads it
 
 
 def main():
@@ -23,7 +26,7 @@ def main():
             items = W.items_for(new)
             try:
                 text = W.output(items)
-            except W.router.NotSetUp:
+            except router.NotSetUp:
                 print("ROUTER_NOT_SET_UP"); return 0   # events stay unread, so nothing is lost
             open(W.DONE, "w").write(str(n))
             if text:

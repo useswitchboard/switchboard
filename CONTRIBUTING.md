@@ -11,7 +11,7 @@ Thanks for wanting to help! Bug fixes, docs, ideas and new agent platforms are a
 
 ## Adding a new agent platform
 
-Switchboard is hosted: every bot runs on Switchboard Cloud ([cloud/ARCHITECTURE.md](cloud/ARCHITECTURE.md)). A new platform is a small adapter in the cloud, on the shared relay. [platforms/README.md](platforms/README.md) walks through it: sign-in, how events reach your agent, sessions per conversation, replies, identity, and the prompts and docs each platform needs. Open a [new platform issue](https://github.com/useswitchboard/switchboard/issues/new?template=new_platform.yml) to say you're working on one.
+Switchboard is hosted: every bot runs on Switchboard Cloud ([server/ARCHITECTURE.md](server/ARCHITECTURE.md)). A new platform is a small adapter in the cloud, on the shared relay. [server/agents/README.md](server/agents/README.md) walks through it: sign-in, how events reach your agent, sessions per conversation, replies, identity, and the prompts and docs each platform needs. Open a [new platform issue](https://github.com/useswitchboard/switchboard/issues/new?template=new_platform.yml) to say you're working on one.
 
 ## Running the tests
 
@@ -29,7 +29,7 @@ CI runs the same tests on Python 3.10 to 3.13 on each pull request.
 ## Pull requests
 
 - Keep each PR focused on one change. PRs are squash-merged, so the PR title becomes the commit message.
-- Update the docs when behaviour or setup changes: the README, [docs/REFERENCE.md](docs/REFERENCE.md), [cloud/ARCHITECTURE.md](cloud/ARCHITECTURE.md), the setup page [cloud/SETUP.md](cloud/SETUP.md), or the platform's `ARCHITECTURE.md`.
+- Update the docs when behaviour or setup changes: the README, [docs/messaging-apps/](docs/messaging-apps) and [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the platform's `ARCHITECTURE.md`.
 - Keep the relay dependency-free.
 - **Never** put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots.
 

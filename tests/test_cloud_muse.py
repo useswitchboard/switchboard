@@ -1,5 +1,5 @@
 """Switchboard Cloud with Muse, offline: a Muse connection signing in with OAuth (dynamic registration, resource
-<cloud>/muse) and creating its bot through the manager bot, then the real `SB` (platforms/muse/run/cli.py) in cloud
+<cloud>/muse) and creating its bot through the manager bot, then the real `SB` (server/agents/muse/cli.py) in cloud
 mode: hooks that ask the bell, take, send, files, status.
 Uses the fake Telegram API from test_cloud.py; never a real token."""
 import base64, hashlib, json, os, secrets, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_cloud import MGR, FakeTG, _post, load_app  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CLI = os.path.join(ROOT, "cloud", "muse_sb.py")   # the Muse-side SB the cloud serves at /muse/sb
+CLI = os.path.join(ROOT, "server", "agents", "muse", "sb.py")   # the Muse-side SB the cloud serves at /muse/sb
 MUSE_CB = "https://muse.example/oauth/callback"   # whatever Muse registers: the resource, not the host, marks it
 
 
@@ -37,9 +37,9 @@ class TestCloudMuse(unittest.TestCase):
         app = load_app("cloud_app_muse_test")
         os.makedirs(app.CLOUD_DIR, exist_ok=True)
         app.boot()
-        slow = app.Bot._privacy_off   # the setup after the webhook takes seconds in Telegram: as long here
-        app.Bot._privacy_off = lambda t: (time.sleep(1.5), slow(t))[1]
-        self.addCleanup(setattr, app.Bot, "_privacy_off", slow)
+        slow = app.TelegramBot._privacy_off   # the setup after the webhook takes seconds in Telegram: as long here
+        app.TelegramBot._privacy_off = lambda t: (time.sleep(1.5), slow(t))[1]
+        self.addCleanup(setattr, app.TelegramBot, "_privacy_off", slow)
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_address[1]}"
         mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
@@ -99,16 +99,16 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(_post(f"{base}/mcp", b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
                                {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})[0], 403)
 
-        # Muse's setup is section 7 of /setup.md, the link Claude and Grok Bot get; there's no separate page
+        # Muse's setup is the last section of /setup.md, the link every agent gets; there's no separate page
         setup = urllib.request.urlopen(f"{base}/setup.md").read().decode()
-        self.assertIn("**Muse** (Meta's agent): Muse doesn't use a connector. Go to section 7.", setup)
-        prompt = setup.split("## 7. Muse: set it up with your hooks", 1)[1]
+        self.assertIn("**Muse** (Meta's agent): no connector. Go to the Muse section at the end.", setup)
+        prompt = setup.split("## Muse: set it up with your hooks", 1)[1]
         self.assertIn("SB cloud https://cloud.test", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
         self.assertTrue(setup.rstrip().endswith(prompt.rstrip()))   # the worker prompt runs "to the end of this message"
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{base}{gone}")
         self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertIn("You are my Muse", prompt); self.assertNotIn("{{", setup)
-        self.assertIn("SB means  ~/switchboard-cloud/sb BOT", prompt); self.assertIn("1. Run  SB take . It prints", prompt); self.assertNotIn("~/switchboard/platforms/muse/run/sb", prompt)
+        self.assertIn("SB means  ~/switchboard-cloud/sb BOT", prompt); self.assertIn("1. Run  SB take . It prints", prompt); self.assertNotIn("~/switchboard/cloud/muse/sb", prompt)
         self.assertNotIn("POLLER DOWN", prompt); self.assertIn("   - NOTHING: you're done.", prompt)
         self.assertEqual(urllib.request.urlopen(f"{base}/muse/sb").read(), open(CLI, "rb").read())
 
@@ -193,7 +193,7 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(hook(), 'SILENT worker busy {"waiting": 1}')
         code, out, err = sb("send", "52", stdin="**Hi Ann**\n\nYes!")
         self.assertTrue(out.startswith("sent"), (out, err))
-        self.assertTrue(any(p.get("chat_id") == "52" for p in tg.by("3001", "sendRichMessage") + tg.by("3001", "sendMessage")))
+        self.assertTrue(any(p.get("chat_id") == "52" for p in tg.by("3001", "reply") + tg.by("3001", "sendMessage")))
         code, out, err = sb("take", "switchboard-1")   # a worker set up before one lane per bot still works
         self.assertIn('"you there?"', out); self.assertIn("HISTORY", out); self.assertIn("Hi Ann", out)
         self.assertEqual(sb("@bot3001", "take")[1], "NOTHING")
@@ -201,8 +201,8 @@ class TestCloudMuse(unittest.TestCase):
 
         # another Muse chat gets a bot of its own, in one tap: no sign-in again
         code, out, err = sb("new-bot")
-        self.assertTrue(out.startswith("CREATE "), (out, err))
-        req = json.loads(out[7:]); self.assertIn("t.me/newbot/", req["link"])
+        self.assertTrue(out.startswith("ADD "), (out, err))
+        req = json.loads(out[4:]); self.assertIn("https://cloud.test/add?r=", req["link"])
 
         # files go up in the request
         f = os.path.join(home, "note.txt"); open(f, "w").write("hi")
@@ -210,7 +210,7 @@ class TestCloudMuse(unittest.TestCase):
         self.assertTrue(out.startswith("sent"), (out, err))
         # files someone sent come down in the response, saved under ~/switchboard/files
         src = os.path.join(tempfile.mkdtemp(), "file-abc.pdf"); open(src, "wb").write(b"%PDF-1.4 hello")
-        t.R.telegram.fetch_by_id = lambda fid, *a: src
+        t.R.messenger.fetch_by_id = lambda fid, *a: src
         code, out, err = sb("fetch-file", "BQACAgIAAxkBAAI")
         self.assertEqual((code, out), (0, os.path.join(home, "files", "file-abc.pdf")), err)
         self.assertEqual(open(out, "rb").read(), b"%PDF-1.4 hello")

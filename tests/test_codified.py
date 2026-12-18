@@ -3,14 +3,23 @@ what next_events hands the bot's session, the state files, wait.py, the doctor, 
 Never uses a real token.
 """
 import ast, glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
-from unittest import mock
 
-from fake_telegram import ROOT, FakeTelegram, clean_env
+from fake_telegram import ROOT, FakeTelegram, clean_env, reply_text
 
 sys.path.insert(0, ROOT)
-from relay import config, format as fmt, prompts, router, state  # noqa: E402
+from server.apps import format as fmt
+from server.connector import prompts
+from server.storage import state  # noqa: E402
+from server.relay import Relay  # noqa: E402
 
 WAIT = os.path.join(ROOT, "tests", "harness", "wait.py")
+# the relay's modules: a bot's messaging, routing and state (not the service around it), and the agents' run files
+RELAY_FILES = [os.path.join(ROOT, "server", p) for p in (
+    "relay.py", "config.py", "apps/access.py", "apps/events.py", "apps/replies.py", "apps/format.py", "apps/identity.py",
+    "apps/share.py", "apps/telegram/api.py", "apps/telegram/handler.py", "apps/whatsapp/api.py", "apps/whatsapp/handler.py",
+    "apps/whatsapp/format.py", "agents/avatar.py", "connector/tools.py", "connector/router.py", "connector/history.py",
+    "connector/prompts.py", "storage/state.py", "agents/claude/wait.py", "agents/grokbot/sink.py", "agents/muse/sink.py",
+    "agents/muse/spool.py", "agents/muse/cli.py")]
 # scripts in a user's own clone from before Switchboard was hosted only: the Muse setup stops that old poller
 LEGACY_PATHS = {"platforms/muse/run/stop.sh"}
 OWNER, GROUP = 111, -1009
@@ -26,11 +35,11 @@ def ev(**kw):
 
 
 class TempState(unittest.TestCase):
-    """A private state dir for in-process tests (relay.state reads config.STATE on every call)."""
+    """A private state dir for in-process tests: a bot of its own (server/relay.py), whose parts the tests use."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        p = mock.patch.object(config, "STATE", self.dir); p.start(); self.addCleanup(p.stop)
+        self.R = Relay(self.dir, "telegram", "1:test")
         self.addCleanup(shutil.rmtree, self.dir, True)
         json.dump({"owner": str(OWNER), "allowFrom": [str(OWNER)]}, open(os.path.join(self.dir, "access.json"), "w"))
 
@@ -80,8 +89,8 @@ class TestFormat(unittest.TestCase):
 # ---------------------------------------------------------------- prompt templates
 
 def all_templates():
-    names = [os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(ROOT, "relay", "templates", "*.md"))]
-    for p in glob.glob(os.path.join(ROOT, "platforms", "*", "prompts", "*.md")):
+    names = [os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(ROOT, "server", "connector", "templates", "*.md"))]
+    for p in glob.glob(os.path.join(ROOT, "server", "agents", "*", "prompts", "*.md")):
         names.append(p.split(os.sep)[-3] + "/" + os.path.splitext(os.path.basename(p))[0])
     return sorted(names)
 
@@ -103,32 +112,32 @@ class TestPrompts(unittest.TestCase):
                 self.assertTrue(text.strip())
 
     def test_one_prompt_serves_both_messengers(self):
-        from unittest import mock
         self.assertEqual(glob.glob(os.path.join(ROOT, "**", "*_whatsapp.md"), recursive=True), [])   # no per-messenger twins
-        self.assertNotIn("MESSENGER", prompts.variables("grokbot/cloud_routine"))
+        self.assertNotIn("MESSENGER", prompts.variables("grokbot/cloud_routine", "telegram"))
+        self.assertIn("MESSENGER", prompts.variables("grokbot/cloud_routine"))   # no app named: the template needs it, no default
         for messenger, name in (("telegram", "Telegram"), ("whatsapp", "WhatsApp")):
-            with self.subTest(messenger), mock.patch.object(config, "MESSENGER", messenger):
+            with self.subTest(messenger):
                 for t in ("grokbot/cloud_routine", "grokbot/cloud_setup"):
-                    first = prompts.render(t, **{v: f"<{v}>" for v in prompts.variables(t)}).splitlines()[0]
+                    first = prompts.render(t, messenger, **{v: f"<{v}>" for v in prompts.variables(t, messenger)}).splitlines()[0]
                     self.assertIn(name, first, t)   # the agent knows its messenger, for the format rules' WhatsApp line
 
     def test_missing_variables_are_an_error(self):
         with self.assertRaises(KeyError): prompts.render("grokbot/cloud_routine")
 
     def test_cli_prints_and_lists_variables(self):
-        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "relay", "prompts.py"), "grokbot/cloud_routine", "--vars"],
-                           capture_output=True, text=True, timeout=20)
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "server", "connector", "prompts.py"), "grokbot/cloud_routine", "--vars"],
+                           capture_output=True, text=True, timeout=20, env=dict(os.environ, RELAY_MESSENGER="telegram"))
         self.assertEqual(r.stdout.split(), ["BOT", "SETUP"])
-        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "relay", "prompts.py"), "grokbot/cloud_routine", "BOT=@bot_s1", "SETUP=https://x.test/setup.md"],
-                           capture_output=True, text=True, timeout=20)
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "server", "connector", "prompts.py"), "grokbot/cloud_routine", "BOT=@bot_s1", "SETUP=https://x.test/setup.md"],
+                           capture_output=True, text=True, timeout=20, env=dict(os.environ, RELAY_MESSENGER="telegram"))
         self.assertIn("@bot_s1", r.stdout)
 
     def test_prompts_name_only_commands_and_tools_that_exist(self):
         """A prompt that runs a script names a file in the repo; one that calls a router tool names a real tool."""
-        tools = set(re.findall(r'"name": "(\w+)"', read("relay", "server.py")))
+        tools = set(re.findall(r'"name": "(\w+)"', read("server", "connector", "tools.py")))
         for name in all_templates():
             text = prompts.source(name)
-            for path in re.findall(r"(?:/workspace/switchboard/|~/switchboard/|\s)((?:relay|platforms)/[\w/]+\.(?:py|sh))", text):
+            for path in re.findall(r"(?:/workspace/switchboard/|~/switchboard/|\s)((?:relay|platforms|cloud)/[\w/]+\.(?:py|sh))", text):
                 if path in LEGACY_PATHS: continue
                 self.assertTrue(os.path.exists(os.path.join(ROOT, path)), f"{name}: {path}")
             for tool in re.findall(r"telegram-relay (?:tool )?(\w+)", text):
@@ -148,12 +157,12 @@ class TestDocsMatchCode(unittest.TestCase):
 
     def code_env_vars(self):
         found = set()
-        for path in glob.glob(os.path.join(ROOT, "relay", "*.py")) + glob.glob(os.path.join(ROOT, "platforms", "*", "run", "*.*")):
+        for path in RELAY_FILES:
             found |= set(re.findall(r"\b((?:RELAY|TELEGRAM|WHATSAPP)_[A-Z0-9_]+)\b", open(path, encoding="utf-8").read()))
         return found - self.NOT_ENV
 
     def doc_env_vars(self):
-        ref = read("docs", "REFERENCE.md")
+        ref = read("server", "README.md")
         table = ref[ref.index("## Environment variables"):]
         table = table[:table.index("\n## ", 5)]
         return set(re.findall(r"`((?:RELAY|TELEGRAM|WHATSAPP)_[A-Z0-9_]+)`", "\n".join(l.split("|")[1] for l in table.splitlines() if l.startswith("| `"))))
@@ -165,13 +174,13 @@ class TestDocsMatchCode(unittest.TestCase):
         self.assertEqual(self.doc_env_vars() - self.code_env_vars(), set())
 
     def test_command_table_matches_the_menus(self):
-        ref = read("docs", "REFERENCE.md")
-        table = ref[ref.index("## Commands"):ref.index("## Repo layout")]
+        ref = read("docs", "messaging-apps", "telegram.md")
+        table = ref[ref.index("## Commands"):ref.index("## Group photo and description")]
         documented = set(re.findall(r"`/(\w+)", table))
-        menu = set(re.findall(r'"command": "(\w+)", "description"', read("relay", "handler.py")))
+        menu = set(re.findall(r'"command": "(\w+)", "description"', read("server", "apps", "telegram", "handler.py")))
         self.assertGreater(len(menu), 8)
         self.assertEqual(menu - documented, set())
-        handler = read("relay", "handler.py")
+        handler = read("server", "apps", "telegram", "handler.py")
         for cmd in documented:
             self.assertRegex(handler, rf'["/]{cmd}\b', f"/{cmd} is documented but the handler doesn't know it")
 
@@ -180,28 +189,29 @@ class TestStateFiles(unittest.TestCase):
     """Every path the relay keeps in its state dir (the repo by default) is git-ignored and documented, so a new
     one never shows up as an uncommitted change (cloud sessions re-prompt the agent for those) or goes unmentioned."""
     PATTERNS = (   # group 1: the name; group 2: "/" when it's a folder
-        r"\{(?:config\.)?STATE\}/([\w.\-]+)(/?)",                              # f"{STATE}/typing/{chat}", f"{STATE}/offset"
-        r"os\.path\.join\((?:config\.)?(?:STATE|D),\s*[\"']([\w.\-]+)()[\"']",  # os.path.join(STATE, "avatar.png")
+        r"\{(?:R\.config\.STATE|STATE|state_dir)\}/([\w.\-]+)(/?)",               # f"{R.config.STATE}/typing/{chat}"
+        r"os\.path\.join\((?:R\.config\.STATE|STATE|D),\s*[\"']([\w.\-]+)()[\"']",  # os.path.join(R.config.STATE, "avatar.png")
         r"\"\$D\"?/([\w.\-]+)(/?)",                                            # shell: "$D/relay.log", "$D"/direct/*
     )
 
     def code_paths(self):
-        """{name or dir/} for every state path written or read in relay/ and platforms/*/run/, found in the code."""
+        """{name or dir/} for every state path written or read in the relay's modules (RELAY_FILES), found in the code."""
         found, sources = {}, []
-        files = glob.glob(os.path.join(ROOT, "relay", "*.py")) + glob.glob(os.path.join(ROOT, "platforms", "*", "run", "*.*"))
+        files = RELAY_FILES
         for p in files:
             src = open(p, encoding="utf-8").read()
             hits = [m.groups() for pat in self.PATTERNS for m in re.finditer(pat, src)]
             # wait.py: (os.path.join(D, n) for n in ("inbox.jsonl", "done", "sizecheck"))
             for m in re.finditer(r"os\.path\.join\((?:config\.)?(?:STATE|D), (\w+)\) for \1 in \(([^)]*)\)", src):
                 hits += [(n, "") for n in re.findall(r"\"([^\"]+)\"", m.group(2))]
-            if re.search(r'os\.path\.join\(state_dir\(\), "muse"', src): hits.append(("muse", "/"))   # Muse's spool
+            if re.search(r'os\.path\.join\(R\.spool\.state_dir\(\), "muse"', src): hits.append(("muse", "/"))   # Muse's spool
             for name, slash in hits:
                 found[name] = found.get(name, "") or slash
             sources.append(src)
-        # an alias such as config.TYP = f"{STATE}/typing" is a folder when the code uses f"{TYP}/..." or makedirs(TYP)
-        for alias, name in (a for s in sources for a in re.findall(r"^(\w+) = f\"\{STATE\}/([\w.\-]+)\"$", s, re.M)):
-            if any(re.search(rf"\{{{alias}\}}/|makedirs\({alias}\b", s) for s in sources): found[name] = "/"
+        # a per-bot alias such as "TYP": f"{state_dir}/typing" is a folder when the code uses f"{R.config.TYP}/..." or
+        # makedirs(R.config.TYP)
+        for alias, name in (a for s in sources for a in re.findall(r"\"(\w+)\": f\"\{(?:R\.config\.STATE|state_dir)\}/([\w.\-]+)\"", s)):
+            if any(re.search(rf"\{{R\.\w+\.{alias}\}}/|makedirs\(R\.\w+\.{alias}\b", s) for s in sources): found[name] = "/"
         # relay.state's helpers: path() / read_json() / write_json() / editing() take a name (a literal or one of
         # state's constants); path(os.path.join(NAME, ...)) is a folder of files
         def value(node):
@@ -239,11 +249,11 @@ class TestStateFiles(unittest.TestCase):
         self.assertEqual([p for p, probe in zip(paths, probes) if probe not in ignored], [], "add these to .gitignore")
 
     def test_every_state_path_is_documented(self):
-        ref = read("docs", "REFERENCE.md")
+        ref = read("server", "README.md")
         line = next(l for l in ref.splitlines() if l.startswith("The runtime state lives in the repo folder"))
         documented = set(re.findall(r"`([\w.\-]+/?)`", line)) - {"RELAY_STATE_DIR"}
         code = {p for p in self.code_paths() if not p.endswith(".tmp")}   # temp files of atomic writes (*.tmp)
-        self.assertEqual(sorted(code - documented), [], "add these to the state-file sentence in docs/REFERENCE.md")
+        self.assertEqual(sorted(code - documented), [], "add these to the state-file sentence in server/README.md")
         self.assertEqual(sorted(documented - code), [], "documented, but the code doesn't use them")
 
 
@@ -252,113 +262,122 @@ class TestStateFiles(unittest.TestCase):
 class TestRouter(TempState):
     def setUp(self):
         super().setUp()
-        router.setup("session_R")
+        self.R.router.setup("session_R")
 
     def test_not_set_up(self):
-        os.remove(state.path("router.json"))
-        with self.assertRaises(router.NotSetUp): router.answer([ev(chat_id=OWNER, text="hi")])
+        os.remove(self.R.state.path("router.json"))
+        with self.assertRaises(self.R.router.NotSetUp): self.R.router.answer([ev(chat_id=OWNER, text="hi")])
 
     def test_setup_records_the_session_and_points_known_chats_at_it(self):
-        state.set_route("-1009", "session_old", "Team")
-        router.setup("session_S")
-        self.assertEqual(state.route("-1009"), {"id": "session_S", "name": "Team"})
-        self.assertEqual(router.config_()["session_id"], "session_S"); self.assertFalse(router.duet())
-        router.setup("duet", duet=True)
-        self.assertTrue(router.duet())
-        json.dump({"session_id": "duet", "solo": True}, open(state.path("router.json"), "w"))   # Duet, from before
-        self.assertTrue(router.duet())
+        self.R.state.set_route("-1009", "session_old", "Team")
+        self.R.router.setup("session_S")
+        self.assertEqual(self.R.state.route("-1009"), {"id": "session_S", "name": "Team"})
+        self.assertEqual(self.R.router.config_()["session_id"], "session_S"); self.assertFalse(self.R.router.duet())
+        self.R.router.setup("duet", duet=True)
+        self.assertTrue(self.R.router.duet())
+        json.dump({"session_id": "duet", "solo": True}, open(self.R.state.path("router.json"), "w"))   # Duet, from before
+        self.assertTrue(self.R.router.duet())
 
     def test_events_come_back_per_chat_with_their_history(self):
-        out = router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="hi"), ev(chat_id=GROUP, group="Team", text="yo"),
+        out = self.R.router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="hi"), ev(chat_id=GROUP, group="Team", text="yo"),
                              ev(chat_id=OWNER, **{"from": "Ann"}, text="there")])
         self.assertTrue(out.startswith('ANSWER\nCHAT 111 "Ann" OWNER\n'), out)   # data only: the rules are in next_events' description
         self.assertIn('CHAT 111 "Ann" OWNER\nEVENT {"chat_id": 111, "from": "Ann", "text": "hi"}\nEVENT {"chat_id": 111, "from": "Ann", "text": "there"}', out)
         self.assertIn('CHAT -1009 "Team"\nEVENT', out)   # a group is not the owner's chat, even with the owner in it
         self.assertNotIn("\nHISTORY ", out)   # nothing earlier yet
-        self.assertEqual(state.route("111"), {"id": "session_R", "name": "Ann"})   # so the session may answer it
-        again = router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="again")])
+        self.assertEqual(self.R.state.route("111"), {"id": "session_R", "name": "Ann"})   # so the session may answer it
+        again = self.R.router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="again")])
         self.assertIn('HISTORY [{"from": "Ann", "text": "hi"}, {"from": "Ann", "text": "there"}]', again)
 
     def test_topics_have_their_own_key(self):
-        out = router.answer([ev(chat_id=GROUP, thread_id=7, group="Team", topic="Ideas", text="x")])
+        out = self.R.router.answer([ev(chat_id=GROUP, thread_id=7, group="Team", topic="Ideas", text="x")])
         self.assertIn('CHAT -1009:7 "Team / Ideas"', out)
 
     def test_replies_join_the_history_and_new_starts_the_chat_over(self):
-        router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="2+2?")])
-        router.remember_reply("111", "4")
-        out = router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="double it")])
+        self.R.router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="2+2?")])
+        self.R.router.remember_reply("111", "4")
+        out = self.R.router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="double it")])
         self.assertIn('HISTORY [{"from": "Ann", "text": "2+2?"}, {"from": "you", "text": "4"}]', out)
-        out = router.answer([ev(chat_id=OWNER, command="new")])
+        out = self.R.router.answer([ev(chat_id=OWNER, command="new")])
         self.assertIn("NEW 111: the person started this chat over", out)
-        self.assertNotIn("\nHISTORY ", router.answer([ev(chat_id=OWNER, text="hi")]))
+        self.assertNotIn("\nHISTORY ", self.R.router.answer([ev(chat_id=OWNER, text="hi")]))
 
     def test_commands_and_group_events(self):
         sent = []
-        out = router.answer([ev(chat_id=GROUP, command="status"), ev(chat_id=GROUP, command="stop")],
+        out = self.R.router.answer([ev(chat_id=GROUP, command="status"), ev(chat_id=GROUP, command="stop")],
                             send_text=lambda k, t: sent.append((k, t)))
-        self.assertEqual(sent, [("-1009", router.status_text())])
+        self.assertEqual(sent, [("-1009", self.R.router.status_text())])
         self.assertIn("One Claude session answers every chat", sent[0][1]); self.assertIn("claude.ai/code/session_R", sent[0][1])
         self.assertIn("STOP -1009:", out)
-        self.assertIsNone(router.answer([ev(group_added=GROUP, group="Team")]))   # nothing to answer yet
-        self.assertEqual(state.route("-1009")["id"], "session_R")
-        self.assertIsNone(router.answer([ev(group_removed=GROUP, group="Team")]))
-        self.assertIsNone(state.route("-1009"))
-        self.assertIsNone(router.answer([ev(owner_claimed=OWNER), ev(group_migrated="-1001009", old_chat_id=GROUP)]))
+        self.assertIsNone(self.R.router.answer([ev(group_added=GROUP, group="Team")]))   # nothing to answer yet
+        self.assertEqual(self.R.state.route("-1009")["id"], "session_R")
+        self.assertIsNone(self.R.router.answer([ev(group_removed=GROUP, group="Team")]))
+        self.assertIsNone(self.R.state.route("-1009"))
+        self.assertIsNone(self.R.router.answer([ev(owner_claimed=OWNER), ev(group_migrated="-1001009", old_chat_id=GROUP)]))
 
     def test_group_tasks_go_to_the_group_itself(self):
-        out = router.answer([ev(chat_id=GROUP, thread_id=3, group="Team", command="groupupdate", context=["Ann: hi"])])
+        out = self.R.router.answer([ev(chat_id=GROUP, thread_id=3, group="Team", command="groupupdate", context=["Ann: hi"])])
         self.assertIn('CHAT -1009 "Team"', out)
         self.assertIn("GROUP PHOTO TASK -1009\ngroup: Team\nrecent chat:\n- Ann: hi", out)
         self.assertIn("GROUP DESCRIPTION TASK -1009", out)
 
     def test_smart_mode_messages_are_shown_but_not_remembered(self):
-        out = router.answer([ev(chat_id=GROUP, group="Team", text="lunch?", maybe_for_you=True)])
+        out = self.R.router.answer([ev(chat_id=GROUP, group="Team", text="lunch?", maybe_for_you=True)])
         self.assertIn('"maybe_for_you": true', out)
-        from relay import history
-        self.assertEqual(history.recent("-1009"), [])
+        self.assertEqual(self.R.history.recent("-1009"), [])
 
     def test_only_chats_that_reached_the_bot_can_be_answered(self):
-        with self.assertRaises(ValueError): router.check_target("-77")
-        with self.assertRaises(ValueError): router.check_target("../x")
-        router.answer([ev(chat_id=GROUP, group="Team", text="yo")])
-        self.assertEqual(router.check_target("-1009:5"), "-1009:5")   # a topic of a group that wrote
+        with self.assertRaises(ValueError): self.R.router.check_target("-77")
+        with self.assertRaises(ValueError): self.R.router.check_target("../x")
+        self.R.router.answer([ev(chat_id=GROUP, group="Team", text="yo")])
+        self.assertEqual(self.R.router.check_target("-1009:5"), "-1009:5")   # a topic of a group that wrote
 
 
 # ---------------------------------------------------------------- state files
 
+class TestSnapshotKeys(unittest.TestCase):
+    def test_the_service_snapshot_key_stays_cloud(self):
+        """Postgres holds the sign-ins and the bot list under the key "cloud" (each bot's under "bot:<id>"): renaming it
+        would boot without them, so it stays "cloud" whatever the folders are called."""
+        app = read("server", "app.py")
+        keys = re.findall(r'persist\.(?:save|save_now|restore)\((?:[^,()]+,\s*)?(f?"[^"]*")', app)
+        self.assertIn('"cloud"', keys)
+        self.assertEqual([k for k in keys if k != '"cloud"' and not k.startswith('f"bot:')], [])
+
+
 class TestState(TempState):
     def test_routes_round_trip_and_legacy_values(self):
-        json.dump({"111": "session_old", "-5": {"session_id": "s2", "title": "G"}}, open(state.path("routes.json"), "w"))
-        self.assertEqual(state.routes(), {"111": {"id": "session_old", "name": ""}, "-5": {"id": "s2", "name": "G"}})
-        state.set_route("-5:3", "s3", "G / t")
-        self.assertEqual(state.keys_for("s2"), ["-5"]); self.assertEqual(sorted(state.drop_chat_routes("-5")), ["-5", "-5:3"])
-        self.assertEqual(oct(os.stat(state.path("routes.json")).st_mode & 0o777), "0o600")
+        json.dump({"111": "session_old", "-5": {"session_id": "s2", "title": "G"}}, open(self.R.state.path("routes.json"), "w"))
+        self.assertEqual(self.R.state.routes(), {"111": {"id": "session_old", "name": ""}, "-5": {"id": "s2", "name": "G"}})
+        self.R.state.set_route("-5:3", "s3", "G / t")
+        self.assertEqual(self.R.state.keys_for("s2"), ["-5"]); self.assertEqual(sorted(self.R.state.drop_chat_routes("-5")), ["-5", "-5:3"])
+        self.assertEqual(oct(os.stat(self.R.state.path("routes.json")).st_mode & 0o777), "0o600")
 
     def test_a_broken_file_is_never_overwritten(self):
-        open(state.path("routes.json"), "w").write("{not json")
-        with self.assertRaises(state.StateError): state.set_route("111", "s", "x")
-        self.assertEqual(open(state.path("routes.json")).read(), "{not json")
+        open(self.R.state.path("routes.json"), "w").write("{not json")
+        with self.assertRaises(self.R.state.StateError): self.R.state.set_route("111", "s", "x")
+        self.assertEqual(open(self.R.state.path("routes.json")).read(), "{not json")
 
     def test_bad_keys_and_urls_are_refused(self):
         for bad in ("abc", "1:2:3", ""):
-            with self.assertRaises(ValueError): state.set_route(bad, "s", "x")
+            with self.assertRaises(ValueError): self.R.state.set_route(bad, "s", "x")
 
     def test_migrate_chat_moves_routes_once(self):
-        state.set_route("-4001", "session_G", "Team"); state.set_route("-4001:3", "session_T", "Team / t")
-        state.set_route("-1004001", "session_N", "Team"); state.set_route("111", "session_A", "Ann")
-        rec = state.migrate_chat(-4001, -1004001)
+        self.R.state.set_route("-4001", "session_G", "Team"); self.R.state.set_route("-4001:3", "session_T", "Team / t")
+        self.R.state.set_route("-1004001", "session_N", "Team"); self.R.state.set_route("111", "session_A", "Ann")
+        rec = self.R.state.migrate_chat(-4001, -1004001)
         self.assertEqual(rec, {"to": "-1004001", "announced": False, "replaced": ["session_N"]})   # the old group's worker wins
-        self.assertEqual(state.routes(), {"-1004001": {"id": "session_G", "name": "Team"}, "-1004001:3": {"id": "session_T", "name": "Team / t"},
+        self.assertEqual(self.R.state.routes(), {"-1004001": {"id": "session_G", "name": "Team"}, "-1004001:3": {"id": "session_T", "name": "Team / t"},
                                           "111": {"id": "session_A", "name": "Ann"}})
-        before = open(state.path("routes.json")).read()
-        self.assertEqual(state.migrate_chat("-4001", "-1004001"), rec)   # the second service message: nothing changes
-        self.assertEqual(open(state.path("routes.json")).read(), before)
-        self.assertEqual((state.migrated_to("-4001"), state.migrated_from("-1004001")), ("-1004001", "-4001"))
-        self.assertEqual((state.resolve("-4001"), state.resolve("-4001:3"), state.resolve("111")), ("-1004001", "-1004001:3", "111"))
-        self.assertEqual(router.check_target("-4001"), "-1004001")
-        state.mark_migration_announced("-4001"); self.assertTrue(json.load(open(state.path("migrated.json")))["-4001"]["announced"])
-        state.forget_chat("-1004001")
-        self.assertEqual((state.migrated_to("-4001"), state.resolve("-4001")), (None, "-4001"))
+        before = open(self.R.state.path("routes.json")).read()
+        self.assertEqual(self.R.state.migrate_chat("-4001", "-1004001"), rec)   # the second service message: nothing changes
+        self.assertEqual(open(self.R.state.path("routes.json")).read(), before)
+        self.assertEqual((self.R.state.migrated_to("-4001"), self.R.state.migrated_from("-1004001")), ("-1004001", "-4001"))
+        self.assertEqual((self.R.state.resolve("-4001"), self.R.state.resolve("-4001:3"), self.R.state.resolve("111")), ("-1004001", "-1004001:3", "111"))
+        self.assertEqual(self.R.router.check_target("-4001"), "-1004001")
+        self.R.state.mark_migration_announced("-4001"); self.assertTrue(json.load(open(self.R.state.path("migrated.json")))["-4001"]["announced"])
+        self.R.state.forget_chat("-1004001")
+        self.assertEqual((self.R.state.migrated_to("-4001"), self.R.state.resolve("-4001")), (None, "-4001"))
 
 
 # ---------------------------------------------------------------- wait.py and the doctor (subprocesses)
@@ -391,7 +410,7 @@ class TestWait(unittest.TestCase):
         self.inbox({"command": "status", "chat_id": OWNER, "from": "Ann"})
         r = self.wait(RELAY_WAIT_MAX_SECS="1")
         self.assertEqual(r.stdout.strip(), "NO ACTIONS")   # /status was answered in code; nothing for the session
-        self.assertIn("session_R", self.tg.find("sendRichMessage")[0]["rich_message"])
+        self.assertIn("session_R", reply_text(self.tg.find("reply")[0]))
 
     def test_not_set_up_does_not_consume_events(self):
         self.inbox({"chat_id": OWNER, "text": "hi"})

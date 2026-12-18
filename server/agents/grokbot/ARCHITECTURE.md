@@ -1,0 +1,114 @@
+# GrokBot platform (Grok Bot agents)
+
+## Architecture
+
+Switchboard Cloud holds the bot and receives its Telegram webhooks; Grok Bot answers through the **Switchboard connector** (a remote MCP server) and is woken through its own **webhook routines**. Nothing runs on the Bot's computer: no repo, no poller, no bot token. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
+
+```mermaid
+flowchart TB
+    subgraph sb["Switchboard"]
+        sink["the bot's sink.py<br/>the ANSWER block · /status"]
+        mcp["Switchboard connector<br/>reply and setup tools"]
+    end
+    subgraph grok["Grok Bot"]
+        routine["<img src='data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+R3Jva0JvdDwvdGl0bGU+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNSIgZmlsbD0iI2ZmZiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIuNCAyLjQpIHNjYWxlKC44KSIgZmlsbD0iIzAwMCIgZmlsbC1ydWxlPSJldmVub2RkIj48cGF0aCBkPSJNIDIxLjY3NSA4LjM2NCBDIDIyLjE4MSA5LjcxMSAyMi40MDEgMTEuMTYwIDIyLjMxOCAxMi41OTYgQyAyMi4yNDAgMTMuOTQ3IDIxLjg5MyAxNS4yODEgMjEuMzA1IDE2LjUwMCBDIDE5LjI4NiAyMC42NzQgMTQuNzA3IDIzLjAwMCAxMC4xNDUgMjIuMTY3IEMgOS4wNjQgMjEuOTcwIDguMDE1IDIxLjU5OSA3LjA0OSAyMS4wNzMgQyA2LjAxMCAyMC41MDYgNS4wNzAgMTkuNzU4IDQuMjgzIDE4Ljg3NCBDIDMuNDM4IDE3LjkyNyAyLjc3MiAxNi44MjQgMi4zMjUgMTUuNjM2IEMgMS44MTkgMTQuMjg5IDEuNTk5IDEyLjg0MCAxLjY4MiAxMS40MDQgQyAxLjc2MCAxMC4wNTMgMi4xMDcgOC43MTkgMi42OTUgNy41MDAgQyA0LjcxNCAzLjMyNiA5LjI5MyAxLjAwMCAxMy44NTUgMS44MzMgQyAxNC45MzYgMi4wMzAgMTUuOTg1IDIuNDAxIDE2Ljk1MSAyLjkyNyBDIDE3Ljk5MCAzLjQ5NCAxOC45MzAgNC4yNDIgMTkuNzE3IDUuMTI2IEMgMjAuNTYyIDYuMDczIDIxLjIyOCA3LjE3NyAyMS42NzUgOC4zNjQgWiBNIDEyLjAxMiA2LjEzNyBMIDEyLjMwOSA2LjEzOSBMIDEyLjU5OSA2LjE5OCBMIDEyLjg3MSA2LjMxNCBMIDEzLjExNCA2LjQ4NSBMIDEzLjMxMCA2LjcwNiBMIDEzLjQ5MCA2Ljk0MyBMIDEzLjY2NSA3LjE4MyBMIDEzLjgzOCA3LjQyMyBMIDE0LjAxMCA3LjY2NiBMIDE0LjE3OCA3LjkxMSBMIDE0LjM0NCA4LjE1NyBMIDE0LjUwOSA4LjQwNSBMIDE0LjY3MCA4LjY1MyBMIDE0LjgzMCA4LjkwMyBMIDE0Ljk4NiA5LjE1NSBMIDE1LjEyNCA5LjQxOCBMIDE1LjIwNiA5LjcwMyBMIDE1LjIyMiA5Ljk5OCBMIDE1LjE3MSAxMC4yOTAgTCAxNS4wNTIgMTAuNTYyIEwgMTQuODcyIDEwLjc5NyBMIDE0LjY0MSAxMC45ODIgTCAxNC4zNzQgMTEuMTA4IEwgMTQuMDgzIDExLjE2OCBMIDEzLjc4NyAxMS4xNjAgTCAxMy41MDAgMTEuMDg2IEwgMTMuMjM1IDEwLjk1NCBMIDEzLjAwMyAxMC43NjcgTCAxMi44MTcgMTAuNTM3IEwgMTIuNjU5IDEwLjI4NyBMIDEyLjQ5NyAxMC4wMzcgTCAxMi4zMzQgOS43OTAgTCAxMi4xNzAgOS41NDIgTCAxMi4wMDMgOS4yOTYgTCAxMS44MzcgOS4wNTEgTCAxMS42NjcgOC44MDcgTCAxMS40OTUgOC41NjUgTCAxMS4zMjIgOC4zMjMgTCAxMS4xNDggOC4wODQgTCAxMC45NzggNy44MzkgTCAxMC44NjkgNy41NjUgTCAxMC44MzkgNy4yNzEgTCAxMC44OTAgNi45NzkgTCAxMS4wMTYgNi43MTIgTCAxMS4yMDkgNi40ODYgTCAxMS40NDkgNi4zMTIgTCAxMS43MjEgNi4xOTUgWiBNIDE2LjM4NSA0LjA1NSBMIDE2LjY1MyA0LjA4MiBMIDE2LjkxMSA0LjE1OSBMIDE3LjE1NyA0LjI3MiBMIDE3LjM4NiA0LjQxMiBMIDE3LjYwMCA0LjU3NiBMIDE3Ljc5MyA0Ljc2NCBMIDE3Ljk3MiA0Ljk2NyBMIDE4LjE0NCA1LjE3NSBMIDE4LjMxMyA1LjM4NiBMIDE4LjQ3NSA1LjYwMSBMIDE4LjYzMyA1LjgxOCBMIDE4Ljc4NyA2LjA0MSBMIDE4LjkzNCA2LjI2NyBMIDE5LjA3NyA2LjQ5NSBMIDE5LjIxNCA2LjcyOCBMIDE5LjM0NyA2Ljk2MyBMIDE5LjQ3NCA3LjIwMCBMIDE5LjU5NCA3LjQ0MSBMIDE5LjY4NSA3LjY5NiBMIDE5LjczNiA3Ljk2MCBMIDE5LjczNCA4LjIyOSBMIDE5LjY1OSA4LjQ4NiBMIDE5LjQ4OCA4LjY5MiBMIDE5LjIzOSA4Ljc4OCBMIDE4Ljk3MSA4Ljc2OSBMIDE4LjcyMCA4LjY3MyBMIDE4LjQ5NCA4LjUyOCBMIDE4LjI5MyA4LjM0NyBMIDE4LjExOSA4LjE0MSBMIDE3Ljk3MiA3LjkxNSBMIDE3Ljg0NiA3LjY3NyBMIDE3LjcxNiA3LjQ0MiBMIDE3LjU4MiA3LjIwNiBMIDE3LjQ0MiA2Ljk3NiBMIDE3LjI5OCA2Ljc0OCBMIDE3LjE1MCA2LjUyMyBMIDE2Ljk5NyA2LjMwMCBMIDE2LjgzOCA2LjA4MyBMIDE2LjY3NiA1Ljg2OCBMIDE2LjUwOCA1LjY1NSBMIDE2LjMzNiA1LjQ0OSBMIDE2LjE1OCA1LjI0NSBMIDE2LjAwMSA1LjAyNiBMIDE1Ljg4NCA0Ljc4MyBMIDE1LjgzNyA0LjUxOSBMIDE1LjkxMSA0LjI2NCBMIDE2LjEyMSA0LjEwMSBaIj48L3BhdGg+PC9nPjwvc3ZnPg==' width='40' height='40'/><br/>Webhook ROUTINE<br/>the one agent: one run per event"]
+    end
+    sink -- "every chat: the ANSWER block (signed)" --> routine
+    routine -- "send · progress · edit · react" --> mcp
+```
+
+Incoming events and replies take different paths. GrokBot has no session that stays alive: each event starts a fresh routine run, so the cloud pushes every event to a webhook. Each bot adds `sink.py` to its `R` as its event sink (`server/agents/grokbot/__init__.py`).
+
+**One bot is one agent.** The Bot the owner set Switchboard up in owns one webhook routine, and that routine answers every chat of the bot: the owner's DM, every group and every topic. Each wake carries the ANSWER block (`server/connector/router.py`): the chat's key, `OWNER` on the owner's DM, the chat's recent conversation (`HISTORY`) and the new event. A routine run starts fresh, so `HISTORY` is its memory of the chat; each `send` adds its reply to it. For another agent, the person creates another Bot in Grok Bot and pastes the setup link there: it gets a bot of its own.
+
+The bookkeeping is code, not prompt: the cloud handles system events, `/status`, `/new` and `/stop` itself, and only wakes the routine for messages and group tasks.
+
+**Keys come from the cloud, and wakes are signed.** A Bot can't pass a routine secret it generated to a connector, so the connector's `webhook_key` tool issues the key, the Bot creates its routine with that key, and only the routine's URL comes back. Every POST carries `Authorization: t=<unix seconds>,v1=<hex HMAC-SHA256(key, "<t>.<raw body>")>`, which Grok Bot checks. `webhook_key` names that header every time it issues a key, and the setup prompt repeats it: a Bot that picks its own header (one chose `X-Switchboard-Signature`) gets a 401 on every POST. A routine URL must be `https` on a Grok Bot host (`cursor.sh` or `cursor.com`).
+
+| Component | Where it runs | Role |
+|---|---|---|
+| `server/bot.py` | the cloud | One bot and its own relay, `R` (each app's side: `server/apps/telegram/bot.py`, `server/apps/whatsapp/bot.py`), with its access rules, typing indicator, Thinking…, loop guards and owner commands. |
+| `server/agents/grokbot/__init__.py` | the cloud | GrokBot's side of a bot: adds `sink.py` to the bot's `R` (`R.add`), makes it the event sink once the routine's webhook is set, signs every POST, and offers the setup tools (below). Until then, messages wait in the inbox, and a DM gets "⏳ Grok Bot is setting me up…" (on WhatsApp, "⏳ Connecting Grok Bot to me…"). |
+| `sink.py` (`R.grok_sink`) | the cloud | Answers `/status` itself, and POSTs `{"bot": "@<bot>", "answer": "<ANSWER block>"}` for every message and group task. System events, `/new` and `/stop` only update the chats and their history (`server/connector/router.py`), with no wake. A network error or a 5xx answer is tried 3 times, a 4xx once; then the cloud answers Telegram with an error, so Telegram sends the update again. |
+| The connector | the cloud | The reply tools (`send`, `progress`, `skip`, `claim`, `edit`, `react`, `fetch_image`, `fetch_file`, `set_group_description`) the setup tools (`prompt`, `identity`, `webhook_key`, `set_router_webhook`), and the account's `bots` and `add_bot`. Every bot tool takes an optional `bot`, so one connector can run several bots. A reply can only go to a chat that reached the bot. `webhook_key` returns a key once, when it issues it; no tool returns a webhook URL. |
+| **Webhook routine** | the setup Bot | Woken once per message, for every chat. Answers it with `send`, following [prompts/cloud_routine.md](prompts/cloud_routine.md). |
+
+## The loop
+
+How a message is answered, once it runs:
+
+```mermaid
+sequenceDiagram
+    participant S as Switchboard
+    participant R as Webhook routine
+    Note over S: a new message: the bot's sink.py builds the ANSWER block<br/>(/status, /new, /stop and group changes are handled in code)
+    S->>R: POST {"bot", "answer"} (signed, a 5xx or network error is tried 3 times)
+    Note over R: one run, for every chat in the block
+    R->>S: send · progress · claim · skip, with "bot"
+    Note over R: the run ends
+```
+
+## Session model
+
+| | GrokBot |
+|---|---|
+| Who answers | the bot's one webhook routine, every chat and topic |
+| Key | `<chat_id>`, or `<chat_id>:<thread_id>` for a topic |
+| Event in | the cloud POSTs the `ANSWER` block to the routine |
+| Memory | `HISTORY` only: each run starts fresh |
+| Reply out | `send` |
+| `/new` | the chat's history is cleared (no wake) |
+| `/stop`, or the Stop button | the relay drops what a running wake still sends there (no wake) |
+| `/status` | the cloud says the setup Bot answers |
+| Removed from a group | the group's history is forgotten |
+| Group became a supergroup | the relay moves its routes and history |
+
+## Setup
+
+How setup goes, step by step:
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant B as Grok Bot
+    participant S as Switchboard
+    P->>B: pastes the setup link
+    B->>S: adds the connector (remote MCP, registers itself)
+    P->>S: Connect: signs in, picks Telegram or WhatsApp and the bot
+    B->>S: prompt {"name": "setup"}
+    S-->>B: the setup steps
+    B->>S: bots (or add_bot for a new bot)
+    B->>S: identity {"name": …}
+    S-->>B: UPLOAD link (it uploads its picture)
+    B->>S: webhook_key
+    S-->>B: the routine's signing key (once)
+    B->>B: creates the "Switchboard @bot" routine (that key, prompt "routine")
+    B->>S: set_router_webhook (the routine's URL)
+    Note over S: the bot says "🟢 I'm ready"
+```
+
+Paste `https://mcp.useswitchboard.chat/setup.md` into Grok Bot. That page is [server/connector/SETUP.md](../../connector/SETUP.md). Grok Bot adds the Switchboard connector (a remote HTTPS MCP server; it registers itself), and the user taps **Connect** and picks Telegram (the manager bot creates their new bot) or WhatsApp (they paste their agent's key on the sign-in page). Then Grok Bot calls the connector's `prompt` tool with name `setup` and follows [prompts/cloud_setup.md](prompts/cloud_setup.md):
+
+1. Pick the bot: `bots`, or `add_bot` for a new one. A bot another Bot's routine answers shows as `live`, and setup gets a new bot instead of taking it over. A sign-in where the person picked an existing bot in the manager bot marks that bot as reconnecting: `bots` shows it `free` until the new routine's `set_router_webhook`, so the new Bot sets it up. Grok Bot can't tell the cloud when a routine is deleted, so that pick is the person's say.
+2. `identity`: the bot takes the Bot's name and picture (a one-time upload link).
+3. `webhook_key`: the routine's signing key.
+4. Create the "Switchboard @<bot>" webhook routine with that key, and the prompt `prompt` returns for name `routine`. It answers through `send`, so it delivers nothing to the Bot's chat. An existing routine for the bot is updated in place.
+5. `set_router_webhook` with the routine's URL. From then on every Telegram event wakes that routine, and the bot says "🟢 I'm ready".
+
+**Bots set up before one routine per bot.** Their routine expected a routing handoff. At the first boot after the update, the cloud DMs the owner once: paste the setup link in that Grok Bot again, which replaces the routine's prompt in place. Messages wait meanwhile, and go to the routine once it's set up again. The chat Bots Switchboard created per group are no longer used; the owner can delete them in the app.
+
+**Name and avatar.** The bot looks like the Bot that runs it, never a generated picture. Setup's `identity` tool sets the bot's name to the Bot's own and returns a one-time link (10 minutes); the Bot saves its own avatar on its computer and uploads it there with `curl`. The cloud keeps both (`name.txt`, `avatar.png` in the bot's state) and sets the picture as it is, transparent parts on white. Until then, or if the Bot can't upload it, the bot has Grok Bot's mark (`server/static/grokbot-avatar.png`). A Bot that takes over the bot runs setup, so the bot takes its name and picture.
+
+**Routine limits.** Each message starts one routine run. Grok Bot allows each routine up to 200 runs an hour, and all your routines together up to 300 ([Rate limits](https://docs.grok.com/grok-bot/skills-routines-and-automations#rate-limits)). A run past either limit fails with `Automation run rate limit exceeded`. In busy groups, keep `/mode mention` (the default) and the member rate limit (20 messages an hour per member) on. System events, `/status`, `/new` and `/stop` don't cost a run.
+
+**Not on GrokBot.** The connector doesn't offer `send_file` or `set_group_photo` to Grok Bot, so the routine can't send a file from disk or set a group photo (`/groupphoto` gets one line saying so).
+
+## Prompts
+
+The prompts are files, rendered by code on the server: the connector's `prompt` tool returns them filled in (`python3 -I server/connector/prompts.py <name> [VAR=value …]` prints one, `--vars` lists the variables). Tests check that each renders.
+
+| File | Used for |
+|---|---|
+| [prompts/cloud_setup.md](prompts/cloud_setup.md) | `prompt` name `setup`: the setup steps |
+| [prompts/cloud_routine.md](prompts/cloud_routine.md) | `prompt` name `routine`: the webhook routine, which answers every chat (`BOT`) |
+| `INSTRUCTIONS` in `server/agents/grokbot/__init__.py` | the connector's server instructions for Grok Bot |

@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fake_telegram import is_reply, reply_text  # noqa: E402,F401 (reply_text: for the tests that import it from here)
 MGR = "1000:manager-token"
 CB = "https://claude.ai/api/mcp/auth_callback"
 
@@ -18,7 +20,9 @@ class FakeTG(ThreadingHTTPServer):
 
     def handle_error(self, *a): pass
 
-    def by(self, bot, method): return [p for b, m, p in self.calls if b == str(bot) and m == method]
+    def by(self, bot, method):
+        """Calls of method to bot; "reply" is an agent's reply, rich or plain (see fake_telegram.is_reply)."""
+        return [p for b, m, p in self.calls if b == str(bot) and (m == method or method == "reply" and is_reply(m, p))]
 
 
 class FakeH(BaseHTTPRequestHandler):
@@ -30,6 +34,11 @@ class FakeH(BaseHTTPRequestHandler):
         p = {} if self.headers.get("Content-Type", "").startswith("multipart/") else {k: v[0] for k, v in parse_qs(body.decode()).items()}
         with self.server.lock: self.server.calls.append((bot, method, p)); self.server.mid += 1; mid = self.server.mid
         res = True
+        if method in getattr(self.server, "refuse", ()):   # a test makes Telegram turn this method down
+            wait = getattr(self.server, "retry_after", None)   # with a wait: a 429 (Too Many Requests); else a 400
+            out = json.dumps({"ok": False, "error_code": 429 if wait else 400, "description": "Too Many Requests" if wait else "Bad Request",
+                              **({"parameters": {"retry_after": wait}} if wait else {})}).encode()
+            self.send_response(429 if wait else 400); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
         if method == "getManagedBotToken" and p["user_id"] in self.server.deleted:
             out = json.dumps({"ok": False, "error_code": 403, "description": "Forbidden: user is deactivated"}).encode()
             self.send_response(403); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
@@ -50,12 +59,12 @@ GROK_CB = "https://www.cursor.com/agents/mcp/oauth/callback"   # Grok Bot's conn
 
 
 def load_app(name):
-    """cloud/app.py, freshly imported. cloud.* modules read the environment when imported (e.g. the Telegram API
+    """server/app.py, freshly imported. cloud.* modules read the environment when imported (e.g. the Telegram API
     address), so drop any copy an earlier test in this process loaded, or it would still use that test's fake API."""
     sys.path.insert(0, ROOT)
-    for m in [m for m in sys.modules if m == "cloud" or m.startswith(("cloud.", "relay_t", "sb_groksink_t", "sb_muse"))]:
-        del sys.modules[m]   # also each bot's relay copy: one bound to an earlier test's fake API would be reused
-    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "cloud", "app.py"))
+    for m in [m for m in sys.modules if m == "server" or m.startswith("server.")]:
+        del sys.modules[m]
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "server", "app.py"))
     app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
     return app
 
@@ -184,6 +193,36 @@ def _run():
     tok43, ask43 = sign_in(43)
     assert "@bot2001" in ask42["reply_markup"] and "@bot2002" in ask43["reply_markup"] and "@bot2002" not in ask42["reply_markup"]
     assert app.AUTH.check(f"Bearer {tok42}") == ("42", "2001") and app.AUTH.check(f"Bearer {tok43}") == ("43", "2002")
+    # the menu made at start knew no agent: once Claude is named, its DMs offer /newavatar (Claude's pictures are generated)
+    dm_menu = lambda: [json.loads(p["commands"]) for p in tg.by("2001", "setMyCommands") if "all_private_chats" in p.get("scope", "")]
+    _until(lambda: any(c["command"] == "newavatar" for c in dm_menu()[-1]))
+    t1 = app.BOTS["2001"]
+    last = lambda: tg.by("2001", "setMyCommands")
+    n = len(dm_menu()); t1.set_agent("Claude"); time.sleep(0.5)   # the same agent again (a setup retried): not sent again
+    assert len(dm_menu()) == n, dm_menu()
+    # an agent change sends the menu in the background (never on the setup's path). Telegram turns it down once:
+    tg.refuse = {"setMyCommands"}; k = len(last()); t1.set_agent("Claude Duet"); _until(lambda: len(last()) > k); time.sleep(0.2)
+    tg.refuse = set()
+    n = len(dm_menu()); t1._retry_menu()   # so the 30-second loop sends it again, without another sign-in
+    assert len(dm_menu()) > n, "a refused menu wasn't sent again"
+    assert not any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]   # Duet's own picture: no /newavatar
+    n = len(dm_menu()); t1._retry_menu(); assert len(dm_menu()) == n   # taken: the loop makes no call
+    # a 429: nothing is sent until its retry_after is over, then the loop sends it
+    tg.refuse, tg.retry_after = {"setMyCommands"}, 2
+    k = len(last()); t1.set_agent("Claude"); _until(lambda: len(last()) > k); time.sleep(0.2)
+    tg.refuse, tg.retry_after = set(), None
+    k = len(last()); t1._retry_menu(); assert len(last()) == k, "sent before Telegram's wait was over"
+    time.sleep(2.1); t1._retry_menu()   # back to Claude: there again, and only the private-chat menu is sent
+    assert dm_menu() and any(c["command"] == "newavatar" for c in dm_menu()[-1]), dm_menu()[-1]
+    assert all("all_private_chats" in p.get("scope", "") for p in last()[k:])
+    # a restart (a deploy): the first menu the bot sends is already its agent's, never one without /newavatar
+    n = len(dm_menu()); t1.stop(); app.BOTS.pop("2001")
+    tg.refuse = {"setMyCommands"}   # and Telegram turns its first menu down: the loop sends all of it, groups' too
+    t1 = app.start_telegram_bot("2001")
+    _until(lambda: len(dm_menu()) > n); tg.refuse = set()
+    k = len(last()); t1._retry_menu()
+    assert any("all_group_chats" in p.get("scope", "") for p in last()[k:]), last()[k:]
+    assert all(any(c["command"] == "newavatar" for c in m) for m in dm_menu()[n:]), dm_menu()[n:]
     # approving the sign-in names the bot after its agent and sets its picture
     _until(lambda: tg.by("2001", "setMyName") and tg.by("2001", "setMyProfilePhoto"))
     assert tg.by("2001", "setMyName")[-1]["name"] == "Claude" and t1.agent == "Claude"
@@ -203,7 +242,9 @@ def _run():
     assert not n_ready()
     # one session answers every chat of the bot: setup names the bot, and the owner's DM is that session's from the start
     out = _mcp(base, tok42, "tools/call", {"name": "router_setup", "arguments": {"session_id": "session_A"}})["result"]["content"][0]["text"]
-    assert out == 'RUNNING @bot2001\nTITLE "Telegram Claude (@bot2001)"', out   # the session names itself
+    head = out.split("\nENVIRONMENT ")[0]
+    assert head == 'RUNNING @bot2001\nTITLE "Telegram Claude (@bot2001)"', out   # the session names itself
+    assert "update_environment" in out and "\nAPP telegram: " in out, out   # then the environment card, and the bot's app
     ne = next(t for t in t1.tools() if t["name"] == "next_events")
     assert "you answer every chat of it yourself" in ne["description"] and "next_events" in app.INSTRUCTIONS
     assert len(app.INSTRUCTIONS) < 1500   # the instructions stay short: each role's guide is in its tool's description
@@ -225,6 +266,8 @@ def _run():
     code, _, _ = _post(f"{base}/tg/2001/{t1.webhook_path}", json.dumps(dm).encode(),
                        {"X-Telegram-Bot-Api-Secret-Token": t1.webhook_secret, "Content-Type": "application/json"})
     assert code == 200 and t1.owner() == "42" and t2.owner() == "43"
+    start = [m["text"] for m in tg.by("2001", "sendMessage") if m["chat_id"] == "42"][-1]
+    assert start == "🟢 Claude is listening: say hi!", start   # short, and names the agent
     hi = dict(dm, update_id=6, message=dict(dm["message"], message_id=2, text="hello"))
     _post(f"{base}/tg/2001/{t1.webhook_path}", json.dumps(hi).encode(),
           {"X-Telegram-Bot-Api-Secret-Token": t1.webhook_secret, "Content-Type": "application/json"})
@@ -253,7 +296,8 @@ def _run():
         assert h.status == 200 and h.headers["Content-Type"] == "image/png" and h.headers["Content-Length"] == r.headers["Content-Length"] and not h.read(), icon_path
         for resp in (r, h):   # other sites load it, in CORS mode too (Claude's directory)
             assert resp.headers["Access-Control-Allow-Origin"] == "*" and resp.headers["Cross-Origin-Resource-Policy"] == "cross-origin", icon_path
-    assert _mcp(base, "list-only-test", "tools/list")["result"]["tools"] == tools
+    # the same tools (its bots guide covers every app: it has no sign-in's app)
+    assert [t["name"] for t in _mcp(base, "list-only-test", "tools/list")["result"]["tools"]] == [t["name"] for t in tools]
     sends = len(tg.by("2001", "sendMessage"))
     refused = _mcp(base, "list-only-test", "tools/call", {"name": "reply", "arguments": {"chat_id": "42", "text": "hi"}})
     assert refused["error"]["message"] == "this token can only list tools" and len(tg.by("2001", "sendMessage")) == sends
@@ -266,7 +310,7 @@ def _run():
     assert "echo" not in first and "Bash" not in first, first
     ne = next(t for t in t1.tools() if t["name"] == "next_events")
     assert "echo ${MCP_TOOL_TIMEOUT:-0}" in ne["description"]
-    tm = app.bot_mod if hasattr(app, "bot_mod") else sys.modules["cloud.bot"]
+    tm = app.bot_mod if hasattr(app, "bot_mod") else sys.modules["server.bot"]
     t1.set_client_timeout("0")
     assert t1.wait_limit() == tm.WAIT_SHORT and not t1.needs_timeout_check()
     with t1.R.state.editing(tm.TIMEOUT_FILE) as x: x["at"] -= tm.RECHECK_S + 1
@@ -279,7 +323,7 @@ def _run():
     assert t1.needs_timeout_check() and t1.wait_limit() == tm.WAIT_SHORT
     r42 = _mcp(base, tok42, "tools/call", {"name": "next_events", "arguments": {"wait_s": 2, "mcp_tool_timeout": "2400000"}})["result"]["content"][0]["text"]
     r43 = _mcp(base, tok43, "tools/call", {"name": "next_events", "arguments": {"wait_s": 1, "mcp_tool_timeout": "2400000"}})["result"]["content"][0]["text"]
-    assert r42.startswith('ANSWER\nCHAT 42 ') and "hello" in r42, r42     # bot 2001 has the DM waiting for its session
+    assert r42.startswith('APP telegram: ') and '\nANSWER\nCHAT 42 ' in r42 and "hello" in r42, r42   # the bot's app, then the batch     # bot 2001 has the DM waiting for its session
     assert r43 == "NO ACTIONS", r43            # bot 2002 has nothing
     # a session answers only chats that reached its own bot
     bad = _mcp(base, tok43, "tools/call", {"name": "send", "arguments": {"chat": "42", "text": "x"}})["result"]
@@ -294,8 +338,11 @@ def _run():
     def alerts(): return [m for m in tg.by("2001", "sendMessage") if m["chat_id"] == "42" and m["text"].startswith(("⚠️ Your Claude", "✅ Your Claude"))]
     saved_poll = t1.last_poll
     t1.last_poll = time.time() - 3600
+    t1.R.messenger.mark_typing("42")   # a DM the agent never answered: typing and Thinking… are up
+    assert os.listdir(t1.R.config.TYP)
     t1._watchdog_tick(); t1._watchdog_tick()
     assert [m["text"][:1] for m in alerts()] == ["⚠"]
+    assert not os.listdir(t1.R.config.TYP)   # cleared before the alert: no "Still working…" over it
     t1.watch = {"since": time.time()}   # as after a restart
     t1._watchdog_tick()
     assert len(alerts()) == 1
@@ -318,7 +365,7 @@ def _run():
     for bad in ("..", "../_cloud", "a/b", "", "wa/../.."):
         try: app._bot_dir(bad); raise AssertionError(bad)
         except ValueError: pass
-    assert app.start_bot("..") is None and app.start_wa_bot("wa/../..") is None
+    assert app.start_telegram_bot("..") is None and app.start_whatsapp_bot("wa/../..") is None
     app.forget_bot("../_cloud")
     assert os.path.isdir(app.CLOUD_DIR)
     assert _post(f"{base}/mcp", b"{}", {"Authorization": f"Bearer {tok43}"})[0] == 401
@@ -400,7 +447,8 @@ def _run_entry():
         c = http.client.HTTPConnection(base.split("//")[1]); c.request("GET", "/claude"); r = c.getresponse()
         assert r.status == 302 and r.getheader("Location") == "https://claude.ai/directory/switchboard-chat"
     finally: app.PUBLIC = old
-    assert "## 3. Claude" in md and "## 4. Grok Bot" in md and "MCP_TOOL_TIMEOUT=2400000" in md and "update_environment" in md
+    # the short page: which agent, the connector, rules (the environment card comes with router_setup's result)
+    assert "## 1. Which agent are you?" in md and "## 2. The connector" in md and "Grok Bot" in md and "update_environment" not in md
 
     # 3. with a bot, opening the manager bot again shows it and the connector URL
     mgr({"update_id": 6, "message": {"chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "text": "hi"}})

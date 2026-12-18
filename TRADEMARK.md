@@ -22,7 +22,7 @@ connecting their agents to and whom they are trusting with their messages.
 
 ## If you fork
 
-Rename it, and replace the logo in `docs/assets/logos/switchboard.svg` and `cloud/static/switchboard.svg`
+Rename it, and replace the logo in `docs/assets/logos/switchboard.svg` and `server/static/switchboard.svg`
 and the name in the bot's messages and the sign-in page. Keep the license and copyright notices, as the
 AGPL requires. A line such as "based on Switchboard" in your description is welcome.
 

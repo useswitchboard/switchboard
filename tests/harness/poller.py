@@ -1,5 +1,5 @@
 """Tests only: a Telegram poller (getUpdates -> handler.handle()) that drives the relay in the stdio test server
-(tests/harness/server.py). Switchboard Cloud gets updates by webhook (cloud/bot.py) and never polls Telegram.
+(tests/harness/mcp_server.py). Switchboard Cloud gets updates by webhook (server/apps/telegram/bot.py) and never polls Telegram.
 
 One poller per bot token. It holds an exclusive flock on $RELAY_STATE_DIR/poll.lock for as long as it
 polls; Claude's wait.py reads that lock to tell whether the relay is up. After 3 consecutive
@@ -7,9 +7,14 @@ polls; Claude's wait.py reads that lock to tell whether the relay is up. After 3
 """
 import fcntl, os, sys, threading, time, traceback, urllib.error
 
-from relay import handler, share, telegram
-from relay.config import MESSENGER, STATE, TIME_SCALE, TOKEN, TYP, describe, redact
-from relay.events import DeliveryError
+from server.relay import Relay
+from server.config import TIME_SCALE
+from server.apps.events import DeliveryError
+
+R = Relay.from_env()   # the one bot this process runs, from RELAY_STATE_DIR, RELAY_MESSENGER and its token
+share, telegram, handler = R.share, R.messenger, R.handler   # (telegram: R.messenger, Telegram's or WhatsApp's)
+MESSENGER, STATE, TOKEN, TYP = R.config.MESSENGER, R.config.STATE, R.config.TOKEN, R.config.TYP
+describe, redact = R.config.describe, R.config.redact
 
 _LOCK = None
 
@@ -44,7 +49,7 @@ def lock_held_elsewhere():
     except OSError: return True
 
 
-POLLER_SCRIPTS = (b"relay.py", b"poller.py")   # relay.py: installs from before the relay/ package
+POLLER_SCRIPTS = (b"relay.py", b"poller.py")   # relay.py: installs from before the server/ package
 
 
 def _read_nul(path):
@@ -122,7 +127,7 @@ def _log(*a):
 def run(status=_log):
     """Poll until polling stops for good (blocking). The caller holds the lock (acquire_lock).
     status(msg): poller notices (errors for 2+ minutes, recovery, the 409 stop)."""
-    if MESSENGER == "whatsapp":   # one long-poll loop per agent key (relay/wa_handler.py)
+    if MESSENGER == "whatsapp":   # one long-poll loop per agent key (server/apps/whatsapp/handler.py)
         return run_whatsapp(status)
     os.makedirs(TYP, exist_ok=True)
     threading.Thread(target=telegram.typing_loop, daemon=True).start()
@@ -163,12 +168,11 @@ def run(status=_log):
 
 def run_whatsapp(status=_log):
     """Poll every key in WHATSAPP_AGENT_KEYS (blocking) until all of them stop."""
-    from relay import wa_handler, whatsapp
-    from relay.config import WA_KEYS
+    whatsapp, whatsapp_handler, WA_KEYS = R.messenger, R.handler, R.config.WA_KEYS
     os.makedirs(TYP, exist_ok=True)
     threading.Thread(target=whatsapp.typing_loop, daemon=True).start()
     if not WA_KEYS:
         status("WHATSAPP_AGENT_KEYS is not set: no WhatsApp agent to poll."); return
-    threads = [threading.Thread(target=wa_handler.loop, args=(k, i, status), daemon=True) for i, k in enumerate(WA_KEYS, 1)]
+    threads = [threading.Thread(target=whatsapp_handler.loop, args=(k, i, status), daemon=True) for i, k in enumerate(WA_KEYS, 1)]
     for t in threads: t.start()
     for t in threads: t.join()

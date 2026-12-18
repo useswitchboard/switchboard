@@ -1,4 +1,4 @@
-"""cloud/local.py, offline: the local stdio server lists exactly what the hosted connector lists, and every tool call
+"""server/connector/local.py, offline: the local stdio server lists exactly what the hosted connector lists, and every tool call
 points to the hosted connector."""
 import json, os, subprocess, sys, tempfile, unittest
 
@@ -7,9 +7,9 @@ sys.path.insert(0, ROOT)
 
 
 def run(*msgs):
-    """Start `python3 -m cloud.local` with a bare environment, send the messages, return the responses by id."""
+    """Start `python3 -m server.connector.local` with a bare environment, send the messages, return the responses by id."""
     env = {"PATH": os.environ.get("PATH", ""), "HOME": tempfile.mkdtemp()}
-    p = subprocess.run([sys.executable, "-m", "cloud.local"], cwd=ROOT, env=env, capture_output=True, text=True,
+    p = subprocess.run([sys.executable, "-m", "server.connector.local"], cwd=ROOT, env=env, capture_output=True, text=True,
                        input="".join(json.dumps(m) + "\n" for m in msgs), timeout=60)
     return {r["id"]: r for r in map(json.loads, p.stdout.splitlines())}
 
@@ -23,7 +23,7 @@ class TestLocal(unittest.TestCase):
         self.assertEqual(init["protocolVersion"], "2025-06-18")
         self.assertEqual(init["serverInfo"]["name"], "switchboard")
         self.assertEqual(init["serverInfo"]["icons"][0]["src"], "https://mcp.useswitchboard.chat/icon.png")
-        from cloud import app
+        from server import app
         self.assertEqual(init["instructions"], app.INSTRUCTIONS)
         names = [t["name"] for t in out[2]["result"]["tools"]]
         self.assertIn("next_events", names)

@@ -13,7 +13,8 @@ TIME_SCALE = 0.1   # the relay's fixed waits (JOIN_WAIT, typing refresh, retries
 def clean_env(**extra):
     """os.environ without any real Telegram/relay settings, plus a FAKE token and `extra`."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_"))}
-    env.update(TELEGRAM_BOT_TOKEN=FAKE_TOKEN, RELAY_CA_BUNDLE="/nonexistent", RELAY_TIME_SCALE=str(TIME_SCALE))
+    env.update(TELEGRAM_BOT_TOKEN=FAKE_TOKEN, RELAY_MESSENGER="telegram", RELAY_PLATFORM="claude",   # named: no defaults
+               RELAY_CA_BUNDLE="/nonexistent", RELAY_TIME_SCALE=str(TIME_SCALE))
     env.update(extra)
     return env
 
@@ -36,9 +37,15 @@ class FakeTelegram(ThreadingHTTPServer):
 
     def handle_error(self, request, client_address): pass  # clients killed mid-poll (broken pipe) are expected
 
-    def find(self, method): return [p for m, p in self.calls if m == method]
+    def find(self, method):
+        """Calls of method; "reply" is an agent's reply, rich or (with no Markdown in it) plain."""
+        return [p for m, p in self.calls if m == method or method == "reply" and is_reply(m, p)]
 
     def methods(self): return [m for m, _ in self.calls]
+
+    def first(self, method):
+        """Where the first call of method is in self.calls (method "reply": see find)."""
+        return next(i for i, (m, p) in enumerate(self.calls) if m == method or method == "reply" and is_reply(m, p))
 
     def push(self, *updates):
         with self.lock:
@@ -49,6 +56,16 @@ class FakeTelegram(ThreadingHTTPServer):
         end = time.time() + timeout
         while len(self.find(method)) < n and time.time() < end: time.sleep(0.05)
         return self.find(method)
+
+
+def is_reply(method, p):
+    """An agent's reply: sendRichMessage, or a sendMessage with no parse_mode (a reply with no Markdown in it)."""
+    return method == "sendRichMessage" or method == "sendMessage" and not p.get("parse_mode")
+
+
+def reply_text(p):
+    """A reply's text: a rich message's Markdown, or a plain message's text."""
+    return json.loads(p["rich_message"])["markdown"] if "rich_message" in p else p["text"]
 
 
 class Handler(BaseHTTPRequestHandler):

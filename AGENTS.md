@@ -1,14 +1,19 @@
 # Notes for AI coding agents
 
-Switchboard puts AI agents on Telegram and WhatsApp. This repo is the server: Switchboard Cloud, which runs every bot, and the relay it runs for each one. [CONTRIBUTING.md](CONTRIBUTING.md) is the full guide for people; this is the short version for agents working in the code.
+Switchboard puts AI agents on Telegram and WhatsApp. This repo is the server: the hosted server that runs every bot, and the relay it runs for each one. [CONTRIBUTING.md](CONTRIBUTING.md) is the full guide for people; this is the short version for agents working in the code.
 
 ## Where things are
 
-- `relay/`: the messaging core every platform shares (Telegram and WhatsApp logic, the reply tools, access control, loop guards). Stdlib only. [relay/README.md](relay/README.md) lists each module.
-- `cloud/`: Switchboard Cloud, the hosted server. It runs a copy of `relay/` per bot, the MCP connector at `/mcp` with OAuth, and the manager bot. [cloud/ARCHITECTURE.md](cloud/ARCHITECTURE.md) explains how it fits together; [cloud/SETUP.md](cloud/SETUP.md) is the setup page agents read.
-- `platforms/<id>/`: one folder per agent platform (Claude, Claude Duet, ChatGPT, GrokBot, Muse) with its `ARCHITECTURE.md`, prompt templates and optional run modules. [platforms/README.md](platforms/README.md) shows how to add one.
-- `docs/`: the reference ([docs/REFERENCE.md](docs/REFERENCE.md)) and the Telegram and WhatsApp guides.
-- `tests/`: tests against a fake Telegram API and a fake WhatsApp, so they never need a real bot.
+Everything runs from `server/` (`python3 -u server/app.py`):
+
+- `server/app.py`, `server/bot.py`: the hosted server and one bot's lifecycle. [server/ARCHITECTURE.md](server/ARCHITECTURE.md) explains how it fits together.
+- `server/apps/`: the messaging core every agent shares, with one folder per messaging app (`telegram/`, `whatsapp/`) and the shared parts (access control, loop guards, replies, identity). Stdlib only. [server/README.md](server/README.md) lists each module.
+- `server/connector/`: the MCP connector at `/mcp`: the tools, the `ANSWER` block (`router.py`), the guides in tool descriptions (`guides.py`) and the setup page agents read ([server/connector/SETUP.md](server/connector/SETUP.md)).
+- `server/account/`: OAuth sign-in, the manager bot's onboarding, and the account's bots.
+- `server/agents/<id>/`: one folder per agent (Claude, Claude Duet, ChatGPT, Codex, Dot, Grok Bot, Muse), each with its `ARCHITECTURE.md` and its lines for the setup page. [server/agents/README.md](server/agents/README.md) shows how to add one.
+- `server/storage/`: state files and the optional database copy.
+- `docs/`: the guides for each messaging app ([docs/messaging-apps/](docs/messaging-apps)) and the manual end-to-end tests ([docs/e2e/](docs/e2e)).
+- `tests/`: tests against a fake Telegram API and a fake WhatsApp, so they never need a real bot. A guide change also updates `tests/data/guides/` (`python3 tests/test_guide_layers.py --update`).
 
 ## Running the tests
 
@@ -21,9 +26,9 @@ env -u TELEGRAM_BOT_TOKEN python tests/run.py
 
 ## Rules
 
-- Keep the relay dependency-free: Python standard library only.
+- Keep the server dependency-free: Python standard library only.
 - Never put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots. The relay never prints or logs the bot token.
 - Switchboard is hosted only. Don't add self-hosting back; the last version with it is the git tag `last-self-hosted`.
-- When behaviour or setup changes, update the docs with it: the README, [docs/REFERENCE.md](docs/REFERENCE.md), [cloud/ARCHITECTURE.md](cloud/ARCHITECTURE.md), [cloud/SETUP.md](cloud/SETUP.md), or the platform's `ARCHITECTURE.md`.
+- When behaviour or setup changes, update the docs with it: the README, [docs/messaging-apps/](docs/messaging-apps), [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the agent's `ARCHITECTURE.md`.
 - Keep each pull request to one change. PRs are squash-merged, so the PR title becomes the commit message.
 - Report security problems privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.

@@ -1,8 +1,8 @@
-"""Open app registration (/register, cloud/oauth.py OAuth.register) can't grow the saved state without bound: each
+"""Open app registration (/register, server/account/oauth.py OAuth.register) can't grow the saved state without bound: each
 registration is small, apps that never finish a sign-in are dropped after an hour, and only so many may wait at once."""
 import importlib.util, json, os, shutil, tempfile, time, unittest
 
-_spec = importlib.util.spec_from_file_location("sb_oauth_register_t", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cloud", "oauth.py"))
+_spec = importlib.util.spec_from_file_location("sb_oauth_register_t", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server", "account", "oauth.py"))
 oauth = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(oauth)   # stdlib only: no path changes for other tests
 
 CB = "https://claude.ai/api/mcp/auth_callback"

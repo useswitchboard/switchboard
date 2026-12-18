@@ -1,12 +1,12 @@
 """Message text stays out of the server logs: next_events is logged by its kind and size, and an event dropped for
-want of a sink by its chat and fields (cloud/app.py _result_kind, relay/events.py emit)."""
-import contextlib, io, os, sys, unittest
+want of a sink by its chat and fields (server/app.py _result_kind, server/apps/events.py emit)."""
+import contextlib, io, os, sys, tempfile, unittest
 
 from fake_telegram import ROOT
 from test_cloud import load_app
 
 sys.path.insert(0, ROOT)
-from relay import events  # noqa: E402
+from server.relay import Relay  # noqa: E402
 
 SECRET = "my bank PIN is 4321"
 
@@ -22,17 +22,16 @@ class TestLogs(unittest.TestCase):
         self.assertEqual(app._result_kind({"content": [{"type": "image", "data": "x"}]}), "image")
 
     def test_a_dropped_event_is_logged_without_its_text(self):
-        saved, events.EMIT_SINK = events.EMIT_SINK, None
+        events = Relay(tempfile.mkdtemp(), "telegram", "1:x").events
+        events.EMIT_SINK = None
         err = io.StringIO()
-        try:
-            with contextlib.redirect_stderr(err): events.emit({"chat_id": 42, "from": "Ann", "text": SECRET}, {})
-        finally: events.EMIT_SINK = saved
+        with contextlib.redirect_stderr(err): events.emit({"chat_id": 42, "from": "Ann", "text": SECRET}, {})
         self.assertIn("chat 42", err.getvalue()); self.assertNotIn("4321", err.getvalue())
 
 
     def test_each_telegram_update_is_logged_by_kind_and_age_only(self):
         load_app("cloud_app_logs_updates")
-        from cloud.bot import update_line
+        from server.apps.telegram.bot import update_line
         now = 1_000_000
         start = {"update_id": 7, "message": {"date": now - 95, "chat": {"id": 42, "type": "private"},
                                              "from": {"id": 42, "first_name": "Ann", "username": "ann"}, "text": "/start@bot x"}}

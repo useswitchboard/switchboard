@@ -1,0 +1,97 @@
+# Codex platform (Codex threads in ChatGPT)
+
+## Architecture
+
+A **Codex thread** is a thread in ChatGPT's Codex section; it runs on a Codex Cloud Linux machine (`/workspace`). It runs a bot through the **Switchboard connector**, a custom MCP server added in ChatGPT, and answers every chat of it itself. Nothing can wake it: it has no subscribe tool for MCP events (checked 2026-12-16), so it **loops on `next_events` inside its own turn**. The bot is named Codex.
+
+How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block's format and the reply tools: [What `next_events` returns](../claude/ARCHITECTURE.md#what-next_events-returns). `codex exec --cloud` tasks started from the CLI are out of scope.
+
+```mermaid
+flowchart TB
+    subgraph sb["Switchboard"]
+        ne["next_events<br/>waits up to 90 s"]
+        tools["reply tools"]
+    end
+    subgraph gpt["ChatGPT's Codex section"]
+        thread["the Codex thread<br/>one turn, looping"]
+    end
+    thread -- "next_events" --> ne
+    ne -- "ANSWER block, or NO ACTIONS" --> thread
+    thread -- "send · progress · skip" --> tools
+```
+
+**Which agent.** A Codex thread signs in through ChatGPT's connector (OAuth callback `https://chatgpt.com/connector/oauth/<id>`), so its token is marked `chatgpt` (`_platform_of` in `server/account/oauth.py`). Its MCP client (User-Agent `openai-mcp/1.0.0 (Codex)`, an `exec-` call id in `_meta`; seen 2026-12-16) doesn't say it's a Codex thread, so the thread says so itself: it passes `app: "codex"` to `router_setup` (the setup guide tells it to, when it's in ChatGPT's Codex section with a `/workspace` shell). The server stores that as `chatgpt_app` "codex", and the bot is named Codex, with the Codex mark on white (`server/static/codex-avatar.png`).
+
+**Sessions.** ChatGPT opens a new MCP session for every tool call, so the server can't tell its chats apart by session: the thread passes an id as `session_id` to `router_setup`, stored as `chatgpt:<id>` (`chatgpt_session` in `server/app.py`).
+
+**Nothing wakes the thread.** ChatGPT has no hooks, no background commands and no channels for Codex, so the thread must hold the loop inside its own turn: call `next_events`, handle the ANSWER block, call it again at once. While its turn runs, the bot answers; when the turn ends, it doesn't. The guide in `next_events`' description (`Loop (Codex)` in `server/connector/guides.py`) tells it never to end the turn.
+
+**Waits.** ChatGPT ends a connector call after about 120 s, so each `next_events` call waits up to `CLOUD_CHATGPT_WAIT` (default 90 s), with no `CHECK_TIMEOUT`. Each call counts as listening for the watchdog.
+
+**When the loop stops.** The watchdog DMs the owner when no `next_events` call has come for `CLOUD_WATCHDOG_S`: "Codex stopped listening, so messages to this bot aren't answered right now", with how to restart it (open the bot's Codex thread in ChatGPT and send "continue").
+
+| Component | Where it runs | Role |
+|---|---|---|
+| `server/bot.py` | the cloud | `router_setup` with `app: "codex"` names the bot Codex (`chatgpt_name`); `next_events(chatgpt=True)` waits up to `CHATGPT_WAIT`; the watchdog's DM says how to restart the thread. |
+| `server/connector/guides.py` | the cloud | `Setup (ChatGPT)` (add `app: "codex"`) and `Loop (Codex)` in the ANSWER guide (`next_events`' description). |
+| `server/static/codex-avatar.png` | the cloud | The bot's picture: the Codex mark (LobeHub Icons, MIT) on white. |
+
+## The loop
+
+How a message is answered, once it runs:
+
+```mermaid
+sequenceDiagram
+    participant T as Codex thread
+    participant S as Switchboard
+    loop never ends its turn
+        T->>S: next_events
+        Note over S: waits up to 90 s (ChatGPT ends a call at ~120 s)
+        alt new events
+            S-->>T: ANSWER block
+            T->>S: send · progress · skip
+        else time's up
+            S-->>T: NO ACTIONS
+        end
+    end
+    Note over T,S: when ChatGPT ends the turn, the calls stop: the watchdog tells the owner to send "continue"
+```
+
+## Session model
+
+One Codex thread runs a bot and answers every chat of it.
+
+| | Codex thread |
+|---|---|
+| Waking | nothing: the loop runs inside one turn |
+| Wait per call | up to 90 s (ChatGPT ends a call at ~120 s) |
+| Session id | an id the thread makes up, stored as `chatgpt:<id>` |
+| When the loop stops | the owner sends "continue" in that thread |
+| `/status` | names the Codex thread by its id |
+
+## Setup
+
+How setup goes, step by step:
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant T as Codex thread
+    participant S as Switchboard
+    P->>S: adds the connector in ChatGPT and signs in (Plugins → Add custom MCP server)
+    P->>T: "Start Switchboard"
+    T->>S: router_setup {"session_id": "#lt;an id it makes up#gt;", "app": "codex"}
+    S-->>T: RUNNING @bot (named Codex)
+    Note over T: starts the loop, in the same turn
+```
+
+1. In ChatGPT: open chatgpt.com/plugins → **Add** → **Add custom MCP server**: name `Switchboard Chat`, URL `https://mcp.useswitchboard.chat/mcp`; tick "I understand" and **Create as a plugin**. ChatGPT opens the sign-in page: **Log in with Telegram** (the manager bot creates the bot, or the person picks one of theirs), or WhatsApp.
+2. In a new Codex thread with the connector on: "Start Switchboard".
+3. The thread calls `router_setup` with its id and `app: "codex"`. `RUNNING @<bot>` means it runs the bot, and it loops on `next_events` from then on.
+
+End-to-end test: [docs/e2e/codex.md](../../../docs/e2e/codex.md).
+
+## Limits
+
+- **The bot answers only while the thread's turn runs.** A long turn is fine, but ChatGPT ends it eventually: in a test, a ChatGPT chat looped about 2 hours (165 calls) before ChatGPT ended the turn on its own. The owner then gets the watchdog's DM, and "continue" in that thread restarts it.
+- **Models.** Use a model that keeps tool-calling in a long turn. Tests used GPT-6.2 Sol.
