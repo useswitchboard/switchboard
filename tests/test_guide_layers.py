@@ -220,7 +220,7 @@ class TestLayeredConnector(unittest.TestCase):
         order = [page.index(setup_page.parts(a)["AGENTS"]) for a in setup_page.AGENTS]
         self.assertEqual(order, sorted(order))
         hosts = [a for a in setup_page.AGENTS if "CONNECTORS" in setup_page.parts(a)]
-        self.assertEqual(hosts, ["claude", "chatgpt", "grokbot"])   # the agents that host a connector
+        self.assertEqual(hosts, ["claude", "duet", "chatgpt", "grokbot"])   # the agents with their own connector line
         self.assertNotIn("{{AGENTS}}", page); self.assertNotIn("{{CONNECTORS}}", page); self.assertNotIn("{{PAGES}}", page)
         self.assertTrue(page.rstrip().endswith("{{MUSE_SETUP}}"))
 
