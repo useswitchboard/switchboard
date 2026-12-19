@@ -89,9 +89,16 @@ class Events:
         """still(sub): the sign-in behind it may still drive its bot (checked before every delivery)."""
         self.path, self.bots, self.log, self.still, self.save, self.post = path, bots, log, still, save, poster
         self.lock = threading.Lock(); self.verified = {}
-        try: self.subs = json.load(open(path))
-        except (OSError, ValueError): self.subs = {}
-        self.revoked = self.subs.pop("_revoked", {})   # bot -> callbacks of the chat it moved away from
+        self.load()
+
+    def load(self):
+        """Read the subscriptions from events.json. Called again at boot, once the cloud snapshot is restored: this
+        object is built when app.py is imported, before the restore, when a fresh server's disk has no events.json."""
+        try: subs = json.load(open(self.path))
+        except (OSError, ValueError): subs = {}
+        with self.lock:
+            self.revoked = subs.pop("_revoked", {})   # bot -> callbacks of the chat it moved away from
+            self.subs = subs
 
     def _write(self):
         tmp = self.path + ".tmp"
