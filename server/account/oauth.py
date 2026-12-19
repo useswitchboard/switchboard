@@ -827,6 +827,7 @@ class OAuth:
         platform = "muse" if q.get("resource", "").rstrip("/") == f"{self.public}/muse" else self._platform_of(q["client_id"])
         if not platform:   # an app we can't tell: the person says which AI it is, as they pick the app
             platform = q.get("agent") if q.get("agent") in PICKABLE else None
+            analytics.signin_picker(q["client_id"], client, "picked" if platform else "shown", platform)
             if not platform: return 200, "text/html", self._agent_picker(query)
         wa = self.whatsapp and platform != "muse"   # Muse is built into WhatsApp: it connects on Telegram only
         if not self.manager_username and not wa:

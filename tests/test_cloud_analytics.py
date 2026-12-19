@@ -2,7 +2,7 @@
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
-import json, os, sys, time, unittest, urllib.request
+import json, os, sys, time, unittest, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_cloud as T   # noqa: E402
@@ -131,6 +131,20 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
                          {"$raw_user_agent": "Claude-User (claude-code/2.1; +https://support.anthropic.com/)", "referrer_host": "claude.ai", "utm_source": "llms.txt"})
         self.assertFalse(e["properties"]["$process_person_profile"])
         self.assertTrue(e["distinct_id"].startswith("setup_"))
+
+    def test_the_which_ai_picker_is_reported(self):
+        A = self.app.AUTH
+        cid = A.register(json.dumps({"client_name": "Some App", "redirect_uris": ["https://app.example.org/cb", "https://b.example.org/x"]}).encode())[1]["client_id"]
+        q = urllib.parse.urlencode({"client_id": cid, "redirect_uri": "https://app.example.org/cb", "response_type": "code",
+                                    "code_challenge_method": "S256", "code_challenge": "x" * 43, "state": "s"})
+        A.authorize(q); A.authorize(q + "&agent=chatgpt")
+        got = self.events("sb_signin_picker")
+        self.assertEqual([(e["properties"]["step"], e["properties"].get("platform")) for e in got], [("shown", None), ("picked", "chatgpt")])
+        self.assertEqual(got[0]["properties"]["client_name"], "Some App")
+        self.assertEqual(got[0]["properties"]["redirect_hosts"], ["app.example.org", "b.example.org"])
+        self.assertTrue(all(e["distinct_id"] == f"client_{cid}" and e["properties"]["$process_person_profile"] is False for e in got))
+        A.authorize(q.replace("app.example.org", "evil.example.org"))   # not its callback: no page, no event
+        self.assertEqual(len(self.events("sb_signin_picker")), 2)
 
     def test_ready_notice_is_reported(self):
         self.set_up()
