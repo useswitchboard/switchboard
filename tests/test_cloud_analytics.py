@@ -197,6 +197,21 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         for leak in (nonce, pg, code, "the-apps-state", v, cid):
             self.assertNotIn(leak, everything)
 
+    def test_sign_in_page_has_session_replay_only_with_posthog_on(self):
+        _, _, reg = T._post(f"{self.base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
+        q = urllib.parse.urlencode({"response_type": "code", "client_id": json.loads(reg)["client_id"], "redirect_uri": T.CB,
+                                    "code_challenge": "x" * 43, "code_challenge_method": "S256", "state": "s"})
+        open_page = lambda: urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
+        page = open_page()
+        cfg = json.loads(page.split("var SB_PH=")[1].split(";</script>")[0])
+        sid = next(lg["sid"] for lg in self.app.AUTH.logins.values() if lg["sid"] == cfg["sid"])
+        self.assertEqual(cfg, {"token": "phc_test", "api": "https://e.useswitchboard.chat", "sid": sid, "platform": "claude"})
+        self.assertIn('src="/assets/replay.js?v=', page)
+        js = urllib.request.urlopen(f"{self.base}/assets/replay.js").read().decode()
+        self.assertIn("posthog.init(c.token", js); self.assertIn("persistence: 'memory'", js)
+        self.an.TOKEN = ""   # PostHog off: no replay either
+        self.assertNotIn("replay.js", open_page())
+
     def test_ready_notice_is_reported(self):
         self.set_up()
         T._until(lambda: self.events("sb_ready_notice"))

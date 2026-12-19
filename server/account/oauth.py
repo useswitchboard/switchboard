@@ -62,6 +62,10 @@ PAGE_EVENTS = ("viewed", "telegram_opened", "hidden", "visible", "open_again_sho
                "going_back", "expired_shown", "left")
 PAGE_STATUSES = ("new", "waiting_bot", "approved", "expired")
 MAX_PAGE_EVENTS = 60   # per sign-in page
+# session replay on the sign-in page (static/replay.js): on whenever server analytics are (POSTHOG_PROJECT_TOKEN), through
+# the website's PostHog proxy; SIGNIN_REPLAY=off turns it off
+REPLAY_API = os.environ.get("POSTHOG_BROWSER_HOST", "https://e.useswitchboard.chat").strip().rstrip("/")
+REPLAY = os.environ.get("SIGNIN_REPLAY", "on").strip().lower() not in ("off", "0", "false", "no")
 PAGE_KEEP = 300        # a page's events are taken this long past its sign-in's end: going back and leaving come after it
 WA_TRIES = 5   # wrong sign-in codes a WhatsApp tenant may send per LOGIN_TTL
 CTX = ssl.create_default_context()
@@ -78,7 +82,7 @@ MANAGER_COMMANDS = [{"command": "start", "description": "Create your bot, or see
 
 _STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 # a version for the sign-in page's script and styles, so a new deploy is never served a stale copy
-ASSET_V = hashlib.sha256(b"".join(open(os.path.join(_STATIC, f), "rb").read() for f in ("signin.js", "signin.css", "wa-guide.js"))).hexdigest()[:10]
+ASSET_V = hashlib.sha256(b"".join(open(os.path.join(_STATIC, f), "rb").read() for f in ("signin.js", "signin.css", "wa-guide.js", "replay.js"))).hexdigest()[:10]
 
 
 class OAuth:
@@ -880,7 +884,7 @@ class OAuth:
 <p class="lede" id="s">{"" if wa else f"Plug the cord into <b>Telegram</b> to connect {html.escape(agent)}."}</p>
 {SCENE if wa else ""}{self._choices(link, self.logins[nonce], agent)}
 <script>const n={json.dumps(nonce)}, p={json.dumps(page)}; var SB={{nonce: n, page: p, agent: {json.dumps(agent)}}};</script>
-<script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
+<script src="/assets/signin.js?v={ASSET_V}" defer></script>{self._replay(lg)}"""
         return 200, "text/html", self._page("Sign in" if wa else "Log in with Telegram", body)
 
     # ------------------------------------------------------------ WhatsApp
@@ -1137,6 +1141,15 @@ class OAuth:
         self.done = {k: v for k, v in self.done.items() if v["exp"] > now}
         self.used = {k: v for k, v in self.used.items() if v["exp"] > now}
         self.pages = {k: v for k, v in self.pages.items() if v["exp"] > now}
+
+    @staticmethod
+    def _replay(lg):
+        """The sign-in page's session replay (static/replay.js), when PostHog is on: the project's public key (send-only),
+        the proxy it goes through and the sign-in's id. Empty otherwise."""
+        if not (REPLAY and analytics.TOKEN): return ""
+        cfg = {"token": analytics.TOKEN, "api": REPLAY_API, "sid": lg["sid"], "platform": lg["platform"]}
+        return (f'\n<script>var SB_PH={json.dumps(cfg)};</script>'
+                f'\n<script src="/assets/replay.js?v={ASSET_V}" async></script>')
 
     def _track(self, rec, step, ua=None, **props):
         """One sign-in step to PostHog (sb_signin): its id, its agent and the step, as the log has it. The person once
