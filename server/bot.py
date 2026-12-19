@@ -821,7 +821,7 @@ class Bot:
             back = "Claude Duet" if self.duet() else (self.chatgpt_name() if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
             try: self._owner_alert(f"✅ {back} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
-            with st.editing(st.ROUTER) as w: w.pop("back_pending", None)
+            with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
 
 HIDDEN = {"send_file"}   # it needs files on this server

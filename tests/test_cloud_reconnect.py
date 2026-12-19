@@ -142,6 +142,17 @@ class TestReconnect(unittest.TestCase):
         t.last_poll = time.time(); t._watchdog_tick()           # the router really polls
         self.assertEqual(self.bot_says()[-1], "✅ Your Claude agent is back and listening again.")
 
+    def test_each_outage_is_told(self):
+        """Once per outage, not once per session: back, then down again, the owner hears it again."""
+        t = self.set_up_day_one()
+        def alerts(): return ["down" if m.startswith("⚠️") else "back" for m in self.bot_says() if m.startswith(("⚠️", "✅"))]
+        t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
+        self.assertEqual(alerts(), ["down"])   # one outage: told once
+        t.last_poll = time.time(); t._watchdog_tick()
+        self.assertEqual(alerts()[-1], "back")
+        t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
+        self.assertEqual(alerts(), ["down", "back", "down"])   # the same session down again: told again
+
     def test_failed_alert_is_not_retried(self):
         t = self.set_up_day_one()
         tries = []
