@@ -219,6 +219,20 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         self.an.TOKEN = ""   # PostHog off: no replay either
         self.assertNotIn("replay.js", open_page())
 
+    def test_the_which_ai_picker_is_reported(self):
+        A = self.app.AUTH
+        cid = A.register(json.dumps({"client_name": "Some App", "redirect_uris": ["https://app.example.org/cb", "https://b.example.org/x"]}).encode())[1]["client_id"]
+        q = urllib.parse.urlencode({"client_id": cid, "redirect_uri": "https://app.example.org/cb", "response_type": "code",
+                                    "code_challenge_method": "S256", "code_challenge": "x" * 43, "state": "s"})
+        A.authorize(q); A.authorize(q + "&agent=chatgpt")
+        got = self.events("sb_signin_picker")
+        self.assertEqual([(e["properties"]["step"], e["properties"].get("platform")) for e in got], [("shown", None), ("picked", "chatgpt")])
+        self.assertEqual(got[0]["properties"]["client_name"], "Some App")
+        self.assertEqual(got[0]["properties"]["redirect_hosts"], ["app.example.org", "b.example.org"])
+        self.assertTrue(all(e["distinct_id"] == f"client_{cid}" and e["properties"]["$process_person_profile"] is False for e in got))
+        A.authorize(q.replace("app.example.org", "evil.example.org"))   # not its callback: no page, no event
+        self.assertEqual(len(self.events("sb_signin_picker")), 2)
+
     def test_ready_notice_is_reported(self):
         self.set_up()
         T._until(lambda: self.events("sb_ready_notice"))

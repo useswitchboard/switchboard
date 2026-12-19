@@ -25,6 +25,10 @@ What is sent, and only this:
 * Session replay of every page the server serves (static/replay.js through OAuth._page; posthog-js in the browser,
                        not this module): the page as the person saw it, inputs masked, no cookies, tagged with its
                        path; a sign-in page's person is "signin_<id>". SIGNIN_REPLAY=off turns it off.
+* sb_signin_picker     a sign-in came from an app we can't tell by its callback, so the page asked "Which AI are you
+                       connecting?" (step "shown"), and the AI the person then picked ("picked", with its platform).
+                       The app's registered name and the hosts it registered as callbacks, to see which app it was.
+                       Anonymous: one id per registered app ("client_<client id>", so shown and picked join), no person.
 * sb_setup_fetched     someone, or their agent, read /setup.md: the User-Agent as $raw_user_agent, so PostHog's bot
                        detection names the fetcher ($virt_bot_operator, $virt_traffic_category: ai_assistant,
                        ai_search, ai_crawler...), the referring site's host and any utm_source on the link. Anonymous:
@@ -124,6 +128,14 @@ def onboard_step(uid, what, bot=None):
     if plat: props["platform"] = plat
     if bot: props["bot_id"] = str(bot)
     capture("sb_onboard_step", person(uid), props)
+
+
+def signin_picker(client_id, client, step, platform=None):
+    """The "Which AI are you connecting?" page: shown, or an AI picked on it (server/account/oauth.py authorize)."""
+    hosts = sorted({urllib.parse.urlsplit(u).hostname or "" for u in (client or {}).get("redirect_uris", [])} - {""})
+    p = {"step": step, "client_name": _clip((client or {}).get("name") or None, 80), "redirect_hosts": [_clip(h, 128) for h in hosts[:5]]}
+    if platform: p["platform"] = platform
+    capture("sb_signin_picker", f"client_{client_id}", p, person_profile=False)
 
 
 def setup_fetched(headers, query="", page="short"):
