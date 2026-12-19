@@ -45,7 +45,7 @@ sequenceDiagram
     participant S as Switchboard
     participant W as Waker (Claude Code)
     P->>D: pastes the setup link
-    D->>P: "Install Switchboard Chat" link (Duet's directory)
+    D->>P: "search for Switchboard Chat in Settings > Plugins"
     P->>S: Connect: signs in, picks Telegram or WhatsApp and the bot
     D->>S: router_setup {"session_id": "duet", "agent": "duet"}
     S-->>D: RUNNING @bot (Duet mode on, the bot named Claude Duet)
