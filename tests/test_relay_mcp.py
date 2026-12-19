@@ -93,6 +93,12 @@ def dm(uid, text, mid=1, frm=None, **kw):
     return {"message": dict({"message_id": mid, "chat": {"id": uid, "type": "private"}, "from": frm, "text": text}, **kw)}
 
 
+def field(body, name):
+    """A multipart form field's value (sendDocument's caption, parse_mode …), or None."""
+    mo = re.search(rb'name="' + name.encode() + rb'"\r\n\r\n(.*?)\r\n--', body, re.S)
+    return mo.group(1).decode() if mo else None
+
+
 def gm(uid, frm, text, chat=G, **kw):
     return {"update_id": uid, "message": dict({"message_id": uid, "chat": chat, "from": frm, "text": text}, **kw)}
 
@@ -271,13 +277,31 @@ class TestProtocolAndTools(Base):
     def test_file_blocks_and_effect(self):
         p = self.start(poll=False)
         p.ok("send", chat=OWNER, text="here you go\nEFFECT: 🎉\nFILE: report.csv\n<<<\na,b\n1,2\n>>>")
-        rm = self.tg.find("reply")[0]
-        self.assertEqual(reply_text(rm), "here you go")
-        self.assertEqual(rm["message_effect_id"], "5046509860389126442")
+        self.assertEqual(self.tg.find("reply"), [])   # one file and a short text: one message, the file with a caption
         body = self.tg.find("sendDocument")[0]["_multipart"]
         self.assertIn(b'filename="report.csv"', body); self.assertIn(b"a,b\n1,2", body)
+        self.assertEqual((field(body, "caption"), field(body, "message_effect_id")), ("here you go", "5046509860389126442"))
         p.ok("send", chat=GROUP, text="no effects in groups\nEFFECT: 🎉")
-        self.assertNotIn("message_effect_id", self.tg.find("reply")[1])
+        self.assertNotIn("message_effect_id", self.tg.find("reply")[0])
+
+    def test_file_with_a_short_text_is_one_message(self):
+        # the caption carries the @mention (and the quote), so another bot in the group gets the file itself
+        self.tg.push(gm(1, OBOT, "@testbot send me the guide"))
+        p = self.start(); p.channel()
+        p.ok("send", chat=GROUP, text="**Guide** for @OtherBot\nFILE: GUIDE.md\n<<<\n# Steps\n>>>")
+        self.assertEqual(self.tg.find("reply"), [])
+        body = self.tg.find("sendDocument")[0]["_multipart"]
+        self.assertEqual(field(body, "caption"), "<b>Guide</b> for @OtherBot")
+        self.assertEqual((field(body, "parse_mode"), json.loads(field(body, "reply_parameters"))["message_id"]), ("HTML", 1))
+
+    def test_long_text_or_several_files_send_the_files_first(self):
+        p = self.start(poll=False)
+        long = "@OtherBot " + "word " * 300   # over the 1024-character caption limit
+        p.ok("send", chat=GROUP, text=long + "\nFILE: a.md\n<<<\na\n>>>")
+        p.ok("send", chat=GROUP, text="two files for @OtherBot\nFILE: a.md\n<<<\na\n>>>\nFILE: b.md\n<<<\nb\n>>>")
+        self.assertEqual([m for m in self.tg.methods() if m in ("sendDocument", "sendMessage", "sendRichMessage")],
+                         ["sendDocument", "sendMessage", "sendDocument", "sendDocument", "sendMessage"])
+        self.assertNotIn(b'name="caption"', self.tg.find("sendDocument")[1]["_multipart"])
 
     def test_approval_buttons_are_owner_only(self):
         p = self.start(poll=False)

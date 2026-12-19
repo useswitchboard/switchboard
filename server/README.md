@@ -193,7 +193,7 @@ Right (and what `send` turns the wrong one into):
   ...content...
   >>>
   ```
-  Use `FILE: chart.png base64` for small binary files.
+  Use `FILE: chart.png base64` for small binary files. On Telegram, one file with a short text (up to 1,024 characters, Telegram's caption limit) goes out as one message: the file with the text as its caption, carrying the quote, buttons and effect. That way a @mention in it reaches another bot in a group together with the file. A longer text, or several files, go out as the files first and then the text, so a bot that skipped a file has it in its context (with its `file_id`) when the text mentioning it arrives.
 
 ## Group photo and description
 

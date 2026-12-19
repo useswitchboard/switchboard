@@ -108,6 +108,8 @@ def clear_progress(R, key):
         except Exception: pass
         os.remove(fp)
 
+CAPTION_MAX = 1024   # Telegram's caption limit (its visible text)
+
 def keyboard(opts, approval=False):
     """Inline keyboard JSON, one button per row. Approval buttons carry a leading '!' (owner-only)."""
     opts = [o.strip() for o in opts if o and o.strip()]
@@ -261,7 +263,25 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     rich = not parse_mode and has_markdown(text)
     pm = ("HTML" if rich else None) if not parse_mode else (None if parse_mode.lower() in ("none", "plain") else parse_mode)
     base = {"message_thread_id": th} if th else {}; ids = []
-    if text.strip() or not files:
+    # One file and a short text: one message, the file with the text as its caption, so a @mention, the quote and the
+    # buttons come with the file (another bot in a group gets the file only when the message addresses it).
+    plain = text if parse_mode else md_to_plain(text)
+    if len(files) == 1 and text.strip() and len(plain) <= CAPTION_MAX:
+        extra = dict(base)
+        if btns: extra["reply_markup"] = btns
+        if eff and not chat.startswith("-"): extra["message_effect_id"] = eff
+        if quote: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
+        (name, data), = files
+        if pm:
+            try: ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, caption=md_to_html(text) if not parse_mode else text, parse_mode=pm, **extra)))
+            except Exception: ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, caption=plain, **extra)))   # bad markup -> plain
+        else: ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, caption=plain, **extra)))
+        files = []; text = ""
+    # Otherwise the files go first and the text after them: a file another bot skipped is in its context (with its
+    # file_id) when the text that mentions it arrives.
+    for name, data in files:
+        ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, **base)))
+    if text.strip() or not ids:
         size = 30000 if not parse_mode else 4000   # rich, or plain (send_classic splits it at line and word ends)
         chunks = [text[i:i+size] for i in range(0, max(len(text),1), size)]
         if claim_pending: R.messenger.stream_draft(chat, chunks[0], markdown=not parse_mode)
@@ -274,8 +294,6 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
                 try: ids.append(_mid(R.messenger.call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(c)}), **extra))); continue
                 except Exception as e: print(f"sendRichMessage failed, falling back to HTML: {R.config.describe(e)}", file=sys.stderr, flush=True)
             ids += R.messenger.send_classic(chat, c, extra, pm, markdown=rich)
-    for name, data in files:
-        ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, **base)))
     if claim_pending and not claimed: R.messenger.answered(key)
     if claim_pending and key in R.messenger._REFRESHED: R.messenger._REFRESHED[key][0] = time.time()   # still pending: typing resumes in TYPING_EVERY
     return ids
