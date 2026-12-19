@@ -436,7 +436,7 @@ def _run_entry():
     md = resp.read().decode()
     assert resp.headers["Content-Type"].startswith("text/markdown") and resp.headers["X-Robots-Tag"] == "noindex"
     assert "`https://cloud.test/mcp`" in md and "@bot1000" in md and "{{" not in md
-    assert "(https://cloud.test/claude)" in md and "(https://cloud.test/duet)" in md and "customize/connectors" not in md   # Claude: the directory listing, through /claude
+    assert "(https://cloud.test/claude)" in md and 'search for "Switchboard Chat"' in md and "customize/connectors" not in md   # Claude: the directory listing, through /claude
     import http.client
     c = http.client.HTTPConnection(base.split("//")[1]); c.request("GET", "/claude"); r = c.getresponse()
     # the directory's listing connects to the hosted server: this one (not hosted) shows its own address instead

@@ -1,7 +1,9 @@
 <!-- Claude Duet: its part of the short /setup.md (assembled by server/connector/setup_page.py).
-     The connector: the Switchboard Chat plugin in Duet's directory (through /duet; same connector as Claude's, account-wide). -->
+     The connector: the Switchboard Chat plugin in Duet's directory (same connector as Claude's, account-wide). Duet won't
+     pass on a link from a web page, so the person searches the directory for the name; it must match the listing exactly.
+     /duet (app.py) still redirects to the listing, for people and the website. -->
 ## Which agent
 - **Claude Duet** (the Claude Duet app): step 2, then call `router_setup` with `{"session_id": "duet", "agent": "duet"}`.
 
 ## Connector
-- **Claude Duet**: you can't add connectors yourself. Send exactly this, and wait for "done": [Install Switchboard Chat]({{DUET_ADD_LINK}}): install it and sign in.
+- **Claude Duet**: you can't add connectors yourself. Switchboard Chat is listed in Claude's connector directory. Tell the person, in your own words: search for "Switchboard Chat" in Settings > Plugins (or Connections), connect it and sign in. Wait for "done".
