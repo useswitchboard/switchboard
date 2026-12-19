@@ -56,6 +56,7 @@ def bot_app(bot_id):
     if b.startswith("wa") and b[2:].isdigit(): return "whatsapp"
     return None
 CODE_TTL = 120
+POLL_GAP = 10   # the sign-in page asks every 1.5 s: a longer silence means it was in the background, or gone
 WA_TRIES = 5   # wrong sign-in codes a WhatsApp tenant may send per LOGIN_TTL
 CTX = ssl.create_default_context()
 _lock = threading.Lock()
@@ -91,7 +92,8 @@ class OAuth:
         self.mhook_header = secrets.token_urlsafe(24)
         self.manager_username = None
         self.logins = {}   # nonce -> {page, client_id, redirect_uri, challenge, state, exp, user, status}
-        self.codes = {}    # code -> {client_id, redirect_uri, challenge, user, exp}
+        self.codes = {}    # code -> {client_id, redirect_uri, challenge, user, exp, sid, at}
+        self.used = {}     # code hash -> {sid, platform, exp}: codes already traded, so a second try is told apart from a wrong code
         self.done = {}     # nonce -> {agent, name, user, exp}: sign-ins that went through, so tapping the link again says so
         self.whatsapp = whatsapp   # offer "Log in with WhatsApp" (a code sent to the agent)
         self.wa_tries = {}         # tenant id -> [times of wrong codes]
@@ -329,7 +331,7 @@ class OAuth:
         self.tell(m["chat"]["id"], ask +
                   f"\n\nThis sign-in is for the app at {self.app_host(lg)}. Do this only if you just started it from {agent} yourself.",
                   what="create-a-bot button", reply_markup={"inline_keyboard": rows})
-        self.log("oauth: login waiting for a new bot")
+        self.log(f"oauth: sign-in {lg.get('sid', '?')} at the manager bot, waiting for a bot to be created or picked")
 
     def _connect(self, nonce, lg, bid, name, msg=None, hook=True, notify=True):
         """Finish a sign-in with this bot: creating it, or picking it, was the approval."""
@@ -349,7 +351,8 @@ class OAuth:
         if not notify: pass
         elif msg: self._tg("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"), text=text)
         else: self.tell(lg["chat"], text, what="connected")
-        self.log("oauth: login approved")
+        lg["approved_at"] = time.time()
+        self.log(f"oauth: sign-in {lg.get('sid', '?')} approved ({lg.get('platform') or agent}), {self._page_seen(lg)}")
         self.step(lg.get("user"), f"connected to {agent}", bid)
         if hook and self.on_connected: self.on_connected(str(bid), agent)
 
@@ -820,9 +823,11 @@ class OAuth:
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         client = self._load()["clients"].get(q.get("client_id", ""))
         if not client or q.get("redirect_uri") not in client["redirect_uris"]:
+            self.log("oauth: sign-in refused: " + ("unknown app" if not client else "a return address the app didn't register"))
             return 400, "text/html", self._page("Can't sign in", "<p>This sign-in request isn't valid. Start again from the app you came from.</p>")
         if (q.get("response_type") != "code" or q.get("code_challenge_method") != "S256" or not q.get("code_challenge")
                 or not 43 <= len(q["code_challenge"]) <= 128 or len(q.get("state") or "") > MAX_STATE_LEN):
+            self.log("oauth: sign-in refused: not a code request with an S256 PKCE challenge")
             return 302, "location", self._redirect(q["redirect_uri"], error="invalid_request", state=q.get("state"))
         platform = "muse" if q.get("resource", "").rstrip("/") == f"{self.public}/muse" else self._platform_of(q["client_id"])
         if not platform:   # an app we can't tell: the person says which AI it is, as they pick the app
@@ -832,14 +837,16 @@ class OAuth:
         if not self.manager_username and not wa:
             return 503, "text/html", self._page("Sign-in unavailable", "<p>Sign-in isn't set up on this server.</p>")
         nonce, page = secrets.token_urlsafe(16), secrets.token_urlsafe(24)
-        self.logins = {k: v for k, v in self.logins.items() if v["exp"] > time.time()}
-        self.done = {k: v for k, v in self.done.items() if v["exp"] > time.time()}
+        self._prune()
         if len(self.logins) >= MAX_LOGINS:   # anyone can open this page: only so many sign-ins wait at once
+            self.log("oauth: sign-in refused: too many waiting")
             return 503, "text/html", self._page("Sign-in busy", "<p>Too many sign-ins right now. Try again in a few minutes.</p>")
         self.logins[nonce] = {"page": page, "client_id": q["client_id"], "redirect_uri": q["redirect_uri"],
                               "challenge": q["code_challenge"], "state": q.get("state"), "exp": time.time() + LOGIN_TTL,
                               "user": None, "bot": None, "chat": None, "status": "new", "platform": platform,
-                              "agent": AGENTS[platform], "wa_code": self._new_wa_code() if wa else None}
+                              "agent": AGENTS[platform], "wa_code": self._new_wa_code() if wa else None,
+                              "sid": secrets.token_hex(3)}   # names this sign-in in the log, and nothing else
+        self.log(f"oauth: sign-in {self.logins[nonce]['sid']} opened ({platform})")
         link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
         agent = self.logins[nonce]["agent"]
         mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg"}.get(agent, "claude-mark.svg")
@@ -963,14 +970,23 @@ class OAuth:
 
     def poll(self, query):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        self._prune()   # an expired sign-in goes here, and the log says how far it got
         lg = self.logins.get(q.get("nonce", ""))
-        if not lg or not secrets.compare_digest(lg["page"], q.get("page", "")): return {"status": "expired"}
-        if lg["exp"] < time.time(): return {"status": "expired"}
+        if not lg or not secrets.compare_digest(lg["page"], q.get("page", "")):
+            self.log("oauth: a sign-in page asked about a sign-in that's gone (expired, or its code already handed out)")
+            return {"status": "expired"}
+        now = time.time()
+        last, lg["polled"] = lg.get("polled"), now
+        if last is None: self.log(f"oauth: sign-in {lg.get('sid', '?')}: its page is asking ({lg['status']})")
+        elif now - last > POLL_GAP: self.log(f"oauth: sign-in {lg.get('sid', '?')}: its page is asking again after {now - last:.0f}s ({lg['status']})")
         if lg["status"] != "approved": return {"status": lg["status"]}
         code = secrets.token_urlsafe(24)
         self.codes[code] = {"client_id": lg["client_id"], "redirect_uri": lg["redirect_uri"], "challenge": lg["challenge"],
-                            "user": lg["user"], "bot": lg["bot"], "platform": lg.get("platform"), "exp": time.time() + CODE_TTL}
+                            "user": lg["user"], "bot": lg["bot"], "platform": lg.get("platform"), "exp": now + CODE_TTL,
+                            "sid": lg.get("sid", "?"), "at": now}
         del self.logins[q["nonce"]]
+        self.log(f"oauth: sign-in {lg.get('sid', '?')} ({lg.get('platform')}): code handed to its page "
+                 f"{now - lg.get('approved_at', now):.0f}s after approval, the page now goes back to the app")
         return {"status": "approved", "go": self._redirect(lg["redirect_uri"], code=code, state=lg["state"])}
 
     def token(self, body, ctype):
@@ -981,12 +997,27 @@ class OAuth:
             f = {k: v[0] for k, v in urllib.parse.parse_qs((body or b"").decode()).items()}
         gt = f.get("grant_type")
         if gt == "authorization_code":
-            c = self.codes.pop(f.get("code", ""), None)
-            if not c or c["exp"] < time.time() or c["client_id"] != f.get("client_id") or c["redirect_uri"] != f.get("redirect_uri"):
+            self._prune()
+            code = f.get("code", "")
+            c = self.codes.pop(code, None)
+            if not c:
+                u = self.used.get(self._h(code)) if code else None
+                self.log("oauth: code refused: " + (f"sign-in {u['sid']}'s code was already traded ({u['platform']})" if u
+                                                    else "no such code (wrong, or expired a while ago)"))
                 return 400, {"error": "invalid_grant"}
+            self.used[self._h(code)] = {"sid": c.get("sid", "?"), "platform": c.get("platform"), "exp": time.time() + LOGIN_TTL}
+            age = time.time() - c.get("at", time.time())
             verifier = f.get("code_verifier", "")
             calc = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-            if not verifier or not secrets.compare_digest(calc, c["challenge"]): return 400, {"error": "invalid_grant"}
+            why = ("expired" if c["exp"] < time.time() else
+                   "a different app's client_id" if c["client_id"] != f.get("client_id") else
+                   "a different return address than the sign-in's" if c["redirect_uri"] != f.get("redirect_uri") else
+                   "no PKCE verifier" if not verifier else
+                   "a PKCE verifier that doesn't match" if not secrets.compare_digest(calc, c["challenge"]) else None)
+            if why:
+                self.log(f"oauth: sign-in {c.get('sid', '?')} ({c.get('platform')}): code refused, {why}, {age:.0f}s after its page got it")
+                return 400, {"error": "invalid_grant"}
+            self.log(f"oauth: sign-in {c.get('sid', '?')} ({c.get('platform')}): code traded {age:.0f}s after its page got it")
             self.step(c["user"], f"agent signed in ({c.get('platform') or self._platform_of(c['client_id'])})", c["bot"])
             return 200, self._issue(c["client_id"], c["user"], c.get("platform"), bot=c["bot"])
         if gt == "refresh_token":
@@ -994,9 +1025,13 @@ class OAuth:
             if not self._load()["tokens"].get(self._h(rt), {}).get("grant", True): self._migrate()
             with _lock:
                 d = self._load(); t = d["tokens"].get(self._h(rt))
-                if not t or t["kind"] != "refresh" or t["exp"] < time.time() or (f.get("client_id") and f["client_id"] != t["client_id"]):
+                why = ("no such token (wrong, already rotated, or expired a while ago)" if not t else
+                       "not a refresh token" if t["kind"] != "refresh" else "expired" if t["exp"] < time.time() else
+                       "a different app's client_id" if f.get("client_id") and f["client_id"] != t["client_id"] else
+                       "its sign-in is gone (disconnected, or replaced)" if t.get("grant") not in d.get("grants", {}) else None)
+                if why:
+                    self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}): {why}")
                     return 400, {"error": "invalid_grant"}
-                if t.get("grant") not in d.get("grants", {}): return 400, {"error": "invalid_grant"}
                 del d["tokens"][self._h(rt)]; self._save(d)   # rotate
             return 200, self._issue(t["client_id"], t["user"], t.get("platform"), grant=t["grant"])
         return 400, {"error": "unsupported_grant_type"}
@@ -1058,6 +1093,37 @@ class OAuth:
         return None
 
     # ------------------------------------------------------------ helpers
+    def _prune(self):
+        """Drop sign-ins, codes and finished links past their time. A sign-in that stops partway leaves no other trace,
+        so each dropped one says how far it got."""
+        now = time.time()
+        for k, lg in list(self.logins.items()):
+            if lg["exp"] < now:
+                self.logins.pop(k, None)
+                self.log(f"oauth: sign-in {lg.get('sid', '?')} expired ({lg.get('platform')}): {self._how_far(lg)}")
+        for k, c in list(self.codes.items()):
+            if c["exp"] < now:
+                self.codes.pop(k, None)
+                self.log(f"oauth: sign-in {c.get('sid', '?')} ({c.get('platform')}): its page went back to the app with "
+                         f"the code, and the app never traded it")
+        self.done = {k: v for k, v in self.done.items() if v["exp"] > now}
+        self.used = {k: v for k, v in self.used.items() if v["exp"] > now}
+
+    @staticmethod
+    def _page_seen(lg):
+        """Whether the sign-in page is still there to take the approval back to the app: when it last asked."""
+        if lg.get("polled") is None: return "its page never asked"
+        return f"its page last asked {time.time() - lg['polled']:.0f}s ago"
+
+    def _how_far(self, lg):
+        st = lg.get("status")
+        if st == "new": return "never reached the manager bot, " + self._page_seen(lg)
+        if st == "waiting_bot": return "reached the manager bot, but no bot was created or picked"
+        if st == "approved":
+            return (f"approved, but its page never came back for the code ({self._page_seen(lg)}, "
+                    f"approved {time.time() - lg.get('approved_at', time.time()):.0f}s before)")
+        return f"stopped at {st}"
+
     def _issue(self, client_id, user, platform=None, bot=None, grant=None):
         """An access and a refresh token for a new grant holding `bot` (a sign-in), or for an existing grant (a refresh)."""
         at, rt, now = secrets.token_urlsafe(32), secrets.token_urlsafe(32), time.time()
