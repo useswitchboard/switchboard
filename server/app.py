@@ -564,11 +564,20 @@ def _plugin_bots():
 
 
 def _plugin_chat_info(bot_id, chat_id):
-    """A user's or group's public name, as that bot sees it (Telegram getChat), for plugins: name, username, type."""
+    """A user's or group's public name, as that bot sees it (Telegram getChat), for plugins: name, username, type.
+    A bot sees only people who have opened it, so an owner who never did is asked of the manager bot instead (they
+    started it to create the bot). Raises when neither can say, so a plugin keeps what it had."""
     t = BOTS.get(bot_id)
     if not t: raise KeyError(f"no bot {bot_id}")
     if t.APP != "telegram": return {"name": None, "username": None, "type": None}
-    c = t.R.messenger.call("getChat", chat_id=chat_id).get("result")
+    owner = str(chat_id) == str(t.owner() or "")
+    try: c = t.R.messenger.call("getChat", chat_id=chat_id).get("result")
+    except Exception:
+        if not owner or not AUTH.mtoken: raise
+        c = None
+    if not isinstance(c, dict) and owner and AUTH.mtoken:
+        c = AUTH._tg("getChat", chat_id=chat_id).get("result")
+        if not isinstance(c, dict): raise LookupError(f"[{bot_id}] its owner is unknown to the bot and the manager bot")
     if not isinstance(c, dict): c = {}
     return {"name": " ".join(x for x in (c.get("first_name"), c.get("last_name")) if x) or c.get("title") or None,
             "username": c.get("username"), "type": c.get("type")}

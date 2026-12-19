@@ -68,7 +68,7 @@ A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>â
 | `route(prefix, fn)` | HTTP under `prefix` (like `/support/`), after every route of the server's own: `fn(req) -> (status, headers, body)` |
 | `bots()` | the running bots: `id`, `app`, `username`, `agent`, `owner`, `added` |
 | `fetch_file(bot_id, file_id)` | a file's bytes, through that bot |
-| `chat_info(bot_id, chat_id)` | `{"name", "username", "type"}`: a user's or group's public name, as that bot sees it |
+| `chat_info(bot_id, chat_id)` | `{"name", "username", "type"}`: a user's or group's public name, as that bot sees it (its owner, if the bot has never seen them, as the manager bot does) |
 | `bot_groups(bot_id)` | `{"mode", "groups"}`: the bot's default group mode, and per group its own mode and the other bots seen there |
 | `bot_profile(bot_id)` | `{"name", "photo"}`: the bot's display name and profile picture (bytes), from its app (WhatsApp: none) |
 
