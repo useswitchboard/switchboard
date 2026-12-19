@@ -12,14 +12,18 @@
   var A = esc(AGENT);
 
   // ---------------------------------------------------------------- the cards
-  var h1 = document.querySelector('main h1'), lede = $('s'), h1Text = h1.innerHTML, ledeText = lede.innerHTML;
+  var h1 = document.querySelector('main h1'), lede = $('s');
+  // the heading and line as the server wrote them, kept as nodes so going back to the cards puts them back as they were
+  function nodes(el) { return Array.prototype.map.call(el.childNodes, function (n) { return n.cloneNode(true); }); }
+  function put(el, ns) { el.replaceChildren.apply(el, ns.map(function (n) { return n.cloneNode(true); })); }
+  var h1Nodes = nodes(h1), ledeNodes = nodes(lede);
   var LATER = ['code', 'done', 'gone'], shown = 'pick';   // the /add page's later steps: each names its title (data-h) and line (data-l)
   function view(which) {
     if (pick) pick.hidden = which !== 'pick'; wa.hidden = which !== 'wa'; if ($('tg')) $('tg').hidden = which !== 'tg';
     LATER.forEach(function (id) { if ($(id)) $(id).hidden = which !== id; });
     shown = which;
     document.body.classList.toggle('guide-open', which === 'wa');
-    if (which === 'pick') { h1.innerHTML = h1Text; lede.innerHTML = ledeText; lede.className = 'lede'; stop(); }
+    if (which === 'pick') { put(h1, h1Nodes); put(lede, ledeNodes); lede.className = 'lede'; stop(); }
     if (LATER.indexOf(which) >= 0) { h1.textContent = $(which).getAttribute('data-h'); lede.textContent = $(which).getAttribute('data-l') || ''; lede.className = 'lede'; stop(); }
     if (which === 'tg') { h1.textContent = 'Finish in Telegram'; lede.textContent = ''; }
     if (which === 'wa') { h1.textContent = 'Connect WhatsApp'; lede.textContent = ''; fit(); go(0, true); }
@@ -46,12 +50,16 @@
     }));
   }
   // linked: the guide steps aside, the card shrinks back, and the board appears to patch Claude through to WhatsApp
-  window.SBGuide = { linked: function (head, line) {   // head, line (HTML): what the card says then
+  window.SBGuide = { linked: function (head, line) {   // head, line (text): what the card says then; with neither line nor
+    // the page's own (template #wa-done, /whatsapp), it's "Taking you back to <agent>…"
     if (wa.hidden) return false;
     stop(); var r0 = main.getBoundingClientRect();
     fade([wa], 1, 0, 220).then(function (an) {
       wa.hidden = true; an.forEach(function (a) { a.cancel(); });
-      document.body.classList.remove('guide-open'); document.body.classList.add('linked'); h1.textContent = head || 'You\u2019re connected'; lede.innerHTML = line || 'Taking you back to ' + A + '\u2026';
+      document.body.classList.remove('guide-open'); document.body.classList.add('linked'); h1.textContent = head || 'You\u2019re connected';
+      if (line) lede.textContent = line;
+      else if ($('wa-done')) put(lede, nodes($('wa-done').content));
+      else lede.textContent = 'Taking you back to ' + AGENT + '\u2026';
       var r1 = main.getBoundingClientRect();
       main.animate([{ width: r0.width + 'px', height: r0.height + 'px' }, { width: r1.width + 'px', height: r1.height + 'px' }],
         { duration: reduce ? 0 : 520, easing: 'cubic-bezier(.25,.8,.25,1)' });
@@ -272,8 +280,9 @@
     if (st === 'code') { location.href = '/add?r=' + encodeURIComponent(SB.add) + '&p=' + encodeURIComponent(wpage); return true; }
     if (st !== 'connected' && st !== 'updated') return false;
     wpage = null; status('Connected.', 'ok');
-    window.SBGuide.linked(st === 'updated' ? 'Key updated' : wa.getAttribute('data-done-h'),
-                          st === 'updated' ? 'The agent\u2019s new key is saved. It\u2019s answering again.' : wa.getAttribute('data-done-l'));
+    var d = $('wa-done');
+    if (st === 'updated') window.SBGuide.linked('Key updated', 'The agent\u2019s new key is saved. It\u2019s answering again.');
+    else window.SBGuide.linked(d ? d.getAttribute('data-h') : null, null);
     return true;
   }
   setInterval(async function () {

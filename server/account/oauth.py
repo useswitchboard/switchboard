@@ -946,8 +946,9 @@ class OAuth:
         (static/wa-guide.js). choice: it opens from the WhatsApp card (choices), else it's the page (/whatsapp). done:
         (heading, line in HTML) the page says once the agent is connected."""
         a = html.escape(agent or "My agent")   # the name the phone shows for the agent
-        done = (f' data-done-h="{html.escape(done[0])}" data-done-l="{html.escape(done[1])}"' if done else "")
-        return f"""<div id="wa" class="guide"{' hidden' if choice else ''} data-agent="{a}"{done}>
+        # the connected line is markup (a link, bold): a template the script clones, never an attribute it parses as HTML
+        done = (f'<template id="wa-done" data-h="{html.escape(done[0])}">{done[1]}</template>' if done else "")
+        return f"""{done}<div id="wa" class="guide"{' hidden' if choice else ''} data-agent="{a}">
   <div class="phone-fit" id="phone-fit"><div class="phone" id="phone" aria-hidden="true"></div></div>
   <div class="steps">
     <ol id="wa-steps">
