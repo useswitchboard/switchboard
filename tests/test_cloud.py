@@ -332,8 +332,8 @@ def _run():
     assert not sent.get("isError"), sent
     assert set(t1.R.state.read_json("routes.json", {})) == {"42"} and not t2.R.state.read_json("routes.json", {})
 
-    # the watchdog tells the owner once per router session that the agent stopped, even across a restart (state, not
-    # memory), and says once when it's back; a later outage of the same session stays quiet
+    # the watchdog tells the owner once per outage that the agent stopped, even across a restart (state, not memory),
+    # and says once when it's back; a later outage of the same session is told again
     assert t1.R.state.read_json(t1.R.state.ROUTER, {}).get("session_id")
     def alerts(): return [m for m in tg.by("2001", "sendMessage") if m["chat_id"] == "42" and m["text"].startswith(("⚠️ Your Claude", "✅ Your Claude"))]
     saved_poll = t1.last_poll
@@ -348,8 +348,8 @@ def _run():
     assert len(alerts()) == 1
     t1.last_poll = time.time(); t1._watchdog_tick(); t1._watchdog_tick()
     assert [m["text"][:1] for m in alerts()] == ["⚠", "✅"]
-    t1.last_poll = time.time() - 3600; t1._watchdog_tick()
-    assert len(alerts()) == 2
+    t1.last_poll = time.time() - 3600; t1._watchdog_tick(); t1._watchdog_tick()
+    assert [m["text"][:1] for m in alerts()] == ["⚠", "✅", "⚠"]
     t1.last_poll = saved_poll
 
     # the owner of bot 2002 deletes it in BotFather: the server forgets it, its token stops working, 2001 is untouched
