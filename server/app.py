@@ -16,7 +16,7 @@
 * Muse (server/agents/muse/__init__.py), which has no MCP:  POST /muse/<command>  the Muse's SB commands (take, send …), with the
   OAuth token of a Muse connection;  GET /muse-bell/<bell>/<lane>  its hooks' wake-or-not;  GET /muse/sb  its client.
   Its setup is /setup-muse.md, which /setup.md (the page every agent reads) links Muse to.
-* OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /token.   GET /healthz.   GET and HEAD /icon.png, /favicon.ico: the connector icon.
+* OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /authorize/event (the page's own events), /token.   GET /healthz.   GET and HEAD /icon.png, /favicon.ico: the connector icon.
 * POST /_handover              a deploy's new server asking this one to save its state and stop (see take_over).
 * WhatsApp (server/apps/whatsapp/onboard.py, server/apps/whatsapp/bot.py): GET /whatsapp is the page where a user pastes their agent's key;
   each person's agents are a tenant "wa<agent id>", polled from here (WhatsApp has no webhooks), with the keys sealed
@@ -753,7 +753,7 @@ class H(BaseHTTPRequestHandler):
         if path.startswith("/.well-known/oauth-protected-resource"): return self._json(AUTH.resource_metadata(path))
         if path.startswith("/.well-known/oauth-authorization-server"): return self._json(AUTH.server_metadata())
         if path == "/authorize":
-            code, ctype, body = AUTH.authorize(query)
+            code, ctype, body = AUTH.authorize(query, self.headers.get("User-Agent"))
             if ctype == "location": return self._send(302, b"", extra={"Location": body})
             return self._send(code, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/authorize/poll": return self._json(AUTH.poll(query), {"Cache-Control": "no-store"})
@@ -824,6 +824,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"status": st}).encode(), extra={"Cache-Control": "no-store"})
         if path == "/whatsapp/key" and ONBOARD:
             code, obj = ONBOARD.submit(body); return self._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
+        if path == "/authorize/event": return self._send(AUTH.page_event(body, self.headers.get("User-Agent")))
         if path == "/register":
             code, obj = AUTH.register(body); return self._send(code, json.dumps(obj).encode())
         if path == "/token":

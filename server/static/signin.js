@@ -307,34 +307,55 @@
     (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(build);
   })();
 
+  // what happens to this page, for the sign-in's log and PostHog (page_event in server/account/oauth.py): a fixed event
+  // name, the seconds since the page loaded and the status it last saw. Nothing the page shows, links to or holds is sent.
+  var t0 = Date.now(), seen = null, once = {};
+  function track(e, x) {
+    var b = { nonce: SB.nonce, page: SB.page, e: e, t: (Date.now() - t0) / 1000, status: seen };
+    for (var k in (x || {})) b[k] = x[k];
+    b = JSON.stringify(b);
+    try { if (navigator.sendBeacon && navigator.sendBeacon('/authorize/event', new Blob([b], { type: 'application/json' }))) return; } catch (err) {}
+    try { fetch('/authorize/event', { method: 'POST', body: b, headers: { 'Content-Type': 'application/json' }, keepalive: true }); } catch (err) {}
+  }
+  function trackOnce(e) { if (!once[e]) { once[e] = true; track(e); } }
+  track('viewed');
+  document.addEventListener('visibilitychange', function () { track(document.hidden ? 'hidden' : 'visible'); });
+  window.addEventListener('pagehide', function (e) { track('left', { persisted: !!e.persisted }); });
+
   // the sign-in itself
   function say(t, c) { var s = document.getElementById('s'); s.textContent = t; s.className = 'lede ' + (c || ''); }
   document.querySelectorAll('[data-plug]').forEach(function (a) { a.addEventListener('click', plugIn); });
   // Telegram didn't open (no app), or the bot couldn't be created there (t.me's "Open in Web" may pick Telegram Web K,
   // which can't create bots): a few seconds on with no bot yet, offer to open the same sign-in again, in Telegram Web A
   var atBot = false, webTimer = null;
-  function webHints(show) { document.querySelectorAll('[data-tg-web]').forEach(function (h) { h.hidden = !show; }); }
+  function webHints(show) {
+    var hs = document.querySelectorAll('[data-tg-web]');
+    hs.forEach(function (h) { h.hidden = !show; });
+    if (show && hs.length) trackOnce('open_again_shown');
+  }
+  document.querySelectorAll('[data-tg-web] a').forEach(function (a) { a.addEventListener('click', function () { track('open_again_clicked'); }); });
   function webLater(ms) { clearTimeout(webTimer); webTimer = setTimeout(function () { webHints(true); }, ms); }
   document.querySelectorAll('[data-plug], #tg-pick').forEach(function (a) {
-    a.addEventListener('click', function () { if (!atBot) webLater(4000); });
+    a.addEventListener('click', function () { track('telegram_opened'); if (!atBot) webLater(4000); });
   });
   var agent = SB.agent;
   async function tick() {
     try {
       var r = await fetch('/authorize/poll?nonce=' + SB.nonce + '&page=' + SB.page), j = await r.json();
+      if (j.status) seen = j.status;
       if (j.go) {   // from the WhatsApp guide, the board only shows up now: it patches in and the current runs, then back
         say('Connected. Taking you back to ' + agent + '…', 'ok');
         var g = window.SBGuide && window.SBGuide.linked();
         if (!g) power();
-        setTimeout(function () { location.href = j.go; }, reduce ? 400 : g ? 4200 : 2600); return; }
-      if (j.status === 'expired') { say('This sign-in expired. Start again from ' + agent + '.', 'bad'); unplug(); scene.classList.add('bad'); return; }
+        setTimeout(function () { track('going_back'); location.href = j.go; }, reduce ? 400 : g ? 4200 : 2600); return; }
+      if (j.status === 'expired') { track('expired_shown'); say('This sign-in expired. Start again from ' + agent + '.', 'bad'); unplug(); scene.classList.add('bad'); return; }
       if (j.status === 'waiting_bot') say('Create your bot in Telegram (or pick yours) to connect it.');
       if (j.status === 'waiting_bot' && !atBot) {   // they reached the bot: now the question is whether creating the bot works
         atBot = true; webHints(false); webLater(8000);
         document.querySelectorAll('[data-tg-q]').forEach(function (q) { q.textContent = 'Creating the bot didn\'t work?'; });
       }
       if (j.status && j.status !== 'new') plugIn();   // they reached the bot (or found Telegram another way)
-    } catch (e) {}
+    } catch (e) { trackOnce('poll_failed'); }
     setTimeout(tick, 1500);
   }
   tick();
