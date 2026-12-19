@@ -72,6 +72,8 @@ A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>â
 | `bot_groups(bot_id)` | `{"mode", "groups"}`: the bot's default group mode, and per group its own mode and the other bots seen there |
 | `bot_profile(bot_id)` | `{"name", "photo"}`: the bot's display name and profile picture (bytes), from its app (WhatsApp: none) |
 
+The manager bot (it creates bots and signs people in) comes through `on_inbound` and `on_outbound` too, as `bot_id` `"manager"`: every update it receives, and its chats' requests (`sendMessage`, `editMessageText`, `editMessageReplyMarkup`, `answerCallbackQuery`, `deleteMessage`) with their answers. Its other requests never reach a plugin: `getManagedBotToken` (its answer is a bot's token), its webhook, its profile and its `getChat` lookups.
+
 The hooks put an item on a bounded queue and return; one thread hands it to the plugins, and a full queue drops it: delivery never waits. A plugin's exception is logged, never raised into the server. Fields are only added to this contract. Tests: `tests/test_cloud_plugins.py` (and the WhatsApp tests, which run with a plugin on).
 
 ## Tests

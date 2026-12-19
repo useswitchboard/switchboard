@@ -202,6 +202,31 @@ class TestCloudPlugins(unittest.TestCase):
         tg.chats = {}
         with self.assertRaises(LookupError): app._plugin_chat_info("3001", "52")
 
+    def test_the_manager_bots_chats_reach_the_plugin_and_its_tokens_never_do(self):
+        import fake_plugin
+        for x in (fake_plugin.INBOUND, fake_plugin.OUTBOUND, fake_plugin.EVENTS): x.clear()
+        app, tg, base = self.boot("fake_plugin")   # its managed_bot update: the manager fetched the new bot's token
+        u = {"update_id": 2, "message": {"message_id": 11, "date": int(time.time()), "chat": {"id": 52, "type": "private"},
+                                         "from": {"id": 52, "first_name": "Ann"}, "text": "hi, I need help"}}
+        mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
+        self.assertEqual(_post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(u).encode(), mh)[0], 200)
+        self.assertTrue(until(lambda: any(b == "manager" and m == "sendMessage" for b, a, m, p, r in fake_plugin.OUTBOUND)))
+        mine = [(a, u) for b, a, u in fake_plugin.INBOUND if b == "manager"]
+        self.assertIn(("telegram", u), mine)
+        self.assertTrue(any("managed_bot" in x for _, x in mine))
+        sent = next((p, r) for b, a, m, p, r in fake_plugin.OUTBOUND if b == "manager" and m == "sendMessage")
+        self.assertEqual(str(sent[0]["chat_id"]), "52"); self.assertTrue(sent[1]["ok"])
+        # only its chats' requests: never getManagedBotToken (its answer is a token), its webhook or its profile
+        self.assertTrue(tg.by(MGR.split(":")[0], "getManagedBotToken"))
+        self.assertEqual({m for b, a, m, p, r in fake_plugin.OUTBOUND if b == "manager"} - {"sendMessage", "editMessageText",
+                         "editMessageReplyMarkup", "answerCallbackQuery", "deleteMessage"}, set())
+        dump = json.dumps([fake_plugin.INBOUND, fake_plugin.OUTBOUND], default=str)
+        self.assertNotIn("token-of", dump); self.assertNotIn(MGR, dump); self.assertNotIn(app.AUTH.mhook, dump)
+        # a bad secret: not the manager's update, and not the plugin's either
+        n = len(fake_plugin.INBOUND)
+        self.assertEqual(_post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(u).encode(), dict(mh, **{"X-Telegram-Bot-Api-Secret-Token": "x"}))[0], 403)
+        time.sleep(0.2); self.assertEqual(len(fake_plugin.INBOUND), n)
+
     def test_a_broken_plugin_never_stops_delivery(self):
         import fake_plugin_bad
         fake_plugin_bad.CALLS.clear()
