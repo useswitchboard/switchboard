@@ -607,6 +607,7 @@ def boot():
     take_over()
     if not persist.restore(CLOUD_DIR, "cloud"):   # sign-ins and the bot list: no use running without them
         sys.exit("the cloud snapshot is sealed with another CLOUD_KEY_SECRET: set the one it was saved with")
+    EVENTS.load()   # ChatGPT's event subscriptions, from the snapshot just restored (a deploy's disk starts empty)
     ids = set(_registry())
     ids |= {k[4:] for k in persist.keys("bot:")}
     if LEGACY_ID: ids.add(LEGACY_ID)
