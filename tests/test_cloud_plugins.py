@@ -171,15 +171,36 @@ class TestCloudPlugins(unittest.TestCase):
         self.assertEqual(bots[0]["id"], "3001"); self.assertEqual(bots[0]["owner"], "52")
         self.assertNotIn("token", json.dumps(bots))
         self.assertEqual(_post(f"{base}/fake/echo", b"ping")[2], b"ping")
+        tg.chats = {("3001", "52"): {"id": 52, "type": "private", "first_name": "Ann", "username": "ann"}}
         g = json.loads(urllib.request.urlopen(f"{base}/fake/groups").read())
         self.assertEqual(g["groups"], {"mode": "mention", "groups": {}})
-        self.assertEqual(set(g["owner"]), {"name", "username", "type"})
+        self.assertEqual(g["owner"], {"name": "Ann", "username": "ann", "type": "private"})
         self.assertTrue(bots[0]["added"])
         self.assertEqual(json.loads(urllib.request.urlopen(f"{base}/fake/profile").read()), {"name": "Claude", "photo": False})
         self.assertEqual(_post(f"{base}/fake/boom", b"")[0], 500)
         self.assertEqual(_post(f"{base}/nothing-here", b"")[0], 404)
         code = _post(f"{base}/mcp", b"{}", method="GET")[0]
         self.assertEqual(code, 405)
+
+    def test_an_owner_who_never_opened_the_bot_is_named_by_the_manager_bot(self):
+        app, tg, base = self.boot("fake_plugin")
+        mgr = MGR.split(":")[0]
+        ann = {"id": 52, "type": "private", "first_name": "Ann", "last_name": "Lee", "username": "ann"}
+        # the bot can't see its owner (they never opened it): the manager bot, which they started, names them
+        tg.chats = {(mgr, "52"): ann}
+        self.assertEqual(app._plugin_chat_info("3001", "52"), {"name": "Ann Lee", "username": "ann", "type": "private"})
+        # the bot's own answer comes first; the manager bot isn't asked
+        tg.chats = {("3001", "52"): dict(ann, username="ann_bot_view"), (mgr, "52"): ann}
+        n = len(tg.by(mgr, "getChat"))
+        self.assertEqual(app._plugin_chat_info("3001", "52")["username"], "ann_bot_view")
+        self.assertEqual(len(tg.by(mgr, "getChat")), n)
+        # someone else the bot can't see is never asked of the manager bot
+        tg.chats = {(mgr, "77"): dict(ann, id=77)}
+        with self.assertRaises(Exception): app._plugin_chat_info("3001", "77")
+        self.assertEqual([p["chat_id"] for p in tg.by(mgr, "getChat")], ["52"])
+        # nobody can say: it raises, so a plugin keeps the name it had
+        tg.chats = {}
+        with self.assertRaises(LookupError): app._plugin_chat_info("3001", "52")
 
     def test_a_broken_plugin_never_stops_delivery(self):
         import fake_plugin_bad

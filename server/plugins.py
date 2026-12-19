@@ -76,7 +76,8 @@ class Api:
         return self._profile(str(bot_id))
 
     def chat_info(self, bot_id, chat_id):
-        """{"name", "username", "type"}: a user's or group's public name, as that bot sees it. Asks the app: cache it."""
+        """{"name", "username", "type"}: a user's or group's public name, as that bot sees it (the bot's owner, if the bot
+        has never seen them, as the manager bot does). Asks the app: cache it. Raises when the app can't say."""
         if not self._chat: raise RuntimeError("no server to ask")
         return self._chat(str(bot_id), str(chat_id))
 

@@ -48,6 +48,11 @@ class FakeH(BaseHTTPRequestHandler):
         elif method == "getMyName":   # the last name set, else the one the bot was created with
             set_ = [q["name"] for b, m, q in self.server.calls if b == bot and m == "setMyName"]
             res = {"name": set_[-1] if set_ else getattr(self.server, "names", {}).get(bot, "Claude")}
+        elif method == "getChat":   # as Telegram: a bot sees only the chats in server.chats {(bot, chat_id): chat}
+            res = getattr(self.server, "chats", {}).get((bot, p.get("chat_id")))
+            if res is None:
+                out = json.dumps({"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}).encode()
+                self.send_response(400); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
         elif method in ("getMyDescription",): res = {"description": ""}
         elif method in ("getMyShortDescription",): res = {"short_description": ""}
         elif method in ("sendMessage", "sendRichMessage", "sendDocument", "sendPhoto"): res = {"message_id": mid}
