@@ -44,7 +44,13 @@ MAX_UNUSED_CLIENTS = int(os.environ.get("CLOUD_MAX_UNUSED_CLIENTS", "1000"))   #
 MAX_REDIRECT_URIS, MAX_URI_LEN = 5, 512
 MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waiting at once (kept in memory for LOGIN_TTL)
 MAX_STATE_LEN = 1024
-PICKABLE = ("claude", "chatgpt", "grokbot")   # the agents a person can name at sign-in (Muse comes by its own URL)
+PICKABLE = ("claude", "chatgpt", "grokbot", "muse")   # the agents a person can name at sign-in (Muse usually comes by its own URL)
+# the sign-in's "Which AI?" cards: every AI Switchboard runs, each with the platform its sign-in is for (Claude Duet signs
+# in as Claude, Codex and Dot as ChatGPT), its logo and its color
+AI_CARDS = (("Claude", "claude", "claude-mark.svg", "#d97757"), ("Claude Duet", "claude", "duet-mark.svg", "#d97757"),
+            ("ChatGPT", "chatgpt", "chatgpt-mark.svg", "#10a37f"), ("Codex", "chatgpt", "codex-mark.svg", "#7a6cf0"),
+            ("Dot", "chatgpt", "dot-mark.svg", "#10a37f"), ("Grok Bot", "grokbot", "grokbot-mark.svg", "#8b9aa0"),
+            ("Muse", "muse", "muse-mark.svg", "#1877f2"))
 AGENTS = AGENT_OF_PLATFORM   # a token's platform -> the agent's name (every platform is named: no default)
 
 
@@ -1053,14 +1059,16 @@ class OAuth:
         return (t or {}).get("platform")
 
     def _agent_picker(self, query):
-        """The sign-in came from an app we can't tell by its callback: the person says which AI it is, one card each."""
+        """The sign-in came from an app we can't tell by its callback: the person says which AI it is. The sign-in's board,
+        with a card (and a socket) for every AI: the cord hanging from the board plugs into the one they pick (signin.js)."""
         q = urllib.parse.parse_qsl(query)
-        marks = {"claude": ("claude-mark.svg", "#d97757"), "chatgpt": ("chatgpt-mark.svg", "#10a37f"), "grokbot": ("grokbot-mark.svg", "#8b9aa0")}
-        cards = "".join(f'<a class="card" style="--c: {marks[p][1]}" href="/authorize?{html.escape(urllib.parse.urlencode(q + [("agent", p)]))}">'
-                        f'<span class="logo"><img src="/assets/{marks[p][0]}" alt=""></span><span class="name">{html.escape(AGENTS[p])}</span></a>'
-                        for p in PICKABLE)
-        return self._page("Sign in", f'<h1>Which AI are you connecting?</h1><p class="lede" id="s">Pick the one you started this '
-                                     f'sign-in from.</p><div class="cards ai">{cards}</div>')
+        cards = "".join(f'<a class="card" style="--c: {c}" href="/authorize?{html.escape(urllib.parse.urlencode(q + [("agent", p)]))}">'
+                        f'<i class="jack" aria-hidden="true"></i><span class="logo"><img src="/assets/{logo}" alt=""></span>'
+                        f'<span class="name">{html.escape(name)}</span></a>' for name, p, logo, c in AI_CARDS)
+        return self._page("Sign in", f"""<h1>Which AI are you connecting?</h1>
+<p class="lede" id="s">Plug the cord into the one you started this sign-in from.</p>
+{self.scene(None)}<div class="cards ports" id="pick">{cards}</div>
+<script>var SB = {{pickAI: true}};</script><script src="/assets/signin.js?v={ASSET_V}" defer></script>""")
 
     def _platform_of(self, client_id):
         """The agent behind a client, by the OAuth callback it registered, or None (an app we can't tell): Claude's

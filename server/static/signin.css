@@ -416,17 +416,20 @@ main:has(> .nf) { background: none; border: 0; box-shadow: none; max-width: 600p
 .nf h1 { text-wrap: balance; }
 main:has(> .nf) { max-width: 760px; }
 
-/* "Which AI are you connecting?": the sign-in's cards, one per AI, each with its logo on the scene's round badge */
-main:has(> .cards.ai) > h1, main:has(> .cards.ai) > .lede { text-align: center; }
-.cards.ai { grid-template-columns: repeat(3, 1fr); }
-.cards.ai .card { align-items: center; text-align: center; gap: 2px; padding: 22px 8px 16px; }
-.cards.ai .logo { width: 52px; height: 52px; border-radius: 50%; background: #fff; margin: 0 0 8px; }
-.cards.ai .logo img { width: 30px; height: 30px; }
-.cards.ai .name { font-size: 15px; }
-@media (max-width: 400px) { .cards.ai { grid-template-columns: 1fr; } .cards.ai .card { flex-direction: row; gap: 12px; padding: 12px 16px; } .cards.ai .logo { margin: 0; } }
+/* "Which AI are you connecting?": the sign-in's board over a row of sockets, one card per AI with its logo on the
+   scene's round badge; the cord hanging from the board plugs into the one picked (signin.js) */
+main:has(> .cards.ports) { max-width: 700px; }
+.cards.ports { grid-template-columns: repeat(7, 1fr); gap: 8px; }
+.cards.ports .card { padding: 30px 4px 12px; gap: 0; }
+.cards.ports .logo { width: 44px; height: 44px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px var(--line); margin: 0 0 8px; overflow: hidden; }
+.cards.ports .logo img { width: 28px; height: 28px; }
+.cards.ports .logo img[src*="duet-"], .cards.ports .logo img[src*="dot-"] { width: 44px; height: 44px; }   /* round pictures: they fill the badge */
+.cards.ports .name { font-size: 13px; line-height: 1.25; min-height: 2.5em; display: flex; align-items: center; }
+@media (max-width: 640px) { .cards.ports { display: flex; flex-wrap: wrap; justify-content: center; } .cards.ports .card { width: calc(25% - 6px); } }   /* 4 + 3, centered */
 
 /* a line to copy (the /claude page on a server other than the hosted one), as the website's setup paste */
 main:has(> .cmd) > h1, main:has(> .cmd) > .lede { text-align: center; text-wrap: balance; }
 .cmd { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 .cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: 13px var(--mono); color: var(--ink); }
 .cmd .btn { min-height: 38px; padding: 0 16px; border: 0; cursor: pointer; font-size: 14px; }
+.scene.solo > g:first-of-type { display: none; }   /* the picker: no AI patched in yet */

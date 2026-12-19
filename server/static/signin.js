@@ -49,12 +49,12 @@
   // A plug has a direction, c.o: 1 = pointing up into a jack in the scene (its cord out of the bottom), 0 = pointing down
   // into a card's socket below (its cord out of the top). Moves between the two turn the plug over on the way.
   var R = 6, gJ = el('g', {}, scene), gC = el('g', {}, scene), gP = el('g', {}, scene);
-  function jack(x, y, m) { var j = { x: x, y: y }, g = m ? el('g', { class: 'mjack' }, gJ) : gJ; j.ring = el('circle', { class: 'ring', cx: x, cy: y, r: R }, g); el('circle', { class: 'hole', cx: x, cy: y, r: R * 0.4 }, g); return j; }
+  function jack(x, y, m) { var j = { x: x, y: y }, g = m ? el('g', { class: 'mjack' }, gJ) : gJ; j.ring = el('circle', { class: 'ring', cx: x, cy: y, r: R }, g); j.hole = el('circle', { class: 'hole', cx: x, cy: y, r: R * 0.4 }, g); return j; }
   function plug(x, y, col) { return el('rect', { x: x - R * 0.65, y: y - R * 0.6, width: R * 1.3, height: R * 3, rx: R * 0.65, fill: col }, gP); }
   var cords = [[172, 'var(--amber)', 44], [208, 'var(--blue)', 336]].map(function (c, i) {
     var out = jack(c[0], 130), to = jack(c[2], 112, i === 1), loose = { x: (c[0] + c[2]) / 2 + (i ? 20 : -20), y: 240 };
-    plug(out.x, out.y, c[1]);
-    var cord = { out: out, to: to, loose: loose, x: loose.x, y: loose.y, o: 1, seated: false, t: 0 };
+    var home = plug(out.x, out.y, c[1]);   // the plug in the board's own jack
+    var cord = { out: out, to: to, loose: loose, home: home, x: loose.x, y: loose.y, o: 1, seated: false, t: 0 };
     cord.path = el('path', { class: 'cord', stroke: c[1] }, gC);
     cord.spark = el('path', { class: 'spark' }, gC);   // runs from the board out to the far end
     cord.plug = plug(loose.x, loose.y, c[1]);
@@ -241,6 +241,17 @@
   var agent = SB.agent;
   if (SB.wa) {   // the WhatsApp page (/whatsapp): the guide is the page, so WhatsApp is plugged in from the start
     setTimeout(function () { window.SBCords.rise('/assets/whatsapp.svg'); }, reduce ? 0 : 600); return; }
+  if (SB.pickAI) {   // "Which AI are you connecting?": the cord plugs into the AI's card, then on to its sign-in
+    scene.classList.add('solo');   // no AI yet: just the board, and the cord that reaches for one
+    var c0 = cords[0]; [c0.path, c0.spark, c0.plug, c0.home, c0.out.ring, c0.out.hole, c0.to.ring, c0.to.hole].forEach(function (e) { e.style.display = 'none'; });
+    pick.querySelectorAll('.card').forEach(function (card) {
+      card.addEventListener('click', function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault();
+        window.SBCords.choose(card).then(function () { location.href = card.href; });
+      });
+    });
+    return;
+  }
   if (SB.add) return addFlow();
   async function tick() {
     try {
