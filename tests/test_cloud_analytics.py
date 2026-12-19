@@ -2,7 +2,8 @@
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
-import json, os, sys, time, unittest, urllib.request
+import base64, hashlib, json, os, secrets, sys, time, unittest, urllib.parse, urllib.request
+from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_cloud as T   # noqa: E402
@@ -131,6 +132,92 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
                          {"$raw_user_agent": "Claude-User (claude-code/2.1; +https://support.anthropic.com/)", "referrer_host": "claude.ai", "utm_source": "llms.txt"})
         self.assertFalse(e["properties"]["$process_person_profile"])
         self.assertTrue(e["distinct_id"].startswith("setup_"))
+
+    def page_event(self, nonce, pg, e, **x):
+        st, _, _ = T._post(f"{self.base}/authorize/event", json.dumps(dict(nonce=nonce, page=pg, e=e, **x)).encode(),
+                           {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)"})
+        return st
+
+    def test_sign_in_steps_and_its_page_are_reported_by_the_sign_ins_id(self):
+        """sb_signin: each server-side step of a sign-in; sb_signin_page: what its page says happened in the browser.
+        Both carry the sign-in's short id, never its nonce, page secret, code or state. Until Telegram names the person,
+        the sign-in is its own id, with no person profile."""
+        self.managed_bot(OWNER)
+        T._until(lambda: BOT in self.app.BOTS and self.app.BOTS[BOT].username)
+        _, _, reg = T._post(f"{self.base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
+        cid = json.loads(reg)["client_id"]; v = secrets.token_urlsafe(40)
+        ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
+        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": T.CB, "code_challenge": ch,
+                                    "code_challenge_method": "S256", "state": "the-apps-state"})
+        req = urllib.request.Request(f"{self.base}/authorize?{q}", headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)"})
+        page = urllib.request.urlopen(req).read().decode()
+        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
+        sid = self.app.AUTH.logins[nonce]["sid"]
+        poll = lambda: json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())
+
+        self.assertEqual(self.page_event(nonce, pg, "viewed", t=0.2, status=None), 204)
+        poll()
+        self.assertEqual(self.page_event(nonce, pg, "telegram_opened", t=3.1), 204)
+        self.assertEqual(self.page_event(nonce, pg, "hidden", t=3.4), 204)
+        self.mgr({"message": {"chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER}, "text": f"/start login_{nonce}"}})
+        for verb in ("ok", "go"):
+            self.mgr({"callback_query": {"id": "c", "data": f"{verb}:{nonce}:{BOT}", "from": {"id": OWNER},
+                                         "message": {"chat": {"id": OWNER}, "message_id": 9}}})
+        self.assertEqual(self.page_event(nonce, pg, "visible", t=41.0, status="waiting_bot"), 204)
+        code = parse_qs(urllib.parse.urlsplit(poll()["go"]).query)["code"][0]
+        self.assertEqual(self.page_event(nonce, pg, "going_back", t=44.0, status="approved"), 204)   # after its sign-in ended
+        st, _, _ = T._post(f"{self.base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,
+                           "redirect_uri": T.CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(st, 200)
+
+        # the page may say only its own events, by its own secrets, and only so many
+        self.assertEqual(self.page_event(nonce, "not-its-page", "viewed"), 404)
+        self.assertEqual(self.page_event("no-such-sign-in", pg, "viewed"), 404)
+        self.assertEqual(self.page_event(nonce, pg, "typed_my_password"), 400)
+        for _ in range(60): self.page_event(nonce, pg, "hidden")
+        self.assertEqual(self.page_event(nonce, pg, "hidden"), 429)
+
+        signin = [e for e in self.events("sb_signin") if e["properties"]["signin_id"] == sid]
+        self.assertEqual([e["properties"]["step"] for e in signin],
+                         ["opened", "page_asking", "at_manager_bot", "approved", "code_handed", "code_traded"])
+        self.assertEqual({e["properties"]["platform"] for e in signin}, {"claude"})
+        self.assertEqual(signin[0]["distinct_id"], f"signin_{sid}"); self.assertFalse(signin[0]["properties"]["$process_person_profile"])
+        self.assertIn("iPhone", signin[0]["properties"]["$raw_user_agent"])
+        self.assertTrue(all(e["distinct_id"] == f"tg:{OWNER}" for e in signin[2:]))
+        self.assertGreaterEqual(signin[3]["properties"]["page_last_asked_s"], 0)
+
+        pages = [e for e in self.events("sb_signin_page") if e["properties"]["signin_id"] == sid]
+        self.assertEqual([e["properties"]["action"] for e in pages][:5], ["viewed", "telegram_opened", "hidden", "visible", "going_back"])
+        self.assertEqual(pages[0]["distinct_id"], f"signin_{sid}")
+        self.assertEqual(pages[3]["distinct_id"], f"tg:{OWNER}")
+        self.assertEqual((pages[3]["properties"]["t"], pages[3]["properties"]["status"]), (41.0, "waiting_bot"))
+        self.assertIn("iPhone", pages[0]["properties"]["$raw_user_agent"])
+
+        everything = json.dumps(self.events())
+        for leak in (nonce, pg, code, "the-apps-state", v, cid):
+            self.assertNotIn(leak, everything)
+
+    def test_every_page_has_session_replay_only_with_posthog_on(self):
+        _, _, reg = T._post(f"{self.base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
+        q = urllib.parse.urlencode({"response_type": "code", "client_id": json.loads(reg)["client_id"], "redirect_uri": T.CB,
+                                    "code_challenge": "x" * 43, "code_challenge_method": "S256", "state": "s"})
+        open_page = lambda: urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
+        page = open_page()
+        cfg = json.loads(page.split("var SB_PH=")[1].split(";</script>")[0])
+        sid = next(lg["sid"] for lg in self.app.AUTH.logins.values() if lg["sid"] == cfg["sid"])
+        self.assertEqual(cfg, {"token": "phc_test", "api": "https://e.useswitchboard.chat", "sid": sid, "platform": "claude"})
+        self.assertIn('src="/assets/replay.js?v=', page)
+        js = urllib.request.urlopen(f"{self.base}/assets/replay.js").read().decode()
+        self.assertIn("posthog.init(c.token", js); self.assertIn("persistence: 'memory'", js)
+        # every other page the server serves is recorded too, under a fresh anonymous id
+        for path in ("/add?r=nope", "/authorize?client_id=nope"):
+            try: other = urllib.request.urlopen(f"{self.base}{path}").read().decode()
+            except urllib.error.HTTPError as e: other = e.read().decode()
+            self.assertIn('src="/assets/replay.js?v=', other, path)
+            self.assertEqual(json.loads(other.split("var SB_PH=")[1].split(";</script>")[0]),
+                             {"token": "phc_test", "api": "https://e.useswitchboard.chat"}, path)
+        self.an.TOKEN = ""   # PostHog off: no replay either
+        self.assertNotIn("replay.js", open_page())
 
     def test_ready_notice_is_reported(self):
         self.set_up()
