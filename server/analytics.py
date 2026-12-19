@@ -22,8 +22,9 @@ What is sent, and only this:
                        seconds since it loaded, the status it last saw, the signin_id, the User-Agent. Never the page's
                        URL, links, nonce, page secret, code or state. Both: the person once Telegram named them, else
                        "signin_<id>" with no person profile.
-* Session replay of the sign-in page (static/replay.js, posthog-js in the browser, not this module): the page as
-                       the person saw it, inputs masked, no cookies; person "signin_<id>". SIGNIN_REPLAY=off turns it off.
+* Session replay of every page the server serves (static/replay.js through OAuth._page; posthog-js in the browser,
+                       not this module): the page as the person saw it, inputs masked, no cookies, tagged with its
+                       path; a sign-in page's person is "signin_<id>". SIGNIN_REPLAY=off turns it off.
 * sb_setup_fetched     someone, or their agent, read /setup.md: the User-Agent as $raw_user_agent, so PostHog's bot
                        detection names the fetcher ($virt_bot_operator, $virt_traffic_category: ai_assistant,
                        ai_search, ai_crawler...), the referring site's host and any utm_source on the link. Anonymous:

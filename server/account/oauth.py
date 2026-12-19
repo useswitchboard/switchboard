@@ -62,8 +62,8 @@ PAGE_EVENTS = ("viewed", "telegram_opened", "hidden", "visible", "open_again_sho
                "going_back", "expired_shown", "left")
 PAGE_STATUSES = ("new", "waiting_bot", "approved", "expired")
 MAX_PAGE_EVENTS = 60   # per sign-in page
-# session replay on the sign-in page (static/replay.js): on whenever server analytics are (POSTHOG_PROJECT_TOKEN), through
-# the website's PostHog proxy; SIGNIN_REPLAY=off turns it off
+# session replay on every page the server serves (static/replay.js, OAuth._page): on whenever server analytics are
+# (POSTHOG_PROJECT_TOKEN), through the website's PostHog proxy; SIGNIN_REPLAY=off turns it off
 REPLAY_API = os.environ.get("POSTHOG_BROWSER_HOST", "https://e.useswitchboard.chat").strip().rstrip("/")
 REPLAY = os.environ.get("SIGNIN_REPLAY", "on").strip().lower() not in ("off", "0", "false", "no")
 PAGE_KEEP = 300        # a page's events are taken this long past its sign-in's end: going back and leaving come after it
@@ -884,8 +884,8 @@ class OAuth:
 <p class="lede" id="s">{"" if wa else f"Plug the cord into <b>Telegram</b> to connect {html.escape(agent)}."}</p>
 {SCENE if wa else ""}{self._choices(link, self.logins[nonce], agent)}
 <script>const n={json.dumps(nonce)}, p={json.dumps(page)}; var SB={{nonce: n, page: p, agent: {json.dumps(agent)}}};</script>
-<script src="/assets/signin.js?v={ASSET_V}" defer></script>{self._replay(lg)}"""
-        return 200, "text/html", self._page("Sign in" if wa else "Log in with Telegram", body)
+<script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
+        return 200, "text/html", self._page("Sign in" if wa else "Log in with Telegram", body, replay=lg)
 
     # ------------------------------------------------------------ WhatsApp
     def _new_wa_code(self):
@@ -1143,13 +1143,15 @@ class OAuth:
         self.pages = {k: v for k, v in self.pages.items() if v["exp"] > now}
 
     @staticmethod
-    def _replay(lg):
-        """The sign-in page's session replay (static/replay.js), when PostHog is on: the project's public key (send-only),
-        the proxy it goes through and the sign-in's id. Empty otherwise."""
+    def _replay(signin=None):
+        """Session replay for a page (static/replay.js), when PostHog is on: the project's public key (send-only) and
+        the proxy it goes through, and for a sign-in page its id and agent, so its recording is the sign-in's. Empty
+        otherwise."""
         if not (REPLAY and analytics.TOKEN): return ""
-        cfg = {"token": analytics.TOKEN, "api": REPLAY_API, "sid": lg["sid"], "platform": lg["platform"]}
-        return (f'\n<script>var SB_PH={json.dumps(cfg)};</script>'
-                f'\n<script src="/assets/replay.js?v={ASSET_V}" async></script>')
+        cfg = {"token": analytics.TOKEN, "api": REPLAY_API}
+        if signin: cfg.update(sid=signin["sid"], platform=signin["platform"])
+        return (f'<script>var SB_PH={json.dumps(cfg)};</script>'
+                f'<script src="/assets/replay.js?v={ASSET_V}" async></script>')
 
     def _track(self, rec, step, ua=None, **props):
         """One sign-in step to PostHog (sb_signin): its id, its agent and the step, as the log has it. The person once
@@ -1238,12 +1240,14 @@ class OAuth:
         return uri + ("&" if "?" in uri else "?") + urllib.parse.urlencode(params)
 
     @staticmethod
-    def _page(title, body):
-        """A page in the look of useswitchboard.chat (static/signin.css)."""
+    def _page(title, body, replay=None):
+        """A page in the look of useswitchboard.chat (static/signin.css). Every page the server serves comes through
+        here, so every one is recorded with session replay when PostHog is on (_replay); `replay`, a sign-in, files a
+        sign-in page's recording under that sign-in."""
         if "<h1>" not in body: body = f"<h1>{html.escape(title)}</h1>" + body
         return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>{html.escape(title)} · Switchboard</title>
 <link rel="icon" href="/assets/switchboard.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/signin.css?v={ASSET_V}">
-</head><body><main>{body}</main>
+{OAuth._replay(replay)}</head><body><main>{body}</main>
 <footer><a class="mark" id="mark" href="https://useswitchboard.chat" target="_blank" rel="noopener" aria-label="Switchboard"><span class="word">Switchboard</span><svg class="cords" aria-hidden="true"></svg></a></footer>
 </body></html>""".encode()
