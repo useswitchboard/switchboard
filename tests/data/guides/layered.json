@@ -18,11 +18,11 @@
  "bots/duet/telegram": "75ac14a3dbaab71c",
  "bots/duet/whatsapp": "0dda7f73955bdee9",
  "env_card": "35956ec8a5ba4957",
- "next_events/None": "46f5fc46aae6d935",
- "next_events/chatgpt": "d1926f003008765d",
- "next_events/claude": "c3d9dde69c331fb9",
- "next_events/claude_code": "0df3bda2e669663c",
- "next_events/codex": "9276d44bc2e5c8fc",
- "next_events/dot": "c7236176f3402623",
- "next_events/duet": "e21e197e2d65df36"
+ "next_events/None": "4f147339678b2fc7",
+ "next_events/chatgpt": "16ffeab66d4ff655",
+ "next_events/claude": "c578aff7557cc2d5",
+ "next_events/claude_code": "8a6f90fd6f471a68",
+ "next_events/codex": "71096367191d0436",
+ "next_events/dot": "7da97498ba6374e6",
+ "next_events/duet": "fd9d2864179bc37a"
 }
