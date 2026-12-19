@@ -33,7 +33,7 @@ Env: MANAGER_BOT_TOKEN (the manager bot, with management mode on).
 """
 import base64, hashlib, html, json, os, secrets, ssl, threading, time, urllib.parse, urllib.request
 
-from server import analytics
+from server import analytics, plugins
 from server.account.bots import AGENT_OF_PLATFORM
 
 ACCESS_TTL = 24 * 3600
@@ -166,10 +166,12 @@ class OAuth:
         api = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")   # tests point this at a fake API
         req = urllib.request.Request(f"{api}/bot{self.mtoken}/{method}", data=data)
         try:
-            with urllib.request.urlopen(req, timeout=30, context=CTX) as r: return json.load(r)
+            with urllib.request.urlopen(req, timeout=30, context=CTX) as r: out = json.load(r)
         except urllib.error.HTTPError as e:
-            try: return json.load(e)
-            except Exception: return {"ok": False, "description": f"HTTP {e.code}"}
+            try: out = json.load(e)
+            except Exception: out = {"ok": False, "description": f"HTTP {e.code}"}
+        plugins.manager_outbound(self.mtoken, method, params, out)
+        return out
 
     def creator(self, bot_id):
         return self._load()["creators"].get(str(bot_id))
@@ -268,6 +270,7 @@ class OAuth:
 
     def manager_update(self, headers, u):
         if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.mhook_header): return 403
+        plugins.manager_inbound(u)
         try: self._manager_update(u)
         except Exception as e: self.log("oauth: manager update failed:", type(e).__name__, str(e)[:200])
         return 200

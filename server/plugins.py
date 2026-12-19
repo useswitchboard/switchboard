@@ -15,6 +15,10 @@ Each module has setup(api), where api is an Api: it registers its hooks and rout
         api.chat_info(bot_id, chat_id)   # {"name", "username", "type"}: a user's or group's public name, through that bot
         api.bot_groups(bot_id)           # {"mode", "groups"}: its group mode, and each group's mode and other bots
 
+The manager bot (the one that creates bots and signs people in) comes through on_inbound and on_outbound too, as
+bot_id MANAGER ("manager"): every update it receives, and the requests of its chats (MANAGER_METHODS) with their answers.
+Its other requests (getManagedBotToken, whose answer is a bot's token; its webhook, profile and getChat) never reach a plugin.
+
 Event kinds: "emitted" (a message delivered to the agent), "skipped" (one that wasn't, and why, with its message_id), "tool" (a tool call:
 name, platform, seconds, ok, and its chat when it names one), "wake" (an MCP event POSTed to ChatGPT, and its HTTP status), "log" (a bot's log line).
 
@@ -139,13 +143,16 @@ def _bot_id(R):
 def inbound(bot_id, app, update):
     if ACTIVE: _put(_inbound, (str(bot_id), app, update))
 
+MANAGER = "manager"   # the manager bot's bot_id in the hooks
+MANAGER_METHODS = {"sendMessage", "editMessageText", "editMessageReplyMarkup", "answerCallbackQuery", "deleteMessage"}
+
 SECRET_PARAMS = {"secret_token"}   # setWebhook's: it would let anyone post updates as Telegram
 SECRET_URL_METHODS = {"setWebhook"}   # its url holds the webhook's secret path
 
 
-def _scrub(R, method, params):
+def _scrub(R, method, params, red=None):
     """A request's fields for a plugin: secrets out, and every string through the bot's own redactor (its token)."""
-    red = getattr(getattr(R, "config", None), "redact", None)
+    red = red or getattr(getattr(R, "config", None), "redact", None)
     out = {}
     for k, v in dict(params or {}).items():
         if k in SECRET_PARAMS or (k == "url" and method in SECRET_URL_METHODS): v = "[redacted]"
@@ -156,6 +163,15 @@ def _scrub(R, method, params):
 
 def outbound(R, app, method, params, result):
     if ACTIVE: _put(_outbound, (_bot_id(R), app, method, _scrub(R, method, params), result))
+
+def manager_inbound(update):
+    if ACTIVE: _put(_inbound, (MANAGER, "telegram", update))
+
+def manager_outbound(token, method, params, result):
+    """One of the manager bot's requests: only its chats' (MANAGER_METHODS), never a token's or its setup's."""
+    if not ACTIVE or method not in MANAGER_METHODS: return
+    red = (lambda s: s.replace(token, "[redacted]")) if token else None
+    _put(_outbound, (MANAGER, "telegram", method, _scrub(None, method, params, red), result))
 
 def event(bot_id, kind, data):
     if ACTIVE: _put(_event, (None if bot_id is None else str(bot_id), kind, data))
