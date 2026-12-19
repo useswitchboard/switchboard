@@ -176,6 +176,9 @@ class TestOnboardingLog(MC.TestManagedBotChanges):
         cid, v, nonce, pg = self.open_sign_in(OWNER); sid = A.logins[nonce]["sid"]; secrets_seen += [nonce, pg]
         self.poll(nonce, pg); A.logins[nonce]["polled"] -= 60; self.poll(nonce, pg)
         self.assertIn(f"oauth: sign-in {sid}: its page is asking again after 60s (waiting_bot)", self.oauth())
+        T._post(f"{self.base}/authorize/event", json.dumps({"nonce": nonce, "page": pg, "e": "hidden", "t": 12.4,
+                                                            "status": "waiting_bot"}).encode(), {"Content-Type": "application/json"})
+        self.assertIn(f"oauth: sign-in {sid}: page hidden at 12s (waiting_bot)", self.oauth())
 
         self.assertFalse([l for l in self.logs for x in secrets_seen if x in l])
 

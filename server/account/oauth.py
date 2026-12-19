@@ -57,6 +57,12 @@ def bot_app(bot_id):
     return None
 CODE_TTL = 120
 POLL_GAP = 10   # the sign-in page asks every 1.5 s: a longer silence means it was in the background, or gone
+# what the sign-in page may report about itself (static/signin.js, page_event): fixed names, nothing it shows or holds
+PAGE_EVENTS = ("viewed", "telegram_opened", "hidden", "visible", "open_again_shown", "open_again_clicked", "poll_failed",
+               "going_back", "expired_shown", "left")
+PAGE_STATUSES = ("new", "waiting_bot", "approved", "expired")
+MAX_PAGE_EVENTS = 60   # per sign-in page
+PAGE_KEEP = 300        # a page's events are taken this long past its sign-in's end: going back and leaving come after it
 WA_TRIES = 5   # wrong sign-in codes a WhatsApp tenant may send per LOGIN_TTL
 CTX = ssl.create_default_context()
 _lock = threading.Lock()
@@ -94,6 +100,7 @@ class OAuth:
         self.logins = {}   # nonce -> {page, client_id, redirect_uri, challenge, state, exp, user, status}
         self.codes = {}    # code -> {client_id, redirect_uri, challenge, user, exp, sid, at}
         self.used = {}     # code hash -> {sid, platform, exp}: codes already traded, so a second try is told apart from a wrong code
+        self.pages = {}    # nonce -> {page, sid, platform, user, n, exp}: who may report a sign-in page's own events
         self.done = {}     # nonce -> {agent, name, user, exp}: sign-ins that went through, so tapping the link again says so
         self.whatsapp = whatsapp   # offer "Log in with WhatsApp" (a code sent to the agent)
         self.wa_tries = {}         # tenant id -> [times of wrong codes]
@@ -332,6 +339,8 @@ class OAuth:
                   f"\n\nThis sign-in is for the app at {self.app_host(lg)}. Do this only if you just started it from {agent} yourself.",
                   what="create-a-bot button", reply_markup={"inline_keyboard": rows})
         self.log(f"oauth: sign-in {lg.get('sid', '?')} at the manager bot, waiting for a bot to be created or picked")
+        if nonce in self.pages: self.pages[nonce]["user"] = uid
+        self._track(lg, "at_manager_bot")
 
     def _connect(self, nonce, lg, bid, name, msg=None, hook=True, notify=True):
         """Finish a sign-in with this bot: creating it, or picking it, was the approval."""
@@ -352,7 +361,9 @@ class OAuth:
         elif msg: self._tg("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"), text=text)
         else: self.tell(lg["chat"], text, what="connected")
         lg["approved_at"] = time.time()
+        if nonce in self.pages: self.pages[nonce]["user"] = lg.get("user")   # the page's later events name the person too
         self.log(f"oauth: sign-in {lg.get('sid', '?')} approved ({lg.get('platform') or agent}), {self._page_seen(lg)}")
+        self._track(lg, "approved", page_last_asked_s=None if lg.get("polled") is None else round(time.time() - lg["polled"]))
         self.step(lg.get("user"), f"connected to {agent}", bid)
         if hook and self.on_connected: self.on_connected(str(bid), agent)
 
@@ -819,7 +830,7 @@ class OAuth:
                      "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"],
                      "response_types": ["code"], "client_name": req.get("client_name", "")}
 
-    def authorize(self, query):
+    def authorize(self, query, user_agent=None):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         client = self._load()["clients"].get(q.get("client_id", ""))
         if not client or q.get("redirect_uri") not in client["redirect_uris"]:
@@ -846,7 +857,11 @@ class OAuth:
                               "user": None, "bot": None, "chat": None, "status": "new", "platform": platform,
                               "agent": AGENTS[platform], "wa_code": self._new_wa_code() if wa else None,
                               "sid": secrets.token_hex(3)}   # names this sign-in in the log, and nothing else
-        self.log(f"oauth: sign-in {self.logins[nonce]['sid']} opened ({platform})")
+        lg = self.logins[nonce]
+        self.pages[nonce] = {"page": page, "sid": lg["sid"], "platform": platform, "user": None, "n": 0,
+                             "exp": lg["exp"] + PAGE_KEEP}
+        self.log(f"oauth: sign-in {lg['sid']} opened ({platform})")
+        self._track(lg, "opened", ua=user_agent)
         link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
         agent = self.logins[nonce]["agent"]
         mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg"}.get(agent, "claude-mark.svg")
@@ -977,8 +992,12 @@ class OAuth:
             return {"status": "expired"}
         now = time.time()
         last, lg["polled"] = lg.get("polled"), now
-        if last is None: self.log(f"oauth: sign-in {lg.get('sid', '?')}: its page is asking ({lg['status']})")
-        elif now - last > POLL_GAP: self.log(f"oauth: sign-in {lg.get('sid', '?')}: its page is asking again after {now - last:.0f}s ({lg['status']})")
+        if last is None:
+            self.log(f"oauth: sign-in {lg.get('sid', '?')}: its page is asking ({lg['status']})")
+            self._track(lg, "page_asking", status=lg["status"])
+        elif now - last > POLL_GAP:
+            self.log(f"oauth: sign-in {lg.get('sid', '?')}: its page is asking again after {now - last:.0f}s ({lg['status']})")
+            self._track(lg, "page_asking_again", status=lg["status"], silent_s=round(now - last))
         if lg["status"] != "approved": return {"status": lg["status"]}
         code = secrets.token_urlsafe(24)
         self.codes[code] = {"client_id": lg["client_id"], "redirect_uri": lg["redirect_uri"], "challenge": lg["challenge"],
@@ -987,6 +1006,7 @@ class OAuth:
         del self.logins[q["nonce"]]
         self.log(f"oauth: sign-in {lg.get('sid', '?')} ({lg.get('platform')}): code handed to its page "
                  f"{now - lg.get('approved_at', now):.0f}s after approval, the page now goes back to the app")
+        self._track(lg, "code_handed", after_approval_s=round(now - lg.get("approved_at", now)))
         return {"status": "approved", "go": self._redirect(lg["redirect_uri"], code=code, state=lg["state"])}
 
     def token(self, body, ctype):
@@ -1004,20 +1024,24 @@ class OAuth:
                 u = self.used.get(self._h(code)) if code else None
                 self.log("oauth: code refused: " + (f"sign-in {u['sid']}'s code was already traded ({u['platform']})" if u
                                                     else "no such code (wrong, or expired a while ago)"))
+                if u: self._track(u, "code_refused", reason="already_traded")
                 return 400, {"error": "invalid_grant"}
-            self.used[self._h(code)] = {"sid": c.get("sid", "?"), "platform": c.get("platform"), "exp": time.time() + LOGIN_TTL}
+            self.used[self._h(code)] = {"sid": c.get("sid", "?"), "platform": c.get("platform"), "user": c.get("user"),
+                                        "exp": time.time() + LOGIN_TTL}
             age = time.time() - c.get("at", time.time())
             verifier = f.get("code_verifier", "")
             calc = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-            why = ("expired" if c["exp"] < time.time() else
-                   "a different app's client_id" if c["client_id"] != f.get("client_id") else
-                   "a different return address than the sign-in's" if c["redirect_uri"] != f.get("redirect_uri") else
-                   "no PKCE verifier" if not verifier else
-                   "a PKCE verifier that doesn't match" if not secrets.compare_digest(calc, c["challenge"]) else None)
+            why = (("expired", "expired") if c["exp"] < time.time() else
+                   ("client_id", "a different app's client_id") if c["client_id"] != f.get("client_id") else
+                   ("redirect_uri", "a different return address than the sign-in's") if c["redirect_uri"] != f.get("redirect_uri") else
+                   ("no_verifier", "no PKCE verifier") if not verifier else
+                   ("verifier", "a PKCE verifier that doesn't match") if not secrets.compare_digest(calc, c["challenge"]) else None)
             if why:
-                self.log(f"oauth: sign-in {c.get('sid', '?')} ({c.get('platform')}): code refused, {why}, {age:.0f}s after its page got it")
+                self.log(f"oauth: sign-in {c.get('sid', '?')} ({c.get('platform')}): code refused, {why[1]}, {age:.0f}s after its page got it")
+                self._track(c, "code_refused", reason=why[0], after_handed_s=round(age))
                 return 400, {"error": "invalid_grant"}
             self.log(f"oauth: sign-in {c.get('sid', '?')} ({c.get('platform')}): code traded {age:.0f}s after its page got it")
+            self._track(c, "code_traded", after_handed_s=round(age))
             self.step(c["user"], f"agent signed in ({c.get('platform') or self._platform_of(c['client_id'])})", c["bot"])
             return 200, self._issue(c["client_id"], c["user"], c.get("platform"), bot=c["bot"])
         if gt == "refresh_token":
@@ -1101,13 +1125,52 @@ class OAuth:
             if lg["exp"] < now:
                 self.logins.pop(k, None)
                 self.log(f"oauth: sign-in {lg.get('sid', '?')} expired ({lg.get('platform')}): {self._how_far(lg)}")
+                self._track(lg, "expired", stopped_at={"new": "before_manager_bot", "waiting_bot": "no_bot_picked",
+                                                       "approved": "page_never_came_back"}.get(lg.get("status"), "other"),
+                            page_asked=lg.get("polled") is not None)
         for k, c in list(self.codes.items()):
             if c["exp"] < now:
                 self.codes.pop(k, None)
                 self.log(f"oauth: sign-in {c.get('sid', '?')} ({c.get('platform')}): its page went back to the app with "
                          f"the code, and the app never traded it")
+                self._track(c, "code_never_traded")
         self.done = {k: v for k, v in self.done.items() if v["exp"] > now}
         self.used = {k: v for k, v in self.used.items() if v["exp"] > now}
+        self.pages = {k: v for k, v in self.pages.items() if v["exp"] > now}
+
+    def _track(self, rec, step, ua=None, **props):
+        """One sign-in step to PostHog (sb_signin): its id, its agent and the step, as the log has it. The person once
+        Telegram named them, else the sign-in alone (no person profile). Never the nonce, page secret, code or state."""
+        user = rec.get("user")
+        p = {"step": step, "signin_id": rec.get("sid"), "platform": rec.get("platform"),
+             **{k: v for k, v in props.items() if v is not None}}
+        if ua: p["$raw_user_agent"] = str(ua)[:256]
+        analytics.capture("sb_signin", analytics.person(user) if user else f"signin_{rec.get('sid')}", p,
+                          person_profile=bool(user))
+
+    def page_event(self, body, user_agent=None):
+        """What happened to a sign-in page in the browser (static/signin.js): a name from PAGE_EVENTS, the seconds since
+        it loaded and the status it last saw, nothing else. Only the page itself may say (its nonce and page secret).
+        Logged under the sign-in's id, and sent to PostHog as sb_signin_page. Returns the HTTP status."""
+        try: r = json.loads(body or b"{}")
+        except ValueError: return 400
+        if not isinstance(r, dict) or r.get("e") not in PAGE_EVENTS: return 400
+        pg = self.pages.get(str(r.get("nonce") or ""))
+        if not pg or pg["exp"] < time.time() or not secrets.compare_digest(pg["page"], str(r.get("page") or "")): return 404
+        pg["n"] += 1
+        if pg["n"] > MAX_PAGE_EVENTS: return 429
+        t = r.get("t")
+        t = round(float(t), 1) if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= t < 86400 else None
+        props = {"action": r["e"], "t": t, "status": r.get("status") if r.get("status") in PAGE_STATUSES else None}
+        if r["e"] == "left": props["persisted"] = r.get("persisted") is True   # kept in the back/forward cache
+        self.log(f"oauth: sign-in {pg['sid']}: page {r['e'].replace('_', ' ')}" + (f" at {t:.0f}s" if t is not None else "")
+                 + (f" ({props['status']})" if props["status"] else ""))
+        props = {k: v for k, v in props.items() if v is not None}
+        if user_agent: props["$raw_user_agent"] = str(user_agent)[:256]
+        props.update(signin_id=pg["sid"], platform=pg["platform"])
+        analytics.capture("sb_signin_page", analytics.person(pg["user"]) if pg["user"] else f"signin_{pg['sid']}", props,
+                          person_profile=bool(pg["user"]))
+        return 204
 
     @staticmethod
     def _page_seen(lg):

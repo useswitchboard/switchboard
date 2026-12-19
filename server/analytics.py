@@ -13,6 +13,15 @@ What is sent, and only this:
 * sb_message           a message reached a bot: delivered to the agent, or skipped (a group message that didn't
                        address the bot). Chat type, whether the sender is the bot's owner, the agent platform.
 * sb_ready_notice      whether the bot could tell its creator "I'm ready" (they may never have started it).
+* sb_signin           a step of one sign-in (server/account/oauth.py _track): opened, page_asking(_again),
+                       at_manager_bot, approved, code_handed, code_traded, code_refused (a fixed reason), expired (how far
+                       it got), code_never_traded. Its short random signin_id, the agent platform and seconds between
+                       steps; at "opened", the browser's User-Agent as $raw_user_agent.
+* sb_signin_page      what the sign-in page says happened in the browser (static/signin.js): viewed, telegram_opened,
+                       hidden, visible, open_again_shown/clicked, poll_failed, going_back, expired_shown, left. The
+                       seconds since it loaded, the status it last saw, the signin_id, the User-Agent. Never the page's
+                       URL, links, nonce, page secret, code or state. Both: the person once Telegram named them, else
+                       "signin_<id>" with no person profile.
 * sb_setup_fetched     someone, or their agent, read /setup.md: the User-Agent as $raw_user_agent, so PostHog's bot
                        detection names the fetcher ($virt_bot_operator, $virt_traffic_category: ai_assistant,
                        ai_search, ai_crawler...), the referring site's host and any utm_source on the link. Anonymous:
