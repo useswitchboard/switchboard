@@ -2,7 +2,7 @@
 manager-bot message reached them. Every step is one "onboard <user> [<bot>]: <step>" line; every manager message is
 "manager → <chat> <what>: sent" or "failed: <Telegram's reason>". Ids and labels only, never what anyone wrote.
 Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
-import io, json, os, sys, unittest
+import base64, hashlib, io, json, os, secrets, sys, time, unittest, urllib.parse, urllib.request
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -85,6 +85,102 @@ class TestOnboardingLog(MC.TestManagedBotChanges):
         self.assertEqual(self.lines(f"onboard {OWNER} [{BOT}]: added the bot to a group"),
                          [f"onboard {OWNER} [{BOT}]: added the bot to a group"])
         self.assertFalse(any("4321" in l for l in self.logs))
+
+    # ------------------------------------------------------------ the sign-in's own steps
+    def open_sign_in(self, uid):
+        """A Claude sign-in page opened and taken to the manager bot by uid: (client id, verifier, nonce, page secret)."""
+        _, _, reg = T._post(f"{self.base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
+        cid = json.loads(reg)["client_id"]; v = secrets.token_urlsafe(40)
+        ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
+        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": T.CB, "code_challenge": ch,
+                                    "code_challenge_method": "S256", "state": "s"})
+        page = urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
+        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
+        self.mgr({"message": {"chat": {"id": uid, "type": "private"}, "from": {"id": uid}, "text": f"/start login_{nonce}"}})
+        return cid, v, nonce, pg
+
+    def approve(self, uid, nonce):
+        for verb in ("ok", "go"):
+            self.mgr({"callback_query": {"id": "c", "data": f"{verb}:{nonce}:{BOT}", "from": {"id": uid},
+                                         "message": {"chat": {"id": uid}, "message_id": 9}}})
+
+    def poll(self, nonce, pg): return json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())
+
+    def trade(self, cid, code, v):
+        st, _, _ = T._post(f"{self.base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,
+                           "redirect_uri": T.CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        return st
+
+    def oauth(self): return [l for l in self.logs if l.startswith("oauth: ") and "tokens issued" not in l]
+
+    def test_each_sign_in_step_is_logged_by_its_id_alone(self):
+        """A sign-in that stops partway (the page gone, the code never traded, a wrong verifier) says where it stopped,
+        by a short id of its own: never the nonce, page secret, code or state."""
+        self.managed_bot(OWNER)
+        T._until(lambda: BOT in self.app.BOTS and self.app.BOTS[BOT].username)
+        A = self.app.AUTH
+        secrets_seen = []
+
+        # 1. all the way: the page asks, the sign-in is approved, the page gets the code, the app trades it
+        cid, v, nonce, pg = self.open_sign_in(OWNER); secrets_seen += [nonce, pg]
+        self.assertEqual(self.poll(nonce, pg)["status"], "waiting_bot")
+        sid = A.logins[nonce]["sid"]
+        self.approve(OWNER, nonce)
+        go = self.poll(nonce, pg)["go"]; code = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]; secrets_seen.append(code)
+        self.assertEqual(self.trade(cid, code, v), 200)
+        self.assertEqual(self.trade(cid, code, v), 400)   # the app tries the same code again
+        self.assertEqual(self.oauth()[:7], [
+            f"oauth: sign-in {sid} opened (claude)",
+            f"oauth: sign-in {sid} at the manager bot, waiting for a bot to be created or picked",
+            f"oauth: sign-in {sid}: its page is asking (waiting_bot)",
+            f"oauth: sign-in {sid} approved (claude), its page last asked 0s ago",
+            f"oauth: sign-in {sid} (claude): code handed to its page 0s after approval, the page now goes back to the app",
+            f"oauth: sign-in {sid} (claude): code traded 0s after its page got it",
+            f"oauth: code refused: sign-in {sid}'s code was already traded (claude)"])
+        self.assertIn(f"onboard {OWNER} [{BOT}]: agent signed in (claude)", self.logs)
+
+        # 2. a wrong verifier, and a code that doesn't exist
+        self.logs.clear()
+        cid, v, nonce, pg = self.open_sign_in(OWNER); sid = A.logins[nonce]["sid"]; secrets_seen += [nonce, pg]
+        self.approve(OWNER, nonce)
+        code = parse_qs(urllib.parse.urlsplit(self.poll(nonce, pg)["go"]).query)["code"][0]; secrets_seen.append(code)
+        self.assertEqual(self.trade(cid, code, "not-the-verifier"), 400)
+        self.assertEqual(self.trade(cid, "no-such-code", v), 400)
+        self.assertIn(f"oauth: sign-in {sid} approved (claude), its page never asked", self.oauth())
+        self.assertIn(f"oauth: sign-in {sid} (claude): code refused, a PKCE verifier that doesn't match, 0s after its page got it", self.oauth())
+        self.assertIn("oauth: code refused: no such code (wrong, or expired a while ago)", self.oauth())
+
+        # 3. approved, but the page never came back for the code: it says so when it's dropped
+        self.logs.clear()
+        cid, v, nonce, pg = self.open_sign_in(OWNER); sid = A.logins[nonce]["sid"]; secrets_seen += [nonce, pg]
+        self.poll(nonce, pg); self.approve(OWNER, nonce)
+        A.logins[nonce]["exp"] = time.time() - 1
+        self.assertEqual(self.poll(nonce, pg)["status"], "expired")   # the page comes back too late
+        dropped = [l for l in self.oauth() if l.startswith(f"oauth: sign-in {sid} expired")]
+        self.assertEqual(len(dropped), 1, self.oauth())
+        self.assertTrue(dropped[0].startswith(f"oauth: sign-in {sid} expired (claude): approved, but its page never came back "
+                                              f"for the code (its page last asked "), dropped)
+
+        # 4. the page took the code back to the app, and the app never traded it
+        self.logs.clear()
+        cid, v, nonce, pg = self.open_sign_in(OWNER); sid = A.logins[nonce]["sid"]; secrets_seen += [nonce, pg]
+        self.approve(OWNER, nonce)
+        code = parse_qs(urllib.parse.urlsplit(self.poll(nonce, pg)["go"]).query)["code"][0]; secrets_seen.append(code)
+        A.codes[code]["exp"] = time.time() - 1
+        self.open_sign_in(OWNER)   # anything that prunes
+        self.assertIn(f"oauth: sign-in {sid} (claude): its page went back to the app with the code, and the app never traded it",
+                      self.oauth())
+
+        # 5. a page that was away a while says how long
+        self.logs.clear()
+        cid, v, nonce, pg = self.open_sign_in(OWNER); sid = A.logins[nonce]["sid"]; secrets_seen += [nonce, pg]
+        self.poll(nonce, pg); A.logins[nonce]["polled"] -= 60; self.poll(nonce, pg)
+        self.assertIn(f"oauth: sign-in {sid}: its page is asking again after 60s (waiting_bot)", self.oauth())
+        T._post(f"{self.base}/authorize/event", json.dumps({"nonce": nonce, "page": pg, "e": "hidden", "t": 12.4,
+                                                            "status": "waiting_bot"}).encode(), {"Content-Type": "application/json"})
+        self.assertIn(f"oauth: sign-in {sid}: page hidden at 12s (waiting_bot)", self.oauth())
+
+        self.assertFalse([l for l in self.logs for x in secrets_seen if x in l])
 
 
 if __name__ == "__main__":

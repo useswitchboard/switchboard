@@ -44,7 +44,13 @@ MAX_UNUSED_CLIENTS = int(os.environ.get("CLOUD_MAX_UNUSED_CLIENTS", "1000"))   #
 MAX_REDIRECT_URIS, MAX_URI_LEN = 5, 512
 MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waiting at once (kept in memory for LOGIN_TTL)
 MAX_STATE_LEN = 1024
-PICKABLE = ("claude", "chatgpt", "grokbot")   # the agents a person can name at sign-in (Muse comes by its own URL)
+PICKABLE = ("claude", "chatgpt", "grokbot", "muse")   # the agents a person can name at sign-in (Muse usually comes by its own URL)
+# the sign-in's "Which AI?" cards: every AI Switchboard runs, each with the platform its sign-in is for (Claude Duet signs
+# in as Claude, Codex and Dot as ChatGPT), its logo and its color
+AI_CARDS = (("Claude", "claude", "claude-mark.svg", "#d97757"), ("Claude Duet", "claude", "duet-mark.svg", "#d97757"),
+            ("ChatGPT", "chatgpt", "chatgpt-mark.svg", "#10a37f"), ("Codex", "chatgpt", "codex-mark.svg", "#7a6cf0"),
+            ("Dot", "chatgpt", "dot-mark.svg", "#10a37f"), ("Grok Bot", "grokbot", "grokbot-mark.svg", "#8b9aa0"),
+            ("Muse", "muse", "muse-mark.svg", "#1877f2"))
 AGENTS = AGENT_OF_PLATFORM   # a token's platform -> the agent's name (every platform is named: no default)
 
 
@@ -56,6 +62,17 @@ def bot_app(bot_id):
     if b.startswith("wa") and b[2:].isdigit(): return "whatsapp"
     return None
 CODE_TTL = 120
+POLL_GAP = 10   # the sign-in page asks every 1.5 s: a longer silence means it was in the background, or gone
+# what the sign-in page may report about itself (static/signin.js, page_event): fixed names, nothing it shows or holds
+PAGE_EVENTS = ("viewed", "telegram_opened", "hidden", "visible", "open_again_shown", "open_again_clicked", "poll_failed",
+               "going_back", "expired_shown", "left")
+PAGE_STATUSES = ("new", "waiting_bot", "approved", "expired")
+MAX_PAGE_EVENTS = 60   # per sign-in page
+# session replay on every page the server serves (static/replay.js, OAuth._page): on whenever server analytics are
+# (POSTHOG_PROJECT_TOKEN), through the website's PostHog proxy; SIGNIN_REPLAY=off turns it off
+REPLAY_API = os.environ.get("POSTHOG_BROWSER_HOST", "https://e.useswitchboard.chat").strip().rstrip("/")
+REPLAY = os.environ.get("SIGNIN_REPLAY", "on").strip().lower() not in ("off", "0", "false", "no")
+PAGE_KEEP = 300        # a page's events are taken this long past its sign-in's end: going back and leaving come after it
 WA_TRIES = 5   # wrong sign-in codes a WhatsApp tenant may send per LOGIN_TTL
 CTX = ssl.create_default_context()
 _lock = threading.Lock()
@@ -71,7 +88,8 @@ MANAGER_COMMANDS = [{"command": "start", "description": "Create your bot, or see
 
 _STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 # a version for the sign-in page's script and styles, so a new deploy is never served a stale copy
-ASSET_V = hashlib.sha256(b"".join(open(os.path.join(_STATIC, f), "rb").read() for f in ("signin.js", "signin.css", "wa-guide.js"))).hexdigest()[:10]
+ASSET_V = hashlib.sha256(b"".join(open(os.path.join(_STATIC, f), "rb").read()   # the pages' scripts and styles: a new version is a new URL
+                                  for f in sorted(os.listdir(_STATIC)) if f.endswith((".js", ".css")))).hexdigest()[:10]
 
 
 class OAuth:
@@ -91,7 +109,9 @@ class OAuth:
         self.mhook_header = secrets.token_urlsafe(24)
         self.manager_username = None
         self.logins = {}   # nonce -> {page, client_id, redirect_uri, challenge, state, exp, user, status}
-        self.codes = {}    # code -> {client_id, redirect_uri, challenge, user, exp}
+        self.codes = {}    # code -> {client_id, redirect_uri, challenge, user, exp, sid, at}
+        self.used = {}     # code hash -> {sid, platform, exp}: codes already traded, so a second try is told apart from a wrong code
+        self.pages = {}    # nonce -> {page, sid, platform, user, n, exp}: who may report a sign-in page's own events
         self.done = {}     # nonce -> {agent, name, user, exp}: sign-ins that went through, so tapping the link again says so
         self.whatsapp = whatsapp   # offer "Log in with WhatsApp" (a code sent to the agent)
         self.wa_tries = {}         # tenant id -> [times of wrong codes]
@@ -329,7 +349,9 @@ class OAuth:
         self.tell(m["chat"]["id"], ask +
                   f"\n\nThis sign-in is for the app at {self.app_host(lg)}. Do this only if you just started it from {agent} yourself.",
                   what="create-a-bot button", reply_markup={"inline_keyboard": rows})
-        self.log("oauth: login waiting for a new bot")
+        self.log(f"oauth: sign-in {lg.get('sid', '?')} at the manager bot, waiting for a bot to be created or picked")
+        if nonce in self.pages: self.pages[nonce]["user"] = uid
+        self._track(lg, "at_manager_bot")
 
     def _connect(self, nonce, lg, bid, name, msg=None, hook=True, notify=True):
         """Finish a sign-in with this bot: creating it, or picking it, was the approval."""
@@ -349,7 +371,10 @@ class OAuth:
         if not notify: pass
         elif msg: self._tg("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"), text=text)
         else: self.tell(lg["chat"], text, what="connected")
-        self.log("oauth: login approved")
+        lg["approved_at"] = time.time()
+        if nonce in self.pages: self.pages[nonce]["user"] = lg.get("user")   # the page's later events name the person too
+        self.log(f"oauth: sign-in {lg.get('sid', '?')} approved ({lg.get('platform') or agent}), {self._page_seen(lg)}")
+        self._track(lg, "approved", page_last_asked_s=None if lg.get("polled") is None else round(time.time() - lg["polled"]))
         self.step(lg.get("user"), f"connected to {agent}", bid)
         if hook and self.on_connected: self.on_connected(str(bid), agent)
 
@@ -816,50 +841,51 @@ class OAuth:
                      "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"],
                      "response_types": ["code"], "client_name": req.get("client_name", "")}
 
-    def authorize(self, query):
+    def authorize(self, query, user_agent=None):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         client = self._load()["clients"].get(q.get("client_id", ""))
         if not client or q.get("redirect_uri") not in client["redirect_uris"]:
-            return 400, "text/html", self._page("Can't sign in", "<p>This sign-in request isn't valid. Start again from the app you came from.</p>")
+            self.log("oauth: sign-in refused: " + ("unknown app" if not client else "a return address the app didn't register"))
+            return 400, "text/html", self.error_page("Can't sign in", "This sign-in isn't plugged in", "The link isn't valid. Start again from the app you came from.")
         if (q.get("response_type") != "code" or q.get("code_challenge_method") != "S256" or not q.get("code_challenge")
                 or not 43 <= len(q["code_challenge"]) <= 128 or len(q.get("state") or "") > MAX_STATE_LEN):
+            self.log("oauth: sign-in refused: not a code request with an S256 PKCE challenge")
             return 302, "location", self._redirect(q["redirect_uri"], error="invalid_request", state=q.get("state"))
         platform = "muse" if q.get("resource", "").rstrip("/") == f"{self.public}/muse" else self._platform_of(q["client_id"])
         if not platform:   # an app we can't tell: the person says which AI it is, as they pick the app
             platform = q.get("agent") if q.get("agent") in PICKABLE else None
+            analytics.signin_picker(q["client_id"], client, "picked" if platform else "shown", platform)
             if not platform: return 200, "text/html", self._agent_picker(query)
         wa = self.whatsapp and platform != "muse"   # Muse is built into WhatsApp: it connects on Telegram only
         if not self.manager_username and not wa:
-            return 503, "text/html", self._page("Sign-in unavailable", "<p>Sign-in isn't set up on this server.</p>")
+            return 503, "text/html", self.error_page("Sign-in unavailable", "Sign-in isn't wired up here", "This server has no sign-in set up.")
         nonce, page = secrets.token_urlsafe(16), secrets.token_urlsafe(24)
-        self.logins = {k: v for k, v in self.logins.items() if v["exp"] > time.time()}
-        self.done = {k: v for k, v in self.done.items() if v["exp"] > time.time()}
+        self._prune()
         if len(self.logins) >= MAX_LOGINS:   # anyone can open this page: only so many sign-ins wait at once
-            return 503, "text/html", self._page("Sign-in busy", "<p>Too many sign-ins right now. Try again in a few minutes.</p>")
+            self.log("oauth: sign-in refused: too many waiting")
+            return 503, "text/html", self.error_page("Sign-in busy", "Every line is busy", "Too many sign-ins right now. Try again in a few minutes.")
         self.logins[nonce] = {"page": page, "client_id": q["client_id"], "redirect_uri": q["redirect_uri"],
                               "challenge": q["code_challenge"], "state": q.get("state"), "exp": time.time() + LOGIN_TTL,
                               "user": None, "bot": None, "chat": None, "status": "new", "platform": platform,
-                              "agent": AGENTS[platform], "wa_code": self._new_wa_code() if wa else None}
+                              "agent": AGENTS[platform], "wa_code": self._new_wa_code() if wa else None,
+                              "sid": secrets.token_hex(3)}   # names this sign-in in the log, and nothing else
+        lg = self.logins[nonce]
+        self.pages[nonce] = {"page": page, "sid": lg["sid"], "platform": platform, "user": None, "n": 0,
+                             "exp": lg["exp"] + PAGE_KEEP}
+        self.log(f"oauth: sign-in {lg['sid']} opened ({platform})")
+        self._track(lg, "opened", ua=user_agent)
         link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
         agent = self.logins[nonce]["agent"]
-        mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg"}.get(agent, "claude-mark.svg")
-        mg = '<g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/telegram.svg" x="309" y="29" width="54" height="54"/></g>'
-        if not wa:   # Telegram alone: Telegram in the scene is the way in (plug the cord into it, or tap it), so it's a link
-            mg = (f'<a id="tg-link" data-plug href="{html.escape(link)}" target="_blank" rel="noopener" aria-label="Open Telegram">{mg}'
-                  f'<rect class="hitbox" x="300" y="22" width="72" height="104" rx="14"/></a>')
-        SCENE = f"""<svg class="scene" id="scene" viewBox="0 0 380 180"{' aria-hidden="true"' if wa else ''}>
-  <g aria-hidden="true"><circle class="avbg" cx="44" cy="56" r="26"/><image href="/assets/{mark}" x="28" y="40" width="32" height="32"/></g>
-  {mg}
-  <g class="panel" aria-hidden="true"><svg id="kg" x="135" y="4" width="110" height="110" viewBox="0 0 120 120"></svg></g>
-</svg>
-"""
+        SCENE = self.scene(agent, None if wa else link)
+        c = self.logins[nonce].get("wa_code")
         body = f"""
 {"" if wa else SCENE}<h1>{"Where do you want to chat?" if wa else "Log in with Telegram"}</h1>
 <p class="lede" id="s">{"" if wa else f"Plug the cord into <b>Telegram</b> to connect {html.escape(agent)}."}</p>
-{SCENE if wa else ""}{self._choices(link, self.logins[nonce], agent)}
+{SCENE if wa else ""}{self.choices(link, agent, wa=bool(c), alt=(
+    f'Agent already connected to Switchboard? Send it <b>{c[:4]} {c[4:]}</b> in WhatsApp instead. Do this only if you started this sign-in yourself.') if c else "")}
 <script>const n={json.dumps(nonce)}, p={json.dumps(page)}; var SB={{nonce: n, page: p, agent: {json.dumps(agent)}}};</script>
 <script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
-        return 200, "text/html", self._page("Sign in" if wa else "Log in with Telegram", body)
+        return 200, "text/html", self._page("Sign in" if wa else "Log in with Telegram", body, replay=lg)
 
     # ------------------------------------------------------------ WhatsApp
     def _new_wa_code(self):
@@ -868,18 +894,33 @@ class OAuth:
             c = f"{secrets.randbelow(10**8):08d}"
             if c not in live: return c
 
-    def _choices(self, link, lg, agent):
-        """Telegram (the manager bot creates a bot) or WhatsApp (paste the agent's key here, or send the code to an
-        agent that's already connected), as two cards. Either one finishes the same sign-in; the page's poll takes them
-        back. WhatsApp opens a step-by-step guide with a phone that acts out each step (static/wa-guide.js)."""
-        c = lg.get("wa_code")
+    @staticmethod
+    def scene(agent, tg_link=None, app="telegram"):
+        """The patch bay above the sign-in's choice (static/signin.js wires it): the agent (Switchboard itself when there's
+        none yet), the Switchboard board, and the messaging app the cord goes to. With tg_link (Telegram is the only way
+        in), Telegram in the scene is that link."""
+        mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg", None: "switchboard.svg"}.get(agent, "claude-mark.svg")
+        mg = f'<g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/{app}.svg" x="309" y="29" width="54" height="54"/></g>'
+        if tg_link:   # Telegram alone: Telegram in the scene is the way in (plug the cord into it, or tap it), so it's a link
+            mg = (f'<a id="tg-link" data-plug href="{html.escape(tg_link)}" target="_blank" rel="noopener" aria-label="Open Telegram">{mg}'
+                  f'<rect class="hitbox" x="300" y="22" width="72" height="104" rx="14"/></a>')
+        return f"""<svg class="scene" id="scene" viewBox="0 0 380 180"{'' if tg_link else ' aria-hidden="true"'}>
+  <g aria-hidden="true"><circle class="avbg" cx="44" cy="56" r="26"/><image href="/assets/{mark}" x="28" y="40" width="32" height="32"/></g>
+  {mg}
+  <g class="panel" aria-hidden="true"><svg id="kg" x="135" y="4" width="110" height="110" viewBox="0 0 120 120"></svg></g>
+</svg>
+"""
+
+    def choices(self, link, agent, wa=True, alt=""):
+        """Telegram (the manager bot creates or picks a bot; link opens it) or WhatsApp (paste the agent's key here), as
+        two cards, for a sign-in or an agent's /add request. The page's poll takes it from there. WhatsApp opens a
+        step-by-step guide with a phone that acts out each step (static/wa-guide.js); alt is a line under its steps."""
         # shown a few seconds after the Telegram button while no bot is picked or created (no app, or Telegram Web K,
         # which can't create bots): the same sign-in, straight in Telegram Web A. signin.js words the question per stage.
         again = (f'<p class="hint" data-tg-web hidden><span data-tg-q>Didn\'t work?</span> <a href="{html.escape(self.web_link(link))}" target="_blank" '
                  f'rel="noopener">Open again</a></p>') if self.manager_username else ""
-        if not c:   # Telegram alone: no button, Telegram in the scene opens it (signin.js)
+        if not wa:   # Telegram alone: no button, Telegram in the scene opens it (signin.js)
             return again
-        a = html.escape(agent)
         tg_card = f"""
 <a class="card tg" id="tg-pick" href="{html.escape(link)}" target="_blank" rel="noopener">
   <i class="jack" aria-hidden="true"></i><span class="logo"><img src="/assets/telegram.svg" alt=""></span>
@@ -898,13 +939,22 @@ class OAuth:
   <span class="name">WhatsApp</span>
 </button>
 </div>{tg_wait}
-<div id="wa" class="guide" hidden data-agent="{a}">
+{self.guide(agent, alt, choice=True)}"""
+
+    def guide(self, agent, alt="", choice=True, done=None):
+        """WhatsApp's step-by-step guide: a phone that acts out each step next to the steps, the key field in step 3
+        (static/wa-guide.js). choice: it opens from the WhatsApp card (choices), else it's the page (/whatsapp). done:
+        (heading, line in HTML) the page says once the agent is connected."""
+        a = html.escape(agent or "My agent")   # the name the phone shows for the agent
+        # the connected line is markup (a link, bold): a template the script clones, never an attribute it parses as HTML
+        done = (f'<template id="wa-done" data-h="{html.escape(done[0])}">{done[1]}</template>' if done else "")
+        return f"""{done}<div id="wa" class="guide"{' hidden' if choice else ''} data-agent="{a}">
   <div class="phone-fit" id="phone-fit"><div class="phone" id="phone" aria-hidden="true"></div></div>
   <div class="steps">
     <ol id="wa-steps">
       <li><button type="button"><b>Add an agent</b></button>
         <div class="body"><p>In WhatsApp: <b>Settings → Agents → Add agent</b>.</p>
-        <p class="hint">No Agents yet? <a href="https://faq.whatsapp.com/1022679690578731" target="_blank" rel="noopener">Still rolling out</a>{', try <a href="#" id="to-tg">Telegram</a>' if self.manager_username else ''}.</p></div></li>
+        <p class="hint">No Agents yet? <a href="https://faq.whatsapp.com/1022679690578731" target="_blank" rel="noopener">Still rolling out</a>{', try <a href="#" id="to-tg">Telegram</a>' if self.manager_username and choice else ''}.</p></div></li>
       <li><button type="button"><b>Copy its API key</b></button>
         <div class="body"><p>In the new agent's chat, tap <b>View API key</b>, then <b>Copy</b>.</p></div></li>
       <li><button type="button"><b>Paste it here</b></button>
@@ -914,8 +964,8 @@ class OAuth:
         <p class="note" id="wa-s" role="status"></p></div></li>
       <li><button type="button"><b>Say hi to it</b></button></li>
     </ol>
-    <div class="nav"><button class="back" type="button" data-back>← Choose again</button></div>
-    <p class="alt">Agent already connected to Switchboard? Send it <b>{c[:4]} {c[4:]}</b> in WhatsApp instead. Do this only if you started this sign-in yourself.</p>
+    {'<div class="nav"><button class="back" type="button" data-back>← Choose again</button></div>' if choice else ''}
+    {f'<p class="alt">{alt}</p>' if alt else ""}
   </div>
 </div>
 <script src="/assets/wa-guide.js?v={ASSET_V}" defer></script>"""
@@ -963,14 +1013,28 @@ class OAuth:
 
     def poll(self, query):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        self._prune()   # an expired sign-in goes here, and the log says how far it got
         lg = self.logins.get(q.get("nonce", ""))
-        if not lg or not secrets.compare_digest(lg["page"], q.get("page", "")): return {"status": "expired"}
-        if lg["exp"] < time.time(): return {"status": "expired"}
+        if not lg or not secrets.compare_digest(lg["page"], q.get("page", "")):
+            self.log("oauth: a sign-in page asked about a sign-in that's gone (expired, or its code already handed out)")
+            return {"status": "expired"}
+        now = time.time()
+        last, lg["polled"] = lg.get("polled"), now
+        if last is None:
+            self.log(f"oauth: sign-in {lg.get('sid', '?')}: its page is asking ({lg['status']})")
+            self._track(lg, "page_asking", status=lg["status"])
+        elif now - last > POLL_GAP:
+            self.log(f"oauth: sign-in {lg.get('sid', '?')}: its page is asking again after {now - last:.0f}s ({lg['status']})")
+            self._track(lg, "page_asking_again", status=lg["status"], silent_s=round(now - last))
         if lg["status"] != "approved": return {"status": lg["status"]}
         code = secrets.token_urlsafe(24)
         self.codes[code] = {"client_id": lg["client_id"], "redirect_uri": lg["redirect_uri"], "challenge": lg["challenge"],
-                            "user": lg["user"], "bot": lg["bot"], "platform": lg.get("platform"), "exp": time.time() + CODE_TTL}
+                            "user": lg["user"], "bot": lg["bot"], "platform": lg.get("platform"), "exp": now + CODE_TTL,
+                            "sid": lg.get("sid", "?"), "at": now}
         del self.logins[q["nonce"]]
+        self.log(f"oauth: sign-in {lg.get('sid', '?')} ({lg.get('platform')}): code handed to its page "
+                 f"{now - lg.get('approved_at', now):.0f}s after approval, the page now goes back to the app")
+        self._track(lg, "code_handed", after_approval_s=round(now - lg.get("approved_at", now)))
         return {"status": "approved", "go": self._redirect(lg["redirect_uri"], code=code, state=lg["state"])}
 
     def token(self, body, ctype):
@@ -981,12 +1045,31 @@ class OAuth:
             f = {k: v[0] for k, v in urllib.parse.parse_qs((body or b"").decode()).items()}
         gt = f.get("grant_type")
         if gt == "authorization_code":
-            c = self.codes.pop(f.get("code", ""), None)
-            if not c or c["exp"] < time.time() or c["client_id"] != f.get("client_id") or c["redirect_uri"] != f.get("redirect_uri"):
+            self._prune()
+            code = f.get("code", "")
+            c = self.codes.pop(code, None)
+            if not c:
+                u = self.used.get(self._h(code)) if code else None
+                self.log("oauth: code refused: " + (f"sign-in {u['sid']}'s code was already traded ({u['platform']})" if u
+                                                    else "no such code (wrong, or expired a while ago)"))
+                if u: self._track(u, "code_refused", reason="already_traded")
                 return 400, {"error": "invalid_grant"}
+            self.used[self._h(code)] = {"sid": c.get("sid", "?"), "platform": c.get("platform"), "user": c.get("user"),
+                                        "exp": time.time() + LOGIN_TTL}
+            age = time.time() - c.get("at", time.time())
             verifier = f.get("code_verifier", "")
             calc = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-            if not verifier or not secrets.compare_digest(calc, c["challenge"]): return 400, {"error": "invalid_grant"}
+            why = (("expired", "expired") if c["exp"] < time.time() else
+                   ("client_id", "a different app's client_id") if c["client_id"] != f.get("client_id") else
+                   ("redirect_uri", "a different return address than the sign-in's") if c["redirect_uri"] != f.get("redirect_uri") else
+                   ("no_verifier", "no PKCE verifier") if not verifier else
+                   ("verifier", "a PKCE verifier that doesn't match") if not secrets.compare_digest(calc, c["challenge"]) else None)
+            if why:
+                self.log(f"oauth: sign-in {c.get('sid', '?')} ({c.get('platform')}): code refused, {why[1]}, {age:.0f}s after its page got it")
+                self._track(c, "code_refused", reason=why[0], after_handed_s=round(age))
+                return 400, {"error": "invalid_grant"}
+            self.log(f"oauth: sign-in {c.get('sid', '?')} ({c.get('platform')}): code traded {age:.0f}s after its page got it")
+            self._track(c, "code_traded", after_handed_s=round(age))
             self.step(c["user"], f"agent signed in ({c.get('platform') or self._platform_of(c['client_id'])})", c["bot"])
             return 200, self._issue(c["client_id"], c["user"], c.get("platform"), bot=c["bot"])
         if gt == "refresh_token":
@@ -994,9 +1077,13 @@ class OAuth:
             if not self._load()["tokens"].get(self._h(rt), {}).get("grant", True): self._migrate()
             with _lock:
                 d = self._load(); t = d["tokens"].get(self._h(rt))
-                if not t or t["kind"] != "refresh" or t["exp"] < time.time() or (f.get("client_id") and f["client_id"] != t["client_id"]):
+                why = ("no such token (wrong, already rotated, or expired a while ago)" if not t else
+                       "not a refresh token" if t["kind"] != "refresh" else "expired" if t["exp"] < time.time() else
+                       "a different app's client_id" if f.get("client_id") and f["client_id"] != t["client_id"] else
+                       "its sign-in is gone (disconnected, or replaced)" if t.get("grant") not in d.get("grants", {}) else None)
+                if why:
+                    self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}): {why}")
                     return 400, {"error": "invalid_grant"}
-                if t.get("grant") not in d.get("grants", {}): return 400, {"error": "invalid_grant"}
                 del d["tokens"][self._h(rt)]; self._save(d)   # rotate
             return 200, self._issue(t["client_id"], t["user"], t.get("platform"), grant=t["grant"])
         return 400, {"error": "unsupported_grant_type"}
@@ -1037,12 +1124,16 @@ class OAuth:
         return (t or {}).get("platform")
 
     def _agent_picker(self, query):
-        """The sign-in came from an app we can't tell by its callback: the person says which AI it is."""
+        """The sign-in came from an app we can't tell by its callback: the person says which AI it is. The sign-in's board,
+        with a card (and a socket) for every AI: the cord hanging from the board plugs into the one they pick (signin.js)."""
         q = urllib.parse.parse_qsl(query)
-        rows = "".join(f'<p><a class="btn" href="/authorize?{html.escape(urllib.parse.urlencode(q + [("agent", p)]))}">'
-                       f'{html.escape(AGENTS[p])}</a></p>' for p in PICKABLE)
-        return self._page("Sign in", f'<h1>Which AI are you connecting?</h1><p class="lede">Pick the one you started this '
-                                     f'sign-in from.</p>{rows}')
+        cards = "".join(f'<a class="card" style="--c: {c}" href="/authorize?{html.escape(urllib.parse.urlencode(q + [("agent", p)]))}">'
+                        f'<i class="jack" aria-hidden="true"></i><span class="logo"><img src="/assets/{logo}" alt=""></span>'
+                        f'<span class="name">{html.escape(name)}</span></a>' for name, p, logo, c in AI_CARDS)
+        return self._page("Sign in", f"""<h1>Which AI are you connecting?</h1>
+<p class="lede" id="s">Plug the cord into the one you started this sign-in from.</p>
+{self.scene(None)}<div class="cards ports" id="pick">{cards}</div>
+<script>var SB = {{pickAI: true}};</script><script src="/assets/signin.js?v={ASSET_V}" defer></script>""")
 
     def _platform_of(self, client_id):
         """The agent behind a client, by the OAuth callback it registered, or None (an app we can't tell): Claude's
@@ -1058,6 +1149,87 @@ class OAuth:
         return None
 
     # ------------------------------------------------------------ helpers
+    def _prune(self):
+        """Drop sign-ins, codes and finished links past their time. A sign-in that stops partway leaves no other trace,
+        so each dropped one says how far it got."""
+        now = time.time()
+        for k, lg in list(self.logins.items()):
+            if lg["exp"] < now:
+                self.logins.pop(k, None)
+                self.log(f"oauth: sign-in {lg.get('sid', '?')} expired ({lg.get('platform')}): {self._how_far(lg)}")
+                self._track(lg, "expired", stopped_at={"new": "before_manager_bot", "waiting_bot": "no_bot_picked",
+                                                       "approved": "page_never_came_back"}.get(lg.get("status"), "other"),
+                            page_asked=lg.get("polled") is not None)
+        for k, c in list(self.codes.items()):
+            if c["exp"] < now:
+                self.codes.pop(k, None)
+                self.log(f"oauth: sign-in {c.get('sid', '?')} ({c.get('platform')}): its page went back to the app with "
+                         f"the code, and the app never traded it")
+                self._track(c, "code_never_traded")
+        self.done = {k: v for k, v in self.done.items() if v["exp"] > now}
+        self.used = {k: v for k, v in self.used.items() if v["exp"] > now}
+        self.pages = {k: v for k, v in self.pages.items() if v["exp"] > now}
+
+    @staticmethod
+    def _replay(signin=None):
+        """Session replay for a page (static/replay.js), when PostHog is on: the project's public key (send-only) and
+        the proxy it goes through, and for a sign-in page its id and agent, so its recording is the sign-in's. Empty
+        otherwise."""
+        if not (REPLAY and analytics.TOKEN): return ""
+        cfg = {"token": analytics.TOKEN, "api": REPLAY_API}
+        if signin: cfg.update(sid=signin["sid"], platform=signin["platform"])
+        return (f'<script>var SB_PH={json.dumps(cfg)};</script>'
+                f'<script src="/assets/replay.js?v={ASSET_V}" async></script>')
+
+    def _track(self, rec, step, ua=None, **props):
+        """One sign-in step to PostHog (sb_signin): its id, its agent and the step, as the log has it. The person once
+        Telegram named them, else the sign-in alone (no person profile). Never the nonce, page secret, code or state."""
+        user = rec.get("user")
+        p = {"step": step, "signin_id": rec.get("sid"), "platform": rec.get("platform"),
+             **{k: v for k, v in props.items() if v is not None}}
+        if ua: p["$raw_user_agent"] = str(ua)[:256]
+        analytics.capture("sb_signin", analytics.person(user) if user else f"signin_{rec.get('sid')}", p,
+                          person_profile=bool(user))
+
+    def page_event(self, body, user_agent=None):
+        """What happened to a sign-in page in the browser (static/signin.js): a name from PAGE_EVENTS, the seconds since
+        it loaded and the status it last saw, nothing else. Only the page itself may say (its nonce and page secret).
+        Logged under the sign-in's id, and sent to PostHog as sb_signin_page. Returns the HTTP status."""
+        try: r = json.loads(body or b"{}")
+        except ValueError: return 400
+        if not isinstance(r, dict) or r.get("e") not in PAGE_EVENTS: return 400
+        pg = self.pages.get(str(r.get("nonce") or ""))
+        if not pg or pg["exp"] < time.time() or not secrets.compare_digest(pg["page"], str(r.get("page") or "")): return 404
+        pg["n"] += 1
+        if pg["n"] > MAX_PAGE_EVENTS: return 429
+        t = r.get("t")
+        t = round(float(t), 1) if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= t < 86400 else None
+        props = {"action": r["e"], "t": t, "status": r.get("status") if r.get("status") in PAGE_STATUSES else None}
+        if r["e"] == "left": props["persisted"] = r.get("persisted") is True   # kept in the back/forward cache
+        self.log(f"oauth: sign-in {pg['sid']}: page {r['e'].replace('_', ' ')}" + (f" at {t:.0f}s" if t is not None else "")
+                 + (f" ({props['status']})" if props["status"] else ""))
+        props = {k: v for k, v in props.items() if v is not None}
+        if user_agent: props["$raw_user_agent"] = str(user_agent)[:256]
+        props.update(signin_id=pg["sid"], platform=pg["platform"])
+        analytics.capture("sb_signin_page", analytics.person(pg["user"]) if pg["user"] else f"signin_{pg['sid']}", props,
+                          person_profile=bool(pg["user"]))
+        return 204
+
+    @staticmethod
+    def _page_seen(lg):
+        """Whether the sign-in page is still there to take the approval back to the app: when it last asked."""
+        if lg.get("polled") is None: return "its page never asked"
+        return f"its page last asked {time.time() - lg['polled']:.0f}s ago"
+
+    def _how_far(self, lg):
+        st = lg.get("status")
+        if st == "new": return "never reached the manager bot, " + self._page_seen(lg)
+        if st == "waiting_bot": return "reached the manager bot, but no bot was created or picked"
+        if st == "approved":
+            return (f"approved, but its page never came back for the code ({self._page_seen(lg)}, "
+                    f"approved {time.time() - lg.get('approved_at', time.time()):.0f}s before)")
+        return f"stopped at {st}"
+
     def _issue(self, client_id, user, platform=None, bot=None, grant=None):
         """An access and a refresh token for a new grant holding `bot` (a sign-in), or for an existing grant (a refresh)."""
         at, rt, now = secrets.token_urlsafe(32), secrets.token_urlsafe(32), time.time()
@@ -1096,12 +1268,35 @@ class OAuth:
         return uri + ("&" if "?" in uri else "?") + urllib.parse.urlencode(params)
 
     @staticmethod
-    def _page(title, body):
-        """A page in the look of useswitchboard.chat (static/signin.css)."""
+    def _page(title, body, replay=None):
+        """A page in the look of useswitchboard.chat (static/signin.css). Every page the server serves comes through
+        here, so every one is recorded with session replay when PostHog is on (_replay); `replay`, a sign-in, files a
+        sign-in page's recording under that sign-in."""
         if "<h1>" not in body: body = f"<h1>{html.escape(title)}</h1>" + body
         return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>{html.escape(title)} · Switchboard</title>
 <link rel="icon" href="/assets/switchboard.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/signin.css?v={ASSET_V}">
-</head><body><main>{body}</main>
+{OAuth._replay(replay)}</head><body><main>{body}</main>
 <footer><a class="mark" id="mark" href="https://useswitchboard.chat" target="_blank" rel="noopener" aria-label="Switchboard"><span class="word">Switchboard</span><svg class="cords" aria-hidden="true"></svg></a></footer>
+<script src="/assets/mark.js?v={ASSET_V}" defer></script>
 </body></html>""".encode()
+
+    @staticmethod
+    def error_page(title, heading, line, digits=False):
+        """An error, in the look of the website's 404 (static/unplugged.js): an empty jack, its patch cord unplugged, the
+        heading and one line under it. With digits, the jack is the 0 of a 404."""
+        art = f"""<svg class="nf-art{' nf-404' if digits else ''}" viewBox="{'0 0 460 350' if digits else '60 0 340 350'}" aria-hidden="true">
+  <defs><linearGradient id="nf-fade" gradientUnits="userSpaceOnUse" x1="181" y1="0" x2="40" y2="0">
+    <stop offset="0" style="stop-color: var(--red)"/><stop offset="1" style="stop-color: var(--red); stop-opacity: 0"/></linearGradient></defs>
+  {'<text class="nf-digit" x="92" y="186">4</text><text class="nf-digit" x="368" y="186">4</text>' if digits else ''}
+  <circle class="nf-ring" cx="230" cy="120" r="62"/><circle class="nf-hole" cx="230" cy="120" r="17"/><circle class="nf-lamp" cx="286" cy="62" r="8"/>
+  <path class="nf-cord" d="M181 332 C166 352 110 356 40 330"/>
+  <g class="nf-plug" transform="translate(196 286) rotate(18)">
+    <rect class="nf-tip" x="-7" y="-74" width="14" height="30" rx="5"/><rect class="nf-body" x="-20" y="-48" width="40" height="96" rx="20"/>
+    <rect class="nf-grip" x="-20" y="-14" width="40" height="5"/><rect class="nf-grip" x="-20" y="-4" width="40" height="5"/>
+  </g>
+</svg>"""
+        return OAuth._page(title, f"""<div class="nf">{art}
+<h1>{html.escape(heading)}</h1>
+<p class="lede">{line}</p></div>
+<script src="/assets/unplugged.js?v={ASSET_V}" defer></script>""")

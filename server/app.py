@@ -16,7 +16,7 @@
 * Muse (server/agents/muse/__init__.py), which has no MCP:  POST /muse/<command>  the Muse's SB commands (take, send …), with the
   OAuth token of a Muse connection;  GET /muse-bell/<bell>/<lane>  its hooks' wake-or-not;  GET /muse/sb  its client.
   Its setup is /setup-muse.md, which /setup.md (the page every agent reads) links Muse to.
-* OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /token.   GET /healthz.   GET and HEAD /icon.png, /favicon.ico: the connector icon.
+* OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /authorize/event (the page's own events), /token.   GET /healthz.   GET and HEAD /icon.png, /favicon.ico: the connector icon.
 * POST /_handover              a deploy's new server asking this one to save its state and stop (see take_over).
 * WhatsApp (server/apps/whatsapp/onboard.py, server/apps/whatsapp/bot.py): GET /whatsapp is the page where a user pastes their agent's key;
   each person's agents are a tenant "wa<agent id>", polled from here (WhatsApp has no webhooks), with the keys sealed
@@ -34,7 +34,7 @@ if os.environ.get("RENDER_EXTERNAL_URL"): os.environ.setdefault("CLOUD_PUBLIC_UR
 from server import analytics, bot as bot_mod, plugins  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.account import bots  # noqa: E402
-from server.account.oauth import OAuth  # noqa: E402
+from server.account.oauth import ASSET_V, OAuth  # noqa: E402
 from server.agents import grokbot  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
@@ -262,48 +262,62 @@ APP_NAMES = guides.APP_NAMES   # each messaging app's name (/add's apps come in 
 
 
 def add_page(rid, wa_page=None):
-    """/add?r=: an agent's add_bot request. The person picks the messaging app, then that app's own flow (as at
-    sign-in); when the page needs the code the sign-in's existing bot sent its owner, it asks for it here."""
+    """/add?r=: an agent's add_bot request, in the look of the sign-in page (the same board, cards and WhatsApp guide).
+    The person picks the messaging app, then that app's own flow (as at sign-in); when the request needs the code the
+    sign-in's existing bot sent its owner, the page asks for it (static/signin.js polls /add/poll)."""
     p = AUTH.add_page(rid)
     if not p:
-        return OAuth._page("Add a bot", "<p class=\"lede\">This link has expired. Ask your agent for a new one.</p>")
+        return OAuth.error_page("Add a bot", "This link came unplugged", "It expired. Ask your agent for a new one.")
     agent, host = html.escape(p["agent"]), html.escape(p["host"])
     tenant = ((ONBOARD.sessions.get(wa_page) or {}).get("tenant") if ONBOARD and wa_page else None)   # this browser's agent
     tag = AUTH.add_tag(rid, tenant)
-    mine = f'<p class="lede">The WhatsApp agent you connected here is tagged <b>“{html.escape(tag)}”</b>: type the code from the message with that tag.</p>' if tag else ""
-    blank = ' target="_blank" rel="noopener"'   # Telegram opens in its app; WhatsApp's half is a page here
-    apps = "".join(f'<p><a class="btn" href="{html.escape(link)}"{blank if app == "telegram" else ""}>'
-                   f'<img src="/assets/{app}.svg" alt="">{APP_NAMES[app]}</a></p>' for app, link in p["apps"])
+    apps = dict(p["apps"])
+    tg, wa = apps.get("telegram"), "whatsapp" in apps
+    who = f"For the {agent} app at <b>{host}</b>. Only if you just asked {agent} for this yourself."
+    if wa:   # a choice: title, board, the two cards (and WhatsApp's guide)
+        head = f'<h1>Where do you want to chat?</h1>\n<p class="lede" id="s">A new bot for {agent} at <b>{host}</b>. Only if you just asked {agent} for this yourself.</p>\n{OAuth.scene(p["agent"])}'
+        pick = AUTH.choices(tg or "", p["agent"])   # no manager bot: WhatsApp's card alone
+    else:   # Telegram alone: Telegram in the board is the way in, as at sign-in
+        head = (f'{OAuth.scene(p["agent"], tg)}<h1>Add a bot for {agent}</h1>\n'
+                f'<p class="lede" id="s">Plug the cord into <b>Telegram</b> to add one. {who}</p>')
+        pick = AUTH.choices(tg, p["agent"], wa=False)
+    mine = f'The WhatsApp agent you connected here is tagged <b>“{html.escape(tag)}”</b>: type the code from the message with that tag.' if tag else ""
     body = f"""
-<h1>Add a bot for {agent}</h1>
-<div id="pick">
-<p class="lede">Where do you want to chat with it? For the {agent} app at <b>{host}</b>. Only if you just asked {agent} for this yourself.</p>
-{apps}</div>
-<div id="code" hidden>
-<p class="lede">Last step: your bot already connected to {agent} just sent you a code. The message names the bot it adds: type the code only if that's the one you just added.</p>
-{mine}
-<form id="f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
-<button class="btn" type="submit">Add</button></form><p class="err" id="err"></p></div>
-<div id="done" hidden><p class="lede">✅ Added. Go back to {agent}: it takes it from here.</p></div>
-<div id="gone" hidden><p class="lede">This request has expired. Ask {agent} for a new link.</p></div>
-<script>
-const r = {json.dumps(rid)}, $ = id => document.getElementById(id);
-function show(j) {{
-  for (const id of ["pick", "code", "done", "gone"]) $(id).hidden = true;
-  const s = j.status; $(s === "code" ? "code" : s === "done" ? "done" : s === "expired" ? "gone" : "pick").hidden = false;
-}}
-async function poll() {{ const j = await (await fetch("/add/poll?r=" + encodeURIComponent(r))).json(); if ($("c") !== document.activeElement) show(j); }}
-$("f").onsubmit = async e => {{
-  e.preventDefault(); $("err").textContent = "";
-  const j = await (await fetch("/add/code", {{method: "POST", headers: {{"Content-Type": "application/json"}},
-                                         body: JSON.stringify({{r, code: $("c").value.trim()}})}})).json();
-  $("c").value = "";
-  if (j.status === "wrong") {{ $("err").textContent = "That's not the code. Check the message and try again."; return; }}
-  show(j);
-}};
-poll(); setInterval(poll, 2000);
-</script>"""
+{head}
+{pick}
+<div id="code" class="step-view" data-h="Type the code" hidden>
+<p class="lede">Your bot already connected to {agent} just sent you a code. It names the bot it adds: type it only if that's the one you just added.</p>
+<p class="lede" id="tag"{"" if tag else " hidden"}>{mine}</p>
+<form id="code-f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" aria-label="Code" required>
+<button class="btn" type="submit">Add</button></form>
+<p class="note" id="code-s" role="status"></p>
+</div>
+<div id="done" class="step-view" data-h="Added" data-l="Go back to {agent}: it takes it from here." hidden></div>
+<div id="gone" class="step-view" data-h="This link has expired" data-l="Ask {agent} for a new one." hidden></div>
+<script>var SB = {{add: {json.dumps(rid)}, agent: {json.dumps(p["agent"])}, wpage: {json.dumps(wa_page or "")}}};</script>
+<script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
     return OAuth._page("Add a bot", body)
+
+
+def whatsapp_page(add=None, agent=None, host=None):
+    """/whatsapp: getting started on WhatsApp (server/apps/whatsapp/onboard.py runs the key and the wait), as the sign-in
+    page's WhatsApp guide. With add (an agent's add_bot request, for `agent` at `host`), the agent connected here joins
+    that agent's connector, so the page names the app and host, as a sign-in does: holding the key is control of the agent."""
+    a = html.escape(agent or "")
+    warn = (f"This connects your WhatsApp agent to the {a} app at <b>{html.escape(host or '')}</b>, with full control of it. "
+            f"Only if you just asked {a} for this yourself.") if add else ""
+    done = ("You’re connected",
+            f"Your agent answered you in WhatsApp with the next step: paste <b>{html.escape(PUBLIC)}/setup.md</b> into a Claude Code "
+            f"cloud session (claude.ai/code) or Grok Bot, and pick WhatsApp when it asks you to sign in. One agent is one AI "
+            f"session: for another, <a href=\"/whatsapp\">connect another agent</a>.")
+    body = f"""
+<h1>{"Add a WhatsApp agent for " + a if add else "Switchboard on WhatsApp"}</h1>
+<p class="lede" id="s"></p>
+{OAuth.scene(agent, app="whatsapp")}
+{AUTH.guide(agent, alt=warn, choice=False, done=done)}
+<script>var SB = {{wa: true, add: {json.dumps(add)}, agent: {json.dumps(agent or "")}}};</script>
+<script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
+    return OAuth._page("WhatsApp", body)
 
 
 def bot_label(bid, name=None):
@@ -503,7 +517,7 @@ class Manage:
 AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, default_bot=LEGACY_ID, on_new_bot=on_new_bot,
              on_connected=on_connected, whatsapp=keybox.enabled(), manage=Manage)
 AUTH.owner_tell, AUTH.bot_label = owner_tell, bot_label
-ONBOARD = whatsapp_onboard.Onboarding(wa_attach, OAuth._page, log, _wa_has_key, wa_login) if keybox.enabled() else None
+ONBOARD = whatsapp_onboard.Onboarding(wa_attach, log, _wa_has_key, wa_login) if keybox.enabled() else None
 EVENTS = events.Events(os.path.join(CLOUD_DIR, "events.json"), BOTS, log,
                        still=lambda s: s["bot"] in AUTH.grant_bots(s.get("grant")), save=lambda: persist.save_now("cloud"))
 bot_mod.EVENTS = EVENTS
@@ -719,9 +733,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(302, b"", extra={"Location": where, "Cache-Control": "no-store"})
             url = html.escape(f"{PUBLIC}/mcp")
             return self._send(200, AUTH._page("Add Switchboard to Claude", (
-                "<p class=\"lede\">In Claude, open <b>Settings → Connectors</b>, tap <b>Add custom connector</b>, and add:</p>"
-                "<p>Name: <b>Switchboard</b><br>URL: <input readonly size=\"40\" onfocus=\"this.select()\" "
-                f"value=\"{url}\"></p><p>Then tap <b>Connect</b>, and pick Telegram or WhatsApp.</p>")),
+                "<p class=\"lede\">In Claude, open <b>Settings → Connectors</b>, tap <b>Add custom connector</b>, name it "
+                "<b>Switchboard</b>, and paste this URL:</p>"
+                f"<div class=\"cmd\"><code>{url}</code><button class=\"btn\" type=\"button\" data-copy=\"{url}\">Copy</button></div>"
+                "<p class=\"lede\">Then tap <b>Connect</b>, and pick Telegram or WhatsApp.</p>"
+                "<script>document.querySelector('[data-copy]').onclick = e => navigator.clipboard.writeText(e.target.dataset.copy)"
+                ".then(() => { e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy', 1500); });</script>")),
                 "text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             add = f"{PUBLIC}/claude"
@@ -753,24 +770,31 @@ class H(BaseHTTPRequestHandler):
         if path.startswith("/.well-known/oauth-protected-resource"): return self._json(AUTH.resource_metadata(path))
         if path.startswith("/.well-known/oauth-authorization-server"): return self._json(AUTH.server_metadata())
         if path == "/authorize":
-            code, ctype, body = AUTH.authorize(query)
+            code, ctype, body = AUTH.authorize(query, self.headers.get("User-Agent"))
             if ctype == "location": return self._send(302, b"", extra={"Location": body})
             return self._send(code, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/authorize/poll": return self._json(AUTH.poll(query), {"Cache-Control": "no-store"})
         if path == "/whatsapp" and ONBOARD:
             add = urllib.parse.parse_qs(query).get("add", [""])[0]
             req = AUTH.wa_add_open(add) if add else None
-            return self._send(200, ONBOARD.page(PUBLIC, add=add if req else None, agent=req and req[0], host=req and req[1]),
+            return self._send(200, whatsapp_page(add=add if req else None, agent=req and req[0], host=req and req[1]),
                               "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/whatsapp/poll" and ONBOARD: return self._json(ONBOARD.poll(query), {"Cache-Control": "no-store"})
         if path == "/add":
             rid = urllib.parse.parse_qs(query).get("r", [""])[0]
             wa_page = urllib.parse.parse_qs(query).get("p", [""])[0]
             return self._send(200, add_page(rid, wa_page), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
-        if path == "/add/poll":
-            return self._json(AUTH.add_status(urllib.parse.parse_qs(query).get("r", [""])[0]), {"Cache-Control": "no-store"})
+        if path == "/add/poll":   # with p (the WhatsApp page that got a key here), also the tag of that agent's code
+            qs = urllib.parse.parse_qs(query); rid, wp = qs.get("r", [""])[0], qs.get("p", [""])[0]
+            st, tenant = AUTH.add_status(rid), (ONBOARD.sessions.get(wp) or {}).get("tenant") if ONBOARD and wp else None
+            tag = AUTH.add_tag(rid, tenant) if tenant else None
+            return self._json(dict(st, tag=tag) if tag else st, {"Cache-Control": "no-store"})
         if path == "/mcp": return self._send(405)
         if self._plugin("GET", path, query, b""): return
+        if "text/html" in (self.headers.get("Accept") or ""):   # a person in a browser: the website's 404, not a blank page
+            return self._send(404, OAuth.error_page("Page not found", "Nothing is plugged in here",
+                                                    'This page doesn\'t exist. Switchboard is at <a href="https://useswitchboard.chat">useswitchboard.chat</a>.',
+                                                    digits=True), "text/html; charset=utf-8")
         self._send(404)
 
     def _plugin(self, method, path, query, body):
@@ -824,6 +848,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"status": st}).encode(), extra={"Cache-Control": "no-store"})
         if path == "/whatsapp/key" and ONBOARD:
             code, obj = ONBOARD.submit(body); return self._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
+        if path == "/authorize/event": return self._send(AUTH.page_event(body, self.headers.get("User-Agent")))
         if path == "/register":
             code, obj = AUTH.register(body); return self._send(code, json.dumps(obj).encode())
         if path == "/token":

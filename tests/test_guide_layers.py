@@ -354,10 +354,12 @@ class TestOneSignInBothApps(unittest.TestCase):
         req = self.add(tok)
         self.assertTrue(req["link"].startswith("https://cloud.test/add?r=a_"), req)
         page = urllib.request.urlopen(f"{self.h.base}/add?r={req['request']}").read().decode()
-        self.assertIn("Add a bot for Claude", page); self.assertIn("the Claude app at <b>claude.ai</b>", page)
+        self.assertIn("A new bot for Claude at <b>claude.ai</b>. Only if you just asked Claude for this yourself.", page)
         self.assertIn(f"https://t.me/bot1000?start=add_{req['request']}", page)
-        self.assertIn(f"/whatsapp?add={req['request']}", page)
-        self.assertIn("has expired", urllib.request.urlopen(f"{self.h.base}/add?r=a_forged").read().decode())
+        self.assertIn('id="wa-pick"', page); self.assertIn('id="wa-steps"', page)   # WhatsApp: the sign-in's guide, on this page
+        self.assertIn(f'add: "{req["request"]}"', page)   # its key goes in for this request (static/wa-guide.js)
+        self.assertIn('id="scene"', page); self.assertIn("/assets/signin.js", page)   # the sign-in's board and cords
+        self.assertIn("It expired. Ask your agent for a new one.", urllib.request.urlopen(f"{self.h.base}/add?r=a_forged").read().decode())
         tools = {t["name"]: t for t in __import__("test_cloud")._mcp(self.h.base, tok, "tools/list")["result"]["tools"]}
         self.assertNotIn("app", tools["add_bot"]["inputSchema"]["properties"])
         self.assertIn("- ADD ", tools["bots"]["description"]); self.assertNotIn("- CREATE ", tools["bots"]["description"])
@@ -553,6 +555,7 @@ class TestNoDefaults(unittest.TestCase):
                                     "code_challenge_method": "S256", "code_challenge": "x" * 43, "state": "s"})
         code, kind, page = A.authorize(q); page = page.decode() if isinstance(page, bytes) else page
         self.assertIn("Which AI are you connecting?", page); self.assertIn("agent=chatgpt", page)
+        for name in ("Claude Duet", "Codex", "Dot", "Grok Bot", "Muse"): self.assertIn(f'<span class="name">{name}</span>', page)   # every AI it runs
         code, kind, page = A.authorize(q + "&agent=chatgpt")
         self.assertEqual(next(v for v in A.logins.values() if v["client_id"] == cid)["agent"], "ChatGPT")
 
