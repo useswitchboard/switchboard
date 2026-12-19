@@ -359,7 +359,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.assertIn('id="wa-pick"', page); self.assertIn('id="wa-steps"', page)   # WhatsApp: the sign-in's guide, on this page
         self.assertIn(f'add: "{req["request"]}"', page)   # its key goes in for this request (static/wa-guide.js)
         self.assertIn('id="scene"', page); self.assertIn("/assets/signin.js", page)   # the sign-in's board and cords
-        self.assertIn("has expired", urllib.request.urlopen(f"{self.h.base}/add?r=a_forged").read().decode())
+        self.assertIn("It expired. Ask your agent for a new one.", urllib.request.urlopen(f"{self.h.base}/add?r=a_forged").read().decode())
         tools = {t["name"]: t for t in __import__("test_cloud")._mcp(self.h.base, tok, "tools/list")["result"]["tools"]}
         self.assertNotIn("app", tools["add_bot"]["inputSchema"]["properties"])
         self.assertIn("- ADD ", tools["bots"]["description"]); self.assertNotIn("- CREATE ", tools["bots"]["description"])

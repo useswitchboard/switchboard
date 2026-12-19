@@ -1,4 +1,5 @@
-"""Getting started on WhatsApp: the page where a user pastes their agent's API key.
+"""Getting started on WhatsApp: what's behind the page where a user pastes their agent's API key (the page itself is
+whatsapp_page in server/app.py, the sign-in page's WhatsApp guide).
 
     GET  /whatsapp            the page
     POST /whatsapp/key        {"key": "..."}  -> {"page": ..., "status": ...}
@@ -13,7 +14,7 @@
    poller then answers the "hi" in WhatsApp. The page moves on by itself.
 "Connect another agent" shows the form again: that agent gets a tenant of its own, answered by its own agent session.
 """
-import html, json, os, secrets, ssl, threading, time, urllib.error, urllib.parse, urllib.request
+import json, os, secrets, ssl, threading, time, urllib.error, urllib.parse, urllib.request
 
 SESSION_TTL = 3600
 WAIT_S = int(os.environ.get("CLOUD_WA_ONBOARD_WAIT", "1800"))   # how long a pasted key waits for its first message
@@ -49,11 +50,11 @@ def check_key(key):
 
 
 class Onboarding:
-    def __init__(self, attach, page_fn, log, has_key, login=None):
+    def __init__(self, attach, log, has_key, login=None):
         """attach(key, agent, since, login) -> (tenant id, "connected" | "updated" | "other_agent");
         has_key(key) -> tenant id or None; login(tenant id, login) -> the agent a connector sign-in was approved for.
         `login` is {"nonce", "page"} when the key was pasted on the connector's sign-in page (server/account/oauth.py)."""
-        self.attach, self.page_fn, self.log, self.has_key, self.login = attach, page_fn, log, has_key, login
+        self.attach, self.log, self.has_key, self.login = attach, log, has_key, login
         self.sessions = {}   # page secret -> {status, since, exp, tenant, agent, name}
         self._lock = threading.Lock()
 
@@ -112,49 +113,3 @@ class Onboarding:
         s = self.sessions.get(q.get("page", ""))
         if not s: return {"status": "expired"}
         return {"status": s["status"]}
-
-    def page(self, public, add=None, agent=None, host=None):
-        """The page; with add (an agent's add_bot request, for `agent` at `host`), the agent connected here joins that
-        agent's connector. The page names the app and host, as a sign-in does: holding the key is control of the agent."""
-        warn = (f'<p class="lede">This connects your WhatsApp agent to the {html.escape(agent)} app at <b>{html.escape(host or "")}</b>, '
-                f'with full control of it. Only if you just asked {html.escape(agent)} for this yourself.</p>') if add else ""
-        body = f"""
-<h1>{"Add a WhatsApp agent for " + html.escape(agent) if add else "Switchboard on WhatsApp"}</h1>{warn}
-<div id="step1">
-<p class="lede">1. In WhatsApp: <b>Settings → Agents → Create an agent</b>, and name it (for example after the AI that will answer as it).</p>
-<p class="lede">2. Open the agent's chat, then <b>Chat info → API key</b>, copy the key and paste it here. Never paste it in a chat.</p>
-<form id="f"><input id="k" type="password" autocomplete="off" placeholder="Agent API key" style="width:100%;padding:10px;font:inherit">
-<button class="btn" type="submit">Connect</button></form>
-<p class="lede" id="err" role="alert"></p>
-</div>
-<div id="step2" hidden><p class="lede">3. Now send <b>hi</b> to your agent in WhatsApp. This page moves on by itself.</p></div>
-<div id="step3" hidden>
-<p class="lede" id="done">✅ Connected. Your agent answered you in WhatsApp with the next step: paste <b>{html.escape(public)}/setup.md</b>
-into a Claude Code cloud session (claude.ai/code) or Grok Bot, and pick WhatsApp when it asks you to sign in.</p>
-<p class="lede">One agent is one AI session. For another, create another agent in WhatsApp and <a href="#" id="more">connect it</a> too: it gets a session of its own.</p>
-</div>
-<script>
-let page = null;
-const $ = id => document.getElementById(id);
-$("f").onsubmit = async e => {{
-  e.preventDefault(); $("err").textContent = "";
-  const r = await fetch("/whatsapp/key", {{method: "POST", headers: {{"Content-Type": "application/json"}},
-                         body: JSON.stringify({{key: $("k").value.trim(){", login: {add: " + json.dumps(add) + "}" if add else ""}}})}});
-  const j = await r.json(); $("k").value = "";
-  if (!r.ok) {{ $("err").textContent = j.error || "Something went wrong."; return; }}
-  page = j.page; show(j.status);
-}};
-function show(s) {{
-  $("step1").hidden = s !== "form"; $("step2").hidden = s !== "waiting"; $("step3").hidden = !(s === "connected" || s === "updated");
-  if (s === "code") {{ location.href = "/add?r=" + {json.dumps(add or "")} + "&p=" + encodeURIComponent(page); return; }}
-  if (s === "updated") $("done").textContent = "✅ The agent's new key is saved. It's answering again.";
-  if (s === "invalid" || s === "expired" || s === "error") {{ show("form"); $("err").textContent =
-    s === "invalid" ? "WhatsApp stopped accepting that key. Copy the agent's current key and try again." : "That took too long. Paste the key again."; }}
-}}
-$("more").onclick = e => {{ e.preventDefault(); show("form"); }};
-setInterval(async () => {{
-  if (!page || $("step2").hidden) return;
-  const j = await (await fetch("/whatsapp/poll?page=" + encodeURIComponent(page))).json(); show(j.status);
-}}, 2000);
-</script>"""
-        return self.page_fn("WhatsApp", body)

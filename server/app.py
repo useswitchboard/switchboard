@@ -267,7 +267,7 @@ def add_page(rid, wa_page=None):
     sign-in's existing bot sent its owner, the page asks for it (static/signin.js polls /add/poll)."""
     p = AUTH.add_page(rid)
     if not p:
-        return OAuth._page("Add a bot", "<p class=\"lede\">This link has expired. Ask your agent for a new one.</p>")
+        return OAuth.error_page("Add a bot", "This link came unplugged", "It expired. Ask your agent for a new one.")
     agent, host = html.escape(p["agent"]), html.escape(p["host"])
     tenant = ((ONBOARD.sessions.get(wa_page) or {}).get("tenant") if ONBOARD and wa_page else None)   # this browser's agent
     tag = AUTH.add_tag(rid, tenant)
@@ -297,6 +297,27 @@ def add_page(rid, wa_page=None):
 <script>var SB = {{add: {json.dumps(rid)}, agent: {json.dumps(p["agent"])}, wpage: {json.dumps(wa_page or "")}}};</script>
 <script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
     return OAuth._page("Add a bot", body)
+
+
+def whatsapp_page(add=None, agent=None, host=None):
+    """/whatsapp: getting started on WhatsApp (server/apps/whatsapp/onboard.py runs the key and the wait), as the sign-in
+    page's WhatsApp guide. With add (an agent's add_bot request, for `agent` at `host`), the agent connected here joins
+    that agent's connector, so the page names the app and host, as a sign-in does: holding the key is control of the agent."""
+    a = html.escape(agent or "")
+    warn = (f"This connects your WhatsApp agent to the {a} app at <b>{html.escape(host or '')}</b>, with full control of it. "
+            f"Only if you just asked {a} for this yourself.") if add else ""
+    done = ("You’re connected",
+            f"Your agent answered you in WhatsApp with the next step: paste <b>{html.escape(PUBLIC)}/setup.md</b> into a Claude Code "
+            f"cloud session (claude.ai/code) or Grok Bot, and pick WhatsApp when it asks you to sign in. One agent is one AI "
+            f"session: for another, <a href=\"/whatsapp\">connect another agent</a>.")
+    body = f"""
+<h1>{"Add a WhatsApp agent for " + a if add else "Switchboard on WhatsApp"}</h1>
+<p class="lede" id="s"></p>
+{OAuth.scene(agent, app="whatsapp")}
+{AUTH.guide(agent, alt=warn, choice=False, done=done)}
+<script>var SB = {{wa: true, add: {json.dumps(add)}, agent: {json.dumps(agent or "")}}};</script>
+<script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
+    return OAuth._page("WhatsApp", body)
 
 
 def bot_label(bid, name=None):
@@ -496,7 +517,7 @@ class Manage:
 AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, default_bot=LEGACY_ID, on_new_bot=on_new_bot,
              on_connected=on_connected, whatsapp=keybox.enabled(), manage=Manage)
 AUTH.owner_tell, AUTH.bot_label = owner_tell, bot_label
-ONBOARD = whatsapp_onboard.Onboarding(wa_attach, OAuth._page, log, _wa_has_key, wa_login) if keybox.enabled() else None
+ONBOARD = whatsapp_onboard.Onboarding(wa_attach, log, _wa_has_key, wa_login) if keybox.enabled() else None
 EVENTS = events.Events(os.path.join(CLOUD_DIR, "events.json"), BOTS, log,
                        still=lambda s: s["bot"] in AUTH.grant_bots(s.get("grant")), save=lambda: persist.save_now("cloud"))
 bot_mod.EVENTS = EVENTS
@@ -712,9 +733,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(302, b"", extra={"Location": where, "Cache-Control": "no-store"})
             url = html.escape(f"{PUBLIC}/mcp")
             return self._send(200, AUTH._page("Add Switchboard to Claude", (
-                "<p class=\"lede\">In Claude, open <b>Settings → Connectors</b>, tap <b>Add custom connector</b>, and add:</p>"
-                "<p>Name: <b>Switchboard</b><br>URL: <input readonly size=\"40\" onfocus=\"this.select()\" "
-                f"value=\"{url}\"></p><p>Then tap <b>Connect</b>, and pick Telegram or WhatsApp.</p>")),
+                "<p class=\"lede\">In Claude, open <b>Settings → Connectors</b>, tap <b>Add custom connector</b>, name it "
+                "<b>Switchboard</b>, and paste this URL:</p>"
+                f"<div class=\"cmd\"><code>{url}</code><button class=\"btn\" type=\"button\" data-copy=\"{url}\">Copy</button></div>"
+                "<p class=\"lede\">Then tap <b>Connect</b>, and pick Telegram or WhatsApp.</p>"
+                "<script>document.querySelector('[data-copy]').onclick = e => navigator.clipboard.writeText(e.target.dataset.copy)"
+                ".then(() => { e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy', 1500); });</script>")),
                 "text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             add = f"{PUBLIC}/claude"
@@ -753,7 +777,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/whatsapp" and ONBOARD:
             add = urllib.parse.parse_qs(query).get("add", [""])[0]
             req = AUTH.wa_add_open(add) if add else None
-            return self._send(200, ONBOARD.page(PUBLIC, add=add if req else None, agent=req and req[0], host=req and req[1]),
+            return self._send(200, whatsapp_page(add=add if req else None, agent=req and req[0], host=req and req[1]),
                               "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/whatsapp/poll" and ONBOARD: return self._json(ONBOARD.poll(query), {"Cache-Control": "no-store"})
         if path == "/add":
@@ -767,6 +791,10 @@ class H(BaseHTTPRequestHandler):
             return self._json(dict(st, tag=tag) if tag else st, {"Cache-Control": "no-store"})
         if path == "/mcp": return self._send(405)
         if self._plugin("GET", path, query, b""): return
+        if "text/html" in (self.headers.get("Accept") or ""):   # a person in a browser: the website's 404, not a blank page
+            return self._send(404, OAuth.error_page("Page not found", "Nothing is plugged in here",
+                                                    'This page doesn\'t exist. Switchboard is at <a href="https://useswitchboard.chat">useswitchboard.chat</a>.',
+                                                    digits=True), "text/html; charset=utf-8")
         self._send(404)
 
     def _plugin(self, method, path, query, body):

@@ -287,18 +287,18 @@ body.guide-open .guide { gap: 28px; }
 }
 
 /* with a choice, the page reads title → board → cards: the cords hang from the board straight down to the cards */
-main:has(#pick) > h1, main:has(#pick) > #s { text-align: center; }
+main:has(#pick, #wa) > h1, main:has(#pick, #wa) > #s { text-align: center; }
 .cards .card { align-items: center; text-align: center; gap: 2px; padding: 30px 12px 18px; }
 .cards .card .logo { margin: 0 0 6px; }
 
 /* one layout for both views, so switching only morphs the card (wa-guide.js morph()): the board, the title and the
    footer keep their size and place; the footer floats at the bottom and fades away while the guide is open */
 body.guide-open main { max-width: 800px; }
-main:has(#pick) > h1 { font-size: 28px; }
-main:has(#pick) > #s { margin-bottom: 8px; }
-main:has(#pick) > .scene { width: 340px; max-width: calc(100% + 32px); margin: 0 auto 2px; }
-@media (max-height: 820px) and (min-width: 720px) { main:has(#pick) > .scene { width: 280px; } }
-@media (max-width: 480px) { main:has(#pick) > .scene { margin-left: -16px; margin-right: -16px; max-width: none; width: calc(100% + 32px); } }
+main:has(#pick, #wa) > h1 { font-size: 28px; }
+main:has(#pick, #wa) > #s { margin-bottom: 8px; }
+main:has(#pick, #wa) > .scene { width: 340px; max-width: calc(100% + 32px); margin: 0 auto 2px; }
+@media (max-height: 820px) and (min-width: 720px) { main:has(#pick, #wa) > .scene { width: 280px; } }
+@media (max-width: 480px) { main:has(#pick, #wa) > .scene { margin-left: -16px; margin-right: -16px; max-width: none; width: calc(100% + 32px); } }
 .card, .back, .next, #wa-steps li > button { -webkit-tap-highlight-color: transparent; }
 @media (max-width: 720px) {   /* phones: a smaller phone above the steps; only the current step (and the key field) open */
   body.guide-open #wa-steps li:not(.on):not(:nth-child(3)) .body { display: none; }
@@ -317,7 +317,7 @@ main:has(#pick) > .scene { width: 340px; max-width: calc(100% + 32px); margin: 0
 .mjack { transition: opacity .4s; }
 .scene:has(.mg.off) .mjack { opacity: 0; }
 main > #s:empty { display: none; }
-main:has(#pick) > h1 { margin-bottom: 10px; }
+main:has(#pick, #wa) > h1 { margin-bottom: 10px; }
 
 /* the footer, as on useswitchboard.chat: a big outlined wordmark standing on the bottom edge of the window, its
    cords running down off the page. It slides away while the WhatsApp guide is open, and comes back lit at the end. */
@@ -331,18 +331,18 @@ footer .mark { pointer-events: auto; font-size: var(--foot); -webkit-text-stroke
 footer .cords { height: calc(100% + var(--foot) * 3); -webkit-mask-image: none; mask-image: none; }
 footer .cords .cord { stroke-width: 3.5; }
 main { position: relative; z-index: 1; }
-main:has(#pick) > .scene { margin-bottom: 30px; }
+main:has(#pick, #wa) > .scene { margin-bottom: 30px; }
 /* the WhatsApp guide has no board: it shows up once WhatsApp is linked (wa-guide.js SBGuide.linked) */
-body.guide-open main:has(#pick) > .scene { width: 250px; margin: -4px auto 6px; }
-@media (max-height: 820px) and (min-width: 720px) { body.guide-open main:has(#pick) > .scene { width: 200px; } }
+body.guide-open main:has(#pick, #wa) > .scene { width: 250px; margin: -4px auto 6px; }
+@media (max-height: 820px) and (min-width: 720px) { body.guide-open main:has(#pick, #wa) > .scene { width: 200px; } }
 #wa-steps li:not(.on) { cursor: pointer; }
 #wa-steps li:not(.on):hover > button { color: var(--ink); }
 #wa-steps .hint a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 #wa-steps .hint a:hover { color: var(--ink); }
-@media (max-width: 720px) { body.guide-open main:has(#pick) > .scene { width: 210px; margin-bottom: 2px; } }
+@media (max-width: 720px) { body.guide-open main:has(#pick, #wa) > .scene { width: 210px; margin-bottom: 2px; } }
 /* the guide: the board above the title */
-main:has(#pick) { display: flex; flex-direction: column; }
-body.guide-open main:has(#pick) > .scene { order: -1; margin: -6px auto 2px; }
+main:has(#pick, #wa) { display: flex; flex-direction: column; }
+body.guide-open main:has(#pick, #wa) > .scene { order: -1; margin: -6px auto 2px; }
 #wa-steps .hint { white-space: nowrap; }
 @media (max-width: 720px) { #wa-steps .hint { white-space: normal; } }
 /* the key field's note: one quiet line under it */
@@ -386,3 +386,47 @@ main:has(#tg-link) > .scene { margin-bottom: 30px; }
 #code .note { margin: 10px 0 0; font-size: 13px; text-align: center; color: var(--ink-2); }
 #code .note:empty { display: none; }
 #code .note.bad { color: color-mix(in srgb, var(--red) 85%, var(--ink)); }
+
+/* the error pages (OAuth.error_page), after the website's 404: no card, an unplugged jack, the heading and one line */
+main:has(> .nf) { background: none; border: 0; box-shadow: none; max-width: 600px; overflow: visible; }
+.nf { text-align: center; }
+.nf h1 { font-size: clamp(30px, 5.4vw, 46px); margin: 6px 0 10px; }
+.nf .lede { font-size: 17px; max-width: 460px; margin: 0 auto; text-wrap: balance; }
+.nf .lede a { color: var(--ink); text-underline-offset: 3px; }
+.nf-art { display: block; width: min(250px, 60vw, 30vh); height: auto; margin: 0 auto 8px; overflow: visible; }
+.nf-art.nf-404 { width: min(320px, 72vw, 34vh); }
+.nf-digit { font: 600 190px var(--sans); fill: var(--ink); text-anchor: middle; letter-spacing: -0.04em; }
+.nf-ring { fill: var(--jack); stroke: var(--jack-ring); stroke-width: 3; }
+.nf-hole { fill: var(--hole); }
+.nf-lamp { fill: var(--red); }
+.nf-cord { fill: none; stroke: url(#nf-fade); stroke-width: 10; stroke-linecap: round; }
+.nf-body { fill: var(--red); }
+.nf-tip { fill: var(--jack-ring); transition: opacity .15s; }
+.nf-grip { fill: rgba(0,0,0,.14); }
+.nf-on .nf-tip { opacity: 0; }   /* inside the jack */
+@media (prefers-reduced-motion: no-preference) {
+  .nf-art:not(.nf-live) .nf-plug { transform-box: view-box; transform-origin: 181px 332px; animation: nf-sway 3.2s ease-in-out infinite alternate; }
+  .nf-art:not(.nf-on) .nf-lamp { animation: nf-blink 1.6s steps(1) infinite; }
+}
+@keyframes nf-sway { from { transform: rotate(-5deg); } to { transform: rotate(4deg); } }
+@keyframes nf-blink { 50% { fill: var(--hole); } }
+.nf-lamp, .nf-ring { transition: fill .2s, stroke .2s; }
+.nf-on .nf-lamp { fill: var(--on); filter: drop-shadow(0 0 6px var(--on)); }
+.nf-on .nf-ring { stroke: var(--on); }
+.nf h1 { text-wrap: balance; }
+main:has(> .nf) { max-width: 760px; }
+
+/* "Which AI are you connecting?": the sign-in's cards, one per AI, each with its logo on the scene's round badge */
+main:has(> .cards.ai) > h1, main:has(> .cards.ai) > .lede { text-align: center; }
+.cards.ai { grid-template-columns: repeat(3, 1fr); }
+.cards.ai .card { align-items: center; text-align: center; gap: 2px; padding: 22px 8px 16px; }
+.cards.ai .logo { width: 52px; height: 52px; border-radius: 50%; background: #fff; margin: 0 0 8px; }
+.cards.ai .logo img { width: 30px; height: 30px; }
+.cards.ai .name { font-size: 15px; }
+@media (max-width: 400px) { .cards.ai { grid-template-columns: 1fr; } .cards.ai .card { flex-direction: row; gap: 12px; padding: 12px 16px; } .cards.ai .logo { margin: 0; } }
+
+/* a line to copy (the /claude page on a server other than the hosted one), as the website's setup paste */
+main:has(> .cmd) > h1, main:has(> .cmd) > .lede { text-align: center; text-wrap: balance; }
+.cmd { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: 13px var(--mono); color: var(--ink); }
+.cmd .btn { min-height: 38px; padding: 0 16px; border: 0; cursor: pointer; font-size: 14px; }

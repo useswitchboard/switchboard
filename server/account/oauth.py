@@ -71,7 +71,8 @@ MANAGER_COMMANDS = [{"command": "start", "description": "Create your bot, or see
 
 _STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 # a version for the sign-in page's script and styles, so a new deploy is never served a stale copy
-ASSET_V = hashlib.sha256(b"".join(open(os.path.join(_STATIC, f), "rb").read() for f in ("signin.js", "signin.css", "wa-guide.js"))).hexdigest()[:10]
+ASSET_V = hashlib.sha256(b"".join(open(os.path.join(_STATIC, f), "rb").read()   # the pages' scripts and styles: a new version is a new URL
+                                  for f in sorted(os.listdir(_STATIC)) if f.endswith((".js", ".css")))).hexdigest()[:10]
 
 
 class OAuth:
@@ -820,7 +821,7 @@ class OAuth:
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         client = self._load()["clients"].get(q.get("client_id", ""))
         if not client or q.get("redirect_uri") not in client["redirect_uris"]:
-            return 400, "text/html", self._page("Can't sign in", "<p>This sign-in request isn't valid. Start again from the app you came from.</p>")
+            return 400, "text/html", self.error_page("Can't sign in", "This sign-in isn't plugged in", "The link isn't valid. Start again from the app you came from.")
         if (q.get("response_type") != "code" or q.get("code_challenge_method") != "S256" or not q.get("code_challenge")
                 or not 43 <= len(q["code_challenge"]) <= 128 or len(q.get("state") or "") > MAX_STATE_LEN):
             return 302, "location", self._redirect(q["redirect_uri"], error="invalid_request", state=q.get("state"))
@@ -830,12 +831,12 @@ class OAuth:
             if not platform: return 200, "text/html", self._agent_picker(query)
         wa = self.whatsapp and platform != "muse"   # Muse is built into WhatsApp: it connects on Telegram only
         if not self.manager_username and not wa:
-            return 503, "text/html", self._page("Sign-in unavailable", "<p>Sign-in isn't set up on this server.</p>")
+            return 503, "text/html", self.error_page("Sign-in unavailable", "Sign-in isn't wired up here", "This server has no sign-in set up.")
         nonce, page = secrets.token_urlsafe(16), secrets.token_urlsafe(24)
         self.logins = {k: v for k, v in self.logins.items() if v["exp"] > time.time()}
         self.done = {k: v for k, v in self.done.items() if v["exp"] > time.time()}
         if len(self.logins) >= MAX_LOGINS:   # anyone can open this page: only so many sign-ins wait at once
-            return 503, "text/html", self._page("Sign-in busy", "<p>Too many sign-ins right now. Try again in a few minutes.</p>")
+            return 503, "text/html", self.error_page("Sign-in busy", "Every line is busy", "Too many sign-ins right now. Try again in a few minutes.")
         self.logins[nonce] = {"page": page, "client_id": q["client_id"], "redirect_uri": q["redirect_uri"],
                               "challenge": q["code_challenge"], "state": q.get("state"), "exp": time.time() + LOGIN_TTL,
                               "user": None, "bot": None, "chat": None, "status": "new", "platform": platform,
@@ -861,11 +862,12 @@ class OAuth:
             if c not in live: return c
 
     @staticmethod
-    def scene(agent, tg_link=None):
-        """The patch bay above the sign-in's choice (static/signin.js wires it): the agent, the Switchboard board, and
-        the messaging app the cord goes to. With tg_link (Telegram is the only way in), Telegram in the scene is that link."""
-        mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg"}.get(agent, "claude-mark.svg")
-        mg = '<g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/telegram.svg" x="309" y="29" width="54" height="54"/></g>'
+    def scene(agent, tg_link=None, app="telegram"):
+        """The patch bay above the sign-in's choice (static/signin.js wires it): the agent (Switchboard itself when there's
+        none yet), the Switchboard board, and the messaging app the cord goes to. With tg_link (Telegram is the only way
+        in), Telegram in the scene is that link."""
+        mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg", None: "switchboard.svg"}.get(agent, "claude-mark.svg")
+        mg = f'<g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/{app}.svg" x="309" y="29" width="54" height="54"/></g>'
         if tg_link:   # Telegram alone: Telegram in the scene is the way in (plug the cord into it, or tap it), so it's a link
             mg = (f'<a id="tg-link" data-plug href="{html.escape(tg_link)}" target="_blank" rel="noopener" aria-label="Open Telegram">{mg}'
                   f'<rect class="hitbox" x="300" y="22" width="72" height="104" rx="14"/></a>')
@@ -886,7 +888,6 @@ class OAuth:
                  f'rel="noopener">Open again</a></p>') if self.manager_username else ""
         if not wa:   # Telegram alone: no button, Telegram in the scene opens it (signin.js)
             return again
-        a = html.escape(agent)
         tg_card = f"""
 <a class="card tg" id="tg-pick" href="{html.escape(link)}" target="_blank" rel="noopener">
   <i class="jack" aria-hidden="true"></i><span class="logo"><img src="/assets/telegram.svg" alt=""></span>
@@ -905,13 +906,21 @@ class OAuth:
   <span class="name">WhatsApp</span>
 </button>
 </div>{tg_wait}
-<div id="wa" class="guide" hidden data-agent="{a}">
+{self.guide(agent, alt, choice=True)}"""
+
+    def guide(self, agent, alt="", choice=True, done=None):
+        """WhatsApp's step-by-step guide: a phone that acts out each step next to the steps, the key field in step 3
+        (static/wa-guide.js). choice: it opens from the WhatsApp card (choices), else it's the page (/whatsapp). done:
+        (heading, line in HTML) the page says once the agent is connected."""
+        a = html.escape(agent or "My agent")   # the name the phone shows for the agent
+        done = (f' data-done-h="{html.escape(done[0])}" data-done-l="{html.escape(done[1])}"' if done else "")
+        return f"""<div id="wa" class="guide"{' hidden' if choice else ''} data-agent="{a}"{done}>
   <div class="phone-fit" id="phone-fit"><div class="phone" id="phone" aria-hidden="true"></div></div>
   <div class="steps">
     <ol id="wa-steps">
       <li><button type="button"><b>Add an agent</b></button>
         <div class="body"><p>In WhatsApp: <b>Settings → Agents → Add agent</b>.</p>
-        <p class="hint">No Agents yet? <a href="https://faq.whatsapp.com/1022679690578731" target="_blank" rel="noopener">Still rolling out</a>{', try <a href="#" id="to-tg">Telegram</a>' if self.manager_username else ''}.</p></div></li>
+        <p class="hint">No Agents yet? <a href="https://faq.whatsapp.com/1022679690578731" target="_blank" rel="noopener">Still rolling out</a>{', try <a href="#" id="to-tg">Telegram</a>' if self.manager_username and choice else ''}.</p></div></li>
       <li><button type="button"><b>Copy its API key</b></button>
         <div class="body"><p>In the new agent's chat, tap <b>View API key</b>, then <b>Copy</b>.</p></div></li>
       <li><button type="button"><b>Paste it here</b></button>
@@ -921,7 +930,7 @@ class OAuth:
         <p class="note" id="wa-s" role="status"></p></div></li>
       <li><button type="button"><b>Say hi to it</b></button></li>
     </ol>
-    <div class="nav"><button class="back" type="button" data-back>← Choose again</button></div>
+    {'<div class="nav"><button class="back" type="button" data-back>← Choose again</button></div>' if choice else ''}
     {f'<p class="alt">{alt}</p>' if alt else ""}
   </div>
 </div>
@@ -1044,12 +1053,14 @@ class OAuth:
         return (t or {}).get("platform")
 
     def _agent_picker(self, query):
-        """The sign-in came from an app we can't tell by its callback: the person says which AI it is."""
+        """The sign-in came from an app we can't tell by its callback: the person says which AI it is, one card each."""
         q = urllib.parse.parse_qsl(query)
-        rows = "".join(f'<p><a class="btn" href="/authorize?{html.escape(urllib.parse.urlencode(q + [("agent", p)]))}">'
-                       f'{html.escape(AGENTS[p])}</a></p>' for p in PICKABLE)
-        return self._page("Sign in", f'<h1>Which AI are you connecting?</h1><p class="lede">Pick the one you started this '
-                                     f'sign-in from.</p>{rows}')
+        marks = {"claude": ("claude-mark.svg", "#d97757"), "chatgpt": ("chatgpt-mark.svg", "#10a37f"), "grokbot": ("grokbot-mark.svg", "#8b9aa0")}
+        cards = "".join(f'<a class="card" style="--c: {marks[p][1]}" href="/authorize?{html.escape(urllib.parse.urlencode(q + [("agent", p)]))}">'
+                        f'<span class="logo"><img src="/assets/{marks[p][0]}" alt=""></span><span class="name">{html.escape(AGENTS[p])}</span></a>'
+                        for p in PICKABLE)
+        return self._page("Sign in", f'<h1>Which AI are you connecting?</h1><p class="lede" id="s">Pick the one you started this '
+                                     f'sign-in from.</p><div class="cards ai">{cards}</div>')
 
     def _platform_of(self, client_id):
         """The agent behind a client, by the OAuth callback it registered, or None (an app we can't tell): Claude's
@@ -1111,4 +1122,25 @@ class OAuth:
 <link rel="icon" href="/assets/switchboard.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/signin.css?v={ASSET_V}">
 </head><body><main>{body}</main>
 <footer><a class="mark" id="mark" href="https://useswitchboard.chat" target="_blank" rel="noopener" aria-label="Switchboard"><span class="word">Switchboard</span><svg class="cords" aria-hidden="true"></svg></a></footer>
+<script src="/assets/mark.js?v={ASSET_V}" defer></script>
 </body></html>""".encode()
+
+    @staticmethod
+    def error_page(title, heading, line, digits=False):
+        """An error, in the look of the website's 404 (static/unplugged.js): an empty jack, its patch cord unplugged, the
+        heading and one line under it. With digits, the jack is the 0 of a 404."""
+        art = f"""<svg class="nf-art{' nf-404' if digits else ''}" viewBox="{'0 0 460 350' if digits else '60 0 340 350'}" aria-hidden="true">
+  <defs><linearGradient id="nf-fade" gradientUnits="userSpaceOnUse" x1="181" y1="0" x2="40" y2="0">
+    <stop offset="0" style="stop-color: var(--red)"/><stop offset="1" style="stop-color: var(--red); stop-opacity: 0"/></linearGradient></defs>
+  {'<text class="nf-digit" x="92" y="186">4</text><text class="nf-digit" x="368" y="186">4</text>' if digits else ''}
+  <circle class="nf-ring" cx="230" cy="120" r="62"/><circle class="nf-hole" cx="230" cy="120" r="17"/><circle class="nf-lamp" cx="286" cy="62" r="8"/>
+  <path class="nf-cord" d="M181 332 C166 352 110 356 40 330"/>
+  <g class="nf-plug" transform="translate(196 286) rotate(18)">
+    <rect class="nf-tip" x="-7" y="-74" width="14" height="30" rx="5"/><rect class="nf-body" x="-20" y="-48" width="40" height="96" rx="20"/>
+    <rect class="nf-grip" x="-20" y="-14" width="40" height="5"/><rect class="nf-grip" x="-20" y="-4" width="40" height="5"/>
+  </g>
+</svg>"""
+        return OAuth._page(title, f"""<div class="nf">{art}
+<h1>{html.escape(heading)}</h1>
+<p class="lede">{line}</p></div>
+<script src="/assets/unplugged.js?v={ASSET_V}" defer></script>""")

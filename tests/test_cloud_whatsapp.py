@@ -94,7 +94,9 @@ class TestCloudWhatsApp(unittest.TestCase):
     # ------------------------------------------------------------ the test
     def test_onboarding_sign_in_rotation_and_a_second_agent(self):
         app, wa = self.app, self.wa
-        self.assertIn(b"API key", urllib.request.urlopen(f"{self.base}/whatsapp").read())
+        page = urllib.request.urlopen(f"{self.base}/whatsapp").read().decode()
+        self.assertIn("API key", page); self.assertIn('id="wa-steps"', page); self.assertNotIn('id="pick"', page)   # the sign-in's guide is the page
+        self.assertIn("var SB = {wa: true, add: null", page)
         self.assertEqual(self.paste("not-a-key")[0], 400)
 
         # 1. paste the key, say hi: the tenant exists and the agent answers with the next step

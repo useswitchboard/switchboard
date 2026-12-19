@@ -441,7 +441,11 @@ def _run_entry():
     c = http.client.HTTPConnection(base.split("//")[1]); c.request("GET", "/claude"); r = c.getresponse()
     # the directory's listing connects to the hosted server: this one (not hosted) shows its own address instead
     body = r.read().decode()
-    assert r.status == 200 and "Add custom connector" in body and 'value="https://cloud.test/mcp"' in body
+    assert r.status == 200 and "Add custom connector" in body and 'data-copy="https://cloud.test/mcp"' in body
+    # an address the server doesn't have: a browser gets the website's 404 (the unplugged jack), anything else a bare 404
+    c.request("GET", "/no-such-page", headers={"Accept": "text/html"}); r = c.getresponse(); body = r.read().decode()
+    assert r.status == 404 and "Nothing is plugged in here" in body and "/assets/unplugged.js" in body
+    c.request("GET", "/no-such-page"); r = c.getresponse(); assert r.status == 404 and r.read() == b""
     old, app.PUBLIC = app.PUBLIC, app.HOSTED   # the hosted server: Claude's connector directory
     try:
         c = http.client.HTTPConnection(base.split("//")[1]); c.request("GET", "/claude"); r = c.getresponse()
