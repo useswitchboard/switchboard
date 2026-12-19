@@ -354,9 +354,11 @@ class TestOneSignInBothApps(unittest.TestCase):
         req = self.add(tok)
         self.assertTrue(req["link"].startswith("https://cloud.test/add?r=a_"), req)
         page = urllib.request.urlopen(f"{self.h.base}/add?r={req['request']}").read().decode()
-        self.assertIn("Add a bot for Claude", page); self.assertIn("the Claude app at <b>claude.ai</b>", page)
+        self.assertIn("A new bot for Claude at <b>claude.ai</b>. Only if you just asked Claude for this yourself.", page)
         self.assertIn(f"https://t.me/bot1000?start=add_{req['request']}", page)
-        self.assertIn(f"/whatsapp?add={req['request']}", page)
+        self.assertIn('id="wa-pick"', page); self.assertIn('id="wa-steps"', page)   # WhatsApp: the sign-in's guide, on this page
+        self.assertIn(f'add: "{req["request"]}"', page)   # its key goes in for this request (static/wa-guide.js)
+        self.assertIn('id="scene"', page); self.assertIn("/assets/signin.js", page)   # the sign-in's board and cords
         self.assertIn("has expired", urllib.request.urlopen(f"{self.h.base}/add?r=a_forged").read().decode())
         tools = {t["name"]: t for t in __import__("test_cloud")._mcp(self.h.base, tok, "tools/list")["result"]["tools"]}
         self.assertNotIn("app", tools["add_bot"]["inputSchema"]["properties"])

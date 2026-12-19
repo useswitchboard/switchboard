@@ -842,21 +842,13 @@ class OAuth:
                               "agent": AGENTS[platform], "wa_code": self._new_wa_code() if wa else None}
         link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
         agent = self.logins[nonce]["agent"]
-        mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg"}.get(agent, "claude-mark.svg")
-        mg = '<g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/telegram.svg" x="309" y="29" width="54" height="54"/></g>'
-        if not wa:   # Telegram alone: Telegram in the scene is the way in (plug the cord into it, or tap it), so it's a link
-            mg = (f'<a id="tg-link" data-plug href="{html.escape(link)}" target="_blank" rel="noopener" aria-label="Open Telegram">{mg}'
-                  f'<rect class="hitbox" x="300" y="22" width="72" height="104" rx="14"/></a>')
-        SCENE = f"""<svg class="scene" id="scene" viewBox="0 0 380 180"{' aria-hidden="true"' if wa else ''}>
-  <g aria-hidden="true"><circle class="avbg" cx="44" cy="56" r="26"/><image href="/assets/{mark}" x="28" y="40" width="32" height="32"/></g>
-  {mg}
-  <g class="panel" aria-hidden="true"><svg id="kg" x="135" y="4" width="110" height="110" viewBox="0 0 120 120"></svg></g>
-</svg>
-"""
+        SCENE = self.scene(agent, None if wa else link)
+        c = self.logins[nonce].get("wa_code")
         body = f"""
 {"" if wa else SCENE}<h1>{"Where do you want to chat?" if wa else "Log in with Telegram"}</h1>
 <p class="lede" id="s">{"" if wa else f"Plug the cord into <b>Telegram</b> to connect {html.escape(agent)}."}</p>
-{SCENE if wa else ""}{self._choices(link, self.logins[nonce], agent)}
+{SCENE if wa else ""}{self.choices(link, agent, wa=bool(c), alt=(
+    f'Agent already connected to Switchboard? Send it <b>{c[:4]} {c[4:]}</b> in WhatsApp instead. Do this only if you started this sign-in yourself.') if c else "")}
 <script>const n={json.dumps(nonce)}, p={json.dumps(page)}; var SB={{nonce: n, page: p, agent: {json.dumps(agent)}}};</script>
 <script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
         return 200, "text/html", self._page("Sign in" if wa else "Log in with Telegram", body)
@@ -868,16 +860,31 @@ class OAuth:
             c = f"{secrets.randbelow(10**8):08d}"
             if c not in live: return c
 
-    def _choices(self, link, lg, agent):
-        """Telegram (the manager bot creates a bot) or WhatsApp (paste the agent's key here, or send the code to an
-        agent that's already connected), as two cards. Either one finishes the same sign-in; the page's poll takes them
-        back. WhatsApp opens a step-by-step guide with a phone that acts out each step (static/wa-guide.js)."""
-        c = lg.get("wa_code")
+    @staticmethod
+    def scene(agent, tg_link=None):
+        """The patch bay above the sign-in's choice (static/signin.js wires it): the agent, the Switchboard board, and
+        the messaging app the cord goes to. With tg_link (Telegram is the only way in), Telegram in the scene is that link."""
+        mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg"}.get(agent, "claude-mark.svg")
+        mg = '<g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/telegram.svg" x="309" y="29" width="54" height="54"/></g>'
+        if tg_link:   # Telegram alone: Telegram in the scene is the way in (plug the cord into it, or tap it), so it's a link
+            mg = (f'<a id="tg-link" data-plug href="{html.escape(tg_link)}" target="_blank" rel="noopener" aria-label="Open Telegram">{mg}'
+                  f'<rect class="hitbox" x="300" y="22" width="72" height="104" rx="14"/></a>')
+        return f"""<svg class="scene" id="scene" viewBox="0 0 380 180"{'' if tg_link else ' aria-hidden="true"'}>
+  <g aria-hidden="true"><circle class="avbg" cx="44" cy="56" r="26"/><image href="/assets/{mark}" x="28" y="40" width="32" height="32"/></g>
+  {mg}
+  <g class="panel" aria-hidden="true"><svg id="kg" x="135" y="4" width="110" height="110" viewBox="0 0 120 120"></svg></g>
+</svg>
+"""
+
+    def choices(self, link, agent, wa=True, alt=""):
+        """Telegram (the manager bot creates or picks a bot; link opens it) or WhatsApp (paste the agent's key here), as
+        two cards, for a sign-in or an agent's /add request. The page's poll takes it from there. WhatsApp opens a
+        step-by-step guide with a phone that acts out each step (static/wa-guide.js); alt is a line under its steps."""
         # shown a few seconds after the Telegram button while no bot is picked or created (no app, or Telegram Web K,
         # which can't create bots): the same sign-in, straight in Telegram Web A. signin.js words the question per stage.
         again = (f'<p class="hint" data-tg-web hidden><span data-tg-q>Didn\'t work?</span> <a href="{html.escape(self.web_link(link))}" target="_blank" '
                  f'rel="noopener">Open again</a></p>') if self.manager_username else ""
-        if not c:   # Telegram alone: no button, Telegram in the scene opens it (signin.js)
+        if not wa:   # Telegram alone: no button, Telegram in the scene opens it (signin.js)
             return again
         a = html.escape(agent)
         tg_card = f"""
@@ -915,7 +922,7 @@ class OAuth:
       <li><button type="button"><b>Say hi to it</b></button></li>
     </ol>
     <div class="nav"><button class="back" type="button" data-back>← Choose again</button></div>
-    <p class="alt">Agent already connected to Switchboard? Send it <b>{c[:4]} {c[4:]}</b> in WhatsApp instead. Do this only if you started this sign-in yourself.</p>
+    {f'<p class="alt">{alt}</p>' if alt else ""}
   </div>
 </div>
 <script src="/assets/wa-guide.js?v={ASSET_V}" defer></script>"""

@@ -1,4 +1,4 @@
-/* The sign-in page's two cards, and the WhatsApp guide: a phone, drawn in HTML, acts out each step on the left while
+/* The sign-in page's two cards (the /add page's too), and the WhatsApp guide: a phone, drawn in HTML, acts out each step on the left while
    the steps sit on the right. Steps 1 and 2 play once each and move on; step 3 waits for the real key (it's the form);
    the key accepted, step 4 shows saying hi until the agent's answer signs this page in (signin.js does the redirect).
    Clicking a step plays it again. With reduced motion every step shows its last frame. */
@@ -12,11 +12,15 @@
   var A = esc(AGENT);
 
   // ---------------------------------------------------------------- the cards
-  var h1 = document.querySelector('main h1'), lede = $('s'), h1Text = h1.textContent, ledeText = lede.textContent;
+  var h1 = document.querySelector('main h1'), lede = $('s'), h1Text = h1.innerHTML, ledeText = lede.innerHTML;
+  var LATER = ['code', 'done', 'gone'], shown = 'pick';   // the /add page's later steps: each names its title (data-h) and line (data-l)
   function view(which) {
     pick.hidden = which !== 'pick'; wa.hidden = which !== 'wa'; if ($('tg')) $('tg').hidden = which !== 'tg';
+    LATER.forEach(function (id) { if ($(id)) $(id).hidden = which !== id; });
+    shown = which;
     document.body.classList.toggle('guide-open', which === 'wa');
-    if (which === 'pick') { h1.textContent = h1Text; lede.textContent = ledeText; lede.className = 'lede'; stop(); }
+    if (which === 'pick') { h1.innerHTML = h1Text; lede.innerHTML = ledeText; lede.className = 'lede'; stop(); }
+    if (LATER.indexOf(which) >= 0) { h1.textContent = $(which).getAttribute('data-h'); lede.textContent = $(which).getAttribute('data-l') || ''; lede.className = 'lede'; stop(); }
     if (which === 'tg') { h1.textContent = 'Finish in Telegram'; lede.textContent = ''; }
     if (which === 'wa') { h1.textContent = 'Connect WhatsApp'; lede.textContent = ''; fit(); go(0, true); }
   }
@@ -33,7 +37,7 @@
 
   // switching views: the old content fades out, the card morphs to its new size, the new content fades in
   var main = document.querySelector('main');
-  function parts() { return [h1, lede].concat([pick, wa, $('tg')].filter(function (e) { return e && !e.hidden; })); }
+  function parts() { return [h1, lede].concat([pick, wa, $('tg')].concat(LATER.map($)).filter(function (e) { return e && !e.hidden; })); }
   function fade(els, a, b, ms, rise) {
     return Promise.all(els.map(function (e) {
       var an = e.animate([{ opacity: a, transform: rise ? 'translateY(10px)' : 'none' }, { opacity: b, transform: 'none' }],
@@ -54,7 +58,13 @@
       setTimeout(function () { if (window.SBCords) window.SBCords.finale(); }, reduce ? 0 : 420);
     });
     return true;
-  } };
+  },
+  show: function (which) {   // the /add page moves on (signin.js): false while a switch is still under way, to try again
+    if (shown === which) return true;
+    if (busy || !$(which)) return false;
+    busy = true; morph(which); setTimeout(function () { busy = false; }, 600); return true;
+  },
+  page: function () { return wpage; } };   // the key's page, once a key went in
 
   function morph(which) {
     var r0 = main.getBoundingClientRect();
@@ -247,7 +257,7 @@
     status('Checking the key…');
     try {
       var r = await fetch('/whatsapp/key', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: $('wa-k').value.trim(), login: { nonce: SB.nonce, page: SB.page } }) }), j = await r.json();
+        body: JSON.stringify({ key: $('wa-k').value.trim(), login: SB.add ? { add: SB.add } : { nonce: SB.nonce, page: SB.page } }) }), j = await r.json();
     } catch (err) { return status('Couldn\'t reach Switchboard. Try again.', 'bad'); }
     if (!r.ok) return $('wa-k').classList.add('bad'), status(r.status === 400 ? 'That key didn\u2019t work. Copy it again.' : r.status === 503 ? 'Can\u2019t reach WhatsApp right now. Try again in a minute.' : (j.error || 'Something went wrong.'), 'bad');
     $('wa-k').value = ''; wpage = j.page; keyIn = true; $('wa-f').hidden = true;

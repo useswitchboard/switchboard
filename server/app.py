@@ -34,7 +34,7 @@ if os.environ.get("RENDER_EXTERNAL_URL"): os.environ.setdefault("CLOUD_PUBLIC_UR
 from server import analytics, bot as bot_mod, plugins  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.account import bots  # noqa: E402
-from server.account.oauth import OAuth  # noqa: E402
+from server.account.oauth import ASSET_V, OAuth  # noqa: E402
 from server.agents import grokbot  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
@@ -262,47 +262,40 @@ APP_NAMES = guides.APP_NAMES   # each messaging app's name (/add's apps come in 
 
 
 def add_page(rid, wa_page=None):
-    """/add?r=: an agent's add_bot request. The person picks the messaging app, then that app's own flow (as at
-    sign-in); when the page needs the code the sign-in's existing bot sent its owner, it asks for it here."""
+    """/add?r=: an agent's add_bot request, in the look of the sign-in page (the same board, cards and WhatsApp guide).
+    The person picks the messaging app, then that app's own flow (as at sign-in); when the request needs the code the
+    sign-in's existing bot sent its owner, the page asks for it (static/signin.js polls /add/poll)."""
     p = AUTH.add_page(rid)
     if not p:
         return OAuth._page("Add a bot", "<p class=\"lede\">This link has expired. Ask your agent for a new one.</p>")
     agent, host = html.escape(p["agent"]), html.escape(p["host"])
     tenant = ((ONBOARD.sessions.get(wa_page) or {}).get("tenant") if ONBOARD and wa_page else None)   # this browser's agent
     tag = AUTH.add_tag(rid, tenant)
-    mine = f'<p class="lede">The WhatsApp agent you connected here is tagged <b>“{html.escape(tag)}”</b>: type the code from the message with that tag.</p>' if tag else ""
-    blank = ' target="_blank" rel="noopener"'   # Telegram opens in its app; WhatsApp's half is a page here
-    apps = "".join(f'<p><a class="btn" href="{html.escape(link)}"{blank if app == "telegram" else ""}>'
-                   f'<img src="/assets/{app}.svg" alt="">{APP_NAMES[app]}</a></p>' for app, link in p["apps"])
+    apps = dict(p["apps"])
+    tg, wa = apps.get("telegram"), "whatsapp" in apps
+    who = f"For the {agent} app at <b>{host}</b>. Only if you just asked {agent} for this yourself."
+    if wa:   # a choice: title, board, the two cards (and WhatsApp's guide)
+        head = f'<h1>Where do you want to chat?</h1>\n<p class="lede" id="s">A new bot for {agent} at <b>{host}</b>. Only if you just asked {agent} for this yourself.</p>\n{OAuth.scene(p["agent"])}'
+        pick = AUTH.choices(tg or "", p["agent"])   # no manager bot: WhatsApp's card alone
+    else:   # Telegram alone: Telegram in the board is the way in, as at sign-in
+        head = (f'{OAuth.scene(p["agent"], tg)}<h1>Add a bot for {agent}</h1>\n'
+                f'<p class="lede" id="s">Plug the cord into <b>Telegram</b> to add one. {who}</p>')
+        pick = AUTH.choices(tg, p["agent"], wa=False)
+    mine = f'The WhatsApp agent you connected here is tagged <b>“{html.escape(tag)}”</b>: type the code from the message with that tag.' if tag else ""
     body = f"""
-<h1>Add a bot for {agent}</h1>
-<div id="pick">
-<p class="lede">Where do you want to chat with it? For the {agent} app at <b>{host}</b>. Only if you just asked {agent} for this yourself.</p>
-{apps}</div>
-<div id="code" hidden>
-<p class="lede">Last step: your bot already connected to {agent} just sent you a code. The message names the bot it adds: type the code only if that's the one you just added.</p>
-{mine}
-<form id="f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
-<button class="btn" type="submit">Add</button></form><p class="err" id="err"></p></div>
-<div id="done" hidden><p class="lede">✅ Added. Go back to {agent}: it takes it from here.</p></div>
-<div id="gone" hidden><p class="lede">This request has expired. Ask {agent} for a new link.</p></div>
-<script>
-const r = {json.dumps(rid)}, $ = id => document.getElementById(id);
-function show(j) {{
-  for (const id of ["pick", "code", "done", "gone"]) $(id).hidden = true;
-  const s = j.status; $(s === "code" ? "code" : s === "done" ? "done" : s === "expired" ? "gone" : "pick").hidden = false;
-}}
-async function poll() {{ const j = await (await fetch("/add/poll?r=" + encodeURIComponent(r))).json(); if ($("c") !== document.activeElement) show(j); }}
-$("f").onsubmit = async e => {{
-  e.preventDefault(); $("err").textContent = "";
-  const j = await (await fetch("/add/code", {{method: "POST", headers: {{"Content-Type": "application/json"}},
-                                         body: JSON.stringify({{r, code: $("c").value.trim()}})}})).json();
-  $("c").value = "";
-  if (j.status === "wrong") {{ $("err").textContent = "That's not the code. Check the message and try again."; return; }}
-  show(j);
-}};
-poll(); setInterval(poll, 2000);
-</script>"""
+{head}
+{pick}
+<div id="code" class="step-view" data-h="Type the code" hidden>
+<p class="lede">Your bot already connected to {agent} just sent you a code. It names the bot it adds: type it only if that's the one you just added.</p>
+<p class="lede" id="tag"{"" if tag else " hidden"}>{mine}</p>
+<form id="code-f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" aria-label="Code" required>
+<button class="btn" type="submit">Add</button></form>
+<p class="note" id="code-s" role="status"></p>
+</div>
+<div id="done" class="step-view" data-h="Added" data-l="Go back to {agent}: it takes it from here." hidden></div>
+<div id="gone" class="step-view" data-h="This link has expired" data-l="Ask {agent} for a new one." hidden></div>
+<script>var SB = {{add: {json.dumps(rid)}, agent: {json.dumps(p["agent"])}, wpage: {json.dumps(wa_page or "")}}};</script>
+<script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
     return OAuth._page("Add a bot", body)
 
 
@@ -767,8 +760,11 @@ class H(BaseHTTPRequestHandler):
             rid = urllib.parse.parse_qs(query).get("r", [""])[0]
             wa_page = urllib.parse.parse_qs(query).get("p", [""])[0]
             return self._send(200, add_page(rid, wa_page), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
-        if path == "/add/poll":
-            return self._json(AUTH.add_status(urllib.parse.parse_qs(query).get("r", [""])[0]), {"Cache-Control": "no-store"})
+        if path == "/add/poll":   # with p (the WhatsApp page that got a key here), also the tag of that agent's code
+            qs = urllib.parse.parse_qs(query); rid, wp = qs.get("r", [""])[0], qs.get("p", [""])[0]
+            st, tenant = AUTH.add_status(rid), (ONBOARD.sessions.get(wp) or {}).get("tenant") if ONBOARD and wp else None
+            tag = AUTH.add_tag(rid, tenant) if tenant else None
+            return self._json(dict(st, tag=tag) if tag else st, {"Cache-Control": "no-store"})
         if path == "/mcp": return self._send(405)
         if self._plugin("GET", path, query, b""): return
         self._send(404)

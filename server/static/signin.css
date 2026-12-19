@@ -373,3 +373,16 @@ main:has(#tg-link) > .scene { margin-bottom: 30px; }
 @media (prefers-reduced-motion: no-preference) { .scene.offer:not(.snap) .mjack .ring { animation: waitjack 1.4s ease-in-out infinite; } }
 .scene.offer.snap .mjack .ring { stroke: var(--neon); stroke-width: 4; filter: drop-shadow(0 0 8px var(--neon)); }
 @keyframes waitjack { 50% { stroke: var(--neon); stroke-width: 3; filter: drop-shadow(0 0 6px var(--neon)); } }
+
+/* the /add page's last step: the code the sign-in's existing bot sent its owner, in the look of the WhatsApp key field */
+#code .lede { text-align: center; text-wrap: balance; margin-bottom: 14px; }
+#code-f { display: flex; gap: 8px; max-width: 320px; margin: 0 auto; }
+#code-f input { flex: 1; min-width: 0; padding: 0 14px; min-height: 50px; font: 600 22px var(--mono); letter-spacing: .3em; text-align: center;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+#code-f input::placeholder { color: color-mix(in srgb, var(--ink-2) 45%, transparent); }
+#code-f input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 22%, transparent); }
+#code-f input.bad { border-color: color-mix(in srgb, var(--red) 60%, var(--line)); }
+#code-f .btn { min-height: 50px; padding: 0 22px; border: 0; cursor: pointer; }
+#code .note { margin: 10px 0 0; font-size: 13px; text-align: center; color: var(--ink-2); }
+#code .note:empty { display: none; }
+#code .note.bad { color: color-mix(in srgb, var(--red) 85%, var(--ink)); }

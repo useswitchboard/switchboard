@@ -1,6 +1,7 @@
 /* The sign-in page's patch bay, after the website's footer (assets/footer.js): the Switchboard knobs keep turning;
    opening Telegram plugs the cords into the agent and into Telegram; once the sign-in comes back, the board lights up
-   and the current runs out from it to both. The page sets SB = {nonce, page, agent} before loading this. */
+   and the current runs out from it to both. The page sets SB = {nonce, page, agent} before loading this (the /add
+   page: SB = {add, agent, wpage}, see addFlow at the end). */
 (function () {
   var NS = 'http://www.w3.org/2000/svg', reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var scene = document.getElementById('scene'), kg = document.getElementById('kg');
@@ -215,6 +216,10 @@
       cords.forEach(function (c) { c.seated = false; c.moving = (c.moving || 0) + 1; c.x = c.loose.x; c.y = c.loose.y + 30; c.o = 1; draw(c); });
       if (mg) mg.classList.remove('off'); scene.classList.remove('picking'); power();
     },
+    settle: function (icon) {   // the /add page moved on with no pick made here (a reload): the cord goes into the app now
+      if (!pick) return plugIn();
+      if (follow.on) { follow.on = false; this.rise(icon); }
+    },
     back: function () {   // choose again: unplug from the app and hang over the cards
       var c = cords[1]; c.seated = false; plugged = false; c.moving = (c.moving || 0) + 1;
       if (mg) mg.classList.add('off'); scene.classList.add('picking');
@@ -319,6 +324,7 @@
     a.addEventListener('click', function () { if (!atBot) webLater(4000); });
   });
   var agent = SB.agent;
+  if (SB.add) return addFlow();
   async function tick() {
     try {
       var r = await fetch('/authorize/poll?nonce=' + SB.nonce + '&page=' + SB.page), j = await r.json();
@@ -338,4 +344,49 @@
     setTimeout(tick, 1500);
   }
   tick();
+
+  // the /add page (an agent asked for another bot): the same board and cards; once the request needs the code that the
+  // sign-in's existing bot sent its owner, the page asks for it here, and the board lights up once the bot is added.
+  // The page sets SB = {add, agent, wpage} (wpage: the WhatsApp page that got a key here, when it came from one).
+  function addFlow() {
+    var G = window.SBGuide, cur = null, input = document.getElementById('c'), tag = document.getElementById('tag'), note = document.getElementById('code-s');
+    function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+    function tell(t, c) { note.textContent = t; note.className = 'note ' + (c || ''); }
+    function show(which) {   // false while the page is still switching: the next poll tries again
+      if (cur === which) return true;
+      if (G) { if (!G.show(which)) return false; }
+      else {   // Telegram alone (no cards): just swap what the card says
+        ['code', 'done', 'gone'].forEach(function (id) { document.getElementById(id).hidden = id !== which; });
+        var v = document.getElementById(which); document.querySelector('main h1').textContent = v.getAttribute('data-h'); say(v.getAttribute('data-l') || '');
+      }
+      webHints(false); cur = which;
+      if (which !== 'gone') window.SBCords.settle(tag.hidden ? '/assets/telegram.svg' : '/assets/whatsapp.svg');
+      if (which === 'code') setTimeout(function () { input.focus({ preventScroll: true }); }, reduce ? 0 : 700);
+      if (which === 'done') power();
+      if (which === 'gone') { unplug(); scene.classList.add('bad'); }
+      return true;
+    }
+    function at(st) { return st === 'done' ? show('done') : st === 'expired' ? show('gone') : st === 'code' ? show('code') && false : false; }
+    async function poll() {
+      var wp = (G && G.page()) || SB.wpage;
+      try {
+        var j = await (await fetch('/add/poll?r=' + encodeURIComponent(SB.add) + (wp ? '&p=' + encodeURIComponent(wp) : ''))).json();
+        if (j.tag) { tag.innerHTML = 'The WhatsApp agent you connected here is tagged <b>\u201c' + esc(j.tag) + '\u201d</b>: type the code from the message with that tag.'; tag.hidden = false; }
+        if (at(j.status)) return;   // added, or gone: nothing more to wait for
+      } catch (e) {}
+      setTimeout(poll, 1500);
+    }
+    document.getElementById('code-f').addEventListener('submit', async function (e) {
+      e.preventDefault(); tell('');
+      try {
+        var r = await fetch('/add/code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ r: SB.add, code: input.value.trim() }) });
+        var j = await r.json();
+      } catch (x) { return tell('Couldn\u2019t reach Switchboard. Try again.', 'bad'); }
+      input.value = '';
+      if (j.status === 'wrong') { input.classList.add('bad'); tell('That\u2019s not the code. Check the message and try again.', 'bad'); return input.focus(); }
+      at(j.status);
+    });
+    input.addEventListener('input', function () { input.classList.remove('bad'); if (note.classList.contains('bad')) tell(''); });
+    poll();
+  }
 })();
