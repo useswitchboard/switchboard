@@ -18,10 +18,10 @@
  "bots/duet/telegram": "7ba44f9f686a2b60",
  "bots/duet/whatsapp": "0dbe55be0d613808",
  "env_card": "35956ec8a5ba4957",
- "next_events/None": "1953fec0897d6d44",
+ "next_events/None": "6543f1b52242bc51",
  "next_events/chatgpt": "ab7bf6768646ce16",
- "next_events/claude": "44257fd0c12afcc1",
- "next_events/claude_code": "090d27378f29d7c0",
+ "next_events/claude": "160376b616f904a0",
+ "next_events/claude_code": "1a56ff14c6e0572b",
  "next_events/codex": "7c4e606217b7727c",
  "next_events/dot": "b7d017f5d5cfb2b7",
  "next_events/duet": "db6fdcbb74c106f5"
