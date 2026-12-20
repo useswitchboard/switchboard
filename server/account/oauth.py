@@ -400,17 +400,18 @@ class OAuth:
     # ------------------------------------------------------------ adding a bot to a grant, without signing in again
     def start_add(self, grant, bot):
         """The agent behind `grant` asks for one of the person's own bots, not in the grant (server/account/bots.py
-        add_bot; a new bot is start_add_any): the manager bot asks them to confirm, naming the app and its host, as a
-        sign-in does. Returns {"id", "bot"}; raises ValueError with what to tell the person."""
-        uid, agent = self.tg_user(grant), AGENTS[grant["platform"]]
-        if not self.manager_username or not uid:
-            raise ValueError("adding a Telegram bot needs a Telegram sign-in: this connector was signed in with WhatsApp")
+        add_bot; a new bot is start_add_any): the manager bot asks the account of theirs that owns it (the sign-in's, or
+        a linked one) to confirm, naming the app and its host, as a sign-in does. Returns {"id", "bot"}; raises ValueError with what to tell the person."""
+        agent = AGENTS[grant["platform"]]
+        uid = next((u for u in self.tg_accounts(grant) if bot in dict(self.bots_for(u))), None)   # the account that owns it
+        if not self.manager_username or not self.tg_accounts(grant):
+            raise ValueError("adding a Telegram bot needs a Telegram account: this connector was signed in with WhatsApp")
         now = time.time()
         self.adds = {k: a for k, a in self.adds.items() if a["exp"] > now}
         if len(self.adds) >= MAX_LOGINS: raise ValueError("too many bots are being added right now: try again in a few minutes")
         rid = "r_" + secrets.token_urlsafe(9)
         a = {"grant": grant["id"], "user": uid, "agent": agent, "host": grant["host"], "exp": now + LOGIN_TTL, "status": "waiting"}
-        mine = dict(self.bots_for(uid))
+        mine = dict(self.bots_for(uid)) if uid else {}
         if bot not in mine: raise ValueError(f"{bot} isn't one of your bots")
         if self.agent_of(bot) not in (None, agent): raise ValueError(f"@{mine[bot]} is connected to {self.agent_of(bot)}")
         a.update(kind="existing", bot=bot, name=mine[bot])
@@ -485,12 +486,13 @@ class OAuth:
         if not a or a["kind"] != "any" or not bot_id: return None
         return next((c[2] for c in a["cands"].values() if c[0] == str(bot_id)), None)
 
-    def _add_ready(self, a, bot_id, name, same_person):
-        """A bot is ready for the request: it joins now when its app showed it's the sign-in's own person. Else the
-        sign-in's existing bot sends its owner a code for it, naming it, so the owner confirms that bot and not
-        another one someone with the link added meanwhile. Up to three bots can wait, each with its own code; three
-        wrong codes in all end the request. Returns "done", "code", "full" or "expired"."""
-        if same_person: return "done" if self._finish_add(a, bot_id, name) else "expired"
+    def _add_ready(self, a, bot_id, name, who=None):
+        """A bot is ready for the request: it joins now when its app showed it's the sign-in's own person, or an
+        account linked with it (who: the identity that added it). Else the sign-in's existing bot sends its owner a
+        code for it, naming it, so the owner confirms that bot and not another one someone with the link added
+        meanwhile; typed, the code also links `who` (add_code). Up to three bots can wait, each with its own code;
+        three wrong codes in all end the request. Returns "done", "code", "full" or "expired"."""
+        if self.same_person(a["grant"], who): return "done" if self._finish_add(a, bot_id, name) else "expired"
         if any(c[0] == str(bot_id) for c in a["cands"].values()): return "code"
         if len(a["cands"]) >= 3: return "full"
         code = f"{secrets.randbelow(10 ** 6):06d}"
@@ -499,11 +501,13 @@ class OAuth:
         tag = None
         if str(bot_id).startswith("wa"):   # no name to know it by: a tag, shown on the page where its key was pasted
             tag = " ".join(secrets.choice(self.TAG_WORDS) for _ in range(2)); label += f' tagged "{tag}"' 
+        links = (f" and links the account that added it to your Switchboard sign-in, so it won't need a code again. "
+                 f"Type it on the Switchboard page only if that's you." if who else
+                 f". Type it on the Switchboard page only if that's the one you just added.")
         if not (self.owner_tell and self.owner_tell(a["grant"], (
-                f"🔐 {code} adds {label} to {a['agent']} ({a['host']}). Type it on the Switchboard page only if that's the "
-                f"one you just added. Not yours? Ignore this message."))):
+                f"🔐 {code} adds {label} to {a['agent']} ({a['host']}){links} Not yours? Ignore this message."))):
             return "expired"
-        a["cands"][code] = (str(bot_id), name, tag)
+        a["cands"][code] = (str(bot_id), name, tag, who)
         self.step(a["owner"], "sent an add code")
         return "code"
 
@@ -517,10 +521,27 @@ class OAuth:
                 a["tries"] += 1
                 if a["tries"] >= 3: a["status"] = "expired"; return "expired"
                 return "wrong"
-            bid, name, _ = hit
+            bid, name, _, who = hit
             if not self._finish_add(a, bid, name): return "expired"
+        if who: self._linked(a, who, bid)
         if self.on_connected: self.on_connected(bid, a["agent"])
         return "done"
+
+    def _linked(self, a, who, bot=None):
+        """An /add code was typed for a bot `who` added: link `who` to the sign-in, and tell both sides."""
+        left = self.link(a["grant"], who)
+        if left is None: return
+        me = self.grant_identity(self._grant(a["grant"]))
+        self.step(a["owner"], "linked another " + ("Telegram" if who.startswith("tg:") else "WhatsApp") + " account")
+        note = "Another of your accounts is now linked to your Switchboard sign-in: it adds bots without a code, and can choose bots for your agents."
+        if me and me.startswith("tg:"): note += " See /mybots to unlink it."
+        else: note += " Send /unlink from it to undo that."
+        if me and not self.tell_identity(me, note, what="account linked") and self.owner_tell: self.owner_tell(a["grant"], note)
+        self.tell_identity(who, "This account is now linked to a Switchboard sign-in: links from your agents work here too. "
+                                + ("Unlink it in /mybots." if who.startswith("tg:") else "Send /unlink to undo that."),
+                           what="account linked", bot=bot if who.startswith("wa:") else None)
+        for o in left:   # it left another group: tell what's left of it
+            self.tell_identity(o, "One of the accounts linked with yours was linked to another Switchboard sign-in instead.", what="account moved")
 
     def _tg_add_menu(self, rid, uid, chat):
         """/start add_<request>: the Telegram half of /add, the same menu as at sign-in: one of their bots, or a new one."""
@@ -552,10 +573,25 @@ class OAuth:
         if bid not in mine or self.agent_of(bid) not in (None, a["agent"]):
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
         self._tg("answerCallbackQuery", callback_query_id=cq["id"])
-        st = self._add_ready(a, bid, mine[bid], same_person=uid == a["owner"])
+        st = self._add_ready(a, bid, mine[bid], who=self.ident("telegram", uid))
         self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
                  text=self._tg_add_said(a, st, mine[bid]))
         if st == "done" and self.on_connected: self.on_connected(bid, a["agent"])
+
+    def wa_owner_known(self, tenant, owner):
+        """A WhatsApp agent waiting for its /add code just learned its owner (their first message): when that number is
+        the sign-in's person or linked with them, it joins now, with no code. Else typing the code links that number."""
+        who, joined = self.ident("whatsapp", owner), []
+        with self._add_lock:
+            for a in list(self.adds.values()):
+                if a["kind"] != "any" or a["status"] != "waiting" or a["exp"] < time.time(): continue
+                for code, c in list(a["cands"].items()):
+                    if c[0] != str(tenant): continue
+                    if not self.same_person(a["grant"], who): a["cands"][code] = (c[0], c[1], c[2], who); continue
+                    a["cands"].pop(code)
+                    if self._finish_add(a, c[0], c[1]): joined.append(a["agent"])
+        for agent in joined:
+            if self.on_connected: self.on_connected(str(tenant), agent)
 
     def wa_add_open(self, rid):
         """(agent, app host) of an /add request while it waits, for its WhatsApp half (/whatsapp?add=), else None."""
@@ -563,11 +599,15 @@ class OAuth:
         return (a["agent"], a["host"]) if a and a["agent"] != "Muse" else None
 
     def finish_wa_add(self, rid, tenant):
-        """The WhatsApp half of /add connected this agent's tenant: "code" (it joins once the page gets the code), or
-        None (expired, another agent's, or the request already has its bot)."""
+        """The WhatsApp half of /add connected this agent's tenant: "code" (it joins once the page gets the code), "done"
+        (its owner is the sign-in's person or linked with them: it joined at once), or None (expired, another agent's, or the request already has its bot)."""
         a = self._any(rid)
         if not a or a["agent"] == "Muse" or self.agent_of(tenant) not in (None, a["agent"]): return None
-        return "code" if self._add_ready(a, str(tenant), str(tenant), same_person=False) == "code" else None   # "full": no
+        t = self.bots_fn().get(str(tenant))
+        who = self.ident("whatsapp", t.owner() if t else None)   # None until its owner said hi: then no link, only the bot
+        st = self._add_ready(a, str(tenant), str(tenant), who=who)
+        if st == "done" and self.on_connected: self.on_connected(str(tenant), a["agent"])   # a linked number: no code
+        return st if st in ("code", "done") else None   # "full": no
 
     def add_state(self, rid, grant_id):
         """A request start_add made for this grant: {"status": "waiting"|"done"|"expired", "bot"}, or None."""
@@ -600,22 +640,38 @@ class OAuth:
         """A bot was just created by uid: if an agent is waiting for a new bot from this person, it joins that grant.
         The request whose suggested username it kept wins, else the newest. Returns the agent, else None."""
         now, uid = time.time(), str(uid)
+        me = self.ident("telegram", uid)
         waiting = [a for a in self.adds.values() if a["kind"] in ("new", "pick", "any") and a["status"] == "waiting" and a["exp"] > now
-                   and (uid in a["openers"] if a["kind"] == "any" else a["user"] == uid)]
+                   and (uid in a["openers"] if a["kind"] == "any" else self.same_person(a["grant"], me))]
         if not waiting: return None
         a = next((a for a in waiting if a["suggested"] == str(username or "").lower()), max(waiting, key=lambda a: a["exp"]))
         if a["kind"] == "any":   # /add's Telegram half: at once for the sign-in's own user, else after the code
-            st = self._add_ready(a, bot_id, username or str(bot_id), same_person=uid == a["owner"])
+            st = self._add_ready(a, bot_id, username or str(bot_id), who=me)
             if st != "done": self.tell(uid, self._tg_add_said(a, st, username), what="add " + st); return None
             return a["agent"]
-        return a["agent"] if self._finish_add(a, bot_id, username or str(bot_id)) else None
+        if not self._finish_add(a, bot_id, username or str(bot_id)): return None
+        if a["kind"] == "pick": self._pick_settled(a, uid, f"✅ @{username or bot_id} now runs in that {a['label']} session.")
+        return a["agent"]
+
+    OTHER_ACCOUNT = ("This choice is for another Switchboard sign-in. To use this account too, add a bot from it once "
+                     "(ask your agent to add a bot) and type the code it sends.")
+
+    def _refuse(self, a, uid, cq=None):
+        """A request that's alive, opened or tapped by an account that isn't the sign-in's person: say so (not
+        "expired"), naming no one. True if refused."""
+        if self.same_person(a["grant"], self.ident("telegram", uid)): return False
+        self.step(a["user"], "a choice was opened from an account that isn't linked")
+        if cq: self._tg("answerCallbackQuery", callback_query_id=cq["id"], text=self.OTHER_ACCOUNT, show_alert=True)
+        else: self.tell(uid, self.OTHER_ACCOUNT, what="pick other account")
+        return True
 
     def _confirm_add(self, cq, uid, rid):
         a, msg = self.adds.get(rid), cq.get("message") or {}
-        ok = a and a["kind"] == "existing" and a["status"] == "waiting" and a["exp"] > time.time() and a["user"] == uid
+        ok = a and a["kind"] == "existing" and a["status"] == "waiting" and a["exp"] > time.time()
         if not ok:
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired. Ask your agent again."); return
-        if a["bot"] not in dict(self.bots_for(uid)) or self.agent_of(a["bot"]) not in (None, a["agent"]):
+        if self._refuse(a, uid, cq): return
+        if a["bot"] not in dict(self.bots_of_people(a["grant"])) or self.agent_of(a["bot"]) not in (None, a["agent"]):
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
         self._tg("answerCallbackQuery", callback_query_id=cq["id"])
         if not self._finish_add(a, a["bot"], a["name"]): return
@@ -627,31 +683,41 @@ class OAuth:
     def start_pick(self, grant, session, options, duet=False):
         """An agent session needs a bot and the person has to choose (server/account/bots.py choose): which of their bots it runs
         (moving one from another session, or one not running), or a new one. The choice is theirs, in the manager bot,
-        so no agent can take a bot over by itself. options: [(bot id, @name, "move" | "use")]. Returns {"id", "link"}
-        (the link opens the manager bot with the choice); raises ValueError when there's no Telegram to ask in."""
-        uid, agent = self.tg_user(grant), AGENTS[grant["platform"]]
-        if not self.manager_username or not uid:
-            raise ValueError("choosing a bot in Telegram needs a Telegram sign-in")
+        so no agent can take a bot over by itself. The menu goes to every Telegram account of theirs (the sign-in's and
+        each linked one), and the first tap counts. While a choice for this session waits, asking again gets the same
+        one: no second menu, and the link the agent showed keeps working. options: [(bot id, @name, "move" | "use")].
+        Returns {"id", "link"} (the link opens the menu again, from any of their accounts); raises ValueError when
+        there's no Telegram to ask in."""
+        uids, agent = self.tg_accounts(grant), AGENTS[grant["platform"]]
+        if not self.manager_username or not uids:
+            raise ValueError("choosing a bot in Telegram needs a Telegram account")
         now = time.time()
+        for rid, a in self.adds.items():
+            if a["kind"] == "pick" and a["grant"] == grant["id"] and a["session"] == session and a["status"] == "waiting":
+                if a["exp"] > now: return {"id": rid, "link": self._pick_link(rid)}   # the same choice, still waiting
+                a["status"] = "expired"; self._pick_settled(a, None, "This choice expired: a newer one is below.")
         self.adds = {k: a for k, a in self.adds.items() if a["exp"] > now}
         if len(self.adds) >= MAX_LOGINS: raise ValueError("too many bots are being added right now: try again in a few minutes")
-        for a in self.adds.values():   # one choice at a time per session: an older one for it is void
-            if a["kind"] == "pick" and a["grant"] == grant["id"] and a["session"] == session and a["status"] == "waiting":
-                a["status"] = "expired"
         rid = "p_" + secrets.token_urlsafe(9)
-        new = self.create_link("Claude Duet" if duet and agent == "Claude" else agent)
-        self.adds[rid] = {"kind": "pick", "grant": grant["id"], "user": uid, "agent": agent,
-                          "label": "Claude Duet" if duet and agent == "Claude" else agent, "host": grant["host"], "exp": now + LOGIN_TTL, "status": "waiting", "session": session,
-                          "options": {str(b): [n, k] for b, n, k in options}, "new": new,
+        label = "Claude Duet" if duet and agent == "Claude" else agent
+        new = self.create_link(label)
+        self.adds[rid] = {"kind": "pick", "grant": grant["id"], "user": uids[0], "agent": agent, "label": label,
+                          "host": grant["host"], "exp": now + LOGIN_TTL, "status": "waiting", "session": session,
+                          "options": {str(b): [n, k] for b, n, k in options}, "new": new, "menus": {},
                           "suggested": new.split("/")[-1].split("?")[0].lower()}
-        self._pick_menu(rid, uid)
-        self.step(uid, f"asked to choose a bot for {agent} ({len(options)} of theirs offered)")
-        return {"id": rid, "link": f"https://t.me/{self.manager_username}?start=pick_{rid}"}
+        for uid in uids: self._pick_menu(rid, uid)
+        self.step(uids[0], f"asked to choose a bot for {agent} ({len(options)} of theirs offered"
+                           + (f", menu in {len(uids)} accounts)" if len(uids) > 1 else ")"))
+        return {"id": rid, "link": self._pick_link(rid)}
+
+    def _pick_link(self, rid):
+        return f"https://t.me/{self.manager_username}?start=pick_{rid}"
 
     def _pick_menu(self, rid, uid):
         a = self.adds.get(rid or "")
-        if not a or a["kind"] != "pick" or a["user"] != uid or a["status"] != "waiting" or a["exp"] < time.time():
+        if not a or a["kind"] != "pick" or a["status"] != "waiting" or a["exp"] < time.time():
             return self.tell(uid, "This request has expired. Ask your agent again.", what="pick expired")
+        if self._refuse(a, uid): return None
         rows = [[{"text": (f"↪️ Move @{n} here" if k == "move" else f"✅ Use @{n}"), "callback_data": f"pick:{rid}:{b}"}]
                 for b, (n, k) in a["options"].items()]
         rows.append([{"text": "🤖 Create a new bot", "url": a["new"]}])
@@ -659,25 +725,41 @@ class OAuth:
         text = (f"{a['label']} needs a bot for this session:\n{a['session']}\n\nWhich bot should it run?"
                 + (f"\n\nMoving {', '.join(moving)} here makes the session that runs it now stop answering it." if moving else "")
                 + f"\n\nFor the {a['agent']} app at {a['host']}. Only if you just set it up yourself.")
-        return self.tell(uid, text, what="choose-a-bot menu", reply_markup={"inline_keyboard": rows})
+        r = self.tell(uid, text, what="choose-a-bot menu", reply_markup={"inline_keyboard": rows})
+        m = r.get("result") if isinstance(r.get("result"), dict) else None
+        if m and m.get("message_id"): a.setdefault("menus", {}).setdefault(uid, []).append(m["message_id"])
+        return r
+
+    def _pick_settled(self, a, by, text, tapped=None):
+        """The choice is made (by: the account whose tap or new bot made it) or void (by None): every menu of it now
+        says so, and offers nothing more. `tapped` (the menu tapped) already says it itself."""
+        for uid, ids in (a.get("menus") or {}).items():
+            for mid in ids:
+                if mid == tapped and uid == by: continue
+                t = text if by is None or uid == by else "✅ Chosen from another of your accounts: " + text.removeprefix("✅ ")
+                self._tg("editMessageText", chat_id=uid, message_id=mid, text=t)
+        a["menus"] = {}
 
     def _picked(self, cq, uid, rest):
         rid, _, bid = rest.partition(":")
         a, msg = self.adds.get(rid), cq.get("message") or {}
-        ok = a and a["kind"] == "pick" and a["status"] == "waiting" and a["exp"] > time.time() and a["user"] == uid
+        ok = a and a["kind"] == "pick" and a["status"] == "waiting" and a["exp"] > time.time()
         if not ok:
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired. Ask your agent again."); return
+        if self._refuse(a, uid, cq): return
         agent = a["agent"]
-        if bid not in a["options"] or (bid not in dict(self.bots_for(uid)) and bid not in self.grant_bots(a["grant"])) \
+        if bid not in a["options"] or (bid not in dict(self.bots_of_people(a["grant"])) and bid not in self.grant_bots(a["grant"])) \
                 or self.agent_of(bid) not in (None, agent):
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
         self._tg("answerCallbackQuery", callback_query_id=cq["id"])
         name, kind = a["options"][bid]
         if not self.add_to_grant(a["grant"], bid, agent): a["status"] = "expired"; return
         a.update(status="done", bot=bid, name=name)
-        self.step(uid, ("moved a bot to a session of " if kind == "move" else "picked a bot for ") + a["label"], bid)
-        self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
-                 text=f"✅ @{name} now runs in that {a['label']} session." + (" Its other session stops answering it." if kind == "move" else ""))
+        self.step(uid, ("moved a bot to a session of " if kind == "move" else "picked a bot for ") + a["label"]
+                  + ("" if uid == a["user"] else ", from a linked account"), bid)
+        said = f"✅ @{name} now runs in that {a['label']} session." + (" Its other session stops answering it." if kind == "move" else "")
+        self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"), text=said)
+        self._pick_settled(a, uid, said, tapped=msg.get("message_id"))
 
     # Telegram Web K (web.telegram.org/k/) can't open t.me/newbot links (it shows a t.me page instead); Web A and the apps can
     @staticmethod
@@ -722,13 +804,35 @@ class OAuth:
 
     def _mybots_view(self, uid):
         bots = self._my(uid)
+        links = [[{"text": "🔗 Linked accounts", "callback_data": "m:links:"}]] if self.linked(self.ident("telegram", uid)) else []
         if not bots:
             return ("You have no Switchboard bots yet. Tap the button, then Create.",
-                    {"reply_markup": {"inline_keyboard": [[{"text": "🤖 Create your bot", "url": self.create_link()}]]}})
+                    {"reply_markup": {"inline_keyboard": [[{"text": "🤖 Create your bot", "url": self.create_link()}]] + links}})
         lines = [f"@{n}: {self._status(b)}" for b, n in bots.items()]
         rows = [[{"text": f"⚙️ @{n}", "callback_data": f"m:bot:{b}"}] for b, n in bots.items()]
         rows.append([{"text": "🤖 Create another bot", "url": self.create_link()}])
-        return "Your bots:\n\n" + "\n".join(lines) + "\n\nTap one to manage it.", {"reply_markup": {"inline_keyboard": rows}}
+        return "Your bots:\n\n" + "\n".join(lines) + "\n\nTap one to manage it.", {"reply_markup": {"inline_keyboard": rows + links}}
+
+    def _who(self, ident):
+        """How /mybots names a linked account: a Telegram account by its name, read now and never kept; a WhatsApp
+        number by its last digits."""
+        if ident.startswith("wa:"): return f"WhatsApp …{ident[-4:]}"
+        c = self._tg("getChat", chat_id=ident[3:]).get("result") or {}
+        name = " ".join(x for x in (c.get("first_name"), c.get("last_name")) if x)
+        return (f"@{c['username']}" if c.get("username") else name) or "a Telegram account"
+
+    def _links_view(self, uid, note=""):
+        me = self.ident("telegram", uid); others = self.linked(me)
+        if not others:
+            return (note + "\n\n" if note else "") + "This account isn't linked to any other account.", \
+                {"inline_keyboard": [[{"text": "« All bots", "callback_data": "m:list:"}]]}
+        text = ((note + "\n\n" if note else "") + "Linked with this account (one person, one Switchboard sign-in):\n\n"
+                + "\n".join("• " + self._who(o) for o in others)
+                + "\n\nEach one adds bots without a code and can choose bots for your agents.")
+        rows = [[{"text": f"Unlink {self._who(o)}", "callback_data": f"m:unl:{o}"}] for o in others]
+        rows.append([{"text": "Unlink this account", "callback_data": f"m:unl:{me}"}])
+        rows.append([{"text": "« All bots", "callback_data": "m:list:"}])
+        return text, {"inline_keyboard": rows}
 
     def _status(self, bid):
         try: return self.manage.status(bid) if self.manage else ""
@@ -758,6 +862,17 @@ class OAuth:
         if verb == "list":
             self._tg("answerCallbackQuery", callback_query_id=cq["id"])
             text, kw = self._mybots_view(uid); return show(text, kw["reply_markup"])
+        if verb == "links":
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"]); return show(*self._links_view(uid))
+        if verb == "unl":   # an account unlinks itself, or one linked with it (they're one person)
+            me = self.ident("telegram", uid)
+            if bid != me and bid not in self.linked(me):
+                self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That account isn't linked with this one."); return
+            self._tg("answerCallbackQuery", callback_query_id=cq["id"])
+            who = self._who(bid) if bid != me else "This account"
+            self.unlink(bid)
+            self.step(uid, "unlinked an account")
+            return show(*self._links_view(uid, f"🔗 {who} is unlinked: from now on it needs a code again to add a bot."))
         mine = self._my(uid)
         if bid not in mine:   # only the owner (or, while unclaimed, the creator) manages a bot
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours."); return
@@ -1120,6 +1235,109 @@ class OAuth:
     def grant_bots(self, grant_id):
         """The bots a grant may drive now ([] once it's gone: disconnected, or its sign-in replaced)."""
         return list((self._load().get("grants", {}).get(grant_id) or {}).get("bots") or [])
+
+    # ------------------------------------------------------------ linked accounts: one person, several accounts
+    # An identity is an app and its id there: "tg:<Telegram user id>" or "wa:<WhatsApp sender id>" (both are digits,
+    # so the prefix keeps them apart). The person who signed in may link any number of their other accounts, in either
+    # app, to it: a group is a set of identities that are one person (oauth.json "people": {group id: [identity, …]}).
+    # A link is only made by an /add code the sign-in's own account got and someone typed (add_code): the code is the
+    # proof that the other account is theirs too. Every place that asks "is this the person who signed in?" asks
+    # same_person, so a linked account adds bots without a code and answers the choose-a-bot menu.
+    @staticmethod
+    def ident(app, uid):
+        """The identity of a Telegram user id or a WhatsApp sender id, or None without an id."""
+        return f"{'tg' if app == 'telegram' else 'wa'}:{uid}" if uid not in (None, "") else None
+
+    def grant_identity(self, grant):
+        """The identity that made a sign-in. A WhatsApp sign-in made before its agent's owner was known holds the
+        tenant id: its owner, once known, is the identity."""
+        if not grant: return None
+        g = grant if "user" in grant else (self._load().get("grants", {}).get(grant.get("id")) or {})
+        user, app = str(g.get("user") or ""), g.get("app")
+        if app == "telegram": return self.ident("telegram", user)
+        if app == "whatsapp":
+            if bot_app(user) == "whatsapp":
+                t = self.bots_fn().get(user)
+                user = (t.owner() if t else None) or user
+            return self.ident("whatsapp", user)
+        return None
+
+    def _grant(self, grant_id):
+        g = self._load().get("grants", {}).get(grant_id)
+        return dict(g, id=grant_id) if g else None
+
+    def _group_of(self, d, who):
+        return next((k for k, m in (d.get("people") or {}).items() if who in m), None)
+
+    def people(self, grant):
+        """The identities that are the person behind this sign-in: its own, first, then every linked one."""
+        me = self.grant_identity(grant if isinstance(grant, dict) else self._grant(grant))
+        if not me: return []
+        d = self._load(); k = self._group_of(d, me)
+        return [me] + [i for i in (d["people"][k] if k else []) if i != me]
+
+    def linked(self, who):
+        """The other identities in this identity's group (the accounts linked with it), else []."""
+        d = self._load(); k = self._group_of(d, who)
+        return [i for i in (d["people"][k] if k else []) if i != who]
+
+    def same_person(self, grant, who):
+        return bool(who) and who in self.people(grant)
+
+    def tg_accounts(self, grant):
+        """The Telegram user ids among the person's identities, the sign-in's own first."""
+        return [i[3:] for i in self.people(grant) if i.startswith("tg:")]
+
+    def bots_of_people(self, grant):
+        """(bot id, name) of the bots every one of the person's accounts may connect: Telegram bots each account owns
+        (or created, while unclaimed), and WhatsApp tenants whose owner is one of their WhatsApp identities."""
+        ids, out = self.people(grant), []
+        wa = {i[3:] for i in ids if i.startswith("wa:")}
+        for uid in (i[3:] for i in ids if i.startswith("tg:")): out += [(b, n) for b, n in self.bots_for(uid) if bot_app(b) != "whatsapp"]
+        if wa:
+            for bid, t in self.bots_fn().items():
+                if bot_app(bid) == "whatsapp" and str(t.owner() or "") in wa: out.append((bid, getattr(t, "username", None) or bid))
+        seen = set()
+        return [(b, n) for b, n in out if not (b in seen or seen.add(b))]
+
+    def link(self, grant, who):
+        """Link identity `who` to the person who made `grant`. Returns the identities of the group it left (it moves:
+        one identity is one person), [] if it was in none, or None when nothing changed (already linked, or no)."""
+        me = self.grant_identity(grant if isinstance(grant, dict) else self._grant(grant))
+        if not me or not who or who == me: return None
+        with _lock:
+            d = self._load(); people = d.setdefault("people", {})
+            mine, theirs = self._group_of(d, me), self._group_of(d, who)
+            if mine and mine == theirs: return None
+            left = []
+            if theirs:
+                people[theirs].remove(who); left = list(people[theirs])
+                if len(people[theirs]) < 2: people.pop(theirs)
+            if not mine: mine = "p_" + secrets.token_urlsafe(9); people[mine] = [me]
+            people[mine].append(who)
+            self._save(d)
+        return left
+
+    def unlink(self, who):
+        """Take identity `who` out of its group. Returns the identities it was linked with ([] if none)."""
+        with _lock:
+            d = self._load(); people = d.setdefault("people", {}); k = self._group_of(d, who)
+            if not k: return []
+            people[k].remove(who); left = list(people[k])
+            if len(people[k]) < 2: people.pop(k)
+            self._save(d)
+        return left
+
+    def tell_identity(self, who, text, what="message", bot=None):
+        """Tell one identity something: a Telegram account from the manager bot, a WhatsApp one through `bot` (one of
+        its agents' tenants), or the first of its tenants that can reach it."""
+        if not who: return False
+        if who.startswith("tg:"): return bool(self.tell(who[3:], text, what=what).get("ok"))
+        tenants = [bot] if bot else [b for b, t in self.bots_fn().items() if bot_app(b) == "whatsapp" and str(t.owner() or "") == who[3:]]
+        for b in tenants:
+            t = self.bots_fn().get(b)
+            if t and t.tell_owner(text): return True
+        return False
 
     def platform(self, auth_header):
         """The platform ("claude", "chatgpt", "grokbot" or "muse") the token went to, or None (no such token)."""

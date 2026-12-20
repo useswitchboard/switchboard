@@ -43,6 +43,8 @@ class WhatsAppBot(Bot):
         self.H.AGENT = lambda: self.own_name() or self.agent   # named in the /start reply
         self.on_code = None      # set by the app: (tenant, agent, user, code) -> agent name if a sign-in took it, else None
         self.on_code_check = None   # set by the app: (tenant, code) -> (agent name, app host) of that sign-in, else None
+        self.on_unlink = None    # set by the app: (sender) -> what /unlink says, or None when the number isn't linked
+        self.on_owner = None     # set by the app: (tenant, sender) once the first message names the agent's owner
         self._confirm = {}       # agent -> (code, when): a sign-in code it got, waiting for the owner's "yes"
         self.public = ""
         self.loops = {}          # key id -> thread
@@ -196,6 +198,9 @@ class WhatsAppBot(Bot):
             a.update(allowFrom=[msg["from"]], owner=msg["from"], owner_chat=agent, dmPolicy="allowlist")
             a.setdefault("pending", {}); self.R.access.save(a)
             persist.save_now(f"bot:{self.id}")   # the owner must outlive a crash: it's who the agent answers
+            if self.on_owner: self.on_owner(self, msg["from"])
+        if self.on_unlink and text.lower().split()[:1] == ["/unlink"]:   # answered even before an agent is connected
+            self.H.say(agent, self.on_unlink(msg["from"]) or "This number isn't linked to another Switchboard account."); return True
         if self.ready(): return False
         self.waiting.add(agent)
         if time.time() - self._told.get(agent, 0) > 60:

@@ -248,6 +248,8 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
         t.on_ready = on_ready
         t.on_code = _wa_code
         t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
+        t.on_unlink = _wa_unlink
+        t.on_owner = lambda t, sender: AUTH.wa_owner_known(t.id, sender)
         t.agent = AUTH.agent_of(tid) or agent   # agent: named while an add_bot request waits for its confirmation
         BOTS[tid] = t
     try:
@@ -342,12 +344,12 @@ def owner_tell(grant_id, text):
 def wa_login(tid, login):
     """A connector sign-in whose page got this tenant's key: approve it, and give the tenant that agent. Or an agent's
     add_bot request ({"add": request}, /whatsapp?add=): "code" (it joins once the /add page gets the code, and then the tenant
-    joins that agent's grant), or None."""
+    joins that agent's grant), "done" (its owner is linked with the sign-in: it joined at once), or None."""
     t = BOTS.get(tid)
     if login.get("add"):
         req = AUTH.wa_add_open(str(login["add"]))
         got = AUTH.finish_wa_add(str(login["add"]), tid)
-        if got == "code" and t and req and not t.agent: t.set_agent(req[0])   # "connecting Claude", not the setup link
+        if got in ("code", "done") and t and req and not t.agent: t.set_agent(req[0])   # "connecting Claude", not the setup link
         return got
     agent = AUTH.approve_bot(login.get("nonce"), login.get("page"), tid, (t.owner() if t else None) or tid)
     if agent and t:
@@ -366,7 +368,8 @@ def wa_attach(key, agent, since, login=None):
     if known and known in BOTS:
         BOTS[known].add_key(key, since=since, replaces=agent); persist.save_now(f"bot:{known}")
         got = wa_login(known, login) if login else True
-        return known, ("code" if got == "code" else "updated" if got else "expired" if login.get("add") else "other_agent")
+        return known, ("code" if got == "code" else "connected" if got == "done" else "updated" if got else
+                       "expired" if login.get("add") else "other_agent")
     tid = f"wa{agent}"
     _register(tid); _wa_note(agent, tid)
     adding = bool(login and login.get("add"))   # an /add request: named for its agent now, joins after the code
@@ -380,6 +383,14 @@ def wa_attach(key, agent, since, login=None):
     except Exception as e: log("cloud save failed:", type(e).__name__)
     if login and login.get("add"): return tid, ("code" if got == "code" else "expired")
     return tid, "connected"
+
+
+def _wa_unlink(sender):
+    """/unlink in a WhatsApp agent's chat: this number stops being one of a Switchboard sign-in's linked accounts."""
+    who = AUTH.ident("whatsapp", sender)
+    if not AUTH.linked(who): return None
+    AUTH.unlink(who); persist.save_now("cloud")
+    return "🔗 Unlinked: this number is no longer linked to your other Switchboard account. Adding a bot from it needs a code again."
 
 
 def _wa_has_key(key):
@@ -939,7 +950,7 @@ class H(BaseHTTPRequestHandler):
                 if chosen:   # the menu is in Telegram now: wait for the tap right here, and only show the link if it's slow
                     args.pop("bot", None); args["request"] = json.loads(chosen[7:])["request"]
                     return self.tool_call(Picker(grant, key, chosen), mid, dict(p, arguments=args), platform, (grant["user"], None))
-            elif str(grant["user"]).isdigit(): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
+            elif AUTH.tg_accounts(grant): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
         if not bid and not early:
             early = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, grant, BOTS, args.get("session_id")))
         if early:
