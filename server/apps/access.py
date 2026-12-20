@@ -40,8 +40,10 @@ def remember_context(R, m, text):
     n = int(os.environ.get("RELAY_CONTEXT", "15"))
     if n <= 0: return
     f = m.get("from", {}); who = f.get("first_name", "") + (" [bot]" if f.get("is_bot") else "")
-    body = (text or ("[photo]" if m.get("photo") else "[non-text]"))[:300]
-    q = R.access.CONTEXT.setdefault(_ctx_key(m), []); q.append((f"{who}: {body}", m if m.get("photo") else None)); del q[:-n]
+    fi = None if m.get("photo") else R.messenger.file_info(m)   # a PDF, text, audio …: kept, so its file_id reaches the agent
+    tag = "[photo]" if m.get("photo") else f"[file: {fi['file_name']}]" if fi else "[non-text]"
+    body = ((text + " " + tag if text and (m.get("photo") or fi) else text) or tag)[:300]
+    q = R.access.CONTEXT.setdefault(_ctx_key(m), []); q.append((f"{who}: {body}", m if m.get("photo") or fi else None)); del q[:-n]
     R.access._save_context()
 
 def take_context(R, m):
@@ -51,6 +53,11 @@ def take_context(R, m):
     items = R.access.CONTEXT.pop(_ctx_key(m), []); R.access._save_context()
     for line, pm in items:
         fid = R.messenger.image_file_id(pm) if pm else None
+        if pm and not fid:   # a file: its name, then the file_id the agent downloads with fetch_file (or why it can't)
+            fi = R.messenger.file_info(pm) or {}
+            extra = f"file_id {fi['file_id']}" if fi.get("file_id") else fi.get("file_note")
+            name = f"[file: {fi.get('file_name', '')}]"
+            out.append(line.replace(name, f"[file: {fi.get('file_name', '')}, {extra}]", 1) if extra else line); continue
         img = R.messenger.fetch_image(pm) if pm else None
         tag = ", ".join(x for x in (img, fid and f"image_file_id {fid}") if x)
         out.append(line.replace("[photo]", f"[photo: {tag}]") if tag else line)

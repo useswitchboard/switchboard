@@ -763,6 +763,17 @@ class TestGroups(Base):
         self.tg.push(gm(6, ANN, "@testbot reset"))
         ev = p.channel(); self.assertIn("@testbot c (capped)", ev["meta"]["context"])   # a dropped one isn't lost
 
+    def test_unaddressed_files_keep_their_file_id_in_context(self):
+        # a file nobody addressed (another bot's FILE: block, a member's PDF) reaches the agent with the next mention
+        self.tg.push(gm(1, OBOT, "", document={"file_id": "doc1", "file_name": "GUIDE.md", "mime_type": "text/markdown", "file_size": 5700}),
+                     gm(2, EVE, "see notes", document={"file_id": "doc2", "file_name": "notes.pdf", "file_size": 900}),
+                     gm(3, EVE, "", document={"file_id": "huge", "file_name": "a.zip", "file_size": 30 * 1024 * 1024}),
+                     gm(4, OBOT, "@testbot the guide is above"))
+        p = self.start(); ctx = p.channel()["meta"]["context"]
+        self.assertIn("Other [bot]: [file: GUIDE.md, file_id doc1]", ctx)
+        self.assertIn("Eve: see notes [file: notes.pdf, file_id doc2]", ctx)
+        self.assertIn("Eve: [file: a.zip, over 20 MB", ctx)
+
     def test_unaddressed_bot_message_doesnt_trip_the_min_interval(self):
         self.tg.push(gm(1, OBOT, "just chatting"), gm(2, OBOT, "@testbot photo please", photo=[{"file_id": "f1", "width": 9, "height": 9}]))
         p = self.start(RELAY_BOT_MIN_INTERVAL="60")
