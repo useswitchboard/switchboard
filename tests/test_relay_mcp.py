@@ -320,8 +320,11 @@ class TestProtocolAndTools(Base):
     def test_token_never_on_stdout_or_stderr(self):
         self.env["TELEGRAM_API_BASE"] = "http://127.0.0.1:1"  # connection refused
         p = self.start(poll=False)
-        r = p.tool("send", chat=OWNER, text="x"); self.assertTrue(r["isError"])
+        r = p.tool("send", chat=OWNER, text="x")   # Telegram unreachable: the reply waits in the outbox
+        self.assertFalse(r.get("isError")); self.assertIn("queued", r["content"][0]["text"])
+        time.sleep(0.5)   # the outbox tries again, and the outage is logged
         p.close(); blob = "".join(p.raw) + "".join(p.err)
+        self.assertIn("Telegram unreachable", blob)
         self.assertNotIn(FAKE_TOKEN, blob); self.assertNotIn("FAKE-test-token", blob)
 
     def test_stdout_is_protocol_only(self):

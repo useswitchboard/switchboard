@@ -6,7 +6,8 @@ Switchboard's messaging core, shared by every platform: each messaging app's log
 |---|---|
 | `relay.py` | One bot's relay, `R`: each module for this bot (`R.access`, `R.handler`…), with the bot's own settings and state. The relay's functions that need the bot take `R` first. |
 | `config.py` | Settings: the relay's own from the environment, and each bot's (`settings()`: its state dir, messaging app and token). |
-| `apps/telegram/api.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…. |
+| `apps/telegram/api.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…, and the outbox for replies that can't reach Telegram. |
+| `apps/telegram/reach.py` | Whether the server reaches Telegram right now, for every bot at once: one log line and PostHog event when calls stop getting through, one when they get through again. |
 | `apps/whatsapp/api.py` | The WhatsApp Agent Platform: replies (Markdown turned into WhatsApp's, split into WhatsApp-sized messages), numbered choices for buttons and approvals, reactions, files, typing. |
 | `apps/replies.py` | What every app's replies share: `FILE:` blocks, the queue of messages a reply quotes, pending and typing markers, the `/stop` flag that drops late output, image squaring. |
 | `apps/access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
@@ -137,6 +138,8 @@ The relay's own settings. You don't set any of them. The server gives each bot i
 | `TELEGRAM_API_BASE` | Bot API base URL. Default `https://api.telegram.org`. Only the tests change it, to point at a fake API. |
 
 Telegram sends each bot's updates to the server by webhook (`server/apps/telegram/bot.py`).
+
+Each Bot API call gives up after 20 s per step (`CALL_TIMEOUT` in `server/apps/telegram/api.py`; 120 s for file uploads). When a call never reaches Telegram (no route, refused, DNS, or a TLS handshake that times out: `server.config.no_network`), an agent's reply isn't lost and isn't retried as HTML and plain text: if nothing of it went out, it waits in the bot's outbox, and the `send` tool tells the agent it's queued and not to send it again. Replies sent while the outbox has some wait behind them, so they go out in order. The outbox tries every 15 s and sends them once Telegram answers; a reply for work the user stopped meanwhile is dropped, and so is one still waiting after an hour (logged). The outbox lives in memory, so a restart loses it. The relay's own notices aren't queued. `server/apps/telegram/reach.py` logs one `Telegram unreachable: …` line when calls stop getting through and one `Telegram reachable again after …` line when they do (PostHog: `sb_telegram_unreachable`, `sb_telegram_reachable`), and the 10-minute deleted-bot check stops at the first bot it can't check.
 
 ## Event format
 

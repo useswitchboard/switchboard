@@ -35,6 +35,7 @@ import base64, hashlib, html, json, os, secrets, ssl, threading, time, urllib.pa
 
 from server import analytics, plugins
 from server.account.bots import AGENT_OF_PLATFORM
+from server.apps.telegram import reach
 
 ACCESS_TTL = 24 * 3600
 REFRESH_TTL = 90 * 24 * 3600
@@ -176,6 +177,9 @@ class OAuth:
         except urllib.error.HTTPError as e:
             try: out = json.load(e)
             except Exception: out = {"ok": False, "description": f"HTTP {e.code}"}
+        except urllib.error.URLError as e:
+            reach.failed(e); raise
+        reach.ok()
         plugins.manager_outbound(self.mtoken, method, params, out)
         return out
 

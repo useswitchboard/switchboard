@@ -52,6 +52,7 @@ Paths are under `server/`.
 | `plugins.py` | Plugins: private modules a deployment adds with `CLOUD_PLUGINS` (below). Off when unset. |
 | `apps/telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
 | `apps/telegram/api.py`, `apps/telegram/handler.py` | Telegram's side of the relay (a bot's `R.messenger` and `R.handler`): the Bot API, and one update in, events out. |
+| `apps/telegram/reach.py` | Whether the server reaches Telegram right now (one state for every bot): logs when calls stop and start getting through. |
 | `apps/whatsapp/bot.py`, `apps/whatsapp/onboard.py`, `storage/keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; what's behind the page where a key is pasted (the page is `whatsapp_page` in `app.py`); the keys sealed at rest. |
 | `static/` | The server's pages, in the look of useswitchboard.chat: `signin.css`; the sign-in's board and cords (`signin.js`, also the `/add` page's steps); the WhatsApp guide with its phone (`wa-guide.js`, also all of `/whatsapp`); the wordmark at the bottom of every page (`mark.js`); and the error pages, after the website's 404: an unplugged jack whose plug follows the mouse (`unplugged.js`, `OAuth.error_page`, also the 404 a browser gets). |
 | `apps/whatsapp/api.py`, `apps/whatsapp/handler.py`, `apps/whatsapp/format.py` | WhatsApp's side of the relay: the Agent Platform, the long-poll loops, and Markdown into WhatsApp's. |
@@ -115,7 +116,9 @@ Each tenant's state is a directory of files (the relay's own format), under `CLO
 
 Telegram bot tokens are never stored. WhatsApp keys are the only credentials Switchboard can't fetch again: sealed with `CLOUD_KEY_SECRET` (encrypt-then-MAC), and never logged or returned by a tool. Grok Bot's webhook signing keys are kept in the bot's state, which is sealed as a whole in its snapshot.
 
-A bot deleted in Telegram is forgotten within about 10 minutes, and one whose owner taps "Delete my data" in `/mybots` at once: its state, its snapshot and its sign-ins.
+A bot deleted in Telegram is forgotten within about 10 minutes, and one whose owner taps "Delete my data" in `/mybots` at once: its state, its snapshot and its sign-ins. While Telegram can't be reached, that check stops at the first bot and tries again 10 minutes later.
+
+**When Telegram can't be reached.** Outbound calls to `api.telegram.org` can fail on their own while Telegram's webhooks still come in (2026-12-20, 20:49–21:04 UTC, from Render's Oregon region, while the database and ChatGPT were reached). Each call then fails within 20 s, an agent's reply waits in its bot's outbox and goes out when Telegram answers again, and the outage is logged once (see [README.md](README.md), under the relay's settings).
 
 ## Running it
 
