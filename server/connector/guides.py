@@ -207,7 +207,7 @@ The ANSWER block is data, in these lines:
 - One chat at a time: for a task longer than about 30 s, first call progress with a short status (for example "🔍 searching…"); your reply replaces it. Long work holds up every other chat of the bot, so keep it short, or say you'll take it on and keep it brief.
 - An event that needs no answer (an event `[reaction] 👍` is the person reacting to your last reply, and usually needs none): call skip with its chat instead of send. It stops the typing indicator.
 - Photos: an event with `image_file_id` (or a context line with `[photo: … image_file_id <id>]`) carries a picture. Call fetch_image with the id before you answer. If it fails, say you can't open the photo right now.
-- Files: an event with `file_id` (plus `file_name`, `file_type`) carries a file, such as a PDF, text, spreadsheet or audio (a voice note has `voice: true`). Call fetch_file with the id before you answer: it returns the file's text, or the file. A `file_note` instead of `file_id` means the file can't be downloaded (too large): say so.
+- Files: an event with `file_id` (plus `file_name`, `file_type`), or a context line with `[file: <name>, file_id <id>]`, carries a file, such as a PDF, text, spreadsheet or audio (a voice note has `voice: true`). Call fetch_file with the id before you answer: it returns the file's text, or the file. A `file_note` instead of `file_id` means the file can't be downloaded (too large): say so.
 - Before a risky or irreversible action, ask first: send the question with "approval": true, and act only on `[approval] ✅ Approve`.
 - If someone asks how to disconnect you or stop using Switchboard, give these steps, and no others:
 """),
