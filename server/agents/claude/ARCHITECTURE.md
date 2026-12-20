@@ -130,7 +130,7 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into a Claude Code cloud sessio
 
 1. Gives a link that adds the Switchboard connector. Signing in, the user picks Telegram (the manager bot creates their new bot) or WhatsApp (they paste their agent's key on the sign-in page).
 2. Calls `get_session`, passes its id to `router_setup` (the bot says "🟢 I'm ready" in Telegram), names itself with the `TITLE` line (`set_session_title`, for example "Telegram Claude (@my_bot)"), and starts the `next_events` loop.
-3. Shows the environment card that `router_setup` returns, which sets `MCP_TOOL_TIMEOUT=2400000`. Switchboard works with shorter waits until the variable reaches the session. That session now runs the bot. When there's a bot to choose, the person chooses in the manager bot in Telegram (`CHOOSE`), so no session takes a bot over by itself. A WhatsApp sign-in has no Telegram: there the session asks with options to tap (`AskUserQuestion`).
+3. Shows the environment card that `router_setup` returns, which sets `MCP_TOOL_TIMEOUT=2400000`. Switchboard works with shorter waits until the variable reaches the session. That session now runs the bot. When there's a bot to choose, the person chooses in the manager bot in Telegram (`CHOOSE`; the menu goes to each of their Telegram accounts), so no session takes a bot over by itself, and the session never suggests one. A sign-in with no Telegram account (WhatsApp only, none linked) has nowhere to choose: there the session asks with options to tap (`AskUserQuestion`).
 
 ## Guides
 

@@ -46,6 +46,10 @@ All the commands are [below](#commands): `/new`, `/stop`, `/status`, `/settings`
 
 In the Switchboard manager bot, `/mybots` lists your bots. From there you can make a bot private, disconnect its agent, or delete everything Switchboard keeps for it. A bot you delete in Telegram is forgotten within about 10 minutes.
 
+### More than one account
+
+You can use several Telegram accounts and WhatsApp numbers with one connector sign-in. The first time you add a bot from another account (ask your agent to add a bot), the account you signed in with gets a 6-digit code: type it on the page, and that account is linked. After that it adds bots without a code, and when an agent needs you to choose its bot, the manager bot sends the menu to every Telegram account of yours: tap it in whichever you're using. `/mybots` → 🔗 Linked accounts lists them, and unlinks any of them.
+
 ## If something's wrong
 
 - **The bot doesn't answer @mentions in a group**: Telegram's privacy mode is still on for that group. Remove the bot and add it back, or make it a group admin with every permission unticked. Until then, `/send@<bot> <text>` works. See [privacy mode](#groups-privacy-mode).

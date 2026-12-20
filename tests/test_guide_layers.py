@@ -52,8 +52,9 @@ class TestOneAgentOneApp(unittest.TestCase):
             for feature in ("maybe_for_you", "GROUP PHOTO TASK <chat id>", "set_group_photo", "/mybots", "render natively"):
                 self.assertNotIn(feature, text, agent)
             bots = g.build(g.BOTS_PARTS, agent, "whatsapp")
-            self.assertNotIn("- CHOOSE", bots); self.assertNotIn("- CREATE", bots)
+            self.assertNotIn("- CREATE", bots)
             self.assertIn("- LIVE_ELSEWHERE", bots)
+            self.assertIn("- CHOOSE", bots)   # a WhatsApp sign-in with a linked Telegram account chooses there too
 
     def test_each_agent_reads_only_its_own_setup_and_loop(self):
         own = {"claude_code": ("Setup (Claude Code)", "Loop (Claude Code)", "- CHECK_TIMEOUT:", "- Your alarm (Claude Code)"),
@@ -260,7 +261,7 @@ class TestLayeredWhatsApp(unittest.TestCase):
 
         tools = {t["name"]: t for t in _mcp(h.base, token, "tools/list")["result"]["tools"]}
         bots = tools["bots"]["description"]
-        self.assertNotIn("- CHOOSE", bots); self.assertIn("- LIVE_ELSEWHERE", bots); self.assertNotIn("Telegram bot", own_app(bots))
+        self.assertIn("- LIVE_ELSEWHERE", bots); self.assertNotIn("Telegram bot", own_app(bots))
         self.assertNotIn("WhatsApp", tools["next_events"]["description"])
 
         out = h.tool(token, "router_setup", session_id="session_router")
