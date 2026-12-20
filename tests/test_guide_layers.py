@@ -60,7 +60,7 @@ class TestOneAgentOneApp(unittest.TestCase):
         own = {"claude_code": ("Setup (Claude Code)", "Loop (Claude Code)", "- CHECK_TIMEOUT:", "- Your alarm (Claude Code)"),
                "duet": ("Claude Duet: router_setup's description has your setup",),
                "codex": ("Setup (ChatGPT", "Loop (Codex)"),
-               "dot": ("Setup (ChatGPT", "Loop (Dot)")}
+               "dot": ("Setup (ChatGPT", "Loop (Dots)")}
         every = {s for v in own.values() for s in v}
         for agent, mine in own.items():
             text = self.answer(agent)
@@ -93,7 +93,7 @@ class TestLayered(unittest.TestCase):
     def test_no_other_agents_ways(self):
         """An agent's own guides name no other agent's tools or ways. The one line that lists every agent, for the
         person ("how to connect another agent"), is meant for all."""
-        others = {"claude_code": ("Dot", "Codex", "waker", "ChatGPT", "Claude Duet runs"),
+        others = {"claude_code": ("Dot", "Codex", "waker", "ChatGPT", "Claude Duet runs"),   # "Dot" also catches "Dots"
                   "codex": ("CHECK_TIMEOUT:", "get_session", "Duet", "waker", "Claude Code session"),
                   "dot": ("CHECK_TIMEOUT:", "get_session", "Duet", "waker", "Claude Code session")}
         for agent, words in others.items():
@@ -187,7 +187,7 @@ class TestLayeredConnector(unittest.TestCase):
         self.assertIn("wake_duet", cc); self.assertIn("Claude Duet only", cc["router_setup"]["description"])
         d = cc["next_events"]["description"]
         self.assertIn("Loop (Claude Code)", d); self.assertIn("Setup (Claude Code)", d)
-        for other in ("Loop (Dot)", "Loop (Codex)", "Setup (ChatGPT", "WhatsApp"): self.assertNotIn(other, d)
+        for other in ("Loop (Dots)", "Loop (Codex)", "Setup (ChatGPT", "WhatsApp"): self.assertNotIn(other, d)
         self.assertNotIn("WhatsApp", own_app(cc["bots"]["description"])); self.assertIn("- CHOOSE", cc["bots"]["description"])
 
         out = self.h.call(self.tok, "router_setup", {"session_id": "session_A"})
@@ -564,7 +564,7 @@ class TestNoDefaults(unittest.TestCase):
                                     "code_challenge_method": "S256", "code_challenge": "x" * 43, "state": "s"})
         code, kind, page = A.authorize(q); page = page.decode() if isinstance(page, bytes) else page
         self.assertIn("Which AI are you connecting?", page); self.assertIn("agent=chatgpt", page)
-        for name in ("Claude Duet", "Codex", "Dot", "Grok Bot", "Muse"): self.assertIn(f'<span class="name">{name}</span>', page)   # every AI it runs
+        for name in ("Claude Duet", "Codex", "Dots", "Grok Bot", "Muse"): self.assertIn(f'<span class="name">{name}</span>', page)   # every AI it runs
         code, kind, page = A.authorize(q + "&agent=chatgpt")
         self.assertEqual(next(v for v in A.logins.values() if v["client_id"] == cid)["agent"], "ChatGPT")
 

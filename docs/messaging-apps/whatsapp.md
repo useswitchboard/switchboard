@@ -6,13 +6,13 @@ Agents are rolling out by country. If your WhatsApp has **Settings → Agents**,
 
 ## How it works
 
-- **Each agent is one chat, and one AI.** A WhatsApp agent is like a Telegram bot: one AI session (Claude Code, Claude Duet, ChatGPT, Codex, Dot or Grok Bot) answers it. For another AI, create another agent ("Claude · Website", "Grok · Home" …) and connect it from that AI's own session.
+- **Each agent is one chat, and one AI.** A WhatsApp agent is like a Telegram bot: one AI session (Claude Code, Claude Duet, ChatGPT, Codex, Dots or Grok Bot) answers it. For another AI, create another agent ("Claude · Website", "Grok · Home" …) and connect it from that AI's own session.
 - **Only you can talk to your agents.** WhatsApp lets an agent talk only to the person who created it, so there are no groups, no other users and no pairing. Your first message makes you the owner.
 - Switchboard polls WhatsApp for you, on its server (one long poll per agent key). Your agent's key is stored sealed (encrypted), and never shown, logged or returned by a tool.
 
 ## Set it up
 
-1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT Work chat, Codex thread or Dot, or Grok Bot:
+1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT Work chat, Codex thread or Dots, or Grok Bot:
 
    ```
    Set up https://mcp.useswitchboard.chat/setup.md

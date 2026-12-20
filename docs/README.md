@@ -25,7 +25,7 @@ server/             the server: every bot runs here, one process (see server/ARC
     duet/           ARCHITECTURE.md · SETUP.md
     chatgpt/        ARCHITECTURE.md · SETUP.md (Work chats: woken by MCP events)
     codex/          ARCHITECTURE.md · SETUP.md (Codex threads in ChatGPT: loop in their turn)
-    dot/            ARCHITECTURE.md · SETUP.md (ChatGPT's Dot: woken by MCP events, with its own name and picture)
+    dot/            ARCHITECTURE.md · SETUP.md (ChatGPT's Dots: woken by MCP events, with its own name and picture)
     grokbot/        ARCHITECTURE.md · SETUP.md · the adapter · prompts/ · sink.py (avatar: the Bot's own picture)
     muse/           ARCHITECTURE.md · SETUP.md · the adapter · sb.py · prompts/ · sink.py, spool.py, cli.py
   connector/        what the agents call over MCP

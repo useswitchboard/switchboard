@@ -168,7 +168,7 @@ class TelegramBot(Bot):
         """This bot's relay answers for the agent: its platform and how its picture is made, here only (no Telegram call).
         start() does it first, so the first command menu it sends is already the agent's. (agent, platform), or (.., None)."""
         if agent == "Claude" and self.duet(): agent = DUET   # Duet signs in as Claude; its router_setup says it's Duet
-        if agent == "ChatGPT" and self.chatgpt_kind(): agent = self.chatgpt_name()   # likewise ChatGPT (Work), Codex, Dot
+        if agent == "ChatGPT" and self.chatgpt_kind(): agent = self.chatgpt_name()   # likewise ChatGPT (Work), Codex, Dots
         plat = AGENT_PLATFORM.get(agent)
         if not plat: return agent, None
         self.agent = agent
@@ -311,7 +311,7 @@ class TelegramBot(Bot):
             return ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
                     "I'll message you here when I'm ready.")
         if self.agent in CHATGPT_AGENTS:   # its sign-in ends in ChatGPT's Plugins page, not in a chat waiting for "done"
-            return ("⏳ Almost there: in ChatGPT, open a Work chat (or Dot) and say: Start Switchboard. "
+            return ("⏳ Almost there: in ChatGPT, open a Work chat (or Dots) and say: Start Switchboard. "
                     "I'll message you here when I'm ready.")
         if self.agent:
             return ("⏳ Almost there: go back to Claude and say: done. "   # Claude Code or Duet: one sign-in for both

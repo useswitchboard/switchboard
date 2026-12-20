@@ -22,24 +22,24 @@ GROK_AVATAR = os.path.join(ROOT, "server", "static", "grokbot-avatar.png")   # G
 DUET_AVATAR = os.path.join(ROOT, "server", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
 CODEX_AVATAR = os.path.join(ROOT, "server", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
 CHATGPT_AVATAR = os.path.join(ROOT, "server", "static", "chatgpt-avatar.png")   # the OpenAI mark (LobeHub Icons, MIT) on white
-DOT_AVATAR = os.path.join(ROOT, "server", "static", "dot-avatar.png")   # Dot's default look (Blossie), from ChatGPT's own assets
-DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com").split(",") if h}   # where Dot's profile pictures live
+DOT_AVATAR = os.path.join(ROOT, "server", "static", "dot-avatar.png")   # Dots' default look (Blossie), from ChatGPT's own assets
+DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com").split(",") if h}   # where Dots' profile pictures live
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k): return None
 # A ChatGPT sign-in is "ChatGPT"; the chat that sets the bot up is a Codex client (a ChatGPT Work chat, or a Codex
-# thread) or Dot: server/app.py tells those two apart by User-Agent. A Codex client's bot is named ChatGPT, or Codex when
+# thread) or Dots: server/app.py tells those two apart by User-Agent. A Codex client's bot is named ChatGPT, or Codex when
 # the chat says it's a Codex thread (router_setup's app: the two look alike to the server). Like Duet does for Claude.
-CHATGPT_KINDS = {"codex": "ChatGPT", "dot": "Dot"}
+CHATGPT_KINDS = {"codex": "ChatGPT", "dot": "Dots"}
 AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Muse": "muse", "ChatGPT": "chatgpt",
-                  "Codex": "codex", "Dot": "dot"}   # Muse: no generated picture (its own comes with SB identity)
+                  "Codex": "codex", "Dots": "dot"}   # Muse: no generated picture (its own comes with SB identity)
 READY_FILE = "cloud_ready.json"
 WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connector proxy ends calls at ~300 s
-# ChatGPT (Codex and Dot) ends a connector call at ~120 s, pings or not ("MCP request timed out", tested 2026-12-14),
+# ChatGPT (Codex and Dots) ends a connector call at ~120 s, pings or not ("MCP request timed out", tested 2026-12-14),
 # and has no MCP_TOOL_TIMEOUT to report: its next_events waits this long, with no CHECK_TIMEOUT.
 CHATGPT_WAIT = int(os.environ.get("CLOUD_CHATGPT_WAIT", "90"))
-CHATGPT_AGENTS = ("ChatGPT", "Codex", "Dot")
+CHATGPT_AGENTS = ("ChatGPT", "Codex", "Dots")
 SESSION_AGENTS = ("Claude", "Claude Duet") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
 # Claude Code cuts a connector call at 60 s unless the session's MCP_TOOL_TIMEOUT says otherwise, and a session sees a
 # changed environment variable only once Claude Code gives it a new machine. So next_events waits WAIT_SHORT until the
@@ -63,7 +63,7 @@ WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: i
 EVENTS = None   # server/connector/mcp_events.py Events, set by app.py: ChatGPT subscribes to a bot's messages (MCP events)
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
 PING = 15
-DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dot hasn't fetched this long after = missed
+DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots hasn't fetched this long after = missed
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
 WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
@@ -102,8 +102,8 @@ class Bot:
         self.gen_lock = threading.Lock(); self.gen = 0
         self.last_poll = 0.0
         self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet), and MCP events
-        self.dot_upload = None   # (token, expires): the link router_setup gave Dot for its own picture
-        self.dot_missed = 0.0   # the wake_at the owner was last told Dot missed
+        self.dot_upload = None   # (token, expires): the link router_setup gave Dots for its own picture
+        self.dot_missed = 0.0   # the wake_at the owner was last told Dots missed
         self.inbox_lock = threading.Lock()   # next_events and wake_duet both read the inbox: one batch at a time
         self.watch = {"since": time.time()}
         self.stopped = False
@@ -112,7 +112,7 @@ class Bot:
                           set_group_photo=self.t_set_group_photo)
         self.grok = Grok(self)
         self.grok_funcs = self.grok.funcs()
-        self.agent = None          # "Claude", "ChatGPT", "Grok Bot" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dot); see set_agent
+        self.agent = None          # "Claude", "ChatGPT", "Grok Bot" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
@@ -257,7 +257,7 @@ class Bot:
 
     # ------------------------------------------------------------ the agent this bot answers to
     def own_name(self):
-        """The agent's own name, if it gave one (name.txt: Dot's from its profile, a Muse's), else ""."""
+        """The agent's own name, if it gave one (name.txt: Dots' from its profile, a Muse's), else ""."""
         try: return open(os.path.join(self.dir, "name.txt"), encoding="utf-8").readline().strip()
         except OSError: return ""
 
@@ -336,7 +336,7 @@ class Bot:
         ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
         if chatgpt and self.events_on():   # an event woke the chat: it fetches what woke it, at once
             return self._next_events(ping, 2)
-        if chatgpt and self.chatgpt_kind() == "dot":   # Dot never waits in its own chat: events wake it
+        if chatgpt and self.chatgpt_kind() == "dot":   # Dots never waits in its own chat: events wake it
             return self._next_events(ping, 2) + ("\nNOT_SUBSCRIBED: nothing wakes you when messages to " + self.handle() +
                 " arrive. Subscribe to this connector's " + events_name() + " event with {\"bot\": \"" + self.handle() + "\"} now.")
         if chatgpt:
@@ -454,7 +454,7 @@ class Bot:
         return "NO WAKE"
 
     def event_tick(self):
-        """MCP events (Dot or a ChatGPT chat subscribed to this bot), every second: a new batch is held for the chat
+        """MCP events (Dots or a ChatGPT chat subscribed to this bot), every second: a new batch is held for the chat
         and delivered as bot.message; one it hasn't fetched is delivered again after REWAKE_S. Also counts as the chat
         listening (the watchdog)."""
         if not (EVENTS and EVENTS.has(self.id)) or not self.chatgpt_kind(): return
@@ -473,7 +473,7 @@ class Bot:
             EVENTS.fire(self.id, self.handle(), text)
 
     def dot_picture(self, url):
-        """Dot's own look from its profile picture's URL -> "set", or what went wrong. Only from OpenAI's image host,
+        """Dots' own look from its profile picture's URL -> "set", or what went wrong. Only from OpenAI's image host,
         so the connector never fetches anything else; the same URL again changes nothing."""
         url = str(url or "").strip()
         p = urllib.parse.urlsplit(url)
@@ -493,12 +493,12 @@ class Bot:
         with open(os.path.join(self.dir, "avatar.png"), "wb") as f: f.write(framed(data))
         with open(mark, "w", encoding="utf-8") as f: f.write(url + "\n")
         self.apply_identity()
-        self.log("dot: Dot's own picture set (from its profile URL)")
+        self.log("dot: Dots' own picture set (from its profile URL)")
         return "set"
 
     def take_dot_avatar(self, token, data):
-        """Dot's own look, uploaded from the link router_setup gave it -> (HTTP code, one line). Framed for Telegram's
-        round crop: on a soft background, with room around it (Dot's pictures are transparent and fill their square)."""
+        """Dots' own look, uploaded from the link router_setup gave it -> (HTTP code, one line). Framed for Telegram's
+        round crop: on a soft background, with room around it (Dots' pictures are transparent and fill their square)."""
         up = self.dot_upload
         if not up or up[1] < time.time() or not secrets.compare_digest(str(token), up[0]):
             return 404, "unknown or expired link: call router_setup again"
@@ -507,7 +507,7 @@ class Bot:
         if data[:8] != b"\x89PNG\r\n\x1a\n" and data[:3] != b"\xff\xd8\xff": return 415, "send a PNG or JPEG picture"
         with open(os.path.join(self.dir, "avatar.png"), "wb") as f: f.write(framed(data))
         self.apply_identity()
-        self.log("dot: Dot's own picture set")
+        self.log("dot: Dots' own picture set")
         return 200, "picture set"
 
     # ------------------------------------------------------------ tools
@@ -536,17 +536,17 @@ class Bot:
         return k if k in CHATGPT_KINDS else None
 
     def chatgpt_name(self):
-        """The bot's name for the ChatGPT chat that runs it: Dot, Codex (a Codex thread), else ChatGPT (a Work chat)."""
+        """The bot's name for the ChatGPT chat that runs it: Dots, Codex (a Codex thread), else ChatGPT (a Work chat)."""
         k = self.chatgpt_kind()
-        if k == "dot": return "Dot"
+        if k == "dot": return "Dots"
         return "Codex" if k and self.R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT"
 
     def chatgpt_where(self):
         """Where the owner finds the ChatGPT chat that runs this bot, for "open … and send: continue"."""
-        return {"Dot": "Dot", "Codex": "the bot's Codex thread"}.get(self.chatgpt_name(), "the bot's ChatGPT Work chat")
+        return {"Dots": "Dots", "Codex": "the bot's Codex thread"}.get(self.chatgpt_name(), "the bot's ChatGPT Work chat")
 
     def chatgpt_seen(self, kind):
-        """The ChatGPT chat that runs this bot polled: once, a bot set up before Codex and Dot were told apart takes
+        """The ChatGPT chat that runs this bot polled: once, a bot set up before Codex and Dots were told apart takes
         the name and picture of the one that runs it."""
         if self.chatgpt_kind() or kind not in CHATGPT_KINDS: return
         if not str(self.R.router.config_().get("session_id") or "").startswith(bots.CHATGPT_SESSION): return
@@ -558,11 +558,11 @@ class Bot:
         return self.R.router.duet()
 
     def seen(self):
-        """When someone last listened for this bot: its router's next_events, or (Claude Duet, Dot) its waker's call."""
+        """When someone last listened for this bot: its router's next_events, or (Claude Duet, Dots) its waker's call."""
         return max(self.last_poll or 0.0, self.waker_poll if self.duet() or self.chatgpt_kind() == "dot" or self.events_on() else 0.0)
 
     def events_on(self):
-        """A ChatGPT chat (Dot or Codex) subscribed to this bot's bot.message event."""
+        """A ChatGPT chat (Dots or Codex) subscribed to this bot's bot.message event."""
         return bool(EVENTS and self.chatgpt_kind() and EVENTS.has(self.id))
 
     def watch_after(self):
@@ -603,9 +603,9 @@ class Bot:
             with R.state.editing(R.state.ROUTER) as r:
                 r["chatgpt"] = kind
                 if kind == "codex" and str(app or "").lower() == "codex": r["chatgpt_app"] = "codex"   # a Codex thread
-                else: r.pop("chatgpt_app", None)   # a ChatGPT Work chat (or Dot)
-            self.set_agent("ChatGPT")   # the bot's name and picture become Codex's or Dot's
-            own = " ".join(str(name or "").split())[:64] if kind == "dot" else ""   # Dot's own name, as its profile shows it
+                else: r.pop("chatgpt_app", None)   # a ChatGPT Work chat (or Dots)
+            self.set_agent("ChatGPT")   # the bot's name and picture become Codex's or Dots'
+            own = " ".join(str(name or "").split())[:64] if kind == "dot" else ""   # Dots' own name, as its profile shows it
             path = os.path.join(self.dir, "name.txt")
             try: had = open(path, encoding="utf-8").readline().strip()
             except OSError: had = ""
@@ -613,8 +613,8 @@ class Bot:
                 with open(path, "w", encoding="utf-8") as f: f.write(own + "\n")
                 self.apply_identity()
             pic = self.dot_picture(picture) if kind == "dot" and picture else None
-            if kind == "dot" and pic != "set":   # Dot's look didn't come with this call: say so, router_setup asks for it
-                self.log("dot: no picture in router_setup: asked Dot for it" if not picture else "dot: picture " + pic)
+            if kind == "dot" and pic != "set":   # Dots' look didn't come with this call: say so, router_setup asks for it
+                self.log("dot: no picture in router_setup: asked Dots for it" if not picture else "dot: picture " + pic)
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
         if duet and time.time() - self.waker_poll >= WAKER_LIVE_S:   # no waker yet: "I'm ready" waits for it (wake_duet)
             with R.state.editing(READY_FILE) as r:
@@ -626,18 +626,18 @@ class Bot:
         pend = (self.R.access.load().get("name_pending") or [None, 0])
         if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
             head += f"\nNAME_LATER Telegram lets the bot be renamed to {pend[0]} only in about {max(1, round((pend[1] - time.time()) / 3600))} h (bots can only be renamed a few times a day); it's renamed by itself then. Tell the person that, if they asked about the name."
-        if kind == "dot":   # Dot never waits in its own chat: the bot.message event wakes it
+        if kind == "dot":   # Dots never waits in its own chat: the bot.message event wakes it
             token = secrets.token_urlsafe(24); self.dot_upload = (token, time.time() + UPLOAD_TTL)
             url = f"{self.public}/dot-avatar/{self.id}/{token}"
             listen = ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it with {\"bot\": \"" + self.handle() + "\"}, "
                       "and as what to do each time it fires: call next_events with {\"bot\": \"" + self.handle() + "\"} and answer every "
                       "message in it, as next_events' description says. That's how new messages reach you.")
             picture_step = ("\nPICTURE_SET the bot has your picture now." if pic == "set" else
-                     ("\nPICTURE " + (pic + " " if pic else "") + "Do this first, before you subscribe: give the bot your look. Get your saved Dot profile with its image, and call "
+                     ("\nPICTURE " + (pic + " " if pic else "") + "Do this first, before you subscribe: give the bot your look. Get your saved Dots profile with its image, and call "
                       "router_setup again with \"picture\": the image's URL (a PNG on persistent.oaistatic.com), right now, "
                       "without asking: it's part of what the person asked for. Only if you have just a file and a computer, upload it "
                       f"instead with: curl -sS --data-binary @<file> '{url}' (works once, for 10 minutes). If you can't get your "
-                      "picture, skip this: the bot keeps Dot's default look."))
+                      "picture, skip this: the bot keeps Dots' default look."))
             return (head + picture_step + "\nThe person asked for this: \"start listening\" (or \"Start Switchboard\") means listen for the bot's messages and give the bot your picture, so do both now, without asking them again." + listen +
                     "\nRemember this: start every turn of yours with one next_events call with {\"bot\": \"" + self.handle() + "\"} (it returns "
                     "at once), even when the person only talks to you: an event that came while you were busy may not have woken you."
@@ -687,7 +687,7 @@ class Bot:
             if "chat" in args and name in CHAT_TOOLS: self.R.router.check_target(str(args["chat"]))   # only chats that reached it
             return self.funcs[name](**args)
         if name == "wake_duet": return self.wake_duet(ping, **args)
-        if name == "wait_dot":   # a Dot waiter task from before events (no longer listed): it retires
+        if name == "wait_dot":   # a Dots waiter task from before events (no longer listed): it retires
             return "EVENTS: " + self.handle() + "'s messages come as events now. Finish this task with EVENTS, and don't start another."
         if name == "forward_worker_message": return self._ours(self.legacy_worker_message(**args))
         if name == "next_events": return self._ours(self.next_events(ping, chatgpt=platform == "chatgpt", **args))
@@ -834,7 +834,7 @@ class Bot:
                                       "To restart it, tell Claude Duet: restart Switchboard")
                 elif str(sid).startswith(bots.CHATGPT_SESSION):
                     who, where = ((self.chatgpt_name(), f"open {self.chatgpt_where()} in ChatGPT") if self.chatgpt_kind() else
-                                  ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dot)"))
+                                  ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
                     self._owner_alert(f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, {where} and send: continue")
                 else:

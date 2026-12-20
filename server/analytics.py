@@ -78,7 +78,7 @@ _STEPS = (("bot created", "bot_created"), ("picked an existing bot", "picked_exi
           ("added the bot to a group", "first_group"), ("added a bot to ", "bot_added"), ("asked ", "bot_requested"),
           ("linked Telegram to a WhatsApp sign-in", "telegram_linked"))
 _PLATFORMS = {"claude": "claude", "claude duet": "duet", "duet": "duet", "grok bot": "grokbot", "grokbot": "grokbot",
-              "muse": "muse", "chatgpt": "chatgpt", "codex": "chatgpt", "dot": "chatgpt", "whatsapp": "whatsapp"}
+              "muse": "muse", "chatgpt": "chatgpt", "codex": "chatgpt", "dot": "chatgpt", "dots": "chatgpt", "whatsapp": "whatsapp"}
 
 
 def enabled():

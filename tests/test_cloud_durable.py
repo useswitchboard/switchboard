@@ -94,7 +94,7 @@ class TestCloudDurable(unittest.TestCase):
         with open(os.path.join(t.dir, "unsaved-marker.json"), "w") as f: f.write("{}")
         self.assertNotIn("unsaved-marker.json", db.files("bot:3001", app1.persist))
 
-        # a ChatGPT chat (Dot) subscribed to the bot's messages: the subscription is part of the cloud snapshot
+        # a ChatGPT chat (Dots) subscribed to the bot's messages: the subscription is part of the cloud snapshot
         sub = {"user": "52", "grant": "g1", "bot": "3001", "url": "https://8.8.8.8/hook", "secret": "whsec_x", "args": {"bot": "@bot3001"},
                "exp": time.time() + 3600, "since": time.time()}
         with app1.EVENTS.lock: app1.EVENTS.subs["sub_dot"] = sub; app1.EVENTS._write()
@@ -107,7 +107,7 @@ class TestCloudDurable(unittest.TestCase):
         t2 = app2.BOTS["3001"]
         self.assertTrue(os.path.exists(os.path.join(t2.dir, "unsaved-marker.json")))
         self.assertEqual((t2.grok.P.WEBHOOK, t2.grok.P.SECRET), (router.url, key))
-        # the new server still wakes Dot: its subscriptions come from the restored snapshot, not the empty disk it booted on
+        # the new server still wakes Dots: its subscriptions come from the restored snapshot, not the empty disk it booted on
         self.assertEqual(app2.EVENTS.subs.get("sub_dot"), sub)
         self.assertTrue(app2.EVENTS.has("3001"))
 
