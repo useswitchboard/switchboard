@@ -35,6 +35,7 @@ import base64, hashlib, html, json, os, secrets, ssl, threading, time, urllib.pa
 
 from server import analytics, plugins
 from server.account.bots import AGENT_OF_PLATFORM
+from server.apps.telegram import reach
 
 ACCESS_TTL = 24 * 3600
 REFRESH_TTL = 90 * 24 * 3600
@@ -43,6 +44,7 @@ ASK_COOLDOWN = 3600   # after a Decline, the same account can't ask that sign-in
 MAX_ASKS = 3          # approval requests open at once per sign-in: a leaked link can't flood its owner
 CLIENT_UNUSED_TTL = 3600   # an app that got no token this long after registering is dropped
 MAX_UNUSED_CLIENTS = int(os.environ.get("CLOUD_MAX_UNUSED_CLIENTS", "1000"))   # apps waiting for their first sign-in
+REFUSED_GONE_LOG_S = 86400   # a refused refresh from an app with no sign-in left is logged once a day
 MAX_REDIRECT_URIS, MAX_URI_LEN = 5, 512
 MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waiting at once (kept in memory for LOGIN_TTL)
 MAX_STATE_LEN = 1024
@@ -175,6 +177,9 @@ class OAuth:
         except urllib.error.HTTPError as e:
             try: out = json.load(e)
             except Exception: out = {"ok": False, "description": f"HTTP {e.code}"}
+        except urllib.error.URLError as e:
+            reach.failed(e); raise
+        reach.ok()
         plugins.manager_outbound(self.mtoken, method, params, out)
         return out
 
@@ -197,14 +202,18 @@ class OAuth:
             if bot_id in (g.get("bots") or []): return AGENTS.get(g.get("platform"))
         return None
 
-    def get_bot_token(self, bot_id):
+    def managed_token(self, bot_id):
+        """(token or None, deleted), from one getManagedBotToken. deleted only when Telegram says the bot no longer
+        exists (its owner deleted it): other errors are not proof."""
         r = self._tg("getManagedBotToken", user_id=bot_id)
-        return r.get("result") if r.get("ok") else None
+        if r.get("ok"): return r.get("result"), False
+        return None, "deactivated" in str(r.get("description", "")).lower()
+
+    def get_bot_token(self, bot_id):
+        return self.managed_token(bot_id)[0]
 
     def bot_deleted(self, bot_id):
-        """True only when Telegram says the bot no longer exists (its owner deleted it). Other errors are not proof."""
-        r = self._tg("getManagedBotToken", user_id=bot_id)
-        return not r.get("ok") and "deactivated" in str(r.get("description", "")).lower()
+        return self.managed_token(bot_id)[1]
 
     def forget_bot(self, bot_id):
         """Drop everything kept for a bot we no longer run: its creator, and every token and sign-in bound to it."""
@@ -1097,7 +1106,7 @@ class OAuth:
                      "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"],
                      "response_types": ["code"], "client_name": req.get("client_name", "")}
 
-    def authorize(self, query, user_agent=None, *, demo_user=None):
+    def authorize(self, query, user_agent=None, cookie=None, *, demo_user=None):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         client = self._load()["clients"].get(q.get("client_id", ""))
         if not client or q.get("redirect_uri") not in client["redirect_uris"]:
@@ -1134,12 +1143,13 @@ class OAuth:
                               "challenge": q["code_challenge"], "state": q.get("state"), "exp": time.time() + LOGIN_TTL,
                               "user": None, "bot": None, "chat": None, "status": "new", "platform": platform,
                               "agent": AGENTS[platform], "wa_code": self._new_wa_code() if wa else None,
-                              "sid": secrets.token_hex(3)}   # names this sign-in in the log, and nothing else
+                              "sid": secrets.token_hex(3),   # names this sign-in in the log, and nothing else
+                              "site": analytics.site_visitor(cookie)}   # the website's id for this browser, if it came
         lg = self.logins[nonce]
         self.pages[nonce] = {"page": page, "sid": lg["sid"], "platform": platform, "user": None, "n": 0,
                              "exp": lg["exp"] + PAGE_KEEP}
         self.log(f"oauth: sign-in {lg['sid']} opened ({platform})")
-        self._track(lg, "opened", ua=user_agent)
+        self._track(lg, "opened", ua=user_agent, site_cookie=bool(lg["site"]))
         link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
         agent = self.logins[nonce]["agent"]
         SCENE = self.scene(agent, None if wa else link)
@@ -1277,7 +1287,7 @@ class OAuth:
         self.wa_tries[bot_id] = tries + [now]
         return None
 
-    def poll(self, query):
+    def poll(self, query, ip=None):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         self._prune()   # an expired sign-in goes here, and the log says how far it got
         lg = self.logins.get(q.get("nonce", ""))
@@ -1296,11 +1306,11 @@ class OAuth:
         code = secrets.token_urlsafe(24)
         self.codes[code] = {"client_id": lg["client_id"], "redirect_uri": lg["redirect_uri"], "challenge": lg["challenge"],
                             "user": lg["user"], "bot": lg["bot"], "platform": lg.get("platform"), "exp": now + CODE_TTL,
-                            "sid": lg.get("sid", "?"), "at": now}
+                            "sid": lg.get("sid", "?"), "at": now, "site": lg.get("site"), "linked": lg.get("linked")}
         del self.logins[q["nonce"]]
         self.log(f"oauth: sign-in {lg.get('sid', '?')} ({lg.get('platform')}): code handed to its page "
                  f"{now - lg.get('approved_at', now):.0f}s after approval, the page now goes back to the app")
-        self._track(lg, "code_handed", after_approval_s=round(now - lg.get("approved_at", now)))
+        self._track(lg, "code_handed", ip=ip, after_approval_s=round(now - lg.get("approved_at", now)))
         return {"status": "approved", "go": self._redirect(lg["redirect_uri"], code=code, state=lg["state"])}
 
     def token(self, body, ctype):
@@ -1348,8 +1358,14 @@ class OAuth:
                        "a different app's client_id" if f.get("client_id") and f["client_id"] != t["client_id"] else
                        "its sign-in is gone (disconnected, or replaced)" if t.get("grant") not in d.get("grants", {}) else None)
                 if why:
-                    self._refused(f.get("client_id", ""), t, why)
-                    return 400, {"error": "invalid_grant"}
+                    # an app with no sign-in left at all is told its client is done (RFC 6749 5.2), so it drops its
+                    # registration too and stops refreshing; invalid_grant only drops its tokens, and some apps (Muse)
+                    # keep retrying those. The registration stays: an app that reconnects with it still can.
+                    cid, now = f.get("client_id", ""), time.time()
+                    gone = bool(cid) and not any(v.get("client_id") == cid and v["exp"] > now and v.get("grant") in d.get("grants", {})
+                                                 for v in d["tokens"].values())
+                    self._refused(cid, t, why, gone)
+                    return (401, {"error": "invalid_client"}) if gone else (400, {"error": "invalid_grant"})
                 del d["tokens"][self._h(rt)]; self._save(d)   # rotate
             return 200, self._issue(t["client_id"], t["user"], t.get("platform"), grant=t["grant"])
         return 400, {"error": "unsupported_grant_type"}
@@ -1525,18 +1541,23 @@ class OAuth:
         if not c: return f"unregistered client {client_id[:8]}"
         return f"{self._platform_of(client_id) or '?'}, app {c.get('name') or '?'!r}, client {client_id[:8]}"
 
-    def _refused(self, client_id, t, why):
+    def _refused(self, client_id, t, why, gone=False):
         """Log a refused refresh, once a minute per client and reason: a client that keeps retrying a dead token is
-        told apart (by its app) without a line every few seconds."""
-        now, k = time.time(), (client_id, why)
+        told apart (by its app) without a line every few seconds. `gone`: the app has no sign-in left, and was told
+        invalid_client; some apps (Muse) retry such a token forever whatever they're told, so that is logged once a
+        day."""
+        now, k, every = time.time(), (client_id, why), REFUSED_GONE_LOG_S if gone else 60
         last = self.refused.setdefault(k, [0, 0])
         last[1] += 1
-        if now - last[0] < 60: return
-        again = f", {last[1]} refusals in {now - last[0]:.0f}s" if last[0] and last[1] > 1 else ""
+        if now - last[0] < every: return
+        took = now - last[0]
+        again = (f", {last[1]} refusals in " + (f"{took / 3600:.0f}h" if took >= 3600 else f"{took:.0f}s")
+                 if last[0] and last[1] > 1 else "")
         self.refused[k] = [now, 0]
-        if len(self.refused) > 1000:   # a client that went quiet: forgotten after an hour
-            self.refused = {key: v for key, v in self.refused.items() if now - v[0] < 3600}
-        self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}; {self._client(client_id)}): {why}{again}")
+        if len(self.refused) > 1000:   # a client that went quiet: forgotten after a day
+            self.refused = {key: v for key, v in self.refused.items() if now - v[0] < REFUSED_GONE_LOG_S}
+        self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}; {self._client(client_id)}): {why}"
+                 f"{'; the app has no sign-in left (invalid_client)' if gone else ''}{again}")
 
     # ------------------------------------------------------------ helpers
     def _prune(self):
@@ -1571,15 +1592,20 @@ class OAuth:
         return (f'<script>var SB_PH={json.dumps(cfg)};</script>'
                 f'<script src="/assets/replay.js?v={ASSET_V}" async></script>')
 
-    def _track(self, rec, step, ua=None, **props):
+    def _track(self, rec, step, ua=None, ip=None, **props):
         """One sign-in step to PostHog (sb_signin): its id, its agent and the step, as the log has it. The person once
-        Telegram named them, else the sign-in alone (no person profile). Never the nonce, page secret, code or state."""
+        Telegram named them, else the sign-in alone (no person profile). Never the nonce, page secret, code or state.
+        The first step that names them also joins "signin_<id>" and the browser's website visitor id to them (link).
+        `ip`, the person's browser's (only at "code_handed"), places the person, and only once they're named."""
         user = rec.get("user")
+        if user and not rec.get("linked"):   # Telegram just named them: the sign-in, and the browser's website visits, are theirs
+            rec["linked"] = True
+            analytics.link(analytics.person(user), f"signin_{rec.get('sid')}", rec.get("site"))
         p = {"step": step, "signin_id": rec.get("sid"), "platform": rec.get("platform"),
              **{k: v for k, v in props.items() if v is not None}}
         if ua: p["$raw_user_agent"] = str(ua)[:256]
         analytics.capture("sb_signin", analytics.person(user) if user else f"signin_{rec.get('sid')}", p,
-                          person_profile=bool(user))
+                          person_profile=bool(user), ip=ip if user else None)
 
     def page_event(self, body, user_agent=None):
         """What happened to a sign-in page in the browser (static/signin.js): a name from PAGE_EVENTS, the seconds since

@@ -141,7 +141,8 @@ def owner_command(R, m, text):
         if ctx: ev["context"] = ctx
         R.events.emit(ev, {}); R.handler.send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
     if cmd in ("/help", "/start"):
-        R.handler.send(m["chat"]["id"], HELP_TEXT if cmd == "/help" else start_text(R.handler.AGENT())); return True
+        R.handler.send(m["chat"]["id"], HELP_TEXT if cmd == "/help" else
+                       (getattr(R.handler, "START_NOTE", lambda: None)() or start_text(R.handler.AGENT()))); return True
     if cmd == "/settings":
         a = R.access.load()
         R.handler.send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
@@ -455,6 +456,7 @@ def handle(R, u):
         elif bot_ok and to_bot:
             # Telegram's bot-to-bot loop prevention, only for bot messages addressed to us: unaddressed ones never
             # reach the agent, so they don't count toward RELAY_BOT_MAX and just go to the context buffer below.
+            R.access.end_quiet_exchange(cid)
             if R.access.BOTRUN.get(cid, 0) >= BOT_MAX or not R.access.bot_guard(cid, uid, t):
                 print(f"bot loop guard: dropped bot msg chat={cid} from={uid} run={R.access.BOTRUN.get(cid, 0)}", file=sys.stderr, flush=True)
                 R.access.remember_context(m, t); return
@@ -506,7 +508,7 @@ def handle(R, u):
             R.messenger.mark_typing(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None)
             R.messenger.ack(m)
             R.messenger.set_thread(m)
-            d = {"chat_id": m["chat"]["id"], "group": m["chat"].get("title"), "from": (m["from"].get("first_name","") + (" " + m["from"]["last_name"] if m["from"].get("last_name") else "") + (" @" + m["from"]["username"] if m["from"].get("username") else "") + (" [bot]" if m["from"].get("is_bot") else "")), "user_id": m["from"]["id"], "text": t}
+            d = {"chat_id": m["chat"]["id"], "group": m["chat"].get("title"), "from": (m["from"].get("first_name","") + (" " + m["from"]["last_name"] if m["from"].get("last_name") else "") + (" @" + m["from"]["username"] if m["from"].get("username") else "") + (" [bot]" if m["from"].get("is_bot") else "")), "user_id": m["from"]["id"], "message_id": m["message_id"], "text": t}
             if m.get("is_topic_message") and m.get("message_thread_id"): d["thread_id"] = m["message_thread_id"]
             tn = ((m.get("reply_to_message") or {}).get("forum_topic_created") or {}).get("name")
             if tn: d["topic"] = tn
@@ -534,7 +536,7 @@ def handle(R, u):
     if uid in a["allowFrom"] and R.handler.owner_command(m, text): return
     if uid in a["allowFrom"]:
         R.messenger.mark_typing(m["chat"]["id"]); R.messenger.ack(m)
-        d = {"chat_id": m["chat"]["id"], "from": name, "text": text}
+        d = {"chat_id": m["chat"]["id"], "from": name, "message_id": m["message_id"], "text": text}
         R.handler._put_image(d, m, m.get("reply_to_message"))
         r = m.get("reply_to_message")
         if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]

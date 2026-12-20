@@ -16,7 +16,12 @@ What is sent, and only this:
 * sb_signin           a step of one sign-in (server/account/oauth.py _track): opened, page_asking(_again),
                        at_manager_bot, approved, code_handed, code_traded, code_refused (a fixed reason), expired (how far
                        it got), code_never_traded. Its short random signin_id, the agent platform and seconds between
-                       steps; at "opened", the browser's User-Agent as $raw_user_agent.
+                       steps; at "opened", the browser's User-Agent as $raw_user_agent; at "code_handed", the browser's
+                       IP as $ip, to place the person (see "Where people are" below).
+* $identify            once Telegram (or WhatsApp) names the person signing in: joins the sign-in's "signin_<id>" to them,
+                       and the website visitor's anonymous id when the browser brought the website's PostHog cookie
+                       (site_visitor: read, never set). So the person's website visits, sign-in page and later events
+                       are one person. sb_signin "opened" says whether that cookie came (site_cookie).
 * sb_signin_page      what the sign-in page says happened in the browser (static/signin.js): viewed, telegram_opened,
                        hidden, visible, open_again_shown/clicked, poll_failed, going_back, expired_shown, left. The
                        seconds since it loaded, the status it last saw, the signin_id, the User-Agent. Never the page's
@@ -44,8 +49,14 @@ What is sent, and only this:
 
 People are "tg:<Telegram user id>": the bot's owner for bot events, the person onboarding for steps. No names,
 usernames, message text, chat titles or file contents are ever sent.
+
+Where people are: every event is sent from this server, so PostHog would place every one, and the person it names, where
+the server runs (and an MCP client is an agent's cloud machine anyway). So no event is placed ($geoip_disable), except one:
+sb_signin's "code_handed", sent as the person's own browser comes back for the code, once the sign-in knows who they are.
+It carries that browser's IP ($ip, from X-Forwarded-For), and PostHog sets the person's country and city from it; their
+later events carry those. Nothing else ever has an IP.
 """
-import hashlib, json, os, queue, re, threading, time, urllib.parse, urllib.request
+import hashlib, ipaddress, json, os, queue, re, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 TOKEN = os.environ.get("POSTHOG_PROJECT_TOKEN", "").strip()
@@ -108,18 +119,63 @@ def step_key(what):
     return "other", None, {}
 
 
-def capture(event, distinct_id, props=None, person_profile=True, timestamp=None):
-    """Queue one event. Never raises, never blocks."""
+def capture(event, distinct_id, props=None, person_profile=True, timestamp=None, ip=None):
+    """Queue one event. Never raises, never blocks. Placed by PostHog only with `ip`, the person's own browser's
+    (client_ip): without it, PostHog would place it where this server runs."""
     if not TOKEN or not distinct_id: return
     try:
         p = dict(props or {})
         if not person_profile: p["$process_person_profile"] = False
+        if ip: p["$ip"] = ip
+        else: p["$geoip_disable"] = True
         ev = {"event": event, "distinct_id": str(distinct_id), "properties": p,
               "timestamp": datetime.fromtimestamp(timestamp or time.time(), timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")}
         _q.put_nowait(ev)
         _start()
     except Exception:
         pass
+
+
+def client_ip(headers):
+    """The browser's public IP, as the proxy in front of the server says it (X-Forwarded-For: the first address), or
+    None. Only for placing a person (capture's `ip`): the browser can write the header itself, so never trust it."""
+    for v in str(headers.get("X-Forwarded-For") or "").split(",")[:1]:
+        try: a = ipaddress.ip_address(v.strip())
+        except ValueError: return None
+        return str(a) if a.is_global else None
+    return None
+
+
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def site_visitor(cookie_header):
+    """The website's PostHog id for this browser (useswitchboard.chat, posthog-js), or None. posthog-js keeps it in
+    the ph_<project key>_posthog cookie on .useswitchboard.chat, so the browser sends it to the sign-in page too, and
+    only once the visitor let the website use cookies (its banner, where it asks). The site never names anyone, so the
+    id is always posthog-js's anonymous UUID: anything else (a cookie the browser wrote itself, say tg:<someone>) is
+    ignored, so a sign-in can only ever be joined to an anonymous visitor."""
+    if not TOKEN or not cookie_header: return None
+    try:
+        name = f"ph_{TOKEN}_posthog="
+        for part in str(cookie_header).split(";"):
+            part = part.strip()
+            if not part.startswith(name): continue
+            v = json.loads(urllib.parse.unquote(part[len(name):]))
+            d = v.get("distinct_id") if isinstance(v, dict) else None
+            return d.lower() if isinstance(d, str) and _UUID.fullmatch(d.lower()) else None
+    except Exception:
+        pass
+    return None
+
+
+def link(person_id, *anonymous_ids):
+    """Join anonymous ids (a sign-in's "signin_<id>", the website visitor's id) to the person, so their website visits,
+    sign-in page and later events are one person in PostHog: one $identify per id. PostHog joins an id only while it
+    is still anonymous, so an id already joined to someone keeps them."""
+    for a in anonymous_ids:
+        if a and person_id and a != person_id:
+            capture("$identify", person_id, {"$anon_distinct_id": a})
 
 
 def onboard_step(uid, what, bot=None):

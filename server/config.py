@@ -41,6 +41,14 @@ def unreachable(e):
     return e.code == 403 or (e.code == 400 and any(s in desc for s in ("chat not found", "user not found", "user is deactivated")))
 
 
+def no_network(e):
+    """True when a call never reached the API: no route, refused, DNS, or a TLS handshake that timed out (urllib
+    raises URLError for those, before the request goes out). Nothing was sent, so sending again later is safe.
+    HTTPError is an answer from the API, and a timeout while reading the answer is not proof nothing was sent."""
+    import urllib.error
+    return isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError)
+
+
 def settings(state_dir, messenger, token="", whatsapp_keys=()):
     """One bot's settings (R.config): where its state lives, its messaging app ("telegram" or "whatsapp": the
     WhatsApp Agent Platform, one API key per agent chat) and its token or keys."""

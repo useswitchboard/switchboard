@@ -182,31 +182,79 @@ class TestOnboardingLog(MC.TestManagedBotChanges):
 
         self.assertFalse([l for l in self.logs for x in secrets_seen if x in l])
 
+    def register(self, name):
+        _, _, reg = T._post(f"{self.base}/register", json.dumps({"redirect_uris": [T.CB], "client_name": name}).encode(),
+                            {"Content-Type": "application/json"})
+        return json.loads(reg)["client_id"]
+
+    def refresh(self, token, client_id):
+        """(status, error) of a refresh."""
+        form = {"grant_type": "refresh_token", "refresh_token": token, **({"client_id": client_id} if client_id else {})}
+        st, _, body = T._post(f"{self.base}/token", urllib.parse.urlencode(form).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        return st, json.loads(body).get("error")
+
     def test_a_refused_refresh_names_the_app_once_a_minute(self):
         """A client retrying a dead refresh token: its line names the app (agent, registered name, id start), never
         the token, and comes once a minute with how many refusals it stands for."""
-        _, _, reg = T._post(f"{self.base}/register", json.dumps({"redirect_uris": [T.CB], "client_name": "Some App"}).encode(),
-                            {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]
+        cid = self.register("Some App")
+        self.app.AUTH._issue(cid, "111")   # the app still has a sign-in: the dead token alone is refused
         dead = secrets.token_urlsafe(32)
-        def refresh(client_id):
-            form = {"grant_type": "refresh_token", "refresh_token": dead, **({"client_id": client_id} if client_id else {})}
-            st, _, _ = T._post(f"{self.base}/token", urllib.parse.urlencode(form).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-            return st
         why = "no such token (wrong, already rotated, or expired a while ago)"
         line = f"oauth: refresh refused (?; claude, app 'Some App', client {cid[:8]}): {why}"
         self.logs.clear()
-        for _ in range(3): self.assertEqual(refresh(cid), 400)
+        for _ in range(3): self.assertEqual(self.refresh(dead, cid), (400, "invalid_grant"))
         self.assertEqual(self.oauth(), [line])   # three refusals, one line
         self.app.AUTH.refused[(cid, why)][0] -= 61   # a minute on
-        self.assertEqual(refresh(cid), 400)
+        self.assertEqual(self.refresh(dead, cid), (400, "invalid_grant"))
         self.assertEqual(len(self.oauth()), 2)
         self.assertRegex(self.oauth()[1], rf"^{re.escape(line)}, 3 refusals in 6\ds$")
-        self.assertEqual(refresh("not-registered"), 400); self.assertEqual(refresh(None), 400)
-        self.assertEqual(self.oauth()[2:], [f"oauth: refresh refused (?; unregistered client not-regi): {why}",
+        self.assertEqual(self.refresh(dead, "not-registered"), (401, "invalid_client"))
+        self.assertEqual(self.refresh(dead, None), (400, "invalid_grant"))   # no app named: only the token is refused
+        self.assertEqual(self.oauth()[2:], [f"oauth: refresh refused (?; unregistered client not-regi): {why}; the app has no sign-in left (invalid_client)",
                                             f"oauth: refresh refused (?; no client_id): {why}"])
         self.assertFalse([l for l in self.logs if dead in l])
 
+    def test_an_app_with_no_sign_in_left_is_logged_once_a_day(self):
+        """An app with no sign-in left may retry forever whatever it's told (Muse does): one line a day, with the
+        count. Another reason from the same app is still logged at once."""
+        A = self.app.AUTH
+        cid = self.register("Gone App")
+        dead = secrets.token_urlsafe(32)
+        why = "no such token (wrong, already rotated, or expired a while ago)"
+        line = f"oauth: refresh refused (?; claude, app 'Gone App', client {cid[:8]}): {why}; the app has no sign-in left (invalid_client)"
+        self.logs.clear()
+        for _ in range(3): self.assertEqual(self.refresh(dead, cid), (401, "invalid_client"))
+        A.refused[(cid, why)][0] -= 3600   # an hour on: still the one line
+        self.assertEqual(self.refresh(dead, cid), (401, "invalid_client"))
+        self.assertEqual(self.oauth(), [line])
+        A.refused[(cid, why)][0] -= 86400 - 3600 + 1   # a day on
+        self.assertEqual(self.refresh(dead, cid), (401, "invalid_client"))
+        self.assertEqual(self.oauth(), [line, f"{line}, 4 refusals in 24h"])
+        other = A._issue(self.register("Other App"), "333")["refresh_token"]   # a live token, sent with this app's id
+        self.assertEqual(self.refresh(other, cid), (401, "invalid_client"))
+        self.assertEqual(self.oauth()[2], f"oauth: refresh refused (claude; claude, app 'Gone App', client {cid[:8]}): a different app's client_id; "
+                                          "the app has no sign-in left (invalid_client)")
+
+    def test_an_app_with_no_sign_in_left_is_told_its_client_is_done(self):
+        """While an app still has a sign-in, a dead token of it is invalid_grant (sign in again); once its last sign-in
+        is gone, invalid_client, so it drops its registration and stops refreshing. The registration is kept, so the
+        app can still sign in with it."""
+        A = self.app.AUTH
+        cid = self.register("Two Users")
+        first, second = A._issue(cid, "111"), A._issue(cid, "222")
+        A._issue(self.register("Other App"), "333")   # another app's live sign-in doesn't count for this one
+        self.assertEqual(self.refresh(secrets.token_urlsafe(32), cid), (400, "invalid_grant"))
+        st, _, r = T._post(f"{self.base}/token", urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": first["refresh_token"],
+                           "client_id": cid}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(st, 200)   # a live sign-in refreshes as before
+        self.assertEqual(self.refresh(first["refresh_token"], cid), (400, "invalid_grant"))   # rotated, but its app still has sign-ins
+        d = A._load(); d["grants"] = {k: g for k, g in d["grants"].items() if g["client_id"] != cid}; A._save(d)   # both disconnected
+        self.assertEqual(self.refresh(json.loads(r)["refresh_token"], cid), (401, "invalid_client"))
+        self.assertEqual(self.refresh(second["refresh_token"], cid), (401, "invalid_client"))
+        self.assertIn(cid, A._load()["clients"])
+        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": T.CB, "code_challenge": "c" * 43,
+                                    "code_challenge_method": "S256", "state": "s"})
+        self.assertEqual(urllib.request.urlopen(f"{self.base}/authorize?{q}").status, 200)   # it can sign in again
 
 if __name__ == "__main__":
     unittest.main()

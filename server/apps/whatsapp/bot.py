@@ -16,7 +16,7 @@ Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new ke
 import json, os, re, threading, time, traceback
 
 from server.storage import keybox, persist
-from server.bot import READY_FILE, Bot, load_relay
+from server.bot import DUET_WAKER_NOTE, READY_FILE, Bot, load_relay
 
 KEYS_FILE = "wa_keys.sealed.json"
 CODE = re.compile(r"\d{4} ?\d{4}")
@@ -41,6 +41,7 @@ class WhatsAppBot(Bot):
         self.Wa, self.H = self.R.messenger, self.R.handler
         self.H.INTERCEPT = self._intercept
         self.H.AGENT = lambda: self.own_name() or self.agent   # named in the /start reply
+        self.H.START_NOTE = lambda: DUET_WAKER_NOTE if self.waiting_for_waker() else None   # /start, before Duet's waker
         self.on_code = None      # set by the app: (tenant, agent, user, code) -> agent name if a sign-in took it, else None
         self.on_code_check = None   # set by the app: (tenant, code) -> (agent name, app host) of that sign-in, else None
         self.on_unlink = None    # set by the app: (sender) -> what /unlink says, or None when the number isn't linked
@@ -201,7 +202,11 @@ class WhatsAppBot(Bot):
             if self.on_owner: self.on_owner(self, msg["from"])
         if self.on_unlink and text.lower().split()[:1] == ["/unlink"]:   # answered even before an agent is connected
             self.H.say(agent, self.on_unlink(msg["from"]) or "This number isn't linked to another Switchboard account."); return True
-        if self.ready(): return False
+        if self.ready():
+            if self.waiting_for_waker() and not text.startswith("/") and time.time() - self._told.get(agent, 0) > 600:
+                self._told[agent] = time.time(); self.waiting.add(agent)
+                self.H.say(agent, DUET_WAKER_NOTE)   # the message is still taken, for when the waker starts
+            return False
         self.waiting.add(agent)
         if time.time() - self._told.get(agent, 0) > 60:
             self._told[agent] = time.time()
@@ -220,6 +225,11 @@ class WhatsAppBot(Bot):
     def owner_chats(self):
         """Each agent is one of the owner's chats."""
         return [(a, name or "WhatsApp") for a, name in self.agents().items()]
+
+    def waker_note(self):
+        for chat in set(self.waiting) or ({self.R.state.owner_chat()} - {""}):
+            try: self.H.say(chat, DUET_WAKER_NOTE); self.waiting.add(chat); self._told[chat] = time.time()
+            except Exception: self.log("waker note failed:", traceback.format_exc(limit=2))
 
     def became_ready(self):
         st = self.R.state

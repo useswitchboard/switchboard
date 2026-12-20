@@ -15,6 +15,7 @@ Stdlib only. Never prints or logs the bot token.
 """
 import json, os, threading
 
+from server.apps.replies import Queued
 from server.connector import router
 from server.storage import state
 
@@ -59,7 +60,10 @@ def t_send(R, chat, text, buttons=None, thread_id=None, reply_to_message_id=None
     text = text or ""
     if approval and not any(ln.strip() == "APPROVAL" for ln in text.split("\n")): text = text.rstrip("\n") + "\nAPPROVAL"
     if buttons: text = text.rstrip("\n") + "\nBUTTONS: " + " | ".join(str(b).replace("|", "/") for b in buttons)
-    ids = R.messenger.send(f"{c}:{th}" if th else c, text, reply_to=reply_to_message_id, parse_mode=parse_mode)
+    try: ids = R.messenger.send(f"{c}:{th}" if th else c, text, reply_to=reply_to_message_id, parse_mode=parse_mode)
+    except Queued as q:   # Telegram is unreachable: the reply goes out when it's back, so it's not an error
+        R.router.remember_reply(f"{c}:{th}" if th else c, text)
+        return str(q)
     if not ids: return R.messenger.STOPPED   # a late reply to work the user stopped: dropped, and that's not an error
     R.router.remember_reply(f"{c}:{th}" if th else c, text)
     return f"sent {len(ids)} message(s), message_id={','.join(str(i) for i in ids)}"

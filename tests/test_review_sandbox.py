@@ -175,7 +175,8 @@ run.start()
         for path in ("/setup.md", "/setup", "/test-setup.md"):
             status, headers, raw = self.request(path)
             self.assertEqual(status, 200)
-            self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
+            mime = "text/plain" if path == "/test-setup.md" else "text/markdown"
+            self.assertEqual(headers["Content-Type"], mime + "; charset=utf-8")
         for label in "abc":
             self.assertEqual(self.request("/diagnostics/" + label)[0], 404)
         guide = self.request("/test-setup.md")[2].decode()

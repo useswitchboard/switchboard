@@ -320,8 +320,11 @@ class TestProtocolAndTools(Base):
     def test_token_never_on_stdout_or_stderr(self):
         self.env["TELEGRAM_API_BASE"] = "http://127.0.0.1:1"  # connection refused
         p = self.start(poll=False)
-        r = p.tool("send", chat=OWNER, text="x"); self.assertTrue(r["isError"])
+        r = p.tool("send", chat=OWNER, text="x")   # Telegram unreachable: the reply waits in the outbox
+        self.assertFalse(r.get("isError")); self.assertIn("queued", r["content"][0]["text"])
+        time.sleep(0.5)   # the outbox tries again, and the outage is logged
         p.close(); blob = "".join(p.raw) + "".join(p.err)
+        self.assertIn("Telegram unreachable", blob)
         self.assertNotIn(FAKE_TOKEN, blob); self.assertNotIn("FAKE-test-token", blob)
 
     def test_stdout_is_protocol_only(self):
@@ -783,6 +786,23 @@ class TestGroups(Base):
     def test_bot_loop_guard_timeout(self):
         self.tg.push(gm(1, OBOT, "@testbot a"))
         p = self.start(RELAY_BOT_TIMEOUT="-1")
+        p.no_channel(2)
+
+    def test_a_quiet_exchange_ends_so_a_late_answer_gets_through(self):
+        # the other bot answers a request long after its last message: a new exchange, not one that ran too long
+        self.tg.push(gm(1, OBOT, "@testbot a"))
+        p = self.start(RELAY_BOT_TIMEOUT="2", RELAY_BOT_IDLE="1", RELAY_BOT_MIN_INTERVAL="0")
+        self.assertEqual(p.channel()["content"], "@testbot a")
+        time.sleep(2.5)
+        self.tg.push(gm(2, OBOT, "@testbot b, much later"))
+        self.assertEqual(p.channel()["content"], "@testbot b, much later")
+
+    def test_an_exchange_that_keeps_going_still_times_out(self):
+        self.tg.push(gm(1, OBOT, "@testbot a"))
+        p = self.start(RELAY_BOT_TIMEOUT="1", RELAY_BOT_IDLE="30", RELAY_BOT_MIN_INTERVAL="0")
+        self.assertEqual(p.channel()["content"], "@testbot a")
+        time.sleep(1.5)
+        self.tg.push(gm(2, OBOT, "@testbot b"))
         p.no_channel(2)
 
 
@@ -1400,7 +1420,7 @@ class TestInboxAndStartPolling(Base):
         p = self.start(poll=False); p.ok("start_polling")
         self.tg.push({"update_id": 1, **dm(OWNER, "hello")})
         evs = self.until(self.inbox)
-        self.assertEqual(evs, [{"chat_id": OWNER, "from": "Ann @ann", "text": "hello"}])
+        self.assertEqual(evs, [{"chat_id": OWNER, "from": "Ann @ann", "message_id": 1, "text": "hello"}])
         p.no_channel(1)   # nothing pushed as a channel event in inbox mode
 
     def test_system_events_in_the_inbox_unchanged(self):

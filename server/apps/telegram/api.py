@@ -1,13 +1,24 @@
 """The Telegram Bot API: calls, uploads, replies (Markdown, buttons, files, effects), edits, reactions,
 images, forum topics, and the typing indicator / Thinking… placeholder."""
-import io, json, os, random, re, sys, time, urllib.error, urllib.parse, urllib.request
+import io, json, os, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 from server import plugins
-from server.config import CTX, EFFECTS, TIME_SCALE
+from server.config import CTX, EFFECTS, TIME_SCALE, no_network
+from server.apps.telegram import reach
 from server.apps.format import has_markdown, hard_breaks, normalize
 from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl,  # noqa: F401 (shared by every app)
-                                      clear_quotes, clear_stopped, extract_files, late, mark_stopped,
+                                      Queued, clear_quotes, clear_stopped, extract_files, late, mark_stopped,
                                       queue_quote, square_image, stopped_at, take_quote)
+
+# One Telegram call's limit, for each step (connect, TLS handshake, each read). The Bot API answers in about a second,
+# so a call this slow is a network that doesn't get through: failing soon lets the reply wait in the outbox (send).
+CALL_TIMEOUT = 20
+UPLOAD_TIMEOUT = 120   # files take longer to go up
+OUTBOX_RETRY = 15      # seconds between tries to send what waits in the outbox
+OUTBOX_MAX_AGE = 3600  # a reply still not out after an hour is dropped, and the drop logged
+
+
+def _bid(R): return R.config.TOKEN.split(":", 1)[0]
 
 
 def _refused(e):
@@ -26,14 +37,15 @@ def call(R, method, **p):
     if not R.config.TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
     data = urllib.parse.urlencode(p).encode()
     try:
-        with urllib.request.urlopen(R.config.API + method, data, timeout=70, context=CTX) as r:
+        with urllib.request.urlopen(R.config.API + method, data, timeout=CALL_TIMEOUT, context=CTX) as r:
             out = json.load(r)
     except urllib.error.HTTPError as e:
-        err, out = _refused(e)
+        reach.ok(); err, out = _refused(e)
         plugins.outbound(R, "telegram", method, p, out); raise err from None
     except Exception as e:
+        if no_network(e): reach.failed(e)
         plugins.outbound(R, "telegram", method, p, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
-    plugins.outbound(R, "telegram", method, p, out)
+    reach.ok(); plugins.outbound(R, "telegram", method, p, out)
     return out
 
 def upload(R, method, field, name, data, **p):
@@ -46,13 +58,14 @@ def upload(R, method, field, name, data, **p):
     req = urllib.request.Request(R.config.API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
     sent = dict(p, **{field: {"name": name, "size": len(data)}})   # the file's name and size, never its bytes
     try:
-        with urllib.request.urlopen(req, timeout=120, context=CTX) as r: out = json.load(r)
+        with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT, context=CTX) as r: out = json.load(r)
     except urllib.error.HTTPError as e:
-        err, out = _refused(e)
+        reach.ok(); err, out = _refused(e)
         plugins.outbound(R, "telegram", method, sent, out); raise err from None
     except Exception as e:
+        if no_network(e): reach.failed(e)
         plugins.outbound(R, "telegram", method, sent, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
-    plugins.outbound(R, "telegram", method, sent, out)
+    reach.ok(); plugins.outbound(R, "telegram", method, sent, out)
     return out
 
 
@@ -213,7 +226,9 @@ def send_classic(R, chat, text, extra, parse_mode="HTML", markdown=False):
               if (k != "reply_markup" or i == len(parts) - 1) and (k not in ("reply_parameters", "message_effect_id") or i == 0)}
         if parse_mode:
             try: r = R.messenger.call("sendMessage", chat_id=chat, text=md_to_html(c) if markdown else c, parse_mode=parse_mode, **ex)
-            except Exception: r = R.messenger.call("sendMessage", chat_id=chat, text=md_to_plain(c) if markdown else c, **ex)  # bad markup -> plain text
+            except Exception as e:
+                if no_network(e): raise   # not the markup: plain text wouldn't get through either
+                r = R.messenger.call("sendMessage", chat_id=chat, text=md_to_plain(c) if markdown else c, **ex)  # bad markup -> plain text
         else: r = R.messenger.call("sendMessage", chat_id=chat, text=c, **ex)
         ids.append(_mid(r))
     return ids
@@ -225,8 +240,10 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     claim_pending: an agent's reply may answer a pending smart-mode message (see claim), and it answers one
     pending request (see mark_typing). The relay's own replies (owner commands, /help) pass False so they
     never quote or 👀 a member's message, and leave the typing indicator and Thinking… as they are.
-    An agent reply to work the user stopped (see late) is dropped: nothing is sent and the result is []."""
-    chat = str(chat); th_override = None
+    An agent reply to work the user stopped (see late) is dropped: nothing is sent and the result is [].
+    An agent reply that can't reach Telegram (no network, nothing of it sent) waits in the bot's outbox and goes out
+    when Telegram answers again (flush_outbox); send raises Queued to say so."""
+    chat = str(chat); th_override = None; orig = text
     if ":" in chat: chat, th_override = chat.split(":", 1)
     text, files = extract_files(text)
     text = normalize(text, markdown=not parse_mode)   # literal \n -> newline; "a • b • c" -> a list
@@ -258,45 +275,95 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
         R.messenger._maybe_sent(chat, th)
         quote = R.replies.take_quote(key, reply_to)   # the message this reply answers: reply_to, else the oldest waiting one
     if reply_to: quote = str(reply_to)
-    # Rich Markdown unless the caller asks for a classic parse_mode, or the reply has no Markdown at all: that goes
-    # out as a plain message, so Telegram draws it like any chat message (a rich one shows its time under the text)
-    rich = not parse_mode and has_markdown(text)
-    pm = ("HTML" if rich else None) if not parse_mode else (None if parse_mode.lower() in ("none", "plain") else parse_mode)
-    base = {"message_thread_id": th} if th else {}; ids = []
-    # One file and a short text: one message, the file with the text as its caption, so a @mention, the quote and the
-    # buttons come with the file (another bot in a group gets the file only when the message addresses it).
-    plain = text if parse_mode else md_to_plain(text)
-    if len(files) == 1 and text.strip() and len(plain) <= CAPTION_MAX:
-        extra = dict(base)
-        if btns: extra["reply_markup"] = btns
-        if eff and not chat.startswith("-"): extra["message_effect_id"] = eff
-        if quote: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
-        (name, data), = files
-        if pm:
-            try: ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, caption=md_to_html(text) if not parse_mode else text, parse_mode=pm, **extra)))
-            except Exception: ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, caption=plain, **extra)))   # bad markup -> plain
-        else: ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, caption=plain, **extra)))
-        files = []; text = ""
-    # Otherwise the files go first and the text after them: a file another bot skipped is in its context (with its
-    # file_id) when the text that mentions it arrives.
-    for name, data in files:
-        ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, **base)))
-    if text.strip() or not ids:
-        size = 30000 if not parse_mode else 4000   # rich, or plain (send_classic splits it at line and word ends)
-        chunks = [text[i:i+size] for i in range(0, max(len(text),1), size)]
-        if claim_pending: R.messenger.stream_draft(chat, chunks[0], markdown=not parse_mode)
-        for n, c in enumerate(chunks):
+    if claim_pending and R.messenger._OUTBOX:   # Telegram is unreachable: this reply waits behind the ones before it
+        _queue(R, chat, th, orig, quote, parse_mode, answer=not claimed)
+    ids = []
+    try:
+        # Rich Markdown unless the caller asks for a classic parse_mode, or the reply has no Markdown at all: that goes
+        # out as a plain message, so Telegram draws it like any chat message (a rich one shows its time under the text)
+        rich = not parse_mode and has_markdown(text)
+        pm = ("HTML" if rich else None) if not parse_mode else (None if parse_mode.lower() in ("none", "plain") else parse_mode)
+        base = {"message_thread_id": th} if th else {}
+        # One file and a short text: one message, the file with the text as its caption, so a @mention, the quote and the
+        # buttons come with the file (another bot in a group gets the file only when the message addresses it).
+        plain = text if parse_mode else md_to_plain(text)
+        if len(files) == 1 and text.strip() and len(plain) <= CAPTION_MAX:
             extra = dict(base)
-            if btns and n == len(chunks)-1: extra["reply_markup"] = btns
-            if eff and n == 0 and not chat.startswith("-"): extra["message_effect_id"] = eff
-            if quote and n == 0: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
-            if rich:
-                try: ids.append(_mid(R.messenger.call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(c)}), **extra))); continue
-                except Exception as e: print(f"sendRichMessage failed, falling back to HTML: {R.config.describe(e)}", file=sys.stderr, flush=True)
-            ids += R.messenger.send_classic(chat, c, extra, pm, markdown=rich)
+            if btns: extra["reply_markup"] = btns
+            if eff and not chat.startswith("-"): extra["message_effect_id"] = eff
+            if quote: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
+            (name, data), = files
+            if pm:
+                try: ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, caption=md_to_html(text) if not parse_mode else text, parse_mode=pm, **extra)))
+                except Exception as e:
+                    if no_network(e): raise
+                    ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, caption=plain, **extra)))   # bad markup -> plain
+            else: ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, caption=plain, **extra)))
+            files = []; text = ""
+        # Otherwise the files go first and the text after them: a file another bot skipped is in its context (with its
+        # file_id) when the text that mentions it arrives.
+        for name, data in files:
+            ids.append(_mid(R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, **base)))
+        if text.strip() or not ids:
+            size = 30000 if not parse_mode else 4000   # rich, or plain (send_classic splits it at line and word ends)
+            chunks = [text[i:i+size] for i in range(0, max(len(text),1), size)]
+            if claim_pending: R.messenger.stream_draft(chat, chunks[0], markdown=not parse_mode)
+            for n, c in enumerate(chunks):
+                extra = dict(base)
+                if btns and n == len(chunks)-1: extra["reply_markup"] = btns
+                if eff and n == 0 and not chat.startswith("-"): extra["message_effect_id"] = eff
+                if quote and n == 0: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
+                if rich:
+                    try: ids.append(_mid(R.messenger.call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(c)}), **extra))); continue
+                    except Exception as e:
+                        if no_network(e): raise   # not the format: HTML wouldn't get through either
+                        print(f"sendRichMessage failed, falling back to HTML: {R.config.describe(e)}", file=sys.stderr, flush=True)
+                ids += R.messenger.send_classic(chat, c, extra, pm, markdown=rich)
+    except Exception as e:
+        # nothing of it went out, and Telegram wasn't reached: the agent's reply waits instead of being lost
+        if not (claim_pending and not ids and no_network(e)): raise
+        _queue(R, chat, th, orig, quote, parse_mode, answer=not claimed)
     if claim_pending and not claimed: R.messenger.answered(key)
     if claim_pending and key in R.messenger._REFRESHED: R.messenger._REFRESHED[key][0] = time.time()   # still pending: typing resumes in TYPING_EVERY
     return ids
+
+def _queue(R, chat, th, text, quote, parse_mode, answer):
+    """Put an agent reply in the bot's outbox, start the thread that sends it once Telegram answers, raise Queued.
+    answer: the reply answers a request waiting in its chat, which is marked answered when the reply goes out."""
+    ob = R.messenger
+    with ob._OUTBOX_LOCK:
+        ob._OUTBOX.append({"chat": chat, "th": th or "", "text": text, "quote": quote, "parse_mode": parse_mode,
+                           "answer": answer, "t": time.time()})
+        n = len(ob._OUTBOX); start = not ob._OUTBOX_RUN[0]; ob._OUTBOX_RUN[0] = True
+    if start: threading.Thread(target=ob.flush_outbox, daemon=True, name=f"outbox-{_bid(R)}").start()
+    raise Queued(f"Telegram can't be reached from Switchboard right now, so this reply is queued ({n} waiting for this "
+                 "bot) and goes out on its own when Telegram answers again. Don't send it again.")
+
+def flush_outbox(R):
+    """Send what waits in the outbox, oldest first, as soon as Telegram answers again; runs while it isn't empty.
+    A reply for work the user stopped meanwhile is dropped, like a late one; one Telegram refuses is dropped and logged."""
+    ob = R.messenger
+    while True:
+        time.sleep(OUTBOX_RETRY * TIME_SCALE)
+        while True:
+            with ob._OUTBOX_LOCK:
+                if not ob._OUTBOX: ob._OUTBOX_RUN[0] = False; return
+                item = ob._OUTBOX[0]
+            key = _key(item["chat"], item["th"])
+            if time.time() - item["t"] > OUTBOX_MAX_AGE:
+                print(f"[{_bid(R)}] outbox: a reply to {item['chat']} waited over {OUTBOX_MAX_AGE // 60} min for Telegram; dropped",
+                      file=sys.stderr, flush=True)
+            elif not R.replies.late(key, item["quote"]):
+                try:
+                    ob.send(f"{item['chat']}:{item['th']}" if item["th"] else item["chat"], item["text"],
+                            reply_to=item["quote"], parse_mode=item["parse_mode"], claim_pending=False)
+                    if item["answer"]: ob.answered(key)
+                except Exception as e:
+                    if no_network(e): break   # still unreachable: try again in OUTBOX_RETRY
+                    print(f"[{_bid(R)}] outbox: a reply to {item['chat']} was refused; dropped: {R.config.describe(e)}",
+                          file=sys.stderr, flush=True)
+            with ob._OUTBOX_LOCK: ob._OUTBOX.pop(0)
+
 
 def send_file(R, chat, path, caption=None, thread_id=None):
     """The send_file tool: images up to 10 MB as photos, anything else as a document. Returns a status line."""
@@ -630,5 +697,7 @@ def set_group_description(R, chat, text):
 
 
 def per_bot(R):
-    """_ME: who this bot is (getMe, once). _REFRESHED: per chat, when typing was last sent and a reply last went out."""
-    return {"_ME": {}, "_REFRESHED": {}}
+    """_ME: who this bot is (getMe, once). _REFRESHED: per chat, when typing was last sent and a reply last went out.
+    _OUTBOX: agent replies waiting for Telegram to be reachable again (send, flush_outbox)."""
+    return {"_ME": {}, "_REFRESHED": {},
+            "_OUTBOX": [], "_OUTBOX_LOCK": threading.Lock(), "_OUTBOX_RUN": [False]}   # agent replies waiting for Telegram (send)

@@ -63,6 +63,13 @@ def take_context(R, m):
         out.append(line.replace("[photo]", f"[photo: {tag}]") if tag else line)
     return out
 
+def end_quiet_exchange(R, cid):
+    """A bot-to-bot exchange that has gone quiet is over: when no bot message addressed to this bot has been let through
+    in this chat for RELAY_BOT_IDLE seconds (default 300), the next one starts a new exchange (its count and its
+    RELAY_BOT_TIMEOUT clock start again), as a human message does. A loop is a fast back-and-forth, so it never goes
+    quiet that long; a bot answering a request this bot's agent made later is not a loop."""
+    if time.time() - R.access.BOTLAST.get(cid, 0) > float(os.environ.get("RELAY_BOT_IDLE", "300")): R.access.BOTRUN[cid] = 0
+
 def bot_guard(R, cid, uid, text):
     """Telegram's loop-prevention requirements: dedupe repeats, min interval per bot, and an exchange timeout."""
     now = time.time(); key = (cid, uid)
@@ -72,7 +79,7 @@ def bot_guard(R, cid, uid, text):
     if now - seen["last"] < float(os.environ.get("RELAY_BOT_MIN_INTERVAL", "5")): return False   # too fast
     if R.access.BOTRUN.get(cid, 0) == 0: seen["start"] = now                       # new exchange after a human posted
     if now - seen["start"] > float(os.environ.get("RELAY_BOT_TIMEOUT", "900")): return False     # exchange too long
-    seen["hashes"][h] = now; seen["last"] = now; return True
+    seen["hashes"][h] = now; seen["last"] = now; R.access.BOTLAST[cid] = now; return True
 
 def rate_ok(R, cid, uid):
     """Sliding-window limit for non-owner group members (RELAY_MEMBER_RATE per hour, default 20)."""
@@ -83,6 +90,6 @@ def rate_ok(R, cid, uid):
 
 
 def per_bot(R):
-    """This bot's own: the group context buffer (kept on disk), bot-to-bot exchanges (BOTRUN, BOTSEEN) and the members'
+    """This bot's own: the group context buffer (kept on disk), bot-to-bot exchanges (BOTRUN, BOTSEEN, BOTLAST) and the members'
     rate limits."""
-    return {"CONTEXT": R.access._load_context(), "BOTRUN": {}, "BOTSEEN": {}, "RATE": {}}
+    return {"CONTEXT": R.access._load_context(), "BOTRUN": {}, "BOTSEEN": {}, "BOTLAST": {}, "RATE": {}}
