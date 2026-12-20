@@ -48,7 +48,7 @@ In the Switchboard manager bot, `/mybots` lists your bots. From there you can ma
 
 ### More than one account
 
-You can use several Telegram accounts and WhatsApp numbers with one connector sign-in. The first time you add a bot from another account (ask your agent to add a bot), the account you signed in with gets a 6-digit code: type it on the page, and that account is linked. After that it adds bots without a code, and when an agent needs you to choose its bot, the manager bot sends the menu to every Telegram account of yours: tap it in whichever you're using. `/mybots` → 🔗 Linked accounts lists them, and unlinks any of them.
+You can use several Telegram accounts and WhatsApp numbers with one connector sign-in. The first time another account of yours opens an agent's link (a choose-a-bot link, or adding a bot), the account you signed in with (and any already linked) gets a message from the manager bot naming it, with ✅ Approve and ❌ Decline. Approve, and that account is linked and carries on where it was. Decline, and it can't ask again for an hour. After that it adds bots without asking, and when an agent needs you to choose its bot, the manager bot sends the menu to every Telegram account of yours: tap it in whichever you're using. `/mybots` → 🔗 Linked accounts lists them, and unlinks any of them.
 
 ## If something's wrong
 

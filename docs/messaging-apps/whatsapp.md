@@ -45,7 +45,7 @@ WhatsApp agents can't do everything a [Telegram bot](telegram.md) can, so Switch
 
 Commands are the same, typed as messages: `/new`, `/stop`, `/status`, `/help`, `/newavatar`.
 
-One connector sign-in can have several WhatsApp numbers and Telegram accounts: the first agent you add from another number asks for a code once, and that links the number ([Telegram: more than one account](telegram.md#more-than-one-account)). Send `/unlink` to an agent of a linked number to undo it.
+One connector sign-in can have several WhatsApp numbers and Telegram accounts: the first agent you add from another number waits for your Approve in Telegram once (or, with no Telegram account, a code), and that links the number ([Telegram: more than one account](telegram.md#more-than-one-account)). Send `/unlink` to an agent of a linked number to undo it.
 
 ## Limits
 

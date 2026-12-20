@@ -265,8 +265,9 @@ APP_NAMES = guides.APP_NAMES   # each messaging app's name (/add's apps come in 
 
 def add_page(rid, wa_page=None):
     """/add?r=: an agent's add_bot request, in the look of the sign-in page (the same board, cards and WhatsApp guide).
-    The person picks the messaging app, then that app's own flow (as at sign-in); when the request needs the code the
-    sign-in's existing bot sent its owner, the page asks for it (static/signin.js polls /add/poll)."""
+    The person picks the messaging app, then that app's own flow (as at sign-in); then, unless it was the sign-in's own
+    person, it waits for the owner's Approve in Telegram, or (a sign-in with no Telegram account) asks for the code the
+    sign-in's existing bot sent its owner (static/signin.js polls /add/poll)."""
     p = AUTH.add_page(rid)
     if not p:
         return OAuth.error_page("Add a bot", "This link came unplugged", "It expired. Ask your agent for a new one.")
@@ -283,7 +284,7 @@ def add_page(rid, wa_page=None):
         head = (f'{OAuth.scene(p["agent"], tg)}<h1>Add a bot for {agent}</h1>\n'
                 f'<p class="lede" id="s">Plug the cord into <b>Telegram</b> to add one. {who}</p>')
         pick = AUTH.choices(tg, p["agent"], wa=False)
-    mine = f'The WhatsApp agent you connected here is tagged <b>“{html.escape(tag)}”</b>: type the code from the message with that tag.' if tag else ""
+    mine = f'The WhatsApp agent you connected here is tagged <b>“{html.escape(tag)}”</b>: the message to the owner names it with that tag.' if tag else ""
     body = f"""
 {head}
 {pick}
@@ -294,7 +295,9 @@ def add_page(rid, wa_page=None):
 <button class="btn" type="submit">Add</button></form>
 <p class="note" id="code-s" role="status"></p>
 </div>
+<div id="ask" class="step-view" data-h="Waiting for approval" data-l="The owner of this {agent} sign-in got a message in Telegram with Approve and Decline. This page moves on once they answer." hidden></div>
 <div id="done" class="step-view" data-h="Added" data-l="Go back to {agent}: it takes it from here." hidden></div>
+<div id="no" class="step-view" data-h="Declined" data-l="The owner of this {agent} sign-in declined it." hidden></div>
 <div id="gone" class="step-view" data-h="This link has expired" data-l="Ask {agent} for a new one." hidden></div>
 <script>var SB = {{add: {json.dumps(rid)}, agent: {json.dumps(p["agent"])}, wpage: {json.dumps(wa_page or "")}}};</script>
 <script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
