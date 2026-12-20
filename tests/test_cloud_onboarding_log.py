@@ -2,7 +2,7 @@
 manager-bot message reached them. Every step is one "onboard <user> [<bot>]: <step>" line; every manager message is
 "manager → <chat> <what>: sent" or "failed: <Telegram's reason>". Ids and labels only, never what anyone wrote.
 Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
-import base64, hashlib, io, json, os, secrets, sys, time, unittest, urllib.parse, urllib.request
+import base64, hashlib, io, json, os, re, secrets, sys, time, unittest, urllib.parse, urllib.request
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -181,6 +181,31 @@ class TestOnboardingLog(MC.TestManagedBotChanges):
         self.assertIn(f"oauth: sign-in {sid}: page hidden at 12s (waiting_bot)", self.oauth())
 
         self.assertFalse([l for l in self.logs for x in secrets_seen if x in l])
+
+    def test_a_refused_refresh_names_the_app_once_a_minute(self):
+        """A client retrying a dead refresh token: its line names the app (agent, registered name, id start), never
+        the token, and comes once a minute with how many refusals it stands for."""
+        _, _, reg = T._post(f"{self.base}/register", json.dumps({"redirect_uris": [T.CB], "client_name": "Some App"}).encode(),
+                            {"Content-Type": "application/json"})
+        cid = json.loads(reg)["client_id"]
+        dead = secrets.token_urlsafe(32)
+        def refresh(client_id):
+            form = {"grant_type": "refresh_token", "refresh_token": dead, **({"client_id": client_id} if client_id else {})}
+            st, _, _ = T._post(f"{self.base}/token", urllib.parse.urlencode(form).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+            return st
+        why = "no such token (wrong, already rotated, or expired a while ago)"
+        line = f"oauth: refresh refused (?; claude, app 'Some App', client {cid[:8]}): {why}"
+        self.logs.clear()
+        for _ in range(3): self.assertEqual(refresh(cid), 400)
+        self.assertEqual(self.oauth(), [line])   # three refusals, one line
+        self.app.AUTH.refused[(cid, why)][0] -= 61   # a minute on
+        self.assertEqual(refresh(cid), 400)
+        self.assertEqual(len(self.oauth()), 2)
+        self.assertRegex(self.oauth()[1], rf"^{re.escape(line)}, 3 refusals in 6\ds$")
+        self.assertEqual(refresh("not-registered"), 400); self.assertEqual(refresh(None), 400)
+        self.assertEqual(self.oauth()[2:], [f"oauth: refresh refused (?; unregistered client not-regi): {why}",
+                                            f"oauth: refresh refused (?; no client_id): {why}"])
+        self.assertFalse([l for l in self.logs if dead in l])
 
 
 if __name__ == "__main__":

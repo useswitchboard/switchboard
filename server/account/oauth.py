@@ -118,6 +118,7 @@ class OAuth:
         self.whatsapp = whatsapp   # offer "Log in with WhatsApp" (a code sent to the agent)
         self.wa_tries = {}         # tenant id -> [times of wrong codes]
         self.adds = {}             # request id -> a bot being added to a grant (start_add); kept in memory for LOGIN_TTL
+        self.refused = {}          # (client id, reason) -> [last logged, refusals since]: a client retrying is logged once a minute
         self.asks = {}             # ask id -> an account asking to use a sign-in, waiting for Approve or Decline (_ask_link)
         self.declined = {}         # (grant id, identity) -> until when that account can't ask that sign-in again
         self._migrate()
@@ -1337,7 +1338,7 @@ class OAuth:
                        "a different app's client_id" if f.get("client_id") and f["client_id"] != t["client_id"] else
                        "its sign-in is gone (disconnected, or replaced)" if t.get("grant") not in d.get("grants", {}) else None)
                 if why:
-                    self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}): {why}")
+                    self._refused(f.get("client_id", ""), t, why)
                     return 400, {"error": "invalid_grant"}
                 del d["tokens"][self._h(rt)]; self._save(d)   # rotate
             return 200, self._issue(t["client_id"], t["user"], t.get("platform"), grant=t["grant"])
@@ -1505,6 +1506,27 @@ class OAuth:
         if on("chatgpt.com"): return "chatgpt"
         if on("claude.ai") or on("claude.com"): return "claude"
         return None
+
+    def _client(self, client_id):
+        """Which app a client is, for a log line: its agent, the name it registered with and its id's start. A client id
+        names an app's registration, never a person."""
+        if not client_id: return "no client_id"
+        c = self._load()["clients"].get(client_id)
+        if not c: return f"unregistered client {client_id[:8]}"
+        return f"{self._platform_of(client_id) or '?'}, app {c.get('name') or '?'!r}, client {client_id[:8]}"
+
+    def _refused(self, client_id, t, why):
+        """Log a refused refresh, once a minute per client and reason: a client that keeps retrying a dead token is
+        told apart (by its app) without a line every few seconds."""
+        now, k = time.time(), (client_id, why)
+        last = self.refused.setdefault(k, [0, 0])
+        last[1] += 1
+        if now - last[0] < 60: return
+        again = f", {last[1]} refusals in {now - last[0]:.0f}s" if last[0] and last[1] > 1 else ""
+        self.refused[k] = [now, 0]
+        if len(self.refused) > 1000:   # a client that went quiet: forgotten after an hour
+            self.refused = {key: v for key, v in self.refused.items() if now - v[0] < 3600}
+        self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}; {self._client(client_id)}): {why}{again}")
 
     # ------------------------------------------------------------ helpers
     def _prune(self):
