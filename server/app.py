@@ -197,14 +197,14 @@ def forget_gone(now=None):
             log(f"[{bid}] deleted-bot check failed:", traceback.format_exc(limit=2))
 
 
-def start_telegram_bot(bot_id):
-    """Restore the bot's state, load its relay and point its webhook here. Idempotent."""
+def start_telegram_bot(bot_id, token=None):
+    """Restore the bot's state, load its relay and point its webhook here. Idempotent. token: already fetched (boot)."""
     bot_id = str(bot_id)
     if bot_id.startswith("wa"): return start_whatsapp_bot(bot_id)
     with _start_lock(bot_id):   # this bot's own lock: its token and snapshot fetches don't hold up other bots
         with _bots_lock:
             if bot_id in BOTS: return BOTS[bot_id]
-        token = LEGACY_TOKEN if bot_id == LEGACY_ID else AUTH.get_bot_token(bot_id)
+        token = token or (LEGACY_TOKEN if bot_id == LEGACY_ID else AUTH.get_bot_token(bot_id))
         if not token: log(f"[{bot_id}] no token (is it managed by our manager bot?); skipped"); return None
         try: d = _bot_dir(bot_id)
         except ValueError as e: log(e); return None
@@ -675,15 +675,24 @@ def boot():
     for bid in {b.strip() for b in os.environ.get("CLOUD_FORGET", "").split(",") if b.strip()}:
         ids.discard(bid); forget_bot(bid, "named in CLOUD_FORGET")
     # Telegram and the database for every bot, BOOT_THREADS at a time (_each): the old server is already handed over
-    deleted = _each(lambda b: not b.startswith("wa") and AUTH.bot_deleted(b), sorted(ids))
-    for bid in sorted(ids):
-        if deleted[bid]: ids.discard(bid); forget_bot(bid)
     t0 = time.time()
-    _each(start_telegram_bot, sorted(ids))
-    log(f"started {len(ids)} bot(s) in {time.time() - t0:.1f}s")
+    gone = [b for b, deleted in _each(_boot_bot, sorted(ids)).items() if deleted]
+    for bid in gone: forget_bot(bid)
+    log(f"started {len(ids) - len(gone)} bot(s) in {time.time() - t0:.1f}s")
     persist.start()
     threading.Thread(target=_gone_loop, daemon=True).start()
     threading.Thread(target=_events_loop, daemon=True).start()
+
+
+def _boot_bot(bot_id):
+    """One bot at boot, with one token call: True when its owner deleted it in Telegram (boot forgets it), else it's
+    started (its webhook up; the rest of its setup runs on after, see TelegramBot.start)."""
+    token = None
+    if not bot_id.startswith("wa") and bot_id != LEGACY_ID:
+        token, deleted = AUTH.managed_token(bot_id)
+        if deleted: return True
+    start_telegram_bot(bot_id, token)
+    return False
 
 
 def _events_loop():

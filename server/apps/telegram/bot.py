@@ -45,6 +45,7 @@ class TelegramBot(Bot):
         self._menu_avatars = None   # whether the command menu last sent offered /newavatar (_refresh_menu)
         self._menu_retry = None   # the thread of the loop's last menu retry (_housekeeping): one at a time
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
+        self.setup_done = None   # start()'s thread for the setup after the webhook (_finish_start)
         super().__init__(bot_id, state_dir, log)
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
@@ -69,10 +70,19 @@ class TelegramBot(Bot):
         r = R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
                             allowed_updates="[]")
         self.log("started @", self.username, "setWebhook:", r.get("ok"), r.get("description", ""))
-        self._privacy_off()
-        self._refresh_menu(force=True); R.share.ensure_profile()
+        # the rest on its own thread: a deploy's server listens only once every bot has started, and until then the old
+        # one answers 503. The menus alone are a call per owner per group.
+        self.setup_done = threading.Thread(target=self._finish_start, daemon=True); self.setup_done.start()
         threading.Thread(target=self._joins_loop, daemon=True).start()
         threading.Thread(target=self._watchdog_loop, daemon=True).start()
+
+    def _finish_start(self):
+        """What start() leaves for after the webhook is up: group settings, the command menus and the bot's profile."""
+        try:
+            self._privacy_off()
+            self._refresh_menu(force=True); self.R.share.ensure_profile()
+        except Exception:
+            self.log("setup after start failed:", traceback.format_exc(limit=2))
 
     def _own_by_creator(self):
         """A bot we created for someone is theirs from the start: no claim step, so their first DM (the /start Telegram
