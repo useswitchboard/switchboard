@@ -66,21 +66,10 @@ class Demo:
                 {**PRIVATE, **headers})
 
     def get(self, h, path, query):
-        if path.startswith("/diagnostics/"):
-            if self.public != "https://switchboard-hedi-test.onrender.com" or os.getenv("CLOUD_DEMO_DIAGNOSTICS") != "1":
-                return h._send(404)
-            if path == "/diagnostics/c":
-                return h._send(200, b"# Orchard\n\nThree pears are on the kitchen table.\n",
-                               "text/markdown; charset=utf-8", PRIVATE)
-        if path in ("/test-setup.md", "/diagnostics/a", "/diagnostics/b"):
+        if path == "/test-setup.md":
             guide = Path(__file__).with_name("test-setup.md").read_text(encoding="utf-8")
             text = guide.replace("{{PUBLIC}}", self.public).replace("{{CHAT}}", self.target)
-            if path == "/diagnostics/a":
-                return h._send(200, text.encode(), "text/plain; charset=utf-8", PRIVATE)
-            if path == "/diagnostics/b":
-                page = '<!doctype html><meta charset="utf-8"><title>Switchboard Test</title><pre>' + html.escape(text) + '</pre>'
-                return h._send(200, page.encode(), "text/html; charset=utf-8", PRIVATE)
-            return h._send(200, text.encode(), "text/markdown; charset=utf-8", PRIVATE)
+            return h._send(200, text.encode(), "text/plain; charset=utf-8", PRIVATE)
         if path == "/review":
             if not self.session(h):
                 return self.page(h, '<form method="post" action="/review">' + LOGIN + '<button>Sign in</button></form>')

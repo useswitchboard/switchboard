@@ -753,7 +753,7 @@ class H(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if HANDED_OVER.is_set() and path != "/healthz":   # handed over: see hand_over
             return self._send(503, b'{"error":"restarting"}', extra={"Retry-After": "5"})
-        if DEMO and (path in ("/review", "/test-setup.md", "/review/authorize", "/authorize") or path.startswith("/diagnostics/")):
+        if DEMO and path in ("/review", "/test-setup.md", "/review/authorize", "/authorize"):
             if DEMO.get(self, path, query) is not False: return
         if path in ("/claude", "/duet"):   # the Switchboard Chat plugin in Claude's or Claude Duet's directory (the setup
             # links here, so the listing's address can change without changing the setup page). The listing connects to the
@@ -775,7 +775,8 @@ class H(BaseHTTPRequestHandler):
             text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
                 "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC)
             analytics.setup_fetched(self.headers, query, "short")
-            return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
+            mime = "text/plain" if DEMO else "text/markdown"
+            return self._send(200, text.encode(), mime + "; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other
             # agents reading /setup.md never take Muse's script and hooks for steps of their own)
             text = "# Switchboard setup for Muse (Meta's agent)\n\n" + muse_prompt()
