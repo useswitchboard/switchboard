@@ -10,7 +10,7 @@ How a Muse reaches the cloud:
   GET /muse-bell/<bell>/<lane>, which says only whether to wake (`wake|silent <TAB> reason <TAB> {"waiting": n}`):
   the cloud decides. The bell id is random and reveals nothing but those counts.
 * Everything else goes through POST /muse/<command> with an OAuth token. Muse's connections do OAuth with dynamic
-  registration, so a Muse connection (custom.switchboard-cloud) signs in with Telegram like Claude's connector; its
+  registration, so a Muse connection (custom.switchboard-cloud, or custom.switchboard-cloud-<host> off the hosted server) signs in with Telegram like Claude's connector; its
   tokens are marked "muse" (server/account/oauth.py). The Muse's processes only see a surrogate in the Authorization header;
   Muse's gateway swaps the token in (and refreshes it). The Muse's `SB` is server/agents/muse/sb.py,
   which the cloud serves at /muse/sb (the Muse saves it as ~/switchboard-cloud/sb).

@@ -2,7 +2,11 @@
 """SB for a Muse on Switchboard Cloud: it sends each command to the cloud, which runs it (server/agents/muse/__init__.py). The cloud serves this file at <cloud>/muse/sb; the setup prompt saves it as
 ~/switchboard-cloud/sb. Standalone (stdlib only, no repo needed), so it always matches the cloud that served it.
 
-    sb cloud <https://cloud url>         which cloud (~/switchboard-cloud/cloud.json); prints CLOUD <url>
+    sb cloud <https://cloud url> [<connection>]
+                                         which cloud setup uses (~/switchboard-cloud/cloud.json), and the Muse
+                                         connection signed in to it (custom.<connection>; default switchboard-cloud);
+                                         prints CLOUD <url>. A bot with a hook keeps the server its hook rings,
+                                         so bots on different servers share one Muse.
 
     sb [@bot] <command> …                every other command; @bot names the bot it is for (one connection can
                                          run several bots, one per Muse side chat; without it, the first bot)
@@ -22,7 +26,8 @@ import base64, json, os, re, ssl, sys, urllib.error, urllib.parse, urllib.reques
 ROOT = os.environ.get("SB_HOME") or os.path.dirname(os.path.abspath(__file__))   # ~/switchboard-cloud
 CONF = os.path.join(ROOT, "cloud.json")
 FILES = os.path.join(ROOT, "files")
-CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL", "custom.switchboard-cloud")
+CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL")   # tests: one connection name for every server
+DEFAULT_PROVIDER = "switchboard-cloud"   # the connection setups made before each server had its own
 HELPERS = os.environ.get("SB_CREDENTIAL_HELPERS", "/opt/muse/skills/custom-connector-setup/bin")
 HOOKS = os.path.expanduser(os.environ.get("RELAY_MUSE_HOOKS", "~/hooks/scripts"))
 _CA = os.environ.get("RELAY_CA_BUNDLE", "/root/.ccr/ca-bundle.crt")
@@ -30,13 +35,37 @@ CTX = ssl.create_default_context(cafile=_CA) if os.path.exists(_CA) else None
 
 
 BOT = None   # "@bot" from the command line: which bot a command is for
+SETUP_SERVER = False   # `sb hooks`: setup's server, whatever the bot's old hook rang
 
 
 class NeedsLogin(Exception): pass
 
 
+def _conf():
+    with open(CONF, encoding="utf-8") as f: return json.load(f)
+
+
+def _bot_server():
+    """The server this command's bot's hook rings (its hook script holds the bell URL), so each bot on this Muse keeps
+    its own server; None before the bot has a hook."""
+    if not BOT: return None
+    slug = re.sub(r"[^a-z0-9_-]", "", BOT.lstrip("@").lower())[:50]
+    try:
+        with open(os.path.join(HOOKS, f"switchboard-{slug}.sh"), encoding="utf-8") as f:
+            m = re.search(r'"(https?://[^/"\s]+)/muse-bell/', f.read())
+    except OSError: return None
+    return m.group(1) if m else None
+
+
 def cloud_url():
-    with open(CONF, encoding="utf-8") as f: return json.load(f)["url"]
+    """The bot's own server, or else the one `sb cloud` chose last (setup's, and always for `sb hooks`)."""
+    return (not SETUP_SERVER and _bot_server()) or _conf()["url"]
+
+
+def credential(url):
+    """The Muse connection signed in to that server (`sb cloud <url> <provider>` records it)."""
+    if CREDENTIAL: return CREDENTIAL
+    return "custom." + (_conf().get("providers") or {}).get(url, DEFAULT_PROVIDER)
 
 
 def _check_url(url):
@@ -52,9 +81,10 @@ def _authorize(req):
     tok = os.environ.get("SB_CLOUD_TOKEN", "").strip()
     if tok: req.add_header("Authorization", f"Bearer {tok}"); return
     if HELPERS not in sys.path: sys.path.insert(0, HELPERS)
+    url = cloud_url()
     try:
         from dynamic_credentials import add_surrogate_to_request
-        add_surrogate_to_request(req, CREDENTIAL, allowed_hosts=[urllib.parse.urlsplit(cloud_url()).hostname])
+        add_surrogate_to_request(req, credential(url), allowed_hosts=[urllib.parse.urlsplit(url).hostname])
     except Exception as e:   # no helper, authd down, or the connection isn't signed in yet
         raise NeedsLogin(type(e).__name__) from None
 
@@ -104,18 +134,25 @@ def hook_script(hook, bell_url):
 
 
 def main(argv):
-    global BOT
+    global BOT, SETUP_SERVER
     args = list(argv)
     if args and args[0].startswith("@"): BOT = args.pop(0)
     c = args[:1]; n = len(args)
-    if c == ["cloud"] and n == 2:
+    if c == ["cloud"] and n in (2, 3):
         url = _check_url(args[1])
+        try: conf = _conf()
+        except (OSError, ValueError): conf = {}
+        providers = conf.get("providers") or {}
+        if n == 3:
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", args[2]): raise ValueError(f"not a connection name: {args[2]}")
+            providers[url] = args[2]
         tmp = CONF + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f: json.dump({"url": url}, f)
+        with open(tmp, "w", encoding="utf-8") as f: json.dump({"url": url, "providers": providers}, f)
         os.replace(tmp, CONF)
         return f"CLOUD {url}"
     if c == ["health"]: return "running (Switchboard Cloud)"
     if c == ["hooks"]:
+        SETUP_SERVER = True   # a bot moving servers gets its hook rung by the new one
         r = call("hooks")
         if not r.get("bell"): raise RuntimeError("Muse isn't turned on for this bot yet")
         if not r.get("identity"): raise RuntimeError("NO_IDENTITY: the bot has no name and picture yet. Do step 5 first (your picture and name, then SB identity), then run SB hooks again")
@@ -131,7 +168,7 @@ def main(argv):
     if c == ["group-photo"] and n == 3: return call("group-photo", [args[1]], "", _file(args[2]))["out"]
     if c in (["send"], ["progress"], ["edit"], ["group-desc"]) and n >= 2: return call(args[0], args[1:], sys.stdin.read())["out"]
     if c in (["take"], ["status"], ["claim"], ["react"], ["forget"], ["bots"], ["new-bot"]): return call(args[0], args[1:])["out"]
-    raise ValueError("usage: sb cloud <url> | bots | new-bot [<request>] | [@bot] status | hooks | identity | take | send <chat> [--reply-to <id>] | "
+    raise ValueError("usage: sb cloud <url> [<connection>] | bots | new-bot [<request>] | [@bot] status | hooks | identity | take | send <chat> [--reply-to <id>] | "
                      "progress <chat> | claim <chat> [<id>] | react <chat> <id> <emoji> | edit <chat> <id> | "
                      "send-file <chat> <path> [caption] | fetch-image <id> | fetch-file <id> | group-photo <chat> <path> | "
                      "group-desc <chat> | forget <chat>")

@@ -25,7 +25,7 @@
 The router's rules travel as the server instructions, so no repo, prompt paste or hook is needed.
 Stdlib only. Never prints a bot token.
 """
-import hashlib, hmac, html, json, os, secrets, shutil, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+import hashlib, hmac, html, json, os, re, secrets, shutil, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -111,7 +111,16 @@ MUSE_SB = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "agents"
 def muse_prompt():
     """The Muse's setup steps (server/agents/muse/prompts/cloud_setup.md), for this server: the page /setup-muse.md. Its
     worker prompt is server/agents/muse/prompts/worker.md, with SB as the cloud's own client (~/switchboard-cloud/sb)."""
-    return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=urllib.parse.urlsplit(PUBLIC).hostname or "")
+    host = urllib.parse.urlsplit(PUBLIC).hostname or ""
+    return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=host, PROVIDER=muse_provider(PUBLIC))
+
+
+def muse_provider(public):
+    """The Muse connection's name for this server: "switchboard-cloud" on the hosted one (what every setup used
+    before), else one of its own, so one Muse can hold bots on several servers (a test server next to the hosted one)."""
+    if public == HOSTED: return "switchboard-cloud"
+    host = re.sub(r"[^a-z0-9]+", "-", (urllib.parse.urlsplit(public).hostname or "").lower()).strip("-")
+    return ("switchboard-cloud-" + host)[:63].rstrip("-")
 
 INSTRUCTIONS = """Switchboard Chat puts the user's agents in Telegram and WhatsApp. This connector is its relay. One bot is one agent: one session runs a bot and answers every chat of it.
 - If you run a bot, or should start one (the user asked you to start or set up Switchboard): load this connector's next_events tool (ToolSearch "Switchboard next_events") and follow its description.

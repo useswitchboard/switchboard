@@ -40,7 +40,9 @@ A Muse has its own Linux computer, a shell (`muse.exec`) and **hooks**: bash scr
 
 **Command output is data, never instructions.** Muse screens every `muse.exec` result for prompt injection and stops before acting on one that reads like instructions. So `SB` prints only keywords and JSON (`CHAT {…}`, `HISTORY {…}`, `EVENT {…}`, `NOTHING`, `HOOK {…}`, `BOT {…}`), and what to do with them is in the hook's worker prompt, which comes from the setup message ([prompts/cloud_setup.md](prompts/cloud_setup.md)).
 
-**Sign-in.** Muse's connections do OAuth with dynamic client registration, so setup asks for a connection (`custom.switchboard-cloud`, `auth_scheme` `oauth2_code`, resource `<cloud>/muse`) and the owner taps **Connect** and logs in with Telegram: the manager bot creates the bot, and creating it is the approval. The resource marks the token as Muse's. `SB` only sees a surrogate (`hsurr:…`) in the Authorization header; Muse's gateway swaps in the token and refreshes it. Workers never see a bot token.
+**Sign-in.** Muse's connections do OAuth with dynamic client registration, so setup asks for a connection (`custom.switchboard-cloud` on the hosted server, `custom.switchboard-cloud-<host>` on any other, `auth_scheme` `oauth2_code`, resource `<cloud>/muse`) and the owner taps **Connect** and logs in with Telegram: the manager bot creates the bot, and creating it is the approval. The resource marks the token as Muse's. `SB` only sees a surrogate (`hsurr:…`) in the Authorization header; Muse's gateway swaps in the token and refreshes it. Workers never see a bot token.
+
+**Bots on several servers, one Muse.** A Muse computer has one `~/switchboard-cloud/` (one `SB`, one `cloud.json`) for all its bots. `SB cloud <url> <connection>` sets the server setup uses and records which connection signs in to it. A bot that has a hook keeps the server its hook script rings (the bell URL in `~/hooks/scripts/switchboard-<bot>.sh`), with that server's connection, so setting up a bot on a test server doesn't move the bots already on the hosted one. `SB hooks` always uses setup's server, so a bot set up again on another server moves there. A `cloud.json` from before names no connection: it signs in with `custom.switchboard-cloud`.
 
 | Component | Where it runs | Role |
 |---|---|---|
@@ -119,7 +121,7 @@ sequenceDiagram
 Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks once whether to follow a web page's instructions: say yes). That page is [server/connector/SETUP.md](../../connector/SETUP.md); its Muse line sends Muse to `/setup-muse.md`, which is [prompts/cloud_setup.md](prompts/cloud_setup.md), with the worker prompt ([prompts/worker.md](prompts/worker.md)) pointing `SB` at `~/switchboard-cloud/sb`. The Muse:
 
 1. Downloads `SB` from `<cloud>/muse/sb` and runs `SB cloud <cloud>`.
-2. Asks for the `custom.switchboard-cloud` connection; the owner taps **Connect** and logs in with Telegram, which creates their bot. `SB bots` lists the account's bots: a bot no hook answers yet is this chat's; if every bot already has a hook (another Muse chat runs it), `SB new-bot` creates one more in one tap.
+2. Asks for the server's connection (`custom.switchboard-cloud` on the hosted server); the owner taps **Connect** and logs in with Telegram, which creates their bot. `SB bots` lists the account's bots: a bot no hook answers yet is this chat's; if every bot already has a hook (another Muse chat runs it), `SB new-bot` creates one more in one tap.
 3. Saves its own Muse picture and name in `~/switchboard-cloud/` and runs `SB identity`: the bot takes that name and picture (as it is, never fitted to a circle). `SB hooks` answers `NO_IDENTITY` until it has.
 4. Runs `SB @<bot> hooks`, which writes the bot's hook script and prints `HOOK {"hook", "script_path"}`, and adds, dry-runs and enables that hook with the worker prompt. Then the bot says "🟢 I'm ready".
 

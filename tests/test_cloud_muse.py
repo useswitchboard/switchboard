@@ -3,6 +3,7 @@
 mode: hooks that ask the bell, take, send, files, status.
 Uses the fake Telegram API from test_cloud.py; never a real token."""
 import base64, hashlib, json, os, secrets, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+import unittest.mock
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
 
@@ -104,7 +105,9 @@ class TestCloudMuse(unittest.TestCase):
         self.assertIn("**Muse** (Meta's agent): no connector. Fetch https://cloud.test/setup-muse.md and follow it.", setup)
         for muse_only in ("curl", "hooks.add", "You are my Muse", "Their own words"): self.assertNotIn(muse_only, setup)
         prompt = urllib.request.urlopen(f"{base}/setup-muse.md").read().decode()
-        self.assertIn("SB cloud https://cloud.test", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
+        self.assertIn("SB cloud https://cloud.test switchboard-cloud-cloud-test .", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
+        self.assertIn('request_api_access with provider "switchboard-cloud-cloud-test"', prompt)   # a server of its own: its own connection
+        self.assertEqual(app.muse_provider(app.HOSTED), "switchboard-cloud")   # the hosted one keeps the name every setup used
         self.assertTrue(prompt.rstrip().endswith("SB group-desc <chat_id>  with the text as stdin, then send the group one line: the new description is set, or the error."))   # the worker prompt runs "to the end of this message"
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{base}{gone}")
@@ -241,6 +244,27 @@ class TestCloudMuse(unittest.TestCase):
         self.assertIn('"late"', sb("@bot3001", "take")[1])
         self.assertIs(t.R.events.EMIT_SINK, t.muse.P.deliver)
         srv.shutdown(); tg.shutdown()
+
+
+class TestServerPerBot(unittest.TestCase):
+    """One Muse computer, bots on different servers: each bot's commands go to the server its hook rings, signed in
+    with that server's connection; setup (and `sb hooks`) uses the server `sb cloud` chose last."""
+    def test_each_bot_keeps_its_server(self):
+        import importlib.util
+        with tempfile.TemporaryDirectory() as home, unittest.mock.patch.dict(os.environ, {"SB_HOME": home, "RELAY_MUSE_HOOKS": os.path.join(home, "hooks")}):
+            os.environ.pop("SB_CLOUD_CREDENTIAL", None)
+            spec = importlib.util.spec_from_file_location("sb_per_bot", CLI); sb = importlib.util.module_from_spec(spec); spec.loader.exec_module(sb)
+            json.dump({"url": "https://a.example"}, open(os.path.join(home, "cloud.json"), "w"))   # a setup from before
+            sb.BOT = "@bot_a"
+            self.assertEqual((sb.cloud_url(), sb.credential("https://a.example")), ("https://a.example", "custom.switchboard-cloud"))
+            sb.hook_script("switchboard-bot_a", "https://a.example/muse-bell/b1/l1")
+            sb.BOT = None; self.assertEqual(sb.main(["cloud", "https://b.example", "switchboard-cloud-b-example"]), "CLOUD https://b.example")
+            sb.BOT = "@Bot_A"; self.assertEqual(sb.cloud_url(), "https://a.example")   # its hook still rings a
+            self.assertEqual(sb.credential(sb.cloud_url()), "custom.switchboard-cloud")
+            sb.BOT = "@bot_b"; self.assertEqual(sb.cloud_url(), "https://b.example")   # no hook yet: setup's server
+            self.assertEqual(sb.credential(sb.cloud_url()), "custom.switchboard-cloud-b-example")
+            sb.BOT = "@bot_a"; sb.SETUP_SERVER = True; self.assertEqual(sb.cloud_url(), "https://b.example")   # sb hooks: setup's server
+            with self.assertRaises(ValueError): sb.main(["cloud", "https://c.example", "Bad Name"])
 
 
 if __name__ == "__main__":
