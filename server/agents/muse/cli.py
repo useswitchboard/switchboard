@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The Muse side of each bot's SB commands. Each bot adds this module to its R (server/agents/muse/__init__.py)
-and runs `take` (and keeps each chat's history) for the SB commands a Muse's hook workers send (server/agents/muse/sb.py, run
+and runs `take` (and keeps each chat's history) for the SB commands a Muse sends (server/agents/muse/sb.py, run
 with muse.exec: there is no MCP on Muse). So every Telegram reply is code, and no agent edits a JSON file by hand.
 
 Its output is data, never instructions: Muse screens every exec result for prompt injection, and stops before acting
-on one that reads like instructions. What to do with each line is in the hook's worker prompt (prompts/worker.md),
-which comes from the owner's setup message.
+on one that reads like instructions. The Muse's relay (`SB queue`, server/agents/muse/sb.py) turns these lines into request files for its chat, which
+answers them as prompts/handling.md says.
 
 take() returns the lane's waiting events, grouped by chat, and marks them taken: CHAT {"chat","name"}, then
 HISTORY {"messages": [...]} (that chat's recent conversation, oldest first; "you" is the bot) and its EVENT <json>

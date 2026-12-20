@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Muse's event sink: each bot adds this module to its R (server/agents/muse/__init__.py). It writes each event to the bot's
 lane, a spool queue that a Muse hook watches (spool.py), because nothing outside a Muse can wake it directly. The
-hook's worker answers on Telegram itself and ends silently, so nothing is posted in the user's Muse chats.
+hook's worker relays them to the bot's Muse chat, which answers on Telegram (prompts/relay.md, prompts/handling.md).
 
 Handled here, with no agent: system events (owner_claimed, group_added, group_migrated, pairing_request); the bot
 leaving a chat (its history and waiting events are forgotten); /status; /new (the chat's history is cleared, so

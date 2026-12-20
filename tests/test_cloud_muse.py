@@ -105,12 +105,13 @@ class TestCloudMuse(unittest.TestCase):
         for muse_only in ("curl", "hooks.add", "You are my Muse", "Their own words"): self.assertNotIn(muse_only, setup)
         prompt = urllib.request.urlopen(f"{base}/setup-muse.md").read().decode()
         self.assertIn("SB cloud https://cloud.test", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
-        self.assertTrue(prompt.rstrip().endswith("SB group-desc <chat_id>  with the text as stdin, then send the group one line: the new description is set, or the error."))   # the worker prompt runs "to the end of this message"
+        self.assertTrue(prompt.rstrip().endswith("don't post here about Telegram messages, unless one needs me here."))
+        self.assertIn("never the older one where the hook's worker answers Telegram itself", prompt)   # so nobody reverts it
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{base}{gone}")
-        self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertIn("You are my Muse", prompt); self.assertNotIn("{{", setup + prompt)
-        self.assertIn("SB means  ~/switchboard-cloud/sb BOT", prompt); self.assertIn("1. Run  SB take . It prints", prompt); self.assertNotIn("~/switchboard/cloud/muse/sb", prompt)
-        self.assertNotIn("POLLER DOWN", prompt); self.assertIn("   - NOTHING: you're done.", prompt)
+        self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertNotIn("{{", setup + prompt)
+        self.assertIn("From here on, SB means  ~/switchboard-cloud/sb BOT", prompt); self.assertNotIn("~/switchboard/cloud/muse/sb", prompt)
+        self.assertNotIn("POLLER DOWN", prompt); self.assertIn("switchboard-telegram-requests-<bot>", prompt)
         self.assertEqual(urllib.request.urlopen(f"{base}/muse/sb").read(), open(CLI, "rb").read())
 
         sb_env = dict(env, SB_HOME=home, SB_CLOUD_TOKEN=key, RELAY_MUSE_HOOKS=hooks)
@@ -149,12 +150,21 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(tg.by("3001", "setMyName")[names:][-1]["name"], "Nova")
         self.assertEqual(len(tg.by("3001", "setMyProfilePhoto")), photos + 1)   # its own picture, uploaded
 
-        # hooks: one per bot, named after it, asking the bell about the bot's one lane; the stub holds no key
+        # hooks: two per bot, named after it: the relay, asking the bell about the bot's one lane (the stub holds no key),
+        # and the fallback, which watches the bot's pending requests. Each comes with its prompt, filled in by the cloud
         code, out, err = sb("@bot3001", "hooks")
         self.assertEqual(code, 0, err)
         lines = [json.loads(l[5:]) for l in out.splitlines()]
-        self.assertEqual([h["hook"] for h in lines], ["switchboard-bot3001"])
+        self.assertEqual([h["hook"] for h in lines], ["switchboard-bot3001", "switchboard-telegram-requests-bot3001"])
         self.assertTrue(lines[0]["script_path"].endswith("/switchboard-bot3001.sh"))
+        req = os.path.join(home, "requests", "bot3001")
+        self.assertEqual(sorted(os.listdir(req)), ["HANDLING.md", "done", "pending", "processing", "prompts"])
+        relay_p, queue_p = (open(h["prompt_path"]).read() for h in lines)
+        self.assertIn("~/switchboard-cloud/sb @bot3001 queue", relay_p); self.assertIn("You answer nothing yourself", relay_p)
+        self.assertIn("~/switchboard-cloud/sb @bot3001 dispatch", queue_p)
+        handling = open(os.path.join(req, "HANDLING.md")).read()
+        self.assertIn("SB means  ~/switchboard-cloud/sb @bot3001", handling); self.assertIn("~/switchboard-cloud/requests/bot3001/pending/", handling)
+        self.assertNotIn("{{", relay_p + queue_p + handling)
         self.assertTrue(t.ready())
         wait_for(lambda: any(m["text"] == "🟢 I'm ready. Muse is listening: say hi!" for m in tg.by("3001", "sendMessage")), "the ready note")
         self.assertFalse(any("is ready" in m["text"] for m in tg.by("1000", "sendMessage")))   # from the bot, not the manager
@@ -167,6 +177,10 @@ class TestCloudMuse(unittest.TestCase):
             return subprocess.run(["bash", lines[0]["script_path"]], capture_output=True, text=True, timeout=30,
                                   env=dict(env, HATCH_HOOK_RUNTIME=runtime, HATCH_HOOK_DRY_RUN=dry)).stdout.strip()
         self.assertEqual(hook(), 'SILENT nothing new {"waiting": 0}')
+        def qhook():
+            return subprocess.run(["bash", lines[1]["script_path"]], capture_output=True, text=True, timeout=30,
+                                  env=dict(env, HATCH_HOOK_RUNTIME=runtime)).stdout.strip()
+        self.assertEqual(qhook(), 'SILENT nothing stale {"waiting": 0}')
 
         # Ann DMs the bot: she already owns it (its creator), so /start is only the help text (no wake); "hello" goes to her chat's lane and the bell rings once
         hh = {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"}
@@ -211,6 +225,33 @@ class TestCloudMuse(unittest.TestCase):
         self.assertTrue(out.startswith("sent"), (out, err))
         sent = [p for p in tg.by("3001", "reply") + tg.by("3001", "sendMessage") if p.get("chat_id") == "-100555" and "reply_parameters" in p]
         self.assertEqual(json.loads(sent[-1]["reply_parameters"])["message_id"], 41)
+
+        # the relay: SB queue takes the new events into one request file per target and prints the summary that wakes
+        # the Muse chat; a message already handed over is never written twice
+        gu["update_id"], gu["message"]["message_id"], gu["message"]["text"] = 9, 42, "@bot3001 check Search Console"
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(gu).encode(), hh)
+        code, out, err = sb("@bot3001", "queue")
+        self.assertEqual(code, 0, err)
+        first = out.splitlines()[0]
+        self.assertTrue(first.startswith("TELEGRAM REQUESTS WAITING: process the pending request file(s) "), out)
+        self.assertIn(f"in {home}/requests/bot3001/pending/ now, as {home}/requests/bot3001/HANDLING.md says, reply on Telegram", first)   # ~/switchboard-cloud/… on a Muse
+        self.assertIn("- -100555 (Team): Ann: @bot3001 check Search Console", out)
+        files = os.listdir(os.path.join(req, "pending")); self.assertEqual(len(files), 1)
+        r = json.load(open(os.path.join(req, "pending", files[0])))
+        self.assertEqual((r["target"], r["chat"]["name"], r["events"][0]["message_id"], r["events"][0]["text"]), ("-100555", "Team", 42, "@bot3001 check Search Console"))
+        self.assertTrue(r["history"]); self.assertIn("created_at", r)
+        self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
+        t.muse.S.put(t.muse.S.LANE, {"event": dict(r["events"][0])})   # the same message again (a retried take)
+        self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
+        self.assertEqual(len(os.listdir(os.path.join(req, "pending"))), 1)
+        # the fallback wakes only once a request has waited over a minute, and dispatch hands it over
+        self.assertEqual(qhook(), 'SILENT nothing stale {"waiting": 1}')
+        f = os.path.join(req, "pending", files[0]); os.utime(f, (time.time() - 120, time.time() - 120))
+        self.assertEqual(qhook(), 'WAKE stale requests {"waiting": 1, "stale": 1}')
+        code, out, err = sb("@bot3001", "dispatch")
+        self.assertTrue(out.startswith(f"TELEGRAM REQUESTS WAITING: process the processing request file(s) {files[0]} in "), (out, err))
+        self.assertEqual(os.listdir(os.path.join(req, "processing")), files)
+        self.assertEqual(qhook(), 'SILENT nothing stale {"waiting": 0}'); self.assertEqual(sb("@bot3001", "dispatch")[1], "NOTHING")
         self.assertEqual(sb("bots")[1], 'BOT {"bot": "@bot3001", "state": "live", "session": "Muse", "connected": true}')
 
         # another Muse chat gets a bot of its own, in one tap: no sign-in again
