@@ -43,6 +43,7 @@ ASK_COOLDOWN = 3600   # after a Decline, the same account can't ask that sign-in
 MAX_ASKS = 3          # approval requests open at once per sign-in: a leaked link can't flood its owner
 CLIENT_UNUSED_TTL = 3600   # an app that got no token this long after registering is dropped
 MAX_UNUSED_CLIENTS = int(os.environ.get("CLOUD_MAX_UNUSED_CLIENTS", "1000"))   # apps waiting for their first sign-in
+REFUSED_GONE_LOG_S = 86400   # a refused refresh from an app with no sign-in left is logged once a day
 MAX_REDIRECT_URIS, MAX_URI_LEN = 5, 512
 MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waiting at once (kept in memory for LOGIN_TTL)
 MAX_STATE_LEN = 1024
@@ -1528,15 +1529,18 @@ class OAuth:
     def _refused(self, client_id, t, why, gone=False):
         """Log a refused refresh, once a minute per client and reason: a client that keeps retrying a dead token is
         told apart (by its app) without a line every few seconds. `gone`: the app has no sign-in left, and was told
-        invalid_client."""
-        now, k = time.time(), (client_id, why)
+        invalid_client; some apps (Muse) retry such a token forever whatever they're told, so that is logged once a
+        day."""
+        now, k, every = time.time(), (client_id, why), REFUSED_GONE_LOG_S if gone else 60
         last = self.refused.setdefault(k, [0, 0])
         last[1] += 1
-        if now - last[0] < 60: return
-        again = f", {last[1]} refusals in {now - last[0]:.0f}s" if last[0] and last[1] > 1 else ""
+        if now - last[0] < every: return
+        took = now - last[0]
+        again = (f", {last[1]} refusals in " + (f"{took / 3600:.0f}h" if took >= 3600 else f"{took:.0f}s")
+                 if last[0] and last[1] > 1 else "")
         self.refused[k] = [now, 0]
-        if len(self.refused) > 1000:   # a client that went quiet: forgotten after an hour
-            self.refused = {key: v for key, v in self.refused.items() if now - v[0] < 3600}
+        if len(self.refused) > 1000:   # a client that went quiet: forgotten after a day
+            self.refused = {key: v for key, v in self.refused.items() if now - v[0] < REFUSED_GONE_LOG_S}
         self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}; {self._client(client_id)}): {why}"
                  f"{'; the app has no sign-in left (invalid_client)' if gone else ''}{again}")
 

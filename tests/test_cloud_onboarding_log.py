@@ -197,14 +197,15 @@ class TestOnboardingLog(MC.TestManagedBotChanges):
         """A client retrying a dead refresh token: its line names the app (agent, registered name, id start), never
         the token, and comes once a minute with how many refusals it stands for."""
         cid = self.register("Some App")
+        self.app.AUTH._issue(cid, "111")   # the app still has a sign-in: the dead token alone is refused
         dead = secrets.token_urlsafe(32)
         why = "no such token (wrong, already rotated, or expired a while ago)"
-        line = f"oauth: refresh refused (?; claude, app 'Some App', client {cid[:8]}): {why}; the app has no sign-in left (invalid_client)"
+        line = f"oauth: refresh refused (?; claude, app 'Some App', client {cid[:8]}): {why}"
         self.logs.clear()
-        for _ in range(3): self.assertEqual(self.refresh(dead, cid), (401, "invalid_client"))
+        for _ in range(3): self.assertEqual(self.refresh(dead, cid), (400, "invalid_grant"))
         self.assertEqual(self.oauth(), [line])   # three refusals, one line
         self.app.AUTH.refused[(cid, why)][0] -= 61   # a minute on
-        self.assertEqual(self.refresh(dead, cid), (401, "invalid_client"))
+        self.assertEqual(self.refresh(dead, cid), (400, "invalid_grant"))
         self.assertEqual(len(self.oauth()), 2)
         self.assertRegex(self.oauth()[1], rf"^{re.escape(line)}, 3 refusals in 6\ds$")
         self.assertEqual(self.refresh(dead, "not-registered"), (401, "invalid_client"))
@@ -212,6 +213,27 @@ class TestOnboardingLog(MC.TestManagedBotChanges):
         self.assertEqual(self.oauth()[2:], [f"oauth: refresh refused (?; unregistered client not-regi): {why}; the app has no sign-in left (invalid_client)",
                                             f"oauth: refresh refused (?; no client_id): {why}"])
         self.assertFalse([l for l in self.logs if dead in l])
+
+    def test_an_app_with_no_sign_in_left_is_logged_once_a_day(self):
+        """An app with no sign-in left may retry forever whatever it's told (Muse does): one line a day, with the
+        count. Another reason from the same app is still logged at once."""
+        A = self.app.AUTH
+        cid = self.register("Gone App")
+        dead = secrets.token_urlsafe(32)
+        why = "no such token (wrong, already rotated, or expired a while ago)"
+        line = f"oauth: refresh refused (?; claude, app 'Gone App', client {cid[:8]}): {why}; the app has no sign-in left (invalid_client)"
+        self.logs.clear()
+        for _ in range(3): self.assertEqual(self.refresh(dead, cid), (401, "invalid_client"))
+        A.refused[(cid, why)][0] -= 3600   # an hour on: still the one line
+        self.assertEqual(self.refresh(dead, cid), (401, "invalid_client"))
+        self.assertEqual(self.oauth(), [line])
+        A.refused[(cid, why)][0] -= 86400 - 3600 + 1   # a day on
+        self.assertEqual(self.refresh(dead, cid), (401, "invalid_client"))
+        self.assertEqual(self.oauth(), [line, f"{line}, 4 refusals in 24h"])
+        other = A._issue(self.register("Other App"), "333")["refresh_token"]   # a live token, sent with this app's id
+        self.assertEqual(self.refresh(other, cid), (401, "invalid_client"))
+        self.assertEqual(self.oauth()[2], f"oauth: refresh refused (claude; claude, app 'Gone App', client {cid[:8]}): a different app's client_id; "
+                                          "the app has no sign-in left (invalid_client)")
 
     def test_an_app_with_no_sign_in_left_is_told_its_client_is_done(self):
         """While an app still has a sign-in, a dead token of it is invalid_grant (sign in again); once its last sign-in
