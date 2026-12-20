@@ -197,14 +197,18 @@ class OAuth:
             if bot_id in (g.get("bots") or []): return AGENTS.get(g.get("platform"))
         return None
 
-    def get_bot_token(self, bot_id):
+    def managed_token(self, bot_id):
+        """(token or None, deleted), from one getManagedBotToken. deleted only when Telegram says the bot no longer
+        exists (its owner deleted it): other errors are not proof."""
         r = self._tg("getManagedBotToken", user_id=bot_id)
-        return r.get("result") if r.get("ok") else None
+        if r.get("ok"): return r.get("result"), False
+        return None, "deactivated" in str(r.get("description", "")).lower()
+
+    def get_bot_token(self, bot_id):
+        return self.managed_token(bot_id)[0]
 
     def bot_deleted(self, bot_id):
-        """True only when Telegram says the bot no longer exists (its owner deleted it). Other errors are not proof."""
-        r = self._tg("getManagedBotToken", user_id=bot_id)
-        return not r.get("ok") and "deactivated" in str(r.get("description", "")).lower()
+        return self.managed_token(bot_id)[1]
 
     def forget_bot(self, bot_id):
         """Drop everything kept for a bot we no longer run: its creator, and every token and sign-in bound to it."""
