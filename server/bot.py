@@ -651,6 +651,12 @@ class Bot:
                 and platform != "grokbot":
             out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
         if name in SAVE_NOW: persist.save_now(f"bot:{self.id}")   # routing state: saved before the tool returns
+        if name in TURN_END_TOOLS and platform == "chatgpt" and isinstance(out, str) and self.events_on() \
+                and self._held_answer():
+            # a batch came while the chat worked: its event may not wake a chat that's busy, so say so before the turn ends
+            b = self.handle()
+            out += (f"\nMORE_WAITING: new messages to {b} arrived while you worked. Call next_events with "
+                    f'{{"bot": "{b}"}} now and answer them before you end your turn.')
         return out
 
     def _call_tool(self, name, args, ping, platform):
@@ -824,6 +830,7 @@ class Bot:
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
 
+TURN_END_TOOLS = {"send", "skip"}   # a ChatGPT chat with events hears MORE_WAITING after these (call_tool)
 HIDDEN = {"send_file"}   # it needs files on this server
 # Tools that name a chat: the session may only use them on chats that reached it (server/connector/router.py check_target)
 CHAT_TOOLS = {"send", "edit", "react", "progress", "skip", "claim", "set_group_photo", "set_group_description"}
