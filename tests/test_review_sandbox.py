@@ -1,6 +1,7 @@
 """No real credentials, network services or Telegram clients."""
 import base64
 import hashlib
+import html
 import http.client
 import json
 import os
@@ -131,6 +132,23 @@ class Review(unittest.TestCase):
             self.assertIn(expected, guide)
         for invalid in ("{{", "mcp.useswitchboard.chat", "existing plugin", self.env["REVIEW_PASSWORD"]):
             self.assertNotIn(invalid, guide)
+        self.assertEqual(self.request("/diagnostics/a")[0], 404)
+        with patch.dict(os.environ, CLOUD_DEMO_DIAGNOSTICS="1"):
+            self.assertEqual(self.request("/diagnostics/a")[0], 404)
+            with patch.object(demo, "public", "https://switchboard-hedi-test.onrender.com"):
+                original = self.request("/test-setup.md")[2].decode()
+                for label, kind in (("a", "plain"), ("b", "html"), ("c", "markdown")):
+                    status, headers, raw = self.request("/diagnostics/" + label)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(headers.get_content_type(), "text/" + kind)
+                    if label == "c":
+                        self.assertIn(b"Three pears", raw)
+                        self.assertNotIn(b"Switchboard", raw)
+                    else:
+                        body = raw.decode()
+                        if label == "b":
+                            body = html.unescape(body.split("<pre>")[1].split("</pre>")[0])
+                        self.assertEqual(body, original)
         self.assertNotIn(b"Connect demo", self.request(url + "&demo=1")[2])
         self.assertEqual(self.request("/review", login, Origin="https://wrong.example.org")[0], 403)
         self.assertEqual(self.request(alt, "username=reviewer", Origin=public)[0], 403)

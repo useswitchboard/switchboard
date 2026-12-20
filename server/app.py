@@ -753,7 +753,7 @@ class H(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if HANDED_OVER.is_set() and path != "/healthz":   # handed over: see hand_over
             return self._send(503, b'{"error":"restarting"}', extra={"Retry-After": "5"})
-        if DEMO and path in ("/review", "/test-setup.md", "/review/authorize", "/authorize"):
+        if DEMO and (path in ("/review", "/test-setup.md", "/review/authorize", "/authorize") or path.startswith("/diagnostics/")):
             if DEMO.get(self, path, query) is not False: return
         if path in ("/claude", "/duet"):   # the Switchboard Chat plugin in Claude's or Claude Duet's directory (the setup
             # links here, so the listing's address can change without changing the setup page). The listing connects to the
