@@ -8,7 +8,7 @@ what every app's bot shares). What only Telegram does:
 import json, os, re, secrets, threading, time, traceback
 
 from server import analytics, plugins
-from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, GROK_AVATAR, READY_FILE, Bot, load_relay)
+from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, READY_FILE, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
 
@@ -45,9 +45,11 @@ class TelegramBot(Bot):
         self._menu_avatars = None   # whether the command menu last sent offered /newavatar (_refresh_menu)
         self._menu_retry = None   # the thread of the loop's last menu retry (_housekeeping): one at a time
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
+        self.setup_done = None   # start()'s thread for the setup after the webhook (_finish_start)
         super().__init__(bot_id, state_dir, log)
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
+        self.R.handler.START_NOTE = lambda: DUET_WAKER_NOTE if self.waiting_for_waker() else None   # /start, before Duet's waker
 
     def _load_relay(self, state_dir):
         return load_relay(self.id, self._token, state_dir)
@@ -69,10 +71,19 @@ class TelegramBot(Bot):
         r = R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
                             allowed_updates="[]")
         self.log("started @", self.username, "setWebhook:", r.get("ok"), r.get("description", ""))
-        self._privacy_off()
-        self._refresh_menu(force=True); R.share.ensure_profile()
+        # the rest on its own thread: a deploy's server listens only once every bot has started, and until then the old
+        # one answers 503. The menus alone are a call per owner per group.
+        self.setup_done = threading.Thread(target=self._finish_start, daemon=True); self.setup_done.start()
         threading.Thread(target=self._joins_loop, daemon=True).start()
         threading.Thread(target=self._watchdog_loop, daemon=True).start()
+
+    def _finish_start(self):
+        """What start() leaves for after the webhook is up: group settings, the command menus and the bot's profile."""
+        try:
+            self._privacy_off()
+            self._refresh_menu(force=True); self.R.share.ensure_profile()
+        except Exception:
+            self.log("setup after start failed:", traceback.format_exc(limit=2))
 
     def _own_by_creator(self):
         """A bot we created for someone is theirs from the start: no claim step, so their first DM (the /start Telegram
@@ -284,7 +295,16 @@ class TelegramBot(Bot):
             with self.gen_lock: self.noted.add(creator); self.waiting.add(creator)
             self.log("setting-up note sent"); return
 
+    def waker_note(self):
+        creator = self.creator_fn()
+        for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
+            try:
+                self.R.messenger.call("sendMessage", chat_id=chat, text=DUET_WAKER_NOTE); self.log(f"waker note to {chat}: sent")
+                with self.gen_lock: self.noted.add(chat); self.waiting.add(chat)   # told "I'm ready" once the waker starts
+            except Exception as e: self.log(f"waker note to {chat} failed: {_tg_error(e)}")
+
     def _not_ready_text(self):
+        if self.waiting_for_waker(): return DUET_WAKER_NOTE
         if self.agent == "Grok Bot":
             return "⏳ Grok Bot is setting me up. It takes about a minute: I'll message you here when I'm ready."
         if self.agent == "Muse":
@@ -324,6 +344,9 @@ class TelegramBot(Bot):
             try: self._not_ready_reply(u)
             except Exception: self.log("not-ready reply failed:", traceback.format_exc(limit=2))
             return 200
+        if self.waiting_for_waker() and not ((u.get("message") or {}).get("text") or "").startswith("/"):
+            try: self._not_ready_reply(u)   # once per chat; the message is still taken, for when the waker starts
+            except Exception: self.log("waker note failed:", traceback.format_exc(limit=2))
         if self.reconnecting():
             try: self._reconnecting_note(u)
             except Exception: self.log("reconnecting note failed:", traceback.format_exc(limit=2))

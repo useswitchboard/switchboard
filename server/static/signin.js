@@ -295,8 +295,9 @@
   }
   tick();
 
-  // the /add page (an agent asked for another bot): the same board and cards; once the request needs the code that the
-  // sign-in's existing bot sent its owner, the page asks for it here, and the board lights up once the bot is added.
+  // the /add page (an agent asked for another bot): the same board and cards; once the bot waits for the owner, the page
+  // says so ("ask": their Approve in Telegram) or asks for the code the sign-in's existing bot sent them ("code"), and
+  // the board lights up once the bot is added.
   // The page sets SB = {add, agent, wpage} (wpage: the WhatsApp page that got a key here, when it came from one).
   function addFlow() {
     var G = window.SBGuide, cur = null, input = document.getElementById('c'), tag = document.getElementById('tag'), note = document.getElementById('code-s');
@@ -306,22 +307,26 @@
       if (cur === which) return true;
       if (G) { if (!G.show(which)) return false; }
       else {   // Telegram alone (no cards): just swap what the card says
-        ['code', 'done', 'gone'].forEach(function (id) { document.getElementById(id).hidden = id !== which; });
+        ['ask', 'code', 'done', 'no', 'gone'].forEach(function (id) { document.getElementById(id).hidden = id !== which; });
         var v = document.getElementById(which); document.querySelector('main h1').textContent = v.getAttribute('data-h'); say(v.getAttribute('data-l') || '');
       }
       webHints(false); cur = which;
-      if (which !== 'gone') window.SBCords.settle(tag.hidden ? '/assets/telegram.svg' : '/assets/whatsapp.svg');
+      if (which !== 'gone' && which !== 'no') window.SBCords.settle(tag.hidden ? '/assets/telegram.svg' : '/assets/whatsapp.svg');
       if (which === 'code') setTimeout(function () { input.focus({ preventScroll: true }); }, reduce ? 0 : 700);
       if (which === 'done') power();
-      if (which === 'gone') { unplug(); scene.classList.add('bad'); }
+      if (which === 'gone' || which === 'no') { unplug(); scene.classList.add('bad'); }
       return true;
     }
-    function at(st) { return st === 'done' ? show('done') : st === 'expired' ? show('gone') : st === 'code' ? show('code') && false : false; }
+    function at(st) {   // true once there's nothing more to wait for
+      if (st === 'done' || st === 'declined' || st === 'expired') return show(st === 'done' ? 'done' : st === 'declined' ? 'no' : 'gone');
+      if (st === 'code' || st === 'ask') show(st);
+      return false;
+    }
     async function poll() {
       var wp = (G && G.page()) || SB.wpage;
       try {
         var j = await (await fetch('/add/poll?r=' + encodeURIComponent(SB.add) + (wp ? '&p=' + encodeURIComponent(wp) : ''))).json();
-        if (j.tag) { tag.innerHTML = 'The WhatsApp agent you connected here is tagged <b>\u201c' + esc(j.tag) + '\u201d</b>: type the code from the message with that tag.'; tag.hidden = false; }
+        if (j.tag) { tag.innerHTML = 'The WhatsApp agent you connected here is tagged <b>\u201c' + esc(j.tag) + '\u201d</b>: the message to the owner names it with that tag.'; tag.hidden = false; }
         if (at(j.status)) return;   // added, or gone: nothing more to wait for
       } catch (e) {}
       setTimeout(poll, 1500);

@@ -52,8 +52,9 @@ class TestOneAgentOneApp(unittest.TestCase):
             for feature in ("maybe_for_you", "GROUP PHOTO TASK <chat id>", "set_group_photo", "/mybots", "render natively"):
                 self.assertNotIn(feature, text, agent)
             bots = g.build(g.BOTS_PARTS, agent, "whatsapp")
-            self.assertNotIn("- CHOOSE", bots); self.assertNotIn("- CREATE", bots)
+            self.assertNotIn("- CREATE", bots)
             self.assertIn("- LIVE_ELSEWHERE", bots)
+            self.assertIn("- CHOOSE", bots)   # a WhatsApp sign-in with a linked Telegram account chooses there too
 
     def test_each_agent_reads_only_its_own_setup_and_loop(self):
         own = {"claude_code": ("Setup (Claude Code)", "Loop (Claude Code)", "- CHECK_TIMEOUT:", "- Your alarm (Claude Code)"),
@@ -260,7 +261,7 @@ class TestLayeredWhatsApp(unittest.TestCase):
 
         tools = {t["name"]: t for t in _mcp(h.base, token, "tools/list")["result"]["tools"]}
         bots = tools["bots"]["description"]
-        self.assertNotIn("- CHOOSE", bots); self.assertIn("- LIVE_ELSEWHERE", bots); self.assertNotIn("Telegram bot", own_app(bots))
+        self.assertIn("- LIVE_ELSEWHERE", bots); self.assertNotIn("Telegram bot", own_app(bots))
         self.assertNotIn("WhatsApp", tools["next_events"]["description"])
 
         out = h.tool(token, "router_setup", session_id="session_router")
@@ -359,6 +360,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.assertIn('id="wa-pick"', page); self.assertIn('id="wa-steps"', page)   # WhatsApp: the sign-in's guide, on this page
         self.assertIn(f'add: "{req["request"]}"', page)   # its key goes in for this request (static/wa-guide.js)
         self.assertIn('id="scene"', page); self.assertIn("/assets/signin.js", page)   # the sign-in's board and cords
+        self.assertIn('id="ask"', page); self.assertIn('id="no"', page)   # waiting for the owner's Approve, and their Decline
         self.assertIn("It expired. Ask your agent for a new one.", urllib.request.urlopen(f"{self.h.base}/add?r=a_forged").read().decode())
         tools = {t["name"]: t for t in __import__("test_cloud")._mcp(self.h.base, tok, "tools/list")["result"]["tools"]}
         self.assertNotIn("app", tools["add_bot"]["inputSchema"]["properties"])
@@ -384,21 +386,28 @@ class TestOneSignInBothApps(unittest.TestCase):
         req = self.add(tok); rid = req["request"]
         self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
         key = wa.agent(779, name="Cy")
-        self.connect_wa(key, {"add": rid}, expect=("code",))
-        labels = W.wait(lambda: list(self.tg_codes("5001")) or None)
-        self.assertEqual(len(labels), 1); self.assertTrue(labels[0].startswith('a WhatsApp agent tagged "'), labels)
-        tag = labels[0].split('"')[1]
-        code = self.tg_codes("5001")[labels[0]]   # the sign-in's bot, in its own app, names what it adds
+        self.connect_wa(key, {"add": rid}, expect=("code",))   # on to /add, which shows the wait for the owner's Approve
+        asks = lambda: [m for m in h.tg.by("1000", "sendMessage") if str(m.get("chat_id")) == "61" and '"lk:' in (m.get("reply_markup") or "")]
+        W.wait(lambda: asks() or None)
+        self.assertEqual(len(asks()), 1); self.assertIn(' wants to add a WhatsApp agent tagged "', asks()[0]["text"])
+        tag = asks()[0]["text"].split('tagged "')[1].split('"')[0]   # the manager bot names what it adds
+        self.assertEqual(self.tg_codes("5001"), {})   # no code: the sign-in has Telegram, so Approve / Decline
         import urllib.request
         page = urllib.request.urlopen(f"{h.base}/add?r={rid}&p={self.last_wa_page}").read().decode()
         self.assertIn(f"tagged <b>“{tag}”</b>", page)   # the page that got the key shows the same tag
-        self.assertEqual(self.status(rid), {"status": "code"})   # nothing about the sign-in's bots, for whoever holds the link
+        self.assertEqual(self.status(rid), {"status": "ask"})   # nothing about the sign-in's bots, for whoever holds the link
         self.connect_wa(wa.agent(785, name="Xo"), {"add": rid}, expect=("code",))   # someone else's agent waits too...
-        W.wait(lambda: len(self.tg_codes("5001")) == 2 or None)   # ...with its own code and tag
-        bad = next(x for x in ("000000", "111111", "222222") if x not in self.tg_codes("5001").values())
-        self.assertEqual(self.code(rid, bad), {"status": "wrong"})
+        W.wait(lambda: len(asks()) == 2 or None)   # ...with its own request and tag
+        kb = lambda m: json.loads(m["reply_markup"])["inline_keyboard"][0]
+        def tap(data, n=[700]):
+            n[0] += 1
+            self.mgr({"update_id": n[0], "callback_query": {"id": f"c{n[0]}", "data": data, "from": {"id": 61},
+                                                         "message": {"chat": {"id": 61}, "message_id": 1}}})
+        tap(kb(asks()[1])[1]["callback_data"])   # declined: that one isn't theirs
+        self.assertEqual(self.status(rid), {"status": "ask"})
         self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
-        self.assertEqual(self.code(rid, code), {"status": "done"})
+        tap(kb(asks()[0])[0]["callback_data"])
+        self.assertEqual(self.status(rid), {"status": "done"})
         self.assertEqual(h.tool(tok, "add_bot", request=rid), "ADDED wa779")
         import test_cloud as T
         T._until(lambda: h.app.AUTH.agent_of("wa779") == "Claude")

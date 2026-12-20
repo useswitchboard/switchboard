@@ -26,6 +26,7 @@ The router's rules travel as the server instructions, so no repo, prompt paste o
 Stdlib only. Never prints a bot token.
 """
 import hashlib, hmac, html, json, os, secrets, shutil, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,7 +68,23 @@ BOTS = {}          # bot_id -> Bot
 _HKEY = os.environ.get("MANAGER_BOT_TOKEN", "").strip() or LEGACY_TOKEN
 HANDOVER_KEY = hmac.new(_HKEY.encode(), b"switchboard-handover", hashlib.sha256).hexdigest() if _HKEY else ""
 HANDED_OVER = threading.Event()
-_bots_lock = threading.Lock()
+_bots_lock = threading.Lock()   # BOTS itself: held only briefly, never across a network call
+_start_locks = {}   # bot_id -> Lock: one start (or forget) of a bot at a time, while other bots start alongside it
+BOOT_THREADS = int(os.environ.get("CLOUD_BOOT_THREADS", "8"))   # bots checked and started at once at boot
+
+
+def _start_lock(bot_id):
+    with _bots_lock: return _start_locks.setdefault(str(bot_id), threading.RLock())
+
+
+def _each(fn, ids):
+    """{id: fn(id)} for every id, BOOT_THREADS at a time. A deploy's boot waits on Telegram and the database for each
+    bot, and the old server answers 503 until it ends, so one bot after another kept the service down for minutes.
+    An exception in fn is raised here, as it would be in a plain loop."""
+    ids = list(ids)
+    if not ids: return {}
+    with ThreadPoolExecutor(max_workers=max(1, min(BOOT_THREADS, len(ids)))) as ex:
+        return dict(zip(ids, ex.map(fn, ids)))
 
 
 def log(*a):
@@ -143,7 +160,7 @@ def forget_bot(bot_id, why="bot was deleted in Telegram"):
     """The bot was deleted in Telegram, a WhatsApp tenant lost its last key, or the tenant is named in CLOUD_FORGET:
     stop it and drop its state, its sign-ins and its saved snapshot."""
     bot_id = str(bot_id)
-    with _bots_lock: t = BOTS.pop(bot_id, None)
+    with _start_lock(bot_id), _bots_lock: t = BOTS.pop(bot_id, None)   # not while it starts: it would be put back
     if t: t.stop()
     _unregister(bot_id)
     AUTH.forget_bot(bot_id)
@@ -180,13 +197,14 @@ def forget_gone(now=None):
             log(f"[{bid}] deleted-bot check failed:", traceback.format_exc(limit=2))
 
 
-def start_telegram_bot(bot_id):
-    """Restore the bot's state, load its relay and point its webhook here. Idempotent."""
+def start_telegram_bot(bot_id, token=None):
+    """Restore the bot's state, load its relay and point its webhook here. Idempotent. token: already fetched (boot)."""
     bot_id = str(bot_id)
     if bot_id.startswith("wa"): return start_whatsapp_bot(bot_id)
-    with _bots_lock:
-        if bot_id in BOTS: return BOTS[bot_id]
-        token = LEGACY_TOKEN if bot_id == LEGACY_ID else AUTH.get_bot_token(bot_id)
+    with _start_lock(bot_id):   # this bot's own lock: its token and snapshot fetches don't hold up other bots
+        with _bots_lock:
+            if bot_id in BOTS: return BOTS[bot_id]
+        token = token or (LEGACY_TOKEN if bot_id == LEGACY_ID else AUTH.get_bot_token(bot_id))
         if not token: log(f"[{bot_id}] no token (is it managed by our manager bot?); skipped"); return None
         try: d = _bot_dir(bot_id)
         except ValueError as e: log(e); return None
@@ -195,7 +213,7 @@ def start_telegram_bot(bot_id):
         t.on_ready = on_ready
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
         t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
-        BOTS[bot_id] = t
+        with _bots_lock: BOTS[bot_id] = t
     try:
         # a Muse's events are spooled for its hooks from the first one: the webhook is up before the rest of start()
         if t.agent == "Muse" and not t.muse.active(): t.muse.activate()
@@ -234,8 +252,9 @@ def _wa_unnote(drop):
 
 def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
     """A WhatsApp tenant: restored with its sealed keys, or new with `keys`. Idempotent."""
-    with _bots_lock:
-        if tid in BOTS: return BOTS[tid]
+    with _start_lock(tid):   # as in start_telegram_bot: other bots start alongside it
+        with _bots_lock:
+            if tid in BOTS: return BOTS[tid]
         try: d = _bot_dir(tid)
         except ValueError as e: log(e); return None
         # also a new tenant: this registers its dir, or it would never be saved. A sealed snapshot that doesn't open: left as it is
@@ -248,8 +267,10 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
         t.on_ready = on_ready
         t.on_code = _wa_code
         t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
+        t.on_unlink = _wa_unlink
+        t.on_owner = lambda t, sender: AUTH.wa_owner_known(t.id, sender)
         t.agent = AUTH.agent_of(tid) or agent   # agent: named while an add_bot request waits for its confirmation
-        BOTS[tid] = t
+        with _bots_lock: BOTS[tid] = t
     try:
         t.start(PUBLIC)
         if t.agent: t.set_agent(t.agent)
@@ -263,8 +284,9 @@ APP_NAMES = guides.APP_NAMES   # each messaging app's name (/add's apps come in 
 
 def add_page(rid, wa_page=None):
     """/add?r=: an agent's add_bot request, in the look of the sign-in page (the same board, cards and WhatsApp guide).
-    The person picks the messaging app, then that app's own flow (as at sign-in); when the request needs the code the
-    sign-in's existing bot sent its owner, the page asks for it (static/signin.js polls /add/poll)."""
+    The person picks the messaging app, then that app's own flow (as at sign-in); then, unless it was the sign-in's own
+    person, it waits for the owner's Approve in Telegram, or (a sign-in with no Telegram account) asks for the code the
+    sign-in's existing bot sent its owner (static/signin.js polls /add/poll)."""
     p = AUTH.add_page(rid)
     if not p:
         return OAuth.error_page("Add a bot", "This link came unplugged", "It expired. Ask your agent for a new one.")
@@ -281,7 +303,7 @@ def add_page(rid, wa_page=None):
         head = (f'{OAuth.scene(p["agent"], tg)}<h1>Add a bot for {agent}</h1>\n'
                 f'<p class="lede" id="s">Plug the cord into <b>Telegram</b> to add one. {who}</p>')
         pick = AUTH.choices(tg, p["agent"], wa=False)
-    mine = f'The WhatsApp agent you connected here is tagged <b>“{html.escape(tag)}”</b>: type the code from the message with that tag.' if tag else ""
+    mine = f'The WhatsApp agent you connected here is tagged <b>“{html.escape(tag)}”</b>: the message to the owner names it with that tag.' if tag else ""
     body = f"""
 {head}
 {pick}
@@ -292,7 +314,9 @@ def add_page(rid, wa_page=None):
 <button class="btn" type="submit">Add</button></form>
 <p class="note" id="code-s" role="status"></p>
 </div>
+<div id="ask" class="step-view" data-h="Waiting for approval" data-l="The owner of this {agent} sign-in got a message in Telegram with Approve and Decline. This page moves on once they answer." hidden></div>
 <div id="done" class="step-view" data-h="Added" data-l="Go back to {agent}: it takes it from here." hidden></div>
+<div id="no" class="step-view" data-h="Declined" data-l="The owner of this {agent} sign-in declined it." hidden></div>
 <div id="gone" class="step-view" data-h="This link has expired" data-l="Ask {agent} for a new one." hidden></div>
 <script>var SB = {{add: {json.dumps(rid)}, agent: {json.dumps(p["agent"])}, wpage: {json.dumps(wa_page or "")}}};</script>
 <script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
@@ -342,12 +366,12 @@ def owner_tell(grant_id, text):
 def wa_login(tid, login):
     """A connector sign-in whose page got this tenant's key: approve it, and give the tenant that agent. Or an agent's
     add_bot request ({"add": request}, /whatsapp?add=): "code" (it joins once the /add page gets the code, and then the tenant
-    joins that agent's grant), or None."""
+    joins that agent's grant), "done" (its owner is linked with the sign-in: it joined at once), or None."""
     t = BOTS.get(tid)
     if login.get("add"):
         req = AUTH.wa_add_open(str(login["add"]))
         got = AUTH.finish_wa_add(str(login["add"]), tid)
-        if got == "code" and t and req and not t.agent: t.set_agent(req[0])   # "connecting Claude", not the setup link
+        if got in ("code", "done") and t and req and not t.agent: t.set_agent(req[0])   # "connecting Claude", not the setup link
         return got
     agent = AUTH.approve_bot(login.get("nonce"), login.get("page"), tid, (t.owner() if t else None) or tid)
     if agent and t:
@@ -366,7 +390,8 @@ def wa_attach(key, agent, since, login=None):
     if known and known in BOTS:
         BOTS[known].add_key(key, since=since, replaces=agent); persist.save_now(f"bot:{known}")
         got = wa_login(known, login) if login else True
-        return known, ("code" if got == "code" else "updated" if got else "expired" if login.get("add") else "other_agent")
+        return known, ("code" if got == "code" else "connected" if got == "done" else "updated" if got else
+                       "expired" if login.get("add") else "other_agent")
     tid = f"wa{agent}"
     _register(tid); _wa_note(agent, tid)
     adding = bool(login and login.get("add"))   # an /add request: named for its agent now, joins after the code
@@ -380,6 +405,14 @@ def wa_attach(key, agent, since, login=None):
     except Exception as e: log("cloud save failed:", type(e).__name__)
     if login and login.get("add"): return tid, ("code" if got == "code" else "expired")
     return tid, "connected"
+
+
+def _wa_unlink(sender):
+    """/unlink in a WhatsApp agent's chat: this number stops being one of a Switchboard sign-in's linked accounts."""
+    who = AUTH.ident("whatsapp", sender)
+    if not AUTH.linked(who): return None
+    AUTH.unlink(who); persist.save_now("cloud")
+    return "🔗 Unlinked: this number is no longer linked to your other Switchboard account. Adding a bot from it needs a code again."
 
 
 def _wa_has_key(key):
@@ -641,12 +674,25 @@ def boot():
     # key was revoked. Done here, before anything runs, so no live server's save can bring them back.
     for bid in {b.strip() for b in os.environ.get("CLOUD_FORGET", "").split(",") if b.strip()}:
         ids.discard(bid); forget_bot(bid, "named in CLOUD_FORGET")
-    for bid in sorted(ids):
-        if not bid.startswith("wa") and AUTH.bot_deleted(bid): ids.discard(bid); forget_bot(bid)
-    for bid in sorted(ids): start_telegram_bot(bid)
+    # Telegram and the database for every bot, BOOT_THREADS at a time (_each): the old server is already handed over
+    t0 = time.time()
+    gone = [b for b, deleted in _each(_boot_bot, sorted(ids)).items() if deleted]
+    for bid in gone: forget_bot(bid)
+    log(f"started {len(ids) - len(gone)} bot(s) in {time.time() - t0:.1f}s")
     persist.start()
     threading.Thread(target=_gone_loop, daemon=True).start()
     threading.Thread(target=_events_loop, daemon=True).start()
+
+
+def _boot_bot(bot_id):
+    """One bot at boot, with one token call: True when its owner deleted it in Telegram (boot forgets it), else it's
+    started (its webhook up; the rest of its setup runs on after, see TelegramBot.start)."""
+    token = None
+    if not bot_id.startswith("wa") and bot_id != LEGACY_ID:
+        token, deleted = AUTH.managed_token(bot_id)
+        if deleted: return True
+    start_telegram_bot(bot_id, token)
+    return False
 
 
 def _events_loop():
@@ -939,7 +985,7 @@ class H(BaseHTTPRequestHandler):
                 if chosen:   # the menu is in Telegram now: wait for the tap right here, and only show the link if it's slow
                     args.pop("bot", None); args["request"] = json.loads(chosen[7:])["request"]
                     return self.tool_call(Picker(grant, key, chosen), mid, dict(p, arguments=args), platform, (grant["user"], None))
-            elif str(grant["user"]).isdigit(): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
+            elif AUTH.tg_accounts(grant): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
         if not bid and not early:
             early = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, grant, BOTS, args.get("session_id")))
         if early:

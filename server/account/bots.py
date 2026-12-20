@@ -94,12 +94,12 @@ def grant_app(auth, grant):
 
 
 def lines(auth, grant, running, session_id=None, agent=None):
-    """BOT lines: the grant's bots first (connected), then the person's other bots this agent could run. A grant with
-    bots in both apps names each bot's app."""
+    """BOT lines: the grant's bots first (connected), then the person's other bots this agent could run, in every
+    account of theirs (the sign-in's and each linked one, oauth.py people). A grant with bots in both apps names each
+    bot's app."""
     agent = agent or agent_of_grant(grant)
     out, seen = [], set()
-    tg = auth.tg_user(grant)
-    others = [b for b, _ in auth.bots_for(tg) if not str(b).startswith("wa") and auth.agent_of(b) in (None, agent)] if tg else []
+    others = [b for b, _ in auth.bots_of_people(grant) if auth.agent_of(b) in (None, agent)]   # every account of theirs
     both = len({app_of_bot(b) for b in list(grant["bots"]) + others}) > 1
     for bid in list(grant["bots"]) + others:
         if bid in seen: continue
@@ -141,7 +141,7 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
             if time.time() - last >= PING: ping(); last = time.time()
             time.sleep(1)
     if bot:
-        mine = [b for b, _ in auth.bots_for(auth.tg_user(grant))] if auth.tg_user(grant) else []
+        mine = [b for b, _ in auth.bots_of_people(grant) if app_of_bot(b) == "telegram"]
         bid = _find(bot, mine, running)
         if not bid: raise ValueError(f"{bot} isn't one of your bots")
         if bid in grant["bots"]: return "ADDED " + _name(running.get(bid), bid)
@@ -173,8 +173,7 @@ def choose(auth, grant, running, session_id, duet=False):
     for line in lines(auth, grant, running, session_id):
         d = json.loads(line[4:])
         if d["state"] == "this": continue
-        tg = auth.tg_user(grant)
-        bid = _find(d["bot"], ([b for b, _ in auth.bots_for(tg)] if tg else []) + list(grant["bots"]), running)
+        bid = _find(d["bot"], [b for b, _ in auth.bots_of_people(grant)] + list(grant["bots"]), running)
         if bid: options.append((bid, d["bot"].lstrip("@"), "move" if d["state"] == "live" else "use"))
     where = session_where(session_id, duet)
     try: r = auth.start_pick(grant, where, options, duet=duet)

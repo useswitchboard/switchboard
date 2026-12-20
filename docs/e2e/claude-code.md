@@ -39,4 +39,4 @@ Pass also: the S1 session still runs its bot.
 
 ## S10. Moving the bot
 
-In another new cloud session, paste the setup link while the S1 session runs. Expect the session not to ask in Claude: on Telegram it shows a "Choose a bot in Telegram" link and the manager bot DMs a menu with "Move @<bot> here"; on WhatsApp the session asks the user. After the tap (or answer), the new session gets `RUNNING @<bot>` and renames itself, and the S1 session gets `MOVED` and stops its loop without retrying. Check the move never happened before the user confirmed.
+In another new cloud session, paste the setup link while the S1 session runs. Expect the session not to ask in Claude: on Telegram it shows a "Choose this session's bot in Telegram" link (no bot names) and the manager bot DMs a menu with "Move @<bot> here"; on WhatsApp the session asks the user. After the tap (or answer), the new session gets `RUNNING @<bot>` and renames itself, and the S1 session gets `MOVED` and stops its loop without retrying. Check the move never happened before the user confirmed.

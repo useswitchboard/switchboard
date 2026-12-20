@@ -55,6 +55,8 @@ DUET_NEXT = ("\nDuet mode is on. Duet doesn't loop on next_events: the waker wak
              "session: <your current session id>. Load this connector's wake_duet tool (ToolSearch \"Switchboard wake_duet\") "
              "and follow its description.). If this chat has a routine from an earlier setup that resumes a next_events loop, "
              "the waker replaces it: delete it, and tell the person in one line. Then, when woken, answer until next_events returns NO ACTIONS, and end your turn.")
+DUET_WAKER_NOTE = ("⏳ Almost there: go back to your Claude Duet chat and tap Start on the waker card it shows. That "
+                   "Claude Code session wakes Duet when a message comes. I'll message you here when I'm ready.")
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it
@@ -143,6 +145,15 @@ class Bot:
     def became_ready(self):
         """The agent finished its setup: say so, once, to whoever is waiting."""
         raise NotImplementedError
+
+    def waker_note(self):
+        """Claude Duet is set up and its waker isn't running yet: tell the owner (and whoever wrote meanwhile) DUET_WAKER_NOTE."""
+        raise NotImplementedError
+
+    def waiting_for_waker(self):
+        """Claude Duet is set up, and its waker hasn't called yet: nothing would wake Duet, so the bot isn't ready to
+        say so. Messages are still taken: the waker hands them over once it starts."""
+        return self.duet() and bool(self.R.state.read_json(READY_FILE, {}).get("waker_pending"))
 
     def owner_chats(self):
         """[(session key, title)] of the owner's own chats with the bot."""
@@ -403,6 +414,10 @@ class Bot:
         supersedes an older one."""
         st, W = self.R.state, self.W
         if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
+        if self.waiting_for_waker():   # the waker's first call: now Duet hears messages, so the bot is ready
+            with st.editing(READY_FILE) as r: r.pop("waker_pending", None)
+            self.log("duet: the waker started")
+            self.became_ready()
         with st.editing(WAKER_FILE) as w:
             if project: w["project"] = str(project)
             if mcp_tool_timeout is not None:
@@ -601,7 +616,13 @@ class Bot:
             if kind == "dot" and pic != "set":   # Dot's look didn't come with this call: say so, router_setup asks for it
                 self.log("dot: no picture in router_setup: asked Dot for it" if not picture else "dot: picture " + pic)
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
-        self.became_ready()
+        if duet and time.time() - self.waker_poll >= WAKER_LIVE_S:   # no waker yet: "I'm ready" waits for it (wake_duet)
+            with R.state.editing(READY_FILE) as r:
+                r.pop("notified", None); new = not r.get("waker_pending"); r["waker_pending"] = int(time.time())
+            if new: self.waker_note()
+        else:
+            with R.state.editing(READY_FILE) as r: r.pop("waker_pending", None)
+            self.became_ready()
         pend = (self.R.access.load().get("name_pending") or [None, 0])
         if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
             head += f"\nNAME_LATER Telegram lets the bot be renamed to {pend[0]} only in about {max(1, round((pend[1] - time.time()) / 3600))} h (bots can only be renamed a few times a day); it's renamed by itself then. Tell the person that, if they asked about the name."
@@ -651,6 +672,12 @@ class Bot:
                 and platform != "grokbot":
             out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
         if name in SAVE_NOW: persist.save_now(f"bot:{self.id}")   # routing state: saved before the tool returns
+        if name in TURN_END_TOOLS and platform == "chatgpt" and isinstance(out, str) and self.events_on() \
+                and self._held_answer():
+            # a batch came while the chat worked: its event may not wake a chat that's busy, so say so before the turn ends
+            b = self.handle()
+            out += (f"\nMORE_WAITING: new messages to {b} arrived while you worked. Call next_events with "
+                    f'{{"bot": "{b}"}} now and answer them before you end your turn.')
         return out
 
     def _call_tool(self, name, args, ping, platform):
@@ -824,6 +851,7 @@ class Bot:
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
 
+TURN_END_TOOLS = {"send", "skip"}   # a ChatGPT chat with events hears MORE_WAITING after these (call_tool)
 HIDDEN = {"send_file"}   # it needs files on this server
 # Tools that name a chat: the session may only use them on chats that reached it (server/connector/router.py check_target)
 CHAT_TOOLS = {"send", "edit", "react", "progress", "skip", "claim", "set_group_photo", "set_group_description"}
