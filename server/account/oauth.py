@@ -1342,8 +1342,14 @@ class OAuth:
                        "a different app's client_id" if f.get("client_id") and f["client_id"] != t["client_id"] else
                        "its sign-in is gone (disconnected, or replaced)" if t.get("grant") not in d.get("grants", {}) else None)
                 if why:
-                    self._refused(f.get("client_id", ""), t, why)
-                    return 400, {"error": "invalid_grant"}
+                    # an app with no sign-in left at all is told its client is done (RFC 6749 5.2), so it drops its
+                    # registration too and stops refreshing; invalid_grant only drops its tokens, and some apps (Muse)
+                    # keep retrying those. The registration stays: an app that reconnects with it still can.
+                    cid, now = f.get("client_id", ""), time.time()
+                    gone = bool(cid) and not any(v.get("client_id") == cid and v["exp"] > now and v.get("grant") in d.get("grants", {})
+                                                 for v in d["tokens"].values())
+                    self._refused(cid, t, why, gone)
+                    return (401, {"error": "invalid_client"}) if gone else (400, {"error": "invalid_grant"})
                 del d["tokens"][self._h(rt)]; self._save(d)   # rotate
             return 200, self._issue(t["client_id"], t["user"], t.get("platform"), grant=t["grant"])
         return 400, {"error": "unsupported_grant_type"}
@@ -1519,9 +1525,10 @@ class OAuth:
         if not c: return f"unregistered client {client_id[:8]}"
         return f"{self._platform_of(client_id) or '?'}, app {c.get('name') or '?'!r}, client {client_id[:8]}"
 
-    def _refused(self, client_id, t, why):
+    def _refused(self, client_id, t, why, gone=False):
         """Log a refused refresh, once a minute per client and reason: a client that keeps retrying a dead token is
-        told apart (by its app) without a line every few seconds."""
+        told apart (by its app) without a line every few seconds. `gone`: the app has no sign-in left, and was told
+        invalid_client."""
         now, k = time.time(), (client_id, why)
         last = self.refused.setdefault(k, [0, 0])
         last[1] += 1
@@ -1530,7 +1537,8 @@ class OAuth:
         self.refused[k] = [now, 0]
         if len(self.refused) > 1000:   # a client that went quiet: forgotten after an hour
             self.refused = {key: v for key, v in self.refused.items() if now - v[0] < 3600}
-        self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}; {self._client(client_id)}): {why}{again}")
+        self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}; {self._client(client_id)}): {why}"
+                 f"{'; the app has no sign-in left (invalid_client)' if gone else ''}{again}")
 
     # ------------------------------------------------------------ helpers
     def _prune(self):
