@@ -46,6 +46,21 @@ class TestStepKeys(unittest.TestCase):
             self.assertEqual((b.get("$geoip_disable"), b.get("$ip")), (None, "8.8.4.4"))
         finally: analytics.TOKEN, analytics.sent = saved, None
 
+    def test_site_visitor_is_only_the_websites_anonymous_id(self):
+        """The website's posthog-js cookie for this project, its distinct_id only when it's posthog-js's anonymous UUID."""
+        saved, analytics.TOKEN = analytics.TOKEN, "phc_k"
+        try:
+            ck = lambda d, key="phc_k": f"a=1; ph_{key}_posthog=" + urllib.parse.quote(json.dumps({"distinct_id": d}))
+            u = "01a2945e-be33-7036-9439-09fb1f5befe7"
+            self.assertEqual(analytics.site_visitor(ck(u)), u)
+            self.assertEqual(analytics.site_visitor(ck(u.upper())), u)
+            for bad in (ck("tg:123"), ck("signin_abc"), ck(u + "x"), ck(u, "phc_other"), "ph_phc_k_posthog=%7Bnot-json",
+                        "ph_phc_k_posthog=" + urllib.parse.quote('"' + u + '"'), "", None):
+                self.assertIsNone(analytics.site_visitor(bad), bad)
+            analytics.TOKEN = ""
+            self.assertIsNone(analytics.site_visitor(ck(u, "")))
+        finally: analytics.TOKEN = saved
+
     def test_off_without_a_token(self):
         saved, analytics.TOKEN = analytics.TOKEN, ""
         try:
@@ -166,7 +181,10 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
         q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": T.CB, "code_challenge": ch,
                                     "code_challenge_method": "S256", "state": "the-apps-state"})
-        req = urllib.request.Request(f"{self.base}/authorize?{q}", headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)"})
+        visitor = "01a2945e-be33-7036-9439-09fb1f5befe7"   # the website's posthog-js id for this browser, in its cookie
+        site_cookie = "sb_region=open; ph_phc_test_posthog=" + urllib.parse.quote(json.dumps({"distinct_id": visitor, "$device_id": visitor}))
+        req = urllib.request.Request(f"{self.base}/authorize?{q}", headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)",
+                                                                           "Cookie": site_cookie})
         page = urllib.request.urlopen(req).read().decode()
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
         sid = self.app.AUTH.logins[nonce]["sid"]
@@ -202,6 +220,10 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         self.assertEqual({e["properties"]["platform"] for e in signin}, {"claude"})
         self.assertEqual(signin[0]["distinct_id"], f"signin_{sid}"); self.assertFalse(signin[0]["properties"]["$process_person_profile"])
         self.assertIn("iPhone", signin[0]["properties"]["$raw_user_agent"])
+        self.assertIs(signin[0]["properties"]["site_cookie"], True)
+        # once Telegram names them, the sign-in and the browser's website visits join them, once
+        self.assertEqual([(e["distinct_id"], e["properties"]["$anon_distinct_id"]) for e in self.events("$identify")],
+                         [(f"tg:{OWNER}", f"signin_{sid}"), (f"tg:{OWNER}", visitor)])
         self.assertTrue(all(e["distinct_id"] == f"tg:{OWNER}" for e in signin[2:]))
         self.assertGreaterEqual(signin[3]["properties"]["page_last_asked_s"], 0)
         # only "code_handed" places anyone: the person's browser, once the sign-in knows who they are

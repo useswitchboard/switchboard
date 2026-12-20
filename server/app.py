@@ -825,7 +825,7 @@ class H(BaseHTTPRequestHandler):
         if path.startswith("/.well-known/oauth-protected-resource"): return self._json(AUTH.resource_metadata(path))
         if path.startswith("/.well-known/oauth-authorization-server"): return self._json(AUTH.server_metadata())
         if path == "/authorize":
-            code, ctype, body = AUTH.authorize(query, self.headers.get("User-Agent"))
+            code, ctype, body = AUTH.authorize(query, self.headers.get("User-Agent"), self.headers.get("Cookie"))
             if ctype == "location": return self._send(302, b"", extra={"Location": body})
             return self._send(code, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if path == "/authorize/poll": return self._json(AUTH.poll(query, analytics.client_ip(self.headers)), {"Cache-Control": "no-store"})

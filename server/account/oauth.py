@@ -1102,7 +1102,7 @@ class OAuth:
                      "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"],
                      "response_types": ["code"], "client_name": req.get("client_name", "")}
 
-    def authorize(self, query, user_agent=None):
+    def authorize(self, query, user_agent=None, cookie=None):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         client = self._load()["clients"].get(q.get("client_id", ""))
         if not client or q.get("redirect_uri") not in client["redirect_uris"]:
@@ -1129,12 +1129,13 @@ class OAuth:
                               "challenge": q["code_challenge"], "state": q.get("state"), "exp": time.time() + LOGIN_TTL,
                               "user": None, "bot": None, "chat": None, "status": "new", "platform": platform,
                               "agent": AGENTS[platform], "wa_code": self._new_wa_code() if wa else None,
-                              "sid": secrets.token_hex(3)}   # names this sign-in in the log, and nothing else
+                              "sid": secrets.token_hex(3),   # names this sign-in in the log, and nothing else
+                              "site": analytics.site_visitor(cookie)}   # the website's id for this browser, if it came
         lg = self.logins[nonce]
         self.pages[nonce] = {"page": page, "sid": lg["sid"], "platform": platform, "user": None, "n": 0,
                              "exp": lg["exp"] + PAGE_KEEP}
         self.log(f"oauth: sign-in {lg['sid']} opened ({platform})")
-        self._track(lg, "opened", ua=user_agent)
+        self._track(lg, "opened", ua=user_agent, site_cookie=bool(lg["site"]))
         link = f"https://t.me/{self.manager_username}?start=login_{nonce}"
         agent = self.logins[nonce]["agent"]
         SCENE = self.scene(agent, None if wa else link)
@@ -1291,7 +1292,7 @@ class OAuth:
         code = secrets.token_urlsafe(24)
         self.codes[code] = {"client_id": lg["client_id"], "redirect_uri": lg["redirect_uri"], "challenge": lg["challenge"],
                             "user": lg["user"], "bot": lg["bot"], "platform": lg.get("platform"), "exp": now + CODE_TTL,
-                            "sid": lg.get("sid", "?"), "at": now}
+                            "sid": lg.get("sid", "?"), "at": now, "site": lg.get("site"), "linked": lg.get("linked")}
         del self.logins[q["nonce"]]
         self.log(f"oauth: sign-in {lg.get('sid', '?')} ({lg.get('platform')}): code handed to its page "
                  f"{now - lg.get('approved_at', now):.0f}s after approval, the page now goes back to the app")
@@ -1580,8 +1581,12 @@ class OAuth:
     def _track(self, rec, step, ua=None, ip=None, **props):
         """One sign-in step to PostHog (sb_signin): its id, its agent and the step, as the log has it. The person once
         Telegram named them, else the sign-in alone (no person profile). Never the nonce, page secret, code or state.
+        The first step that names them also joins "signin_<id>" and the browser's website visitor id to them (link).
         `ip`, the person's browser's (only at "code_handed"), places the person, and only once they're named."""
         user = rec.get("user")
+        if user and not rec.get("linked"):   # Telegram just named them: the sign-in, and the browser's website visits, are theirs
+            rec["linked"] = True
+            analytics.link(analytics.person(user), f"signin_{rec.get('sid')}", rec.get("site"))
         p = {"step": step, "signin_id": rec.get("sid"), "platform": rec.get("platform"),
              **{k: v for k, v in props.items() if v is not None}}
         if ua: p["$raw_user_agent"] = str(ua)[:256]
