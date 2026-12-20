@@ -125,7 +125,12 @@ class Review(unittest.TestCase):
         app.AUTH.whatsapp = False
         self.assertEqual(setup, self.request("/setup.md")[2])
         self.assertEqual(old, ordinary())
-        self.assertIn(b"/review", self.request("/test-setup.md")[2])
+        guide = self.request("/test-setup.md")[2].decode()
+        for expected in (public + "/review", public + "/mcp", demo.target + "/", "Add custom MCP server",
+                         "Switchboard Test", "Telegram simulation.", "/review/authorize", "Connect demo"):
+            self.assertIn(expected, guide)
+        for invalid in ("{{", "mcp.useswitchboard.chat", "existing plugin", self.env["REVIEW_PASSWORD"]):
+            self.assertNotIn(invalid, guide)
         self.assertNotIn(b"Connect demo", self.request(url + "&demo=1")[2])
         self.assertEqual(self.request("/review", login, Origin="https://wrong.example.org")[0], 403)
         self.assertEqual(self.request(alt, "username=reviewer", Origin=public)[0], 403)

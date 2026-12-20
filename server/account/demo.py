@@ -4,6 +4,7 @@ import hmac
 import html
 import http.client
 import os
+from pathlib import Path
 import re
 import secrets
 import threading
@@ -66,19 +67,8 @@ class Demo:
 
     def get(self, h, path, query):
         if path == "/test-setup.md":
-            text = f"""# Switchboard demo setup
-Use this only for the isolated Telegram simulation. Keep credentials and OAuth links out of chat.
-Ask the person to open {self.public}/review in their browser, sign in and keep that tab open.
-Have them connect Switchboard in ChatGPT with the existing plugin and choose Connect demo.
-If the normal sign-in screen appears, follow the alternate steps in the first tab.
-Before setup, check that the router_setup tool description starts with "Telegram simulation." If it
-does not, stop and ask the person to connect the demo account. Never switch a regular bot.
-In a Work chat, use router_setup with a short random session_id. In a Codex thread also pass
-app="codex". For Dot use session_id="dot". Follow the listening instructions for this session.
-Use bots to identify the demo bot. For messages and attachments use next_events, fetch_image,
-fetch_file and send as appropriate. Ask the person to open the simulated chat from the first tab.
-Do not create a real bot or install a second connector.
-"""
+            guide = Path(__file__).with_name("test-setup.md").read_text(encoding="utf-8")
+            text = guide.replace("{{PUBLIC}}", self.public).replace("{{CHAT}}", self.target)
             return h._send(200, text.encode(), "text/markdown; charset=utf-8", PRIVATE)
         if path == "/review":
             if not self.session(h):
