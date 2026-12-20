@@ -447,7 +447,10 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.new_bot(65, 5005)
         code = self.wa_code(key, "the Telegram bot @bot5005")   # the owner sees it's not theirs
         self.new_bot(65, 5006)   # another bot gets its own code; the count of tries doesn't reset
-        self.wa_code(key, "the Telegram bot @bot5006")
+        other = self.wa_code(key, "the Telegram bot @bot5006")
+        # Fake WhatsApp shows each message before the onboarding thread records its code.
+        import test_cloud_whatsapp as W
+        self.assertTrue(W.wait(lambda: all(c in h.app.AUTH.adds[rid]["cands"] for c in (code, other))))
         wrong = next(x for x in ("000000", "111111", "222222") if x not in self.wa_codes(key).values())
         for _ in range(2): self.assertEqual(self.code(rid, wrong), {"status": "wrong"})
         self.assertEqual(self.code(rid, wrong), {"status": "expired"})
