@@ -1,5 +1,4 @@
 """Optional single-account demo. No production grant, cookie or client credentials go to the simulator."""
-import hashlib
 import hmac
 import html
 import http.client
@@ -46,7 +45,8 @@ class Demo:
             raise ValueError("Invalid demo settings")
         self.public, self.target = public, target
         self.password, self.key = password.encode(), key
-        self.user = "demo-" + hmac.new(key.encode(), self.password + target.encode(), hashlib.sha256).hexdigest()[:24]
+        # Bind grants to the gateway key and simulator origin. The password only authenticates sign-in.
+        self.user = "demo-" + hmac.digest(key.encode(), b"review-user:" + target.encode(), "sha256").hex()[:24]
         self.sessions = {}
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(8)

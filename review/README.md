@@ -50,7 +50,7 @@ With the gateway key set, the sandbox accepts MCP only from the gateway, and its
 3. Follow those instructions. Select **Connect demo** within ten minutes. Leave regular Switchboard connections untouched. The gateway clears the sign-in cookie after use.
 4. If the browser does not share cookies, sign in at the gateway's `/review` in a second tab of the OAuth browser and refresh the original tab. With cookies blocked entirely in the OAuth window, change just the path from `/authorize` to `/review/authorize` there. Keep the same origin and query string, then enter the credentials and confirm. Never share or paste the full OAuth URL into chat. The separate chat page still needs first-party cookies.
 5. Confirm that the demo tool description starts with “Telegram simulation.” Use the first tab's link to sign into the simulated chat. Run the private conversation and attachment cases below. Tell reviewers which transport is simulated and that the demo exposes only a subset of the real tools.
-6. To stop access, unset `CLOUD_DEMO_ENABLED` and restart the gateway. Terminate the sandbox to stop existing connections and event subscriptions. Rotate both secrets before enabling another instance. Old demo tokens cannot reach a new instance with different secrets. Deleting a browser cookie alone does not revoke OAuth access.
+6. To stop access, unset `CLOUD_DEMO_ENABLED` and restart the gateway. Terminate the sandbox to stop existing connections and event subscriptions. Rotate both the password and gateway key before enabling another instance. Rotating the gateway key invalidates existing demo grants. Changing the password alone does not revoke them. Deleting a browser cookie alone does not revoke OAuth access.
 
 ### Standalone rehearsal
 
