@@ -26,6 +26,7 @@ The router's rules travel as the server instructions, so no repo, prompt paste o
 Stdlib only. Never prints a bot token.
 """
 import hashlib, hmac, html, json, os, secrets, shutil, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,7 +68,23 @@ BOTS = {}          # bot_id -> Bot
 _HKEY = os.environ.get("MANAGER_BOT_TOKEN", "").strip() or LEGACY_TOKEN
 HANDOVER_KEY = hmac.new(_HKEY.encode(), b"switchboard-handover", hashlib.sha256).hexdigest() if _HKEY else ""
 HANDED_OVER = threading.Event()
-_bots_lock = threading.Lock()
+_bots_lock = threading.Lock()   # BOTS itself: held only briefly, never across a network call
+_start_locks = {}   # bot_id -> Lock: one start (or forget) of a bot at a time, while other bots start alongside it
+BOOT_THREADS = int(os.environ.get("CLOUD_BOOT_THREADS", "8"))   # bots checked and started at once at boot
+
+
+def _start_lock(bot_id):
+    with _bots_lock: return _start_locks.setdefault(str(bot_id), threading.RLock())
+
+
+def _each(fn, ids):
+    """{id: fn(id)} for every id, BOOT_THREADS at a time. A deploy's boot waits on Telegram and the database for each
+    bot, and the old server answers 503 until it ends, so one bot after another kept the service down for minutes.
+    An exception in fn is raised here, as it would be in a plain loop."""
+    ids = list(ids)
+    if not ids: return {}
+    with ThreadPoolExecutor(max_workers=max(1, min(BOOT_THREADS, len(ids)))) as ex:
+        return dict(zip(ids, ex.map(fn, ids)))
 
 
 def log(*a):
@@ -143,7 +160,7 @@ def forget_bot(bot_id, why="bot was deleted in Telegram"):
     """The bot was deleted in Telegram, a WhatsApp tenant lost its last key, or the tenant is named in CLOUD_FORGET:
     stop it and drop its state, its sign-ins and its saved snapshot."""
     bot_id = str(bot_id)
-    with _bots_lock: t = BOTS.pop(bot_id, None)
+    with _start_lock(bot_id), _bots_lock: t = BOTS.pop(bot_id, None)   # not while it starts: it would be put back
     if t: t.stop()
     _unregister(bot_id)
     AUTH.forget_bot(bot_id)
@@ -184,8 +201,9 @@ def start_telegram_bot(bot_id):
     """Restore the bot's state, load its relay and point its webhook here. Idempotent."""
     bot_id = str(bot_id)
     if bot_id.startswith("wa"): return start_whatsapp_bot(bot_id)
-    with _bots_lock:
-        if bot_id in BOTS: return BOTS[bot_id]
+    with _start_lock(bot_id):   # this bot's own lock: its token and snapshot fetches don't hold up other bots
+        with _bots_lock:
+            if bot_id in BOTS: return BOTS[bot_id]
         token = LEGACY_TOKEN if bot_id == LEGACY_ID else AUTH.get_bot_token(bot_id)
         if not token: log(f"[{bot_id}] no token (is it managed by our manager bot?); skipped"); return None
         try: d = _bot_dir(bot_id)
@@ -195,7 +213,7 @@ def start_telegram_bot(bot_id):
         t.on_ready = on_ready
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
         t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
-        BOTS[bot_id] = t
+        with _bots_lock: BOTS[bot_id] = t
     try:
         # a Muse's events are spooled for its hooks from the first one: the webhook is up before the rest of start()
         if t.agent == "Muse" and not t.muse.active(): t.muse.activate()
@@ -234,8 +252,9 @@ def _wa_unnote(drop):
 
 def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
     """A WhatsApp tenant: restored with its sealed keys, or new with `keys`. Idempotent."""
-    with _bots_lock:
-        if tid in BOTS: return BOTS[tid]
+    with _start_lock(tid):   # as in start_telegram_bot: other bots start alongside it
+        with _bots_lock:
+            if tid in BOTS: return BOTS[tid]
         try: d = _bot_dir(tid)
         except ValueError as e: log(e); return None
         # also a new tenant: this registers its dir, or it would never be saved. A sealed snapshot that doesn't open: left as it is
@@ -251,7 +270,7 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
         t.on_unlink = _wa_unlink
         t.on_owner = lambda t, sender: AUTH.wa_owner_known(t.id, sender)
         t.agent = AUTH.agent_of(tid) or agent   # agent: named while an add_bot request waits for its confirmation
-        BOTS[tid] = t
+        with _bots_lock: BOTS[tid] = t
     try:
         t.start(PUBLIC)
         if t.agent: t.set_agent(t.agent)
@@ -655,9 +674,13 @@ def boot():
     # key was revoked. Done here, before anything runs, so no live server's save can bring them back.
     for bid in {b.strip() for b in os.environ.get("CLOUD_FORGET", "").split(",") if b.strip()}:
         ids.discard(bid); forget_bot(bid, "named in CLOUD_FORGET")
+    # Telegram and the database for every bot, BOOT_THREADS at a time (_each): the old server is already handed over
+    deleted = _each(lambda b: not b.startswith("wa") and AUTH.bot_deleted(b), sorted(ids))
     for bid in sorted(ids):
-        if not bid.startswith("wa") and AUTH.bot_deleted(bid): ids.discard(bid); forget_bot(bid)
-    for bid in sorted(ids): start_telegram_bot(bid)
+        if deleted[bid]: ids.discard(bid); forget_bot(bid)
+    t0 = time.time()
+    _each(start_telegram_bot, sorted(ids))
+    log(f"started {len(ids)} bot(s) in {time.time() - t0:.1f}s")
     persist.start()
     threading.Thread(target=_gone_loop, daemon=True).start()
     threading.Thread(target=_events_loop, daemon=True).start()
