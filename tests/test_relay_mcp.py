@@ -1400,7 +1400,7 @@ class TestInboxAndStartPolling(Base):
         p = self.start(poll=False); p.ok("start_polling")
         self.tg.push({"update_id": 1, **dm(OWNER, "hello")})
         evs = self.until(self.inbox)
-        self.assertEqual(evs, [{"chat_id": OWNER, "from": "Ann @ann", "text": "hello"}])
+        self.assertEqual(evs, [{"chat_id": OWNER, "from": "Ann @ann", "message_id": 1, "text": "hello"}])
         p.no_channel(1)   # nothing pushed as a channel event in inbox mode
 
     def test_system_events_in_the_inbox_unchanged(self):
