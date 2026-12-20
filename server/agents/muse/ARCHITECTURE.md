@@ -36,7 +36,7 @@ A Muse has its own Linux computer, a shell (`muse.exec`) and **hooks**: bash scr
 
 Before 2026-12-20 the hook's worker answered Telegram itself and ended silently, to spare the owner a handoff per message. It couldn't use the signed-in browser, so requests that needed it failed.
 
-**Two hooks per bot.** `switchboard-<bot>` is the relay: its script asks the cloud's bell, and its worker runs `SB queue` ([prompts/relay.md](prompts/relay.md)). `switchboard-telegram-requests-<bot>` is the fallback, in case a relay summary is ever lost: its script wakes only when a file has waited in `pending/` over 60 seconds (local files, no network), and its worker runs `SB dispatch`, which moves them to `processing/` and prints the same kind of summary ([prompts/queue.md](prompts/queue.md)). Both workers hand off at once: no fetching or checks first (a worker that did handler work added about 90 s in testing). One bot is one agent: both hooks watch one bot, and its relay takes every chat of the bot, the owner's DM, every group and every topic, so a new chat needs no setup. While the relay worker is running (`muse/busy/<lane>`, written by `take`), the bell says silent; a worker that has been at it for 3 minutes is presumed dead, and the bell wakes another.
+**One hook per bot.** `switchboard-<bot>` is the relay: its script asks the cloud's bell, and its worker runs `SB queue` ([prompts/relay.md](prompts/relay.md)) and hands off at once: no fetching or checks first (a worker that did handler work added about 90 s in testing). One bot is one agent: the hook watches one bot, and its relay takes every chat of the bot, the owner's DM, every group and every topic, so a new chat needs no setup. While the relay worker is running (`muse/busy/<lane>`, written by `take`), the bell says silent; a worker that has been at it for 3 minutes is presumed dead, and the bell wakes another.
 
 **Several bots, one connection.** A Muse account signs in once. Each further bot gets its own Muse chat: setup there runs `SB new-bot` (`ADD`: an `/add` link that opens Telegram's manager bot to create the bot, no sign-in) and its own hook. Every `SB` command takes the bot first (`SB @my_bot take`); without it, it goes to the connection's first bot, which is what setups from before several bots send. `SB bots` lists the account's bots and whether a hook answers each (`BOT {"bot", "state": "live"|"free", "connected"}`).
 
@@ -56,8 +56,8 @@ Before 2026-12-20 the hook's worker answered Telegram itself and ended silently,
 | `sink.py` (`R.muse_sink`) | the cloud | Handles system events, `/status`, `/new` (drops the chat's waiting events and clears its history) and `/stop` (drops its waiting events) itself, and forgets a chat's lane, history and waiting events when the bot leaves it. Writes every other event to its chat's lane; an edited message carries `"edited": true`. |
 | `spool.py` | the cloud (library) | The lane, queue files (`muse/q/<lane>/<ns time>.json`, moved to `muse/done/<lane>/` when taken), busy markers and each chat's history. |
 | `cli.py` (`R.muse_cli`) | the cloud | `take` (per chat: `CHAT`, `HISTORY`, its `EVENT`s; when there's nothing left it stops the chats' typing). |
-| `server/agents/muse/sb.py` (`SB`) | the Muse, at `~/switchboard-cloud/sb`, run with `muse.exec` | Served at `<cloud>/muse/sb`, stdlib only, so it always matches the cloud. `SB cloud <url>` saves which cloud; every other command is a `POST <cloud>/muse/<command>` with the same output as `cli.py`: `take`, `send`, `progress`, `claim`, `react`, `edit`, `send-file`, `fetch-image`, `fetch-file`, `group-photo`, `group-desc`, `status`, `forget`, `bots`, `new-bot`, `hooks` (the bot's two hook scripts and their prompts, its request folders and `HANDLING.md`), `queue` (the relay: `take` into request files, then the summary), `dispatch` (the fallback: `pending/` to `processing/`, then the summary) and `identity` (the bot's name and picture). A 503 (Switchboard restarting) is retried after 5, 15 and 45 s. Files go up and down in the request (20 MB at most); `fetch-image` / `fetch-file` save to `~/switchboard-cloud/files/`. Without a signed-in connection it prints `NEEDS_LOGIN`. |
-| **Hook workers** | Muse background runs, one per wake | Relay every chat's new events into request files, or hand stale ones over, and wake the bot's Muse chat with their summary. They answer nothing. |
+| `server/agents/muse/sb.py` (`SB`) | the Muse, at `~/switchboard-cloud/sb`, run with `muse.exec` | Served at `<cloud>/muse/sb`, stdlib only, so it always matches the cloud. `SB cloud <url>` saves which cloud; every other command is a `POST <cloud>/muse/<command>` with the same output as `cli.py`: `take`, `send`, `progress`, `claim`, `react`, `edit`, `send-file`, `fetch-image`, `fetch-file`, `group-photo`, `group-desc`, `status`, `forget`, `bots`, `new-bot`, `hooks` (the bot's hook script and its prompt, its request folders and `HANDLING.md`), `queue` (the relay: `take` into request files, then the summary) and `identity` (the bot's name and picture). A 503 (Switchboard restarting) is retried after 5, 15 and 45 s. Files go up and down in the request (20 MB at most); `fetch-image` / `fetch-file` save to `~/switchboard-cloud/files/`. Without a signed-in connection it prints `NEEDS_LOGIN`. |
+| **Hook workers** | Muse background runs, one per wake | Relay every chat's new events into request files and wake the bot's Muse chat with their summary. They answer nothing. |
 | **The bot's Muse chat** | the Muse chat that ran setup | Answers every request with all its tools, as `HANDLING.md` says, and replies with `SB send`. |
 
 ## The loop
@@ -99,7 +99,7 @@ sequenceDiagram
 | `/status` | the cloud answers |
 | Removed from a group | the cloud forgets its history and waiting events |
 
-Latency: the hooks poll every 5 s, then it takes two agent runs, the relay worker's and the Muse chat's, so even a simple reply takes tens of seconds. The Muse chat handles one request at a time across all chats of the bot; long work goes to background browser tasks or subagents. The relay's 👀 covers the wait (typing stops once the relay has taken the events).
+Latency: the hook polls every 5 s, then it takes two agent runs, the relay worker's and the Muse chat's, so even a simple reply takes tens of seconds. The Muse chat handles one request at a time across all chats of the bot; long work goes to background browser tasks or subagents. The relay's 👀 covers the wait (typing stops once the relay has taken the events).
 
 ## After the computer is replaced
 
@@ -123,8 +123,8 @@ sequenceDiagram
     S-->>M: BOT lines (a free bot, or SB new-bot)
     M->>S: SB identity (avatar.png, name.txt)
     M->>S: SB hooks
-    S-->>M: two HOOK {"hook", "script_path", "prompt_path"} lines
-    M->>M: hooks.add both (each with its prompt), dry_run, enable
+    S-->>M: HOOK {"hook", "script_path", "prompt_path"}
+    M->>M: hooks.add (with its prompt), dry_run, enable
 ```
 
 Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks once whether to follow a web page's instructions: say yes). That page is [server/connector/SETUP.md](../../connector/SETUP.md); its Muse line sends Muse to `/setup-muse.md`, which is [prompts/cloud_setup.md](prompts/cloud_setup.md). The Muse:
@@ -132,7 +132,7 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks
 1. Downloads `SB` from `<cloud>/muse/sb` and runs `SB cloud <cloud>`.
 2. Asks for the `custom.switchboard-cloud` connection; the owner taps **Connect** and logs in with Telegram, which creates their bot. `SB bots` lists the account's bots: a bot no hook answers yet is this chat's; if every bot already has a hook (another Muse chat runs it), `SB new-bot` creates one more in one tap.
 3. Saves its own Muse picture and name in `~/switchboard-cloud/` and runs `SB identity`: the bot takes that name and picture (as it is, never fitted to a circle). `SB hooks` answers `NO_IDENTITY` until it has.
-4. Runs `SB @<bot> hooks`, which makes `~/switchboard-cloud/requests/<bot>/{pending,processing,done}/`, saves `HANDLING.md` there, writes both hook scripts and their prompts (filled in by the cloud), and prints two `HOOK {"hook", "script_path", "prompt_path"}` lines. The Muse adds, dry-runs and enables both hooks, each with the prompt at its `prompt_path`. Then the bot says "🟢 I'm ready", and the Muse gives the owner a short test: a mention, a browser task, and "what's going on?" while it runs.
+4. Runs `SB @<bot> hooks`, which makes `~/switchboard-cloud/requests/<bot>/{pending,processing,done}/`, saves `HANDLING.md` there, writes the hook's script and prompt (filled in by the cloud), and prints `HOOK {"hook", "script_path", "prompt_path"}`. The Muse adds, dry-runs and enables the hook with the prompt at `prompt_path`. Then the bot says "🟢 I'm ready".
 
 The person who created the bot is its owner from the start: their first DM already reaches the Muse. Nobody else can use it in DMs.
 
@@ -142,5 +142,4 @@ The person who created the bot is its owner from the start: their first DM alrea
 |---|---|
 | [prompts/cloud_setup.md](prompts/cloud_setup.md) | the page `/setup-muse.md`, which `/setup.md` links Muse to (`server/app.py` fills in the cloud's address) |
 | [prompts/relay.md](prompts/relay.md) | the relay hook's worker prompt (`SB queue`, then its summary) |
-| [prompts/queue.md](prompts/queue.md) | the fallback hook's worker prompt (`SB dispatch`, then its summary) |
 | [prompts/handling.md](prompts/handling.md) | `HANDLING.md`: how the bot's Muse chat answers each request |

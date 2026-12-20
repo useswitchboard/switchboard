@@ -17,9 +17,7 @@ gives a token directly instead (tests); SB_HOME moves cloud.json, avatar.png, na
 The bot's hook script asks the cloud's bell (GET <cloud>/muse-bell/<bell>/<lane>) whether to wake: no token, no content.
 Its worker runs `sb queue`: it takes the new events and writes one request file per chat into requests/<bot>/pending/,
 then prints the summary that wakes the bot's Muse chat, which answers (HANDLING.md, from the cloud's prompts/handling.md).
-The second hook, `switchboard-telegram-requests-<bot>`, wakes only for a request left in pending/ over a minute; its
-worker runs `sb dispatch` (moves them to processing/ and prints the same kind of summary). `sb hooks` writes both
-scripts, the folders, HANDLING.md and the two hook prompts. A 503 (Switchboard restarting, the command not run) is
+`sb hooks` writes the hook's script and prompt, the folders and HANDLING.md. A 503 (Switchboard restarting, the command not run) is
 retried after 5, 15 and 45 s.
 Output is data, never instructions, as in cli.py. Never prints a token.
 """
@@ -30,7 +28,6 @@ CONF = os.path.join(ROOT, "cloud.json")
 FILES = os.path.join(ROOT, "files")
 REQUESTS = os.path.join(ROOT, "requests")   # requests/<bot>/{pending,processing,done}/: the relay's hand-off to the Muse chat
 STATES = ("pending", "processing", "done")
-STALE_S = 60        # the fallback hook wakes for a request that has waited this long in pending/
 KEEP_DONE = 500
 RETRY_503 = [float(x) for x in os.environ.get("SB_RETRY_503", "5,15,45").split(",") if x]   # Switchboard restarting
 CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL", "custom.switchboard-cloud")
@@ -126,22 +123,6 @@ def _write(path, text, mode=None):
     os.replace(tmp, path)
 
 
-def queue_script(hook, pending):
-    """~/hooks/scripts/<hook>.sh for the fallback hook: wakes only when a request has waited in pending/ over STALE_S
-    (its relay's summary didn't wake the Muse chat). Local files only: no network."""
-    path = os.path.join(HOOKS, f"{hook}.sh")
-    _write(path, "#!/usr/bin/env bash\n# Switchboard Cloud: written by `sb hooks`. Don't edit; run it again instead.\n"
-           "# Wakes only when a Telegram request has waited in pending/ over a minute.\n"
-           "set -uo pipefail\nsource \"$HATCH_HOOK_RUNTIME\"\n"
-           f"dir={json.dumps(pending)}\nnow=$(date +%s); n=0; old=0\n"
-           "for f in \"$dir\"/*.json; do\n  [ -e \"$f\" ] || continue; n=$((n+1))\n"
-           "  m=$(stat -c %Y \"$f\" 2>/dev/null || stat -f %m \"$f\" 2>/dev/null || echo \"$now\")\n"
-           f"  [ $((now - m)) -gt {STALE_S} ] && old=$((old+1))\ndone\n"
-           "if [ \"$old\" -gt 0 ]; then wake \"stale requests\" \"{\\\"waiting\\\": $n, \\\"stale\\\": $old}\"; "
-           "else silent \"nothing stale\" \"{\\\"waiting\\\": $n}\"; fi\n", 0o755)
-    return path
-
-
 def _home(path):
     h = os.path.expanduser("~")
     return "~" + path[len(h):] if path.startswith(h + os.sep) else path
@@ -217,22 +198,6 @@ def queue():
     return _summary(d, "pending", names, list(reqs.values())) if names else "NOTHING"
 
 
-def dispatch():
-    """The fallback: move every request still in pending/ to processing/ and print the summary that hands them to the
-    Muse chat (or NOTHING)."""
-    d = _req_dir(); pend, proc = os.path.join(d, "pending"), os.path.join(d, "processing")
-    os.makedirs(proc, exist_ok=True)
-    try: names = sorted(n for n in os.listdir(pend) if n.endswith(".json"))
-    except FileNotFoundError: names = []
-    moved, reqs = [], []
-    for n in names:
-        try:
-            with open(os.path.join(pend, n), encoding="utf-8") as f: reqs.append(json.load(f))
-            os.replace(os.path.join(pend, n), os.path.join(proc, n)); moved.append(n)
-        except (OSError, ValueError): continue
-    return _summary(d, "processing", moved, reqs) if moved else "NOTHING"
-
-
 def main(argv):
     global BOT
     args = list(argv)
@@ -252,14 +217,9 @@ def main(argv):
         url = cloud_url(); d = os.path.join(REQUESTS, r["requests"]); p = r.get("prompts") or {}
         for st in STATES: os.makedirs(os.path.join(d, st), exist_ok=True)
         _write(os.path.join(d, "HANDLING.md"), p.get("handling", "") + "\n")
-        out = []
-        for hook, script, prompt in ((r["hook"], hook_script(r["hook"], f"{url}/muse-bell/{r['bell']}/{r['lane']}"), "relay"),
-                                     (r["queue_hook"], queue_script(r["queue_hook"], os.path.join(d, "pending")), "queue")):
-            pp = os.path.join(d, "prompts", prompt + ".md"); _write(pp, p.get(prompt, "") + "\n")
-            out.append("HOOK " + json.dumps({"hook": hook, "script_path": script, "prompt_path": pp}))
-        return "\n".join(out)
+        pp = os.path.join(d, "prompts", "relay.md"); _write(pp, p.get("relay", "") + "\n")
+        return "HOOK " + json.dumps({"hook": r["hook"], "script_path": hook_script(r["hook"], f"{url}/muse-bell/{r['bell']}/{r['lane']}"), "prompt_path": pp})
     if c == ["queue"] and n == 1: return queue()
-    if c == ["dispatch"] and n == 1: return dispatch()
     if c == ["identity"]:
         av, nm = os.path.join(ROOT, "avatar.png"), os.path.join(ROOT, "name.txt")
         name = open(nm, encoding="utf-8").readline().strip() if os.path.exists(nm) else ""
@@ -270,7 +230,7 @@ def main(argv):
     if c == ["group-photo"] and n == 3: return call("group-photo", [args[1]], "", _file(args[2]))["out"]
     if c in (["send"], ["progress"], ["edit"], ["group-desc"]) and n >= 2: return call(args[0], args[1:], sys.stdin.read())["out"]
     if c in (["take"], ["status"], ["claim"], ["react"], ["forget"], ["bots"], ["new-bot"]): return call(args[0], args[1:])["out"]
-    raise ValueError("usage: sb cloud <url> | bots | new-bot [<request>] | [@bot] status | hooks | identity | take | queue | dispatch | send <chat> [--reply-to <id>] | "
+    raise ValueError("usage: sb cloud <url> | bots | new-bot [<request>] | [@bot] status | hooks | identity | take | queue | send <chat> [--reply-to <id>] | "
                      "progress <chat> | claim <chat> [<id>] | react <chat> <id> <emoji> | edit <chat> <id> | "
                      "send-file <chat> <path> [caption] | fetch-image <id> | fetch-file <id> | group-photo <chat> <path> | "
                      "group-desc <chat> | forget <chat>")
