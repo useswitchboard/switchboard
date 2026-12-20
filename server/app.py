@@ -553,6 +553,11 @@ class Manage:
 AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, default_bot=LEGACY_ID, on_new_bot=on_new_bot,
              on_connected=on_connected, whatsapp=keybox.enabled(), manage=Manage)
 AUTH.owner_tell, AUTH.bot_label = owner_tell, bot_label
+DEMO = None
+if os.environ.get("CLOUD_DEMO_ENABLED") == "1":
+    from server.account import demo
+    DEMO = demo.configured(PUBLIC)
+    if not DEMO: log("Demo disabled: missing or invalid settings")
 ONBOARD = whatsapp_onboard.Onboarding(wa_attach, log, _wa_has_key, wa_login) if keybox.enabled() else None
 EVENTS = events.Events(os.path.join(CLOUD_DIR, "events.json"), BOTS, log,
                        still=lambda s: s["bot"] in AUTH.grant_bots(s.get("grant")), save=lambda: persist.save_now("cloud"))
@@ -762,7 +767,8 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        for k, v in (extra or {}).items(): self.send_header(k, v)
+        # a header value never carries a line break, so no request can add headers or split the response
+        for k, v in (extra or {}).items(): self.send_header(k, str(v).replace("\r", "").replace("\n", ""))
         self.end_headers()
         self.wfile.write(body)
 
@@ -783,6 +789,8 @@ class H(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if HANDED_OVER.is_set() and path != "/healthz":   # handed over: see hand_over
             return self._send(503, b'{"error":"restarting"}', extra={"Retry-After": "5"})
+        if DEMO and path in ("/review", "/test-setup.md", "/review/authorize", "/authorize"):
+            if DEMO.get(self, path, query) is not False: return
         if path in ("/claude", "/duet"):   # the Switchboard Chat plugin in Claude's or Claude Duet's directory (the setup
             # links here, so the listing's address can change without changing the setup page). The listing connects to the
             # hosted server, so any other server (staging) shows how to add it as a custom connector instead.
@@ -878,6 +886,8 @@ class H(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if HANDED_OVER.is_set():   # Telegram redelivers a non-2xx update later, by then to the new server
             return self._send(503, b'{"error":"restarting"}', extra={"Retry-After": "5"})
+        if DEMO and path in ("/review", "/review/authorize", "/review/logout"):
+            return DEMO.post(self, AUTH, path, self.path.partition("?")[2], body)
         parts = path.split("/")
         if len(parts) == 3 and parts[1] == "muse": return self.muse_call(parts[2], body)
         if len(parts) == 4 and parts[1] == "grok-avatar":   # a Grok Bot's own picture, from its identity tool's link
@@ -918,6 +928,8 @@ class H(BaseHTTPRequestHandler):
             grant = AUTH.grant(self.headers.get("Authorization"))
             if not grant: return self._send(401, b'{"error":"invalid_token"}', extra={"WWW-Authenticate": AUTH.www_authenticate()})
             platform = grant["platform"]
+            if platform == "review":
+                return DEMO.proxy(self, grant, body) if DEMO else self._send(403)
             if platform == "muse": return self._send(403, b'{"error":"a Muse sign-in works on /muse, not MCP"}')
         else:
             if self._plugin("POST", path, self.path.partition("?")[2], body): return
