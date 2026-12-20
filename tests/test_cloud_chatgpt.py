@@ -278,6 +278,16 @@ class TestCloudChatGPT(unittest.TestCase):
         out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
         self.assertIn("FIG-9", out); self.assertNotIn("NOT_SUBSCRIBED", out)
         t._watchdog_tick(); self.assertEqual(len(missed()), 1)   # fetched: nothing more to say
+        # a batch held while Dot was still answering: its send says so, so Dot fetches it before its turn ends
+        out, err = ucall(base, tok, DOT_UA, "send", bot="@bot3001", chat="52", text="on it")
+        self.assertFalse(err, out); self.assertNotIn("MORE_WAITING", out)   # nothing held
+        with t.inbox_lock, open(t._held_path(), "w") as f: f.write("held while busy")
+        out, err = ucall(base, tok, DOT_UA, "send", bot="@bot3001", chat="52", text="done")
+        self.assertFalse(err, out); self.assertTrue(out.startswith("sent"), out)
+        self.assertIn('MORE_WAITING: new messages to @bot3001 arrived while you worked. Call next_events with {"bot": "@bot3001"}', out)
+        self.assertIn("MORE_WAITING", ucall(base, tok, DOT_UA, "skip", bot="@bot3001", chat="52")[0])
+        self.assertEqual(ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")[0], "held while busy")
+        self.assertNotIn("MORE_WAITING", ucall(base, tok, DOT_UA, "send", bot="@bot3001", chat="52", text="all done")[0])
         # a new batch is held with its own wake's time already set, so a watchdog looking in between never pairs it
         # with the last wake's (stale) time: that once alerted a second before the event even went out
         t.wake_at -= sys.modules["server.bot"].DOT_MISSED_S + 1
