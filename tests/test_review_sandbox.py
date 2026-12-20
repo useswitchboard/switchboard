@@ -70,6 +70,19 @@ class Review(unittest.TestCase):
                 proc.terminate()
                 proc.wait(timeout=5)
 
+    def test_header_values_drop_line_breaks(self):
+        with tempfile.TemporaryDirectory() as state, patch.dict(os.environ, {
+                "CLOUD_PUBLIC_URL": "https://cloud.example.org", "CLOUD_STATE_DIR": state}, clear=True):
+            app = load_app("header_lines")
+        sent = []
+        h = app.H.__new__(app.H)
+        h.send_response = lambda code: None
+        h.send_header = lambda k, v: sent.append((k, v))
+        h.end_headers = lambda: None
+        h.wfile = type("W", (), {"write": lambda self, b: None})()
+        h._send(303, extra={"Location": "/authorize?a=1\r\nSet-Cookie: x=1"})
+        self.assertIn(("Location", "/authorize?a=1Set-Cookie: x=1"), sent)
+
     def test_demo(self):
         with self.running():
             self.exercise()
