@@ -45,11 +45,12 @@ def _conf():
     with open(CONF, encoding="utf-8") as f: return json.load(f)
 
 
-def _bot_server():
-    """The server this command's bot's hook rings (its hook script holds the bell URL), so each bot on this Muse keeps
-    its own server; None before the bot has a hook."""
-    if not BOT: return None
-    slug = re.sub(r"[^a-z0-9_-]", "", BOT.lstrip("@").lower())[:50]
+def _slug():
+    return re.sub(r"[^a-z0-9_-]", "", (BOT or "").lstrip("@").lower())[:50]
+
+
+def _hook_server(slug):
+    """The server a hook from before this change rings: its hook script holds the bell URL."""
     try:
         with open(os.path.join(HOOKS, f"switchboard-{slug}.sh"), encoding="utf-8") as f:
             m = re.search(r'"(https?://[^/"\s]+)/muse-bell/', f.read())
@@ -57,15 +58,23 @@ def _bot_server():
     return m.group(1) if m else None
 
 
+def server():
+    """(url, connection) for this command: the bot's own, set when `sb hooks` made its hook, so every bot on this Muse
+    keeps its server and the connection it signed in with. A bot whose hook came before that keeps the server its hook
+    rings, with the connection every setup used then. Anything else (setup, `sb hooks`, no bot): the server and
+    connection `sb cloud` chose last."""
+    conf = _conf()
+    current = (conf["url"], conf.get("connection") or DEFAULT_PROVIDER)
+    if SETUP_SERVER or not BOT: return current
+    slug = _slug()
+    bound = (conf.get("bots") or {}).get(slug)
+    if bound: return bound["url"], bound["connection"]
+    old = _hook_server(slug)
+    return (old, DEFAULT_PROVIDER) if old else current
+
+
 def cloud_url():
-    """The bot's own server, or else the one `sb cloud` chose last (setup's, and always for `sb hooks`)."""
-    return (not SETUP_SERVER and _bot_server()) or _conf()["url"]
-
-
-def credential(url):
-    """The Muse connection signed in to that server (`sb cloud <url> <provider>` records it)."""
-    if CREDENTIAL: return CREDENTIAL
-    return "custom." + (_conf().get("providers") or {}).get(url, DEFAULT_PROVIDER)
+    return server()[0]
 
 
 def _check_url(url):
@@ -84,7 +93,7 @@ def _authorize(req):
     url = cloud_url()
     try:
         from dynamic_credentials import add_surrogate_to_request
-        add_surrogate_to_request(req, credential(url), allowed_hosts=[urllib.parse.urlsplit(url).hostname])
+        add_surrogate_to_request(req, CREDENTIAL or "custom." + server()[1], allowed_hosts=[urllib.parse.urlsplit(url).hostname])
     except Exception as e:   # no helper, authd down, or the connection isn't signed in yet
         raise NeedsLogin(type(e).__name__) from None
 
@@ -140,14 +149,13 @@ def main(argv):
     c = args[:1]; n = len(args)
     if c == ["cloud"] and n in (2, 3):
         url = _check_url(args[1])
+        conn = args[2] if n == 3 else DEFAULT_PROVIDER
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", conn): raise ValueError(f"not a connection name: {conn}")
         try: conf = _conf()
         except (OSError, ValueError): conf = {}
-        providers = conf.get("providers") or {}
-        if n == 3:
-            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", args[2]): raise ValueError(f"not a connection name: {args[2]}")
-            providers[url] = args[2]
+        conf.update(url=url, connection=conn)
         tmp = CONF + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f: json.dump({"url": url, "providers": providers}, f)
+        with open(tmp, "w", encoding="utf-8") as f: json.dump(conf, f)
         os.replace(tmp, CONF)
         return f"CLOUD {url}"
     if c == ["health"]: return "running (Switchboard Cloud)"
@@ -156,7 +164,11 @@ def main(argv):
         r = call("hooks")
         if not r.get("bell"): raise RuntimeError("Muse isn't turned on for this bot yet")
         if not r.get("identity"): raise RuntimeError("NO_IDENTITY: the bot has no name and picture yet. Do step 5 first (your picture and name, then SB identity), then run SB hooks again")
-        url = cloud_url()
+        url, conn = server()
+        conf = _conf(); conf.setdefault("bots", {})[_slug()] = {"url": url, "connection": conn}   # this bot's from now on
+        tmp = CONF + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f: json.dump(conf, f)
+        os.replace(tmp, CONF)
         return "HOOK " + json.dumps({"hook": r["hook"], "script_path": hook_script(r["hook"], f"{url}/muse-bell/{r['bell']}/{r['lane']}")})
     if c == ["identity"]:
         av, nm = os.path.join(ROOT, "avatar.png"), os.path.join(ROOT, "name.txt")

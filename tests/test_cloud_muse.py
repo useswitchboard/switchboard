@@ -254,18 +254,28 @@ class TestServerPerBot(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, unittest.mock.patch.dict(os.environ, {"SB_HOME": home, "RELAY_MUSE_HOOKS": os.path.join(home, "hooks")}):
             os.environ.pop("SB_CLOUD_CREDENTIAL", None)
             spec = importlib.util.spec_from_file_location("sb_per_bot", CLI); sb = importlib.util.module_from_spec(spec); spec.loader.exec_module(sb)
-            json.dump({"url": "https://a.example"}, open(os.path.join(home, "cloud.json"), "w"))   # a setup from before
-            sb.BOT = "@bot_a"
-            self.assertEqual((sb.cloud_url(), sb.credential("https://a.example")), ("https://a.example", "custom.switchboard-cloud"))
-            sb.hook_script("switchboard-bot_a", "https://a.example/muse-bell/b1/l1")
-            sb.BOT = None; self.assertEqual(sb.main(["cloud", "https://b.example", "switchboard-cloud-b-example"]), "CLOUD https://b.example")
-            sb.BOT = "@Bot_A"; self.assertEqual(sb.cloud_url(), "https://a.example")   # its hook still rings a
-            self.assertEqual(sb.credential(sb.cloud_url()), "custom.switchboard-cloud")
-            sb.BOT = "@bot_b"; self.assertEqual(sb.cloud_url(), "https://b.example")   # no hook yet: setup's server
-            self.assertEqual(sb.credential(sb.cloud_url()), "custom.switchboard-cloud-b-example")
-            sb.BOT = "@bot_a"; sb.SETUP_SERVER = True; self.assertEqual(sb.cloud_url(), "https://b.example")   # sb hooks: setup's server
+            conf = lambda: json.load(open(os.path.join(home, "cloud.json")))
+            # a setup from before: cloud.json names only the server, and the bot's hook script rings it
+            json.dump({"url": "https://a.example"}, open(os.path.join(home, "cloud.json"), "w"))
+            sb.hook_script("switchboard-old_bot", "https://a.example/muse-bell/b1/l1")
+            # another chat sets up a bot on the same server, now with a connection of its own: the old bot keeps its connection
+            self.assertEqual(sb.main(["cloud", "https://a.example", "switchboard-cloud-a-example"]), "CLOUD https://a.example")
+            sb.BOT = "@Old_Bot"; self.assertEqual(sb.server(), ("https://a.example", "switchboard-cloud"))
+            sb.BOT = "@new_a"; self.assertEqual(sb.server(), ("https://a.example", "switchboard-cloud-a-example"))   # setup's, before its hook
+            sb.SETUP_SERVER = True; sb.BOT = "@new_a"
+            with unittest.mock.patch.object(sb, "call", return_value={"bell": "b2", "lane": "l2", "hook": "switchboard-new_a", "identity": True}):
+                self.assertTrue(sb.main(["@new_a", "hooks"]).startswith("HOOK "))
+            sb.SETUP_SERVER = False
+            self.assertEqual(conf()["bots"]["new_a"], {"url": "https://a.example", "connection": "switchboard-cloud-a-example"})
+            # a third chat sets up a bot on another server: the first two stay where they are
+            sb.BOT = None; sb.main(["cloud", "https://b.example", "switchboard-cloud-b-example"])
+            sb.BOT = "@old_bot"; self.assertEqual(sb.server(), ("https://a.example", "switchboard-cloud"))
+            sb.BOT = "@new_a"; self.assertEqual(sb.server(), ("https://a.example", "switchboard-cloud-a-example"))
+            sb.BOT = "@new_b"; self.assertEqual(sb.server(), ("https://b.example", "switchboard-cloud-b-example"))
+            sb.BOT = None; self.assertEqual(sb.server(), ("https://b.example", "switchboard-cloud-b-example"))   # bots, new-bot
+            sb.SETUP_SERVER = True; sb.BOT = "@new_a"; self.assertEqual(sb.server()[0], "https://b.example")   # sb hooks: setup's server
+            sb.SETUP_SERVER = False
             with self.assertRaises(ValueError): sb.main(["cloud", "https://c.example", "Bad Name"])
-
 
 if __name__ == "__main__":
     unittest.main()
