@@ -456,6 +456,7 @@ def handle(R, u):
         elif bot_ok and to_bot:
             # Telegram's bot-to-bot loop prevention, only for bot messages addressed to us: unaddressed ones never
             # reach the agent, so they don't count toward RELAY_BOT_MAX and just go to the context buffer below.
+            R.access.end_quiet_exchange(cid)
             if R.access.BOTRUN.get(cid, 0) >= BOT_MAX or not R.access.bot_guard(cid, uid, t):
                 print(f"bot loop guard: dropped bot msg chat={cid} from={uid} run={R.access.BOTRUN.get(cid, 0)}", file=sys.stderr, flush=True)
                 R.access.remember_context(m, t); return

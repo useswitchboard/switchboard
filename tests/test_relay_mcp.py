@@ -785,6 +785,23 @@ class TestGroups(Base):
         p = self.start(RELAY_BOT_TIMEOUT="-1")
         p.no_channel(2)
 
+    def test_a_quiet_exchange_ends_so_a_late_answer_gets_through(self):
+        # the other bot answers a request long after its last message: a new exchange, not one that ran too long
+        self.tg.push(gm(1, OBOT, "@testbot a"))
+        p = self.start(RELAY_BOT_TIMEOUT="2", RELAY_BOT_IDLE="1", RELAY_BOT_MIN_INTERVAL="0")
+        self.assertEqual(p.channel()["content"], "@testbot a")
+        time.sleep(2.5)
+        self.tg.push(gm(2, OBOT, "@testbot b, much later"))
+        self.assertEqual(p.channel()["content"], "@testbot b, much later")
+
+    def test_an_exchange_that_keeps_going_still_times_out(self):
+        self.tg.push(gm(1, OBOT, "@testbot a"))
+        p = self.start(RELAY_BOT_TIMEOUT="1", RELAY_BOT_IDLE="30", RELAY_BOT_MIN_INTERVAL="0")
+        self.assertEqual(p.channel()["content"], "@testbot a")
+        time.sleep(1.5)
+        self.tg.push(gm(2, OBOT, "@testbot b"))
+        p.no_channel(2)
+
 
 class TestReplyQuotesAndTopics(Base):
     """Each reply quotes the message it answers and lands in its own chat or topic, with several requests waiting."""
