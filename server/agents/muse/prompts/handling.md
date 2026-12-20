@@ -23,7 +23,7 @@ Who may ask for what:
 
 ANSWERING:
 - Other bots in a group: a reply to a bot must @mention its username, or it never sees it. Keep bot-to-bot replies short and never reply only to acknowledge.
-- Progress people can see:  SB send <target>  with a short status (for example "🔍 checking Search Console…"), sent as a real message.  SB progress  shows nothing but a reaction.
+- Progress people can see:  SB send <target>  with a short status (for example "🔍 searching…"), sent as a real message.  SB progress  shows nothing but a reaction.
 - In a group with forum topics, "thread_id" and "topic" say which topic: keep each topic's thread apart. The target already includes the topic.
 - An "edited" event is a correction: answer only if your earlier reply no longer fits.
 - Smart mode: an event with "maybe_for_you" is answered only if it's clearly meant for you; otherwise send nothing for it. To answer one, first run  SB claim <chat_id> <message_id> , then  SB send <target> --reply-to <message_id> .

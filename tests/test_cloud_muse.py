@@ -228,17 +228,17 @@ class TestCloudMuse(unittest.TestCase):
 
         # the relay: SB queue takes the new events into one request file per target and prints the summary that wakes
         # the Muse chat; a message already handed over is never written twice
-        gu["update_id"], gu["message"]["message_id"], gu["message"]["text"] = 9, 42, "@bot3001 check Search Console"
+        gu["update_id"], gu["message"]["message_id"], gu["message"]["text"] = 9, 42, "@bot3001 check the site"
         _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(gu).encode(), hh)
         code, out, err = sb("@bot3001", "queue")
         self.assertEqual(code, 0, err)
         first = out.splitlines()[0]
         self.assertTrue(first.startswith("TELEGRAM REQUESTS WAITING: process the pending request file(s) "), out)
         self.assertIn(f"in {home}/requests/bot3001/pending/ now, as {home}/requests/bot3001/HANDLING.md says, reply on Telegram", first)   # ~/switchboard-cloud/… on a Muse
-        self.assertIn("- -100555 (Team): Ann: @bot3001 check Search Console", out)
+        self.assertIn("- -100555 (Team): Ann: @bot3001 check the site", out)
         files = os.listdir(os.path.join(req, "pending")); self.assertEqual(len(files), 1)
         r = json.load(open(os.path.join(req, "pending", files[0])))
-        self.assertEqual((r["target"], r["chat"]["name"], r["events"][0]["message_id"], r["events"][0]["text"]), ("-100555", "Team", 42, "@bot3001 check Search Console"))
+        self.assertEqual((r["target"], r["chat"]["name"], r["events"][0]["message_id"], r["events"][0]["text"]), ("-100555", "Team", 42, "@bot3001 check the site"))
         self.assertTrue(r["history"]); self.assertIn("created_at", r)
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
         t.muse.S.put(t.muse.S.LANE, {"event": dict(r["events"][0])})   # the same message again (a retried take)
