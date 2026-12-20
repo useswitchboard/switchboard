@@ -93,7 +93,7 @@ class TestLayered(unittest.TestCase):
     def test_no_other_agents_ways(self):
         """An agent's own guides name no other agent's tools or ways. The one line that lists every agent, for the
         person ("how to connect another agent"), is meant for all."""
-        others = {"claude_code": ("Dots", "Codex", "waker", "ChatGPT", "Claude Duet runs"),
+        others = {"claude_code": ("Dot", "Codex", "waker", "ChatGPT", "Claude Duet runs"),   # "Dot" also catches "Dots"
                   "codex": ("CHECK_TIMEOUT:", "get_session", "Duet", "waker", "Claude Code session"),
                   "dot": ("CHECK_TIMEOUT:", "get_session", "Duet", "waker", "Claude Code session")}
         for agent, words in others.items():
