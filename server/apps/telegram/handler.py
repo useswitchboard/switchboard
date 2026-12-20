@@ -507,7 +507,7 @@ def handle(R, u):
             R.messenger.mark_typing(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None)
             R.messenger.ack(m)
             R.messenger.set_thread(m)
-            d = {"chat_id": m["chat"]["id"], "group": m["chat"].get("title"), "from": (m["from"].get("first_name","") + (" " + m["from"]["last_name"] if m["from"].get("last_name") else "") + (" @" + m["from"]["username"] if m["from"].get("username") else "") + (" [bot]" if m["from"].get("is_bot") else "")), "user_id": m["from"]["id"], "text": t}
+            d = {"chat_id": m["chat"]["id"], "group": m["chat"].get("title"), "from": (m["from"].get("first_name","") + (" " + m["from"]["last_name"] if m["from"].get("last_name") else "") + (" @" + m["from"]["username"] if m["from"].get("username") else "") + (" [bot]" if m["from"].get("is_bot") else "")), "user_id": m["from"]["id"], "message_id": m["message_id"], "text": t}
             if m.get("is_topic_message") and m.get("message_thread_id"): d["thread_id"] = m["message_thread_id"]
             tn = ((m.get("reply_to_message") or {}).get("forum_topic_created") or {}).get("name")
             if tn: d["topic"] = tn
@@ -535,7 +535,7 @@ def handle(R, u):
     if uid in a["allowFrom"] and R.handler.owner_command(m, text): return
     if uid in a["allowFrom"]:
         R.messenger.mark_typing(m["chat"]["id"]); R.messenger.ack(m)
-        d = {"chat_id": m["chat"]["id"], "from": name, "text": text}
+        d = {"chat_id": m["chat"]["id"], "from": name, "message_id": m["message_id"], "text": text}
         R.handler._put_image(d, m, m.get("reply_to_message"))
         r = m.get("reply_to_message")
         if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]

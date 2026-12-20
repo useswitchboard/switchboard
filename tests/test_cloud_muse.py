@@ -188,7 +188,8 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("POLLER DOWN", out)
         self.assertEqual(json.loads(out.splitlines()[0][5:])["chat"], "52")
-        self.assertEqual(json.loads([l for l in out.splitlines() if l.startswith("EVENT ")][0][6:])["text"], "hello")
+        ev = json.loads([l for l in out.splitlines() if l.startswith("EVENT ")][0][6:])
+        self.assertEqual((ev["text"], ev["message_id"]), ("hello", 2))   # its id: SB send --reply-to, react and edit take it
         dm["update_id"], dm["message"]["message_id"], dm["message"]["text"] = 7, 3, "you there?"
         _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
         self.assertEqual(hook(), 'SILENT worker busy {"waiting": 1}')
@@ -198,6 +199,18 @@ class TestCloudMuse(unittest.TestCase):
         code, out, err = sb("take", "switchboard-1")   # a worker set up before one lane per bot still works
         self.assertIn('"you there?"', out); self.assertIn("HISTORY", out); self.assertIn("Hi Ann", out)
         self.assertEqual(sb("@bot3001", "take")[1], "NOTHING")
+
+        # a mention in a group carries its message_id too, and SB send --reply-to quotes that message
+        grp = {"id": -100555, "type": "supergroup", "title": "Team"}
+        gu = {"update_id": 8, "message": {"message_id": 41, "date": int(time.time()), "chat": grp,
+                                          "from": {"id": 52, "first_name": "Ann"}, "text": "@bot3001 test"}}
+        self.assertEqual(_post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(gu).encode(), hh)[0], 200)
+        ev = json.loads([l for l in sb("@bot3001", "take")[1].splitlines() if l.startswith("EVENT ")][0][6:])
+        self.assertEqual((ev["chat_id"], ev["group"], ev["message_id"]), (-100555, "Team", 41))
+        code, out, err = sb("send", "-100555", "--reply-to", "41", stdin="On it")
+        self.assertTrue(out.startswith("sent"), (out, err))
+        sent = [p for p in tg.by("3001", "reply") + tg.by("3001", "sendMessage") if p.get("chat_id") == "-100555" and "reply_parameters" in p]
+        self.assertEqual(json.loads(sent[-1]["reply_parameters"])["message_id"], 41)
         self.assertEqual(sb("bots")[1], 'BOT {"bot": "@bot3001", "state": "live", "session": "Muse", "connected": true}')
 
         # another Muse chat gets a bot of its own, in one tap: no sign-in again
