@@ -33,7 +33,10 @@ class Review(unittest.TestCase):
         self.env = dict(PORT=str(self.port), REVIEW_PASSWORD=secrets.token_urlsafe(32), REVIEW_URL=self.base)
 
     def test_refuses_production(self):
-        for bad in [dict(DATABASE_URL="unused"), dict(CLOUD_STATE_DIR="unused"),
+        for bad in [dict(REVIEW_SNAPSHOT_KEY="x"*40), dict(REVIEW_DATABASE_URL="unused"),
+                    dict(REVIEW_DATABASE_URL="postgresql://owner@db.neon.tech/production?sslmode=require",
+                         REVIEW_GATEWAY_KEY="a"*40, REVIEW_SNAPSHOT_KEY="b"*40),
+                    dict(DATABASE_URL="unused"), dict(CLOUD_STATE_DIR="unused"),
                     dict(REVIEW_URL="https://mcp.useswitchboard.chat"), dict(REVIEW_PASSWORD="")]:
             p = subprocess.run(CMD, cwd=ROOT, env={**self.env, **bad}, capture_output=True, timeout=5)
             self.assertNotEqual(p.returncode, 0)
@@ -62,7 +65,7 @@ class Review(unittest.TestCase):
                             break
                     except OSError:
                         time.sleep(.1)
-                yield
+                yield log
             finally:
                 proc.terminate()
                 proc.wait(timeout=5)
@@ -70,6 +73,42 @@ class Review(unittest.TestCase):
     def test_demo(self):
         with self.running():
             self.exercise()
+
+    def test_review_restart(self):
+        # Two separate processes, fresh state directories. Substitute only Neon and the callback challenge.
+        script = """
+import io, json, sqlite3, sys, urllib.request
+sys.path.insert(0, "review")
+from server.connector import mcp_events
+mcp_events.Events._verify = lambda *args: None
+real = urllib.request.urlopen
+def request(req, *args, **kwargs):
+    if getattr(req, "full_url", "") != "https://fake.neon.tech/sql":
+        return real(req, *args, **kwargs)
+    payload = json.loads(req.data)
+    with sqlite3.connect(sys.argv[1]) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute(payload["query"].replace("now()", "CURRENT_TIMESTAMP"), payload["params"])
+        return io.BytesIO(json.dumps({"rows": [dict(r) for r in rows]}).encode())
+urllib.request.urlopen = request
+import run
+run.start()
+"""
+        key = secrets.token_urlsafe(32)
+        self.env.update(REVIEW_GATEWAY_KEY=key, REVIEW_SNAPSHOT_KEY=secrets.token_urlsafe(32),
+                        REVIEW_DATABASE_URL="postgresql://review_owner@fake.neon.tech/switchboard_review?sslmode=require")
+        with tempfile.TemporaryDirectory() as d, patch.object(sys.modules[__name__], "CMD",
+                [sys.executable, "-B", "-c", script, d + "/db"]):
+            with self.running():
+                _mcp(self.base, key, "tools/call", dict(name="router_setup", arguments={"session_id":"demo"}))
+                sub = dict(name="bot.message", arguments={"bot":"@bot3001"},
+                           delivery=dict(mode="webhook", url="https://8.8.8.8/hook",
+                                         secret="whsec_" + base64.b64encode(os.urandom(32)).decode()))
+                self.assertIn("result", _mcp(self.base, key, "events/subscribe", sub))
+            with self.running() as log:
+                log.seek(0)
+                self.assertIn(b"Review restored live subscriptions: 1", log.read())
+                self.assertIn("bot3001", str(_mcp(self.base, key, "tools/call", dict(name="bots", arguments={}))))
 
     def test_gateway(self):
         public = "https://gateway.example.org"

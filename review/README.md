@@ -4,11 +4,11 @@ This separate entry point runs one synthetic Telegram DM with the existing Switc
 
 ## Isolation and scope
 
-- Use a separate process and origin with ephemeral storage. Never attach production secrets, disks, databases, DNS or service configuration. Production does not import this directory. No changes to the production deployment are required to run this standalone demo.
+- Use a separate process and origin with a temporary working directory. Never attach production secrets, disks, databases, DNS or service configuration. Production does not import this directory. No changes to the production deployment are required to run this standalone demo.
 - One account, one browser conversation and one connected agent session per instance. Only give access to one reviewer at a time. Anyone with the credentials can see the same chat. Use sample content and an agent without access to private resources.
 - The sandbox works standalone or behind the optional gateway below. The gateway uses the same MCP URL as the public plugin. Keep the production ZIP unchanged.
 - The demo supports setup, listing the bot, incoming text, photos and text files, and outgoing text replies. It excludes real onboarding, additional bots, groups, WhatsApp, account switching, inline buttons and outgoing media. It cannot demonstrate actual Telegram delivery. Record the normal Telegram flow separately.
-- The app serves only the latest 100 messages in its UI. It keeps up to 12 uploads in memory and prunes files over one hour old every five minutes. Browser sessions expire after one hour. Signing out leaves the agent connected. Stop and destroy the instance to clear relay state, credentials and history before another review. The connected AI service may retain its own history.
+- The app serves only the latest 100 messages in its UI. It keeps up to 12 uploads in memory and prunes files over one hour old every five minutes. Browser sessions expire after one hour. Signing out leaves the agent connected. Before another review, stop the instance and reset any dedicated snapshot database as described below. The connected AI service may retain its own history.
 
 ## Local development
 
@@ -22,7 +22,15 @@ Open http://127.0.0.1:8766/ and sign in as `reviewer`. Localhost is for developm
 
 ## Hosted service
 
-Use a dedicated disposable service running `python3 -B review/run.py` from the repo root. Set `REVIEW_URL` to its exact HTTPS origin, `PORT` to its internal port, and `REVIEW_PASSWORD` through secret storage. Use one worker, no persistent disk, TLS termination, request limits and login rate limiting. Disable logging of request bodies, query strings and credentials. Allow outbound delivery only to the expected OpenAI event destinations. Keep the temporary directory private and destroy it on shutdown. A restart creates an empty service, so reconnect after restarting.
+Use a dedicated disposable service running `python3 -B review/run.py` from the repo root. Set `REVIEW_URL` to its exact HTTPS origin, `PORT` to its internal port, and `REVIEW_PASSWORD` through secret storage. Use one worker, no persistent disk, TLS termination, request limits and login rate limiting. Disable logging of request bodies, query strings and credentials. Allow outbound delivery only to the expected OpenAI event destinations. Keep the temporary directory private and destroy it on shutdown. By default a restart creates an empty service.
+
+### Optional persistence for the gateway sandbox
+
+Provision a dedicated Neon project with an empty database named `switchboard_review` owned by `review_owner`. Set `REVIEW_DATABASE_URL` to its PostgreSQL URL with `sslmode=require` and `REVIEW_SNAPSHOT_KEY` to an independent secret generated from 32 random bytes. Use these only on the chat service with `REVIEW_GATEWAY_KEY`. Never reuse an existing database or production secret.
+
+The server uses the cloud snapshot and authenticated handover code. Keep the snapshot key stable. Bot routing, the synthetic OAuth grant, subscriptions and relay state (which can include message content) survive restarts. Browser sessions, displayed conversation and uploaded files remain temporary. Sign in again after a restart. Check the live subscription count in startup logs and send a new message without repeating setup.
+
+To reset between reviewers, stop the service, retire its dedicated database according to your retention policy, provision an empty one, and rotate the snapshot key, password and shared gateway key on the relevant services. A restart alone retains the previous connection.
 
 ### Through the submitted connector
 

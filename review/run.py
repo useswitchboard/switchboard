@@ -1,5 +1,6 @@
 """Standalone reviewer sandbox. Never imported by the production server."""
 import html
+import hmac
 import json
 import os
 from pathlib import Path
@@ -40,7 +41,22 @@ def start():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     chat = Chat()
     state = tempfile.TemporaryDirectory(prefix="switchboard-review-", dir="/tmp")
+    db = os.environ.get("REVIEW_DATABASE_URL", "")
+    key = os.environ.get("REVIEW_SNAPSHOT_KEY", "")
+    if db or key:
+        uri = urlsplit(db)
+        if not (bridge and len(key) >= 32 and key != bridge and key.encode() != password
+                and uri.scheme == "postgresql" and (uri.hostname or "").endswith(".neon.tech")
+                and uri.username == "review_owner" and uri.path == "/switchboard_review"
+                and parse_qs(uri.query).get("sslmode") == ["require"]):
+            sys.exit("Expected isolated review database, gateway and independent snapshot key")
+        # The manager token also authenticates a deployment handover.
+        for n in chat.tokens:
+            chat.tokens[n] = f"{n}:" + hmac.digest(key.encode(), f"review-bot:{n}".encode(), "sha256").hex()
+        chat.seq = time.time_ns() // 1_000_000
     os.environ.clear()
+    if db:
+        os.environ.update(DATABASE_URL=db, CLOUD_KEY_SECRET=key)
     os.environ.update(CLOUD_STATE_DIR=state.name, CLOUD_PUBLIC_URL=public, RELAY_SHARE="0",
                       TELEGRAM_API_BASE=f"http://127.0.0.1:{chat.server_port}",
                       MANAGER_BOT_TOKEN=chat.tokens[MANAGER])
@@ -51,9 +67,10 @@ def start():
     os.makedirs(app.CLOUD_DIR, exist_ok=True)
     app.boot()
     auth = app.AUTH
-    auth.manager_update({"X-Telegram-Bot-Api-Secret-Token": auth.mhook_header},
-                        {"update_id": 1, "managed_bot": {"user": {"id": OWNER, "first_name": "Reviewer"},
-                                                        "bot": {"id": BOT, "username": f"bot{BOT}"}}})
+    if str(BOT) not in app.BOTS:
+        auth.manager_update({"X-Telegram-Bot-Api-Secret-Token": auth.mhook_header},
+                            {"update_id": 1, "managed_bot": {"user": {"id": OWNER, "first_name": "Reviewer"},
+                                                            "bot": {"id": BOT, "username": f"bot{BOT}"}}})
     for _ in range(200):
         bot = app.BOTS.get(str(BOT))
         if bot and bot.username and str(bot.owner()) == str(OWNER):
@@ -63,8 +80,18 @@ def start():
         sys.exit("Synthetic bot did not start")
     # Only this process holds the synthetic bot's grant. The gateway never receives its tokens.
     if bridge:
-        bot.set_agent("ChatGPT")
-        sandbox = auth._issue("demo-gateway", str(OWNER), "chatgpt", bot=str(BOT))
+        if not bot.ready():
+            bot.set_agent("ChatGPT")
+        # Event subscriptions belong to a grant. Issue fresh tokens for the same grant on boot.
+        ref = Path(app.CLOUD_DIR) / "review-grant"
+        grant = ref.read_text() if ref.exists() else None
+        if grant and auth.grant_bots(grant) != [str(BOT)]:
+            sys.exit("Review grant no longer valid. Reset the review database.")
+        sandbox = auth._issue("demo-gateway", str(OWNER), "chatgpt", bot=str(BOT), grant=grant)
+        if db:
+            ref.write_text(auth.grant("Bearer " + sandbox["access_token"])["id"])
+            app.persist.save("cloud", force=True)
+            print("Review restored live subscriptions:", len(app.EVENTS.live(str(BOT))), flush=True)
     sessions = {}
     lock = threading.Lock()
     cookie = "review" if local else "__Host-review"
@@ -117,6 +144,11 @@ def start():
 
         def do_POST(self):
             path, _, query = self.path.partition("?")
+            if db and path == "/_handover":
+                return super().do_POST()
+            if app.HANDED_OVER.is_set():
+                self.close_connection = True
+                return self._send(503)
             if bridge and path in ("/register", "/token", "/authorize"):
                 self.close_connection = True
                 return self._send(404)
