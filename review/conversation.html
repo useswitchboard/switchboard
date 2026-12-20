@@ -1,0 +1,10 @@
+<footer><span id="status" role="status">Checking the connection…</span>
+<form method="post" action="/logout"><button>Sign out</button></form></footer>
+<div id="log" role="log" aria-label="Conversation"></div>
+<form id="compose">
+<label>Message or caption<textarea name="text" required maxlength="4096" rows="2" placeholder="What should I bring to a picnic for six?"></textarea></label>
+<label>Optional photo (PNG or JPEG up to 2 MB) or text file (100 KB)
+<input name="file" type="file" accept=".txt,.png,.jpg,.jpeg"></label>
+<button id="send" disabled>Send</button><span id="error" role="alert"></span>
+</form>
+<script src="/chat.js"></script>

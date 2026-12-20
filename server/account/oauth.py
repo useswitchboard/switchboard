@@ -1097,7 +1097,7 @@ class OAuth:
                      "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"],
                      "response_types": ["code"], "client_name": req.get("client_name", "")}
 
-    def authorize(self, query, user_agent=None):
+    def authorize(self, query, user_agent=None, *, demo_user=None):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         client = self._load()["clients"].get(q.get("client_id", ""))
         if not client or q.get("redirect_uri") not in client["redirect_uris"]:
@@ -1106,8 +1106,18 @@ class OAuth:
         if (q.get("response_type") != "code" or q.get("code_challenge_method") != "S256" or not q.get("code_challenge")
                 or not 43 <= len(q["code_challenge"]) <= 128 or len(q.get("state") or "") > MAX_STATE_LEN):
             self.log("oauth: sign-in refused: not a code request with an S256 PKCE challenge")
+            if demo_user is not None: return 400, "text/plain", b"Invalid request"
             return 302, "location", self._redirect(q["redirect_uri"], error="invalid_request", state=q.get("state"))
         platform = "muse" if q.get("resource", "").rstrip("/") == f"{self.public}/muse" else self._platform_of(q["client_id"])
+        if demo_user is not None:
+            # Only the authenticated demo handler can supply this argument. No real bot is attached.
+            if platform != "chatgpt": return 400, "text/plain", b"Unsupported client"
+            self._prune()
+            code = secrets.token_urlsafe(24)
+            self.codes[code] = dict(client_id=q["client_id"], redirect_uri=q["redirect_uri"],
+                                    challenge=q["code_challenge"], user=demo_user, bot=None, platform="review",
+                                    exp=time.time() + CODE_TTL, sid=secrets.token_hex(3), at=time.time())
+            return 302, "location", self._redirect(q["redirect_uri"], code=code, state=q.get("state"))
         if not platform:   # an app we can't tell: the person says which AI it is, as they pick the app
             platform = q.get("agent") if q.get("agent") in PICKABLE else None
             analytics.signin_picker(q["client_id"], client, "picked" if platform else "shown", platform)
