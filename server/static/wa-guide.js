@@ -17,7 +17,7 @@
   function nodes(el) { return Array.prototype.map.call(el.childNodes, function (n) { return n.cloneNode(true); }); }
   function put(el, ns) { el.replaceChildren.apply(el, ns.map(function (n) { return n.cloneNode(true); })); }
   var h1Nodes = nodes(h1), ledeNodes = nodes(lede);
-  var LATER = ['code', 'done', 'gone'], shown = 'pick';   // the /add page's later steps: each names its title (data-h) and line (data-l)
+  var LATER = ['ask', 'code', 'done', 'no', 'gone'], shown = 'pick';   // the /add page's later steps: each names its title (data-h) and line (data-l)
   function view(which) {
     if (pick) pick.hidden = which !== 'pick'; wa.hidden = which !== 'wa'; if ($('tg')) $('tg').hidden = which !== 'tg';
     LATER.forEach(function (id) { if ($(id)) $(id).hidden = which !== id; });
