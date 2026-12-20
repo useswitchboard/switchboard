@@ -106,6 +106,11 @@ class TestCloud(unittest.TestCase):   # a TestCase, so `unittest discover` (CI) 
         try: _run_forget()
         finally: os.environ.clear(); os.environ.update(saved)
 
+    def test_cloud_boot_starts_bots_at_once(self):
+        saved = dict(os.environ)
+        try: _run_parallel_boot()
+        finally: os.environ.clear(); os.environ.update(saved)
+
 
 def _run():
     tg = FakeTG()
@@ -555,6 +560,48 @@ def _run_forget():
         d_ = app.AUTH._load()
         assert {b for t in d_["tokens"].values() for b in d_["grants"][t["grant"]]["bots"]} == {"3002"}
         assert not os.path.exists(os.path.join(app.BASE, "bots", "3001")) and not os.path.exists(os.path.join(app.BASE, "bots", "wa77"))
+    finally:
+        for t in app.BOTS.values(): t.stop()
+
+
+
+def _run_parallel_boot():
+    """A deploy's boot checks and starts the bots BOOT_THREADS at a time, not one after another: the old server answers
+    503 until the new one is up, so a slow Telegram or database call per bot must not add up."""
+    tg = FakeTG(); d = tempfile.mkdtemp()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
+    env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=d,
+               CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0", CLOUD_BOOT_THREADS="4")
+    os.environ.clear(); os.environ.update(env)
+    app = load_app("cloud_app_parallel_boot")
+    os.makedirs(app.CLOUD_DIR, exist_ok=True)
+    ids = [str(4001 + i) for i in range(8)]
+    for bid in ids: app._register(bid)
+    tg.deleted = {ids[-1]}   # its owner deleted it: forgotten, the rest started
+    lock, now, most = threading.Lock(), [0], {"deleted": 0, "token": 0}
+
+    def slow(kind, fn):
+        def call(bid):
+            with lock: now[0] += 1; most[kind] = max(most[kind], now[0])
+            try: time.sleep(0.2); return fn(bid)
+            finally:
+                with lock: now[0] -= 1
+        return call
+    app.AUTH.bot_deleted = slow("deleted", app.AUTH.bot_deleted)
+    app.AUTH.get_bot_token = slow("token", app.AUTH.get_bot_token)
+    t0 = time.time()
+    app.boot()
+    took = time.time() - t0
+    try:
+        assert set(app.BOTS) == set(ids[:-1]) and set(app._registry()) == set(ids[:-1]), (set(app.BOTS), app._registry())
+        assert most == {"deleted": 4, "token": 4}, most   # 8 bots, 4 at a time
+        assert took < 8 * 0.2 * 2, took   # one after another: 0.2 s for each check and for each token
+        # a bot started twice at once is still one bot (its own lock)
+        t = app.BOTS[ids[0]]
+        app.forget_bot(ids[1])
+        got = app._each(app.start_telegram_bot, [ids[0], ids[0], ids[1], ids[1]])
+        assert got[ids[0]] is t and ids[1] in app.BOTS
+        assert len({id(x) for x in app._each(lambda _: app.start_telegram_bot(ids[2]), range(4)).values()}) == 1
     finally:
         for t in app.BOTS.values(): t.stop()
 
