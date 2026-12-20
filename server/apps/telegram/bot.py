@@ -8,7 +8,7 @@ what every app's bot shares). What only Telegram does:
 import json, os, re, secrets, threading, time, traceback
 
 from server import analytics, plugins
-from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, GROK_AVATAR, READY_FILE, Bot, load_relay)
+from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, READY_FILE, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
 
@@ -48,6 +48,7 @@ class TelegramBot(Bot):
         super().__init__(bot_id, state_dir, log)
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
+        self.R.handler.START_NOTE = lambda: DUET_WAKER_NOTE if self.waiting_for_waker() else None   # /start, before Duet's waker
 
     def _load_relay(self, state_dir):
         return load_relay(self.id, self._token, state_dir)
@@ -284,7 +285,16 @@ class TelegramBot(Bot):
             with self.gen_lock: self.noted.add(creator); self.waiting.add(creator)
             self.log("setting-up note sent"); return
 
+    def waker_note(self):
+        creator = self.creator_fn()
+        for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
+            try:
+                self.R.messenger.call("sendMessage", chat_id=chat, text=DUET_WAKER_NOTE); self.log(f"waker note to {chat}: sent")
+                with self.gen_lock: self.noted.add(chat); self.waiting.add(chat)   # told "I'm ready" once the waker starts
+            except Exception as e: self.log(f"waker note to {chat} failed: {_tg_error(e)}")
+
     def _not_ready_text(self):
+        if self.waiting_for_waker(): return DUET_WAKER_NOTE
         if self.agent == "Grok Bot":
             return "⏳ Grok Bot is setting me up. It takes about a minute: I'll message you here when I'm ready."
         if self.agent == "Muse":
@@ -324,6 +334,9 @@ class TelegramBot(Bot):
             try: self._not_ready_reply(u)
             except Exception: self.log("not-ready reply failed:", traceback.format_exc(limit=2))
             return 200
+        if self.waiting_for_waker() and not ((u.get("message") or {}).get("text") or "").startswith("/"):
+            try: self._not_ready_reply(u)   # once per chat; the message is still taken, for when the waker starts
+            except Exception: self.log("waker note failed:", traceback.format_exc(limit=2))
         if self.reconnecting():
             try: self._reconnecting_note(u)
             except Exception: self.log("reconnecting note failed:", traceback.format_exc(limit=2))

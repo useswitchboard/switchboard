@@ -112,7 +112,7 @@ def command(R, agent, msg, text, name):
     if not cmd: return False
     R.messenger.mark_read(agent, msg["id"])
     if cmd in ("/help", "/start"):
-        R.handler.say(agent, HELP_TEXT if cmd == "/help" else
+        R.handler.say(agent, HELP_TEXT if cmd == "/help" else getattr(R.handler, "START_NOTE", lambda: None)() or
                       f"🟢 {R.handler.AGENT() or 'Your agent'} is listening: say hi!"); return True
     if cmd in GROUP_ONLY:
         R.handler.say(agent, f"{cmd} isn't available on WhatsApp: agents here have no groups."); return True

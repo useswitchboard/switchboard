@@ -77,7 +77,21 @@ class TestDuet(unittest.TestCase):
         self.assertEqual(self.tg.by("4001", "setMyName")[-1]["name"], "Claude Duet")   # not Claude's, from the sign-in
         self.assertEqual(t.agent, "Claude Duet")
         self.assertEqual(len(self.tg.by("4001", "setMyProfilePhoto")), 2)   # Claude's at sign-in, then Duet's icon
-        T._until(lambda: any(m["text"].startswith("🟢 I'm ready. Claude Duet is listening") for m in self.tg.by("4001", "sendMessage")))
+        # set up, but nothing wakes Duet until its waker runs: the bot says what's left, not "I'm ready"
+        texts = lambda: [m["text"] for m in self.tg.by("4001", "sendMessage")]
+        T._until(lambda: any(x.startswith("⏳ Almost there: go back to your Claude Duet chat") for x in texts()))
+        self.assertFalse(any(x.startswith("🟢") for x in texts()))
+        self.assertTrue(t.waiting_for_waker())
+        self.dm(t, 0, "/start")
+        self.assertIn("tap Start on the waker card", reply_text(self.tg.by("4001", "reply")[-1]))
+        n = len(texts())
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"}).startswith("RUNNING"))
+        self.assertEqual(len(texts()), n)   # set up again before the waker: not said twice
+        self.assertTrue(self.call(tok, "wake_duet", {}).startswith("CHECK_TIMEOUT"))   # the waker's first call
+        T._until(lambda: any(x.startswith("🟢 I'm ready. Claude Duet is listening") for x in texts()))
+        self.assertFalse(t.waiting_for_waker())
+        self.dm(t, 0, "/start")
+        self.assertIn("Claude Duet is listening: say hi!", reply_text(self.tg.by("4001", "reply")[-1]))
 
         self.assertTrue(self.call(tok, "next_events", {}).startswith("CHECK_TIMEOUT"))
         self.dm(t, 1, "what's 2+2?")

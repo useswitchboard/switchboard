@@ -141,7 +141,8 @@ def owner_command(R, m, text):
         if ctx: ev["context"] = ctx
         R.events.emit(ev, {}); R.handler.send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
     if cmd in ("/help", "/start"):
-        R.handler.send(m["chat"]["id"], HELP_TEXT if cmd == "/help" else start_text(R.handler.AGENT())); return True
+        R.handler.send(m["chat"]["id"], HELP_TEXT if cmd == "/help" else
+                       (getattr(R.handler, "START_NOTE", lambda: None)() or start_text(R.handler.AGENT()))); return True
     if cmd == "/settings":
         a = R.access.load()
         R.handler.send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
