@@ -29,6 +29,23 @@ class TestStepKeys(unittest.TestCase):
         self.assertEqual(k("opened an expired sign-in link"), ("signin_link_expired", None, {}))
         self.assertEqual(k("something new"), ("other", None, {}))
 
+    def test_client_ip_is_the_first_public_forwarded_address(self):
+        ip = lambda v: analytics.client_ip({"X-Forwarded-For": v} if v is not None else {})
+        self.assertEqual(ip("8.8.4.4, 10.0.0.1"), "8.8.4.4")
+        self.assertEqual(ip(" 2001:4860:4860::8844 "), "2001:4860:4860::8844")
+        for none in (None, "", "10.0.0.1", "127.0.0.1", "192.168.1.2, 8.8.4.4", "not an ip", "unknown, 8.8.4.4"):
+            self.assertIsNone(ip(none), none)
+
+    def test_only_an_ip_places_an_event(self):
+        saved, analytics.TOKEN = analytics.TOKEN, "phc_test"
+        try:
+            analytics.flush(); analytics.sent = []; os.environ["SB_ANALYTICS_DRY_RUN"] = "1"
+            analytics.capture("a", "tg:1", {}); analytics.capture("b", "tg:1", {}, ip="8.8.4.4"); analytics.flush()
+            a, b = (e["properties"] for e in analytics.sent)
+            self.assertEqual((a.get("$geoip_disable"), a.get("$ip")), (True, None))
+            self.assertEqual((b.get("$geoip_disable"), b.get("$ip")), (None, "8.8.4.4"))
+        finally: analytics.TOKEN, analytics.sent = saved, None
+
     def test_off_without_a_token(self):
         saved, analytics.TOKEN = analytics.TOKEN, ""
         try:
@@ -153,7 +170,9 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         page = urllib.request.urlopen(req).read().decode()
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
         sid = self.app.AUTH.logins[nonce]["sid"]
-        poll = lambda: json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())
+        browser = {"X-Forwarded-For": "8.8.4.4, 10.1.2.3"}   # the person's browser, as the proxy in front says
+        poll = lambda: json.loads(urllib.request.urlopen(urllib.request.Request(
+            f"{self.base}/authorize/poll?nonce={nonce}&page={pg}", headers=browser)).read())
 
         self.assertEqual(self.page_event(nonce, pg, "viewed", t=0.2, status=None), 204)
         poll()
@@ -185,6 +204,11 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         self.assertIn("iPhone", signin[0]["properties"]["$raw_user_agent"])
         self.assertTrue(all(e["distinct_id"] == f"tg:{OWNER}" for e in signin[2:]))
         self.assertGreaterEqual(signin[3]["properties"]["page_last_asked_s"], 0)
+        # only "code_handed" places anyone: the person's browser, once the sign-in knows who they are
+        self.assertEqual((signin[4]["properties"]["$ip"], signin[4]["distinct_id"]), ("8.8.4.4", f"tg:{OWNER}"))
+        self.assertNotIn("$geoip_disable", signin[4]["properties"])
+        others = [e for e in self.events() if e is not signin[4]]
+        self.assertTrue(others and all(e["properties"].get("$geoip_disable") is True and "$ip" not in e["properties"] for e in others))
 
         pages = [e for e in self.events("sb_signin_page") if e["properties"]["signin_id"] == sid]
         self.assertEqual([e["properties"]["action"] for e in pages][:5], ["viewed", "telegram_opened", "hidden", "visible", "going_back"])

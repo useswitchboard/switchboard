@@ -828,7 +828,7 @@ class H(BaseHTTPRequestHandler):
             code, ctype, body = AUTH.authorize(query, self.headers.get("User-Agent"))
             if ctype == "location": return self._send(302, b"", extra={"Location": body})
             return self._send(code, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
-        if path == "/authorize/poll": return self._json(AUTH.poll(query), {"Cache-Control": "no-store"})
+        if path == "/authorize/poll": return self._json(AUTH.poll(query, analytics.client_ip(self.headers)), {"Cache-Control": "no-store"})
         if path == "/whatsapp" and ONBOARD:
             add = urllib.parse.parse_qs(query).get("add", [""])[0]
             req = AUTH.wa_add_open(add) if add else None

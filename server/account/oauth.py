@@ -1271,7 +1271,7 @@ class OAuth:
         self.wa_tries[bot_id] = tries + [now]
         return None
 
-    def poll(self, query):
+    def poll(self, query, ip=None):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         self._prune()   # an expired sign-in goes here, and the log says how far it got
         lg = self.logins.get(q.get("nonce", ""))
@@ -1294,7 +1294,7 @@ class OAuth:
         del self.logins[q["nonce"]]
         self.log(f"oauth: sign-in {lg.get('sid', '?')} ({lg.get('platform')}): code handed to its page "
                  f"{now - lg.get('approved_at', now):.0f}s after approval, the page now goes back to the app")
-        self._track(lg, "code_handed", after_approval_s=round(now - lg.get("approved_at", now)))
+        self._track(lg, "code_handed", ip=ip, after_approval_s=round(now - lg.get("approved_at", now)))
         return {"status": "approved", "go": self._redirect(lg["redirect_uri"], code=code, state=lg["state"])}
 
     def token(self, body, ctype):
@@ -1565,15 +1565,16 @@ class OAuth:
         return (f'<script>var SB_PH={json.dumps(cfg)};</script>'
                 f'<script src="/assets/replay.js?v={ASSET_V}" async></script>')
 
-    def _track(self, rec, step, ua=None, **props):
+    def _track(self, rec, step, ua=None, ip=None, **props):
         """One sign-in step to PostHog (sb_signin): its id, its agent and the step, as the log has it. The person once
-        Telegram named them, else the sign-in alone (no person profile). Never the nonce, page secret, code or state."""
+        Telegram named them, else the sign-in alone (no person profile). Never the nonce, page secret, code or state.
+        `ip`, the person's browser's (only at "code_handed"), places the person, and only once they're named."""
         user = rec.get("user")
         p = {"step": step, "signin_id": rec.get("sid"), "platform": rec.get("platform"),
              **{k: v for k, v in props.items() if v is not None}}
         if ua: p["$raw_user_agent"] = str(ua)[:256]
         analytics.capture("sb_signin", analytics.person(user) if user else f"signin_{rec.get('sid')}", p,
-                          person_profile=bool(user))
+                          person_profile=bool(user), ip=ip if user else None)
 
     def page_event(self, body, user_agent=None):
         """What happened to a sign-in page in the browser (static/signin.js): a name from PAGE_EVENTS, the seconds since
