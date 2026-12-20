@@ -2,7 +2,7 @@
 
 ## Architecture
 
-Switchboard Cloud holds the bot, receives its Telegram webhooks, and keeps the bot's lane, the event spool and each chat's history (`server/agents/muse/__init__.py`). The Muse keeps its two hooks, the bot's request folders, and a small client, `SB`, that the cloud serves. The bot's Muse chat answers every message. Nothing else runs on the Muse's computer: no repo, no poller, no bot token. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
+Switchboard Cloud holds the bot, receives its Telegram webhooks, and keeps the bot's lane, the event spool and each chat's history (`server/agents/muse/__init__.py`). The Muse keeps its hook, the bot's request folders, and a small client, `SB`, that the cloud serves. The bot's Muse chat answers every message. Nothing else runs on the Muse's computer: no repo, no poller, no bot token. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ```mermaid
 flowchart TB
