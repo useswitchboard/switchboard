@@ -38,6 +38,7 @@ from server.account import bots  # noqa: E402
 from server.account.oauth import ASSET_V, OAuth  # noqa: E402
 from server.agents import grokbot  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
+from server.config import no_network  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
 from server.connector import guides, mcp_events as events, prompts, setup_page  # noqa: E402
@@ -193,7 +194,9 @@ def forget_gone(now=None):
                 elif dropped:   # its keys and the agent map, now, so a deploy can't bring the agents back
                     persist.save_now(f"bot:{bid}"); persist.save_now("cloud")
             elif AUTH.bot_deleted(bid): forget_bot(bid)
-        except Exception:
+        except Exception as e:
+            if no_network(e):   # Telegram unreachable (logged once, server/apps/telegram/reach.py): every bot would fail
+                log(f"deleted-bot check stopped: Telegram unreachable ({getattr(e, 'reason', e)}); next try in 10 min"); return
             log(f"[{bid}] deleted-bot check failed:", traceback.format_exc(limit=2))
 
 

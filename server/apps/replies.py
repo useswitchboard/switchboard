@@ -93,6 +93,11 @@ def _touch(R, key):
 # The relay's own notices (claim_pending=False) always go out.
 STOPPED = "dropped: the user stopped this task (/stop or Stop), so nothing was sent. Send nothing more for it."
 
+
+class Queued(Exception):
+    """An agent reply that couldn't reach the messaging app waits in the bot's outbox and goes out on its own when the
+    app is reachable again (server/apps/telegram/api.py send). Its text is what the agent is told."""
+
 def _stop_ttl():
     try: return float(os.environ.get("RELAY_STOP_TTL", "1800"))
     except ValueError: return 1800.0
