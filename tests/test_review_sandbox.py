@@ -100,6 +100,10 @@ run.start()
         with tempfile.TemporaryDirectory() as d, patch.object(sys.modules[__name__], "CMD",
                 [sys.executable, "-B", "-c", script, d + "/db"]):
             with self.running():
+                login = urlencode(dict(username="reviewer", password=self.env["REVIEW_PASSWORD"]))
+                cookie_header = self.request("/", login)[1]["Set-Cookie"]
+                self.assertIn("Max-Age=86400", cookie_header)
+                cookie = cookie_header.split(";")[0]
                 _mcp(self.base, key, "tools/call", dict(name="router_setup", arguments={"session_id":"demo"}))
                 sub = dict(name="bot.message", arguments={"bot":"@bot3001"},
                            delivery=dict(mode="webhook", url="https://8.8.8.8/hook",
@@ -109,6 +113,10 @@ run.start()
                 log.seek(0)
                 self.assertIn(b"Review restored live subscriptions: 1", log.read())
                 self.assertIn("bot3001", str(_mcp(self.base, key, "tools/call", dict(name="bots", arguments={}))))
+                self.assertEqual(self.request("/messages", Cookie=cookie)[0], 200)
+                self.assertEqual(self.request("/logout", "", Cookie=cookie)[0], 303)
+            with self.running():
+                self.assertEqual(self.request("/messages", Cookie=cookie)[0], 401)
 
     def test_gateway(self):
         public = "https://gateway.example.org"

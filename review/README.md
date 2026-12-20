@@ -8,7 +8,7 @@ This separate entry point runs one synthetic Telegram DM with the existing Switc
 - One account, one browser conversation and one connected agent session per instance. Only give access to one reviewer at a time. Anyone with the credentials can see the same chat. Use sample content and an agent without access to private resources.
 - The sandbox works standalone or behind the optional gateway below. The gateway uses the same MCP URL as the public plugin. Keep the production ZIP unchanged.
 - The demo supports setup, listing the bot, incoming text, photos and text files, and outgoing text replies. It excludes real onboarding, additional bots, groups, WhatsApp, account switching, inline buttons and outgoing media. It cannot demonstrate actual Telegram delivery. Record the normal Telegram flow separately.
-- The app serves only the latest 100 messages in its UI. It keeps up to 12 uploads in memory and prunes files over one hour old every five minutes. Browser sessions expire after one hour. Signing out leaves the agent connected. Before another review, stop the instance and reset any dedicated snapshot database as described below. The connected AI service may retain its own history.
+- The app serves only the latest 100 messages in its UI. It keeps up to 12 uploads in memory and prunes files over one hour old every five minutes. Browser sessions expire 24 hours after sign-in. Signing out leaves the agent connected. Before another review, stop the instance and reset any dedicated snapshot database as described below. The connected AI service may retain its own history.
 
 ## Local development
 
@@ -28,7 +28,7 @@ Use a dedicated disposable service running `python3 -B review/run.py` from the r
 
 Provision a dedicated Neon project with an empty database named `switchboard_review` owned by `review_owner`. Set `REVIEW_DATABASE_URL` to its PostgreSQL URL with `sslmode=require` and `REVIEW_SNAPSHOT_KEY` to an independent secret generated from 32 random bytes. Use these only on the chat service with `REVIEW_GATEWAY_KEY`. Never reuse an existing database or production secret.
 
-The server uses the cloud snapshot and authenticated handover code. Keep the snapshot key stable. Bot routing, the synthetic OAuth grant, subscriptions and relay state (which can include message content) survive restarts. Browser sessions, displayed conversation and uploaded files remain temporary. Sign in again after a restart. Check the live subscription count in startup logs and send a new message without repeating setup.
+The server uses the cloud snapshot and authenticated handover code. Keep the snapshot key stable. Bot routing, the synthetic OAuth grant, subscriptions and relay state (which can include message content) survive restarts. The encrypted snapshot also retains password-bound session digests and expiration times across restarts. Sign out to revoke a session. Displayed conversation and uploads remain temporary. Check the live subscription count in startup logs and send a new message without repeating setup.
 
 To reset between reviewers, stop the service, retire its dedicated database according to your retention policy, provision an empty one, and rotate the snapshot key, password and shared gateway key on the relevant services. A restart alone retains the previous connection.
 

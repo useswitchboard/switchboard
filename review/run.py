@@ -17,6 +17,7 @@ from transport import BOT, MANAGER, OWNER, Chat
 
 HERE = Path(__file__).resolve().parent
 CALLBACK = re.compile(r"https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]+")
+SESSION_SECONDS = 24 * 3600
 TOOLS = {"router_setup", "bots", "next_events", "fetch_image", "fetch_file", "send", "progress", "skip"}
 
 
@@ -92,7 +93,19 @@ def start():
             ref.write_text(auth.grant("Bearer " + sandbox["access_token"])["id"])
             app.persist.save("cloud", force=True)
             print("Review restored live subscriptions:", len(app.EVENTS.live(str(BOT))), flush=True)
-    sessions = {}
+    session_file = Path(app.CLOUD_DIR) / "review-sessions.json"
+    sessions = json.loads(session_file.read_text()) if db and session_file.exists() else {}
+
+    def session_id(token):
+        return hmac.digest(password, b"review-session:" + token.encode(), "sha256").hex()
+
+    def save_sessions():
+        if db:
+            tmp = session_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(sessions))
+            tmp.replace(session_file)
+            app.persist.save("cloud", force=True)
+
     lock = threading.Lock()
     cookie = "review" if local else "__Host-review"
     page = (HERE / "chat.html").read_text()
@@ -110,8 +123,10 @@ def start():
         def session(self):
             for item in self.headers.get("Cookie", "").split(";"):
                 name, _, key = item.strip().partition("=")
-                if name == cookie and sessions.get(key, 0) > time.monotonic():
-                    return key
+                if name == cookie:
+                    digest = session_id(key)
+                    if sessions.get(digest, 0) > time.time():
+                        return digest
 
         def render(self, body, status=200):
             self._send(status, page.replace("{{BODY}}", body).encode(), "text/html; charset=utf-8")
@@ -183,8 +198,11 @@ def start():
                 if not key:
                     return self._send(401)
                 if path == "/logout":
-                    sessions.pop(key, None)
-                    return self._send(303, extra={"Location": "/"})
+                    with lock:
+                        sessions.pop(key, None)
+                        save_sessions()
+                    clear = f"{cookie}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+                    return self._send(303, extra={"Location": "/", "Set-Cookie": clear if local else clear + "; Secure"})
                 try:
                     body = json.loads(self.rfile.read(int(size)))
                     if not isinstance(body, dict):
@@ -203,15 +221,16 @@ def start():
                     location = self.connect(query)
                     if not location:
                         return self.render("<p>Restart the connection from ChatGPT.</p>", 400)
-                now = time.monotonic()
+                now = time.time()
                 for k in list(sessions):
                     if sessions[k] <= now:
                         sessions.pop(k, None)
                 if len(sessions) >= 32:
                     sessions.pop(next(iter(sessions)), None)
                 token = secrets.token_urlsafe(32)
-                sessions[token] = now + 3600
-            value = f"{cookie}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600"
+                sessions[session_id(token)] = now + SESSION_SECONDS
+                save_sessions()
+            value = f"{cookie}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
             self._send(303, extra={"Location": location, "Set-Cookie": value if local else value + "; Secure"})
 
         def connect(self, query):
