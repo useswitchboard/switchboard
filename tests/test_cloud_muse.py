@@ -106,7 +106,6 @@ class TestCloudMuse(unittest.TestCase):
         prompt = urllib.request.urlopen(f"{base}/setup-muse.md").read().decode()
         self.assertIn("SB cloud https://cloud.test", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
         self.assertTrue(prompt.rstrip().endswith("don't post here about Telegram messages, unless one needs me here."))
-        self.assertIn("never the older one where the hook's worker answers Telegram itself", prompt)   # so nobody reverts it
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{base}{gone}")
         self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertNotIn("{{", setup + prompt)

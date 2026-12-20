@@ -22,7 +22,6 @@ Ask Muse to list its hooks, and remove any `switchboard*` hooks from earlier run
 1. In a new Muse chat, paste only the setup link.
 2. Approve Muse's checks as above. On the Connect card, the user signs in with Telegram and creates a new bot.
 3. Pass: Muse says it's running and names the bot, it has two hooks, `switchboard-<bot>` and `switchboard-telegram-requests-<bot>`, both enabled, and the bot says it's ready.
-4. Muse's test: mention the bot in a group (👀, then the reply there, nothing in the Muse chat); ask for something in a signed-in account (an "on it" message, then the result); ask "what's going on?" while it runs (a status answer, not a second run).
 
 ## S5
 

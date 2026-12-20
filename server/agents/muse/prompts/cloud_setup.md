@@ -20,15 +20,7 @@ SB below means the command  ~/switchboard-cloud/sb  (run it with muse.exec). Its
    - switchboard-<bot>, the relay: when Telegram messages come, its worker writes them into pending/ and finishes with a summary that wakes this chat.
    - switchboard-telegram-requests-<bot>, the fallback: it wakes only when a request has waited in pending/ over 60 seconds (a relay summary that got lost), and its worker hands it to this chat.
    For each: hooks.add {"id": <hook>, "script_path": <script_path>, "prompt": <the text of the file at prompt_path, exactly>, "poll_interval_secs": 5, "script_timeout_secs": 30} (hooks.update with the same fields if it exists), then hooks.dry_run (both should say silent when nothing is waiting) and hooks.enable.
-   Don't write any other prompt for them, and never the older one where the hook's worker answers Telegram itself: a hook worker has a limited toolset (no signed-in browser, no way to message this chat), and its summary is the only way it can wake this chat, which has all your tools. So every Telegram message reaches this chat, and this chat answers it.
 8. Read HANDLING.md now: from here on, when a summary starting with "TELEGRAM REQUESTS WAITING" arrives in this chat, follow it (read it again each time; SB hooks keeps it up to date).
-9. When it's running, tell me in one short line, like "✅ Your bot is up and running. Let's start it: DM @<username> /start." Don't list the setup checks. Then give me this test, in a few short lines, and check each step when I've done it:
-   - I mention the bot in a Telegram group: a 👀 reaction quickly, then the right reply there, and nothing in this chat.
-   - I ask for something that needs the signed-in browser (for example, something in one of my accounts): an "on it" message in the group, then the result, and nothing in this chat unless I need to sign in.
-   - While that runs, I ask "what's going on?" in the group: an answer about the running work, not a second run.
-
-Good to know (not setup errors):
-- Every reply takes two agent runs, the relay's and this chat's, so even a simple one takes tens of seconds.
-- This chat handles one request at a time, across all chats of the bot; long work runs in the background (browser tasks, subagents) so others don't wait.
+9. When it's running, tell me in one short line, like "✅ Your bot is up and running. Let's start it: DM @<username> /start." Don't list the setup checks.
 
 From then on, this chat answers Telegram in the background: don't post here about Telegram messages, unless one needs me here.
