@@ -19,7 +19,7 @@ from the link it shows joins the grant, and one of the person's other bots joins
 So one connector per account runs several bots, one per agent session. Tokens are random, stored as SHA-256 hashes
 in <cloud state>/oauth.json.
 
-Which agent: Grok Bot's connector registers Cursor's callback, and ChatGPT's (Codex and Dot) a chatgpt.com one. Muse has no MCP, but its connections do OAuth with
+Which agent: Grok Bot's connector registers Cursor's callback, and ChatGPT's (Codex and Dots) a chatgpt.com one. Muse has no MCP, but its connections do OAuth with
 dynamic registration; its setup prompt names the resource <public>/muse, so its tokens are marked "muse" and work on
 the /muse endpoints (server/agents/muse/__init__.py). A refreshed token keeps its agent.
 
@@ -50,10 +50,10 @@ MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waitin
 MAX_STATE_LEN = 1024
 PICKABLE = ("claude", "chatgpt", "grokbot", "muse")   # the agents a person can name at sign-in (Muse usually comes by its own URL)
 # the sign-in's "Which AI?" cards: every AI Switchboard runs, each with the platform its sign-in is for (Claude Duet signs
-# in as Claude, Codex and Dot as ChatGPT), its logo and its color
+# in as Claude, Codex and Dots as ChatGPT), its logo and its color
 AI_CARDS = (("Claude", "claude", "claude-mark.svg", "#d97757"), ("Claude Duet", "claude", "duet-mark.svg", "#d97757"),
             ("ChatGPT", "chatgpt", "chatgpt-mark.svg", "#10a37f"), ("Codex", "chatgpt", "codex-mark.svg", "#7a6cf0"),
-            ("Dot", "chatgpt", "dot-mark.svg", "#10a37f"), ("Grok Bot", "grokbot", "grokbot-mark.svg", "#8b9aa0"),
+            ("Dots", "chatgpt", "dot-mark.svg", "#10a37f"), ("Grok Bot", "grokbot", "grokbot-mark.svg", "#8b9aa0"),
             ("Muse", "muse", "muse-mark.svg", "#1877f2"))
 AGENTS = AGENT_OF_PLATFORM   # a token's platform -> the agent's name (every platform is named: no default)
 
@@ -383,7 +383,7 @@ class OAuth:
         if msg:   # an existing bot was picked: Telegram opens nothing, so say where the setup goes on
             text += "\n\n" + {"Grok Bot": "",   # Grok Bot goes on with the setup by itself
                                 "Muse": "Go back to Muse to finish the setup. ",
-                                "ChatGPT": "In ChatGPT, open a Work chat (or Dot) and say: Start Switchboard. "}.get(
+                                "ChatGPT": "In ChatGPT, open a Work chat (or Dots) and say: Start Switchboard. "}.get(
                 agent, "Go back to Claude to finish (if it's waiting, say: done). ") + \
                 f"@{name} will message you when it's ready."
         if not notify: pass
@@ -931,7 +931,7 @@ class OAuth:
             names = ", ".join("@" + n for _, n in bots)
             text = (f"Your Switchboard bot: {names}.\n\nTo connect it to Claude, add Switchboard Chat from Claude's connector "
                     f"directory:\n{self.public}/claude\nTap Connect, and log in with Telegram when it asks.\n\n"
-                    f"For ChatGPT (Codex or Dot), add a custom MCP server in ChatGPT's Plugins with this URL:\n{self.public}/mcp\n"
+                    f"For ChatGPT (Codex or Dots), add a custom MCP server in ChatGPT's Plugins with this URL:\n{self.public}/mcp\n"
                     f"and log in with Telegram when it asks. Then tell it: Start Switchboard\n\n"
                     f"For Grok Bot, add a custom connector with this URL:\n{self.public}/mcp\nand log in with Telegram when it asks.\n\n"
                     f"For Muse, paste {self.public}/setup.md into a new Muse chat." + self.WEB_K_HINT)
@@ -1513,7 +1513,7 @@ class OAuth:
     def _platform_of(self, client_id):
         """The agent behind a client, by the OAuth callback it registered, or None (an app we can't tell): Claude's
         connectors register https://claude.ai/api/mcp/auth_callback; Grok Bot's Cursor's
-        (https://www.cursor.com/agents/mcp/oauth/callback); ChatGPT's custom connectors (Codex and Dot)
+        (https://www.cursor.com/agents/mcp/oauth/callback); ChatGPT's custom connectors (Codex and Dots)
         https://chatgpt.com/connector/oauth/<id>."""
         uris = (self._load()["clients"].get(client_id) or {}).get("redirect_uris") or []
         hosts = {(urllib.parse.urlsplit(u).hostname or "").lower() for u in uris}

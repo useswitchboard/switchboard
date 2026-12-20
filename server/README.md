@@ -11,7 +11,7 @@ Switchboard's messaging core, shared by every platform: each messaging app's log
 | `apps/whatsapp/api.py` | The WhatsApp Agent Platform: replies (Markdown turned into WhatsApp's, split into WhatsApp-sized messages), numbered choices for buttons and approvals, reactions, files, typing. |
 | `apps/replies.py` | What every app's replies share: `FILE:` blocks, the queue of messages a reply quotes, pending and typing markers, the `/stop` flag that drops late output, image squaring. |
 | `apps/access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
-| `apps/identity.py` | The bot's name and avatar on first setup and when its agent changes. A name its owner chose always stays; an agent's own name (a Muse's, a Grok Bot's, Dot's) replaces only ours. The generator is `agents/<id>/avatar.py`, loaded through `agents/avatar.py`. |
+| `apps/identity.py` | The bot's name and avatar on first setup and when its agent changes. A name its owner chose always stays; an agent's own name (a Muse's, a Grok Bot's, Dots') replaces only ours. The generator is `agents/<id>/avatar.py`, loaded through `agents/avatar.py`. |
 | `apps/events.py` | Where events go: a sink the server sets for each bot. |
 | `apps/share.py` | Get your own: says how to get a Switchboard agent where people meet one that isn't theirs (profile text, group welcome and `/help`, a stranger's DM). `RELAY_SHARE=0` turns it off. |
 | `apps/telegram/handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |

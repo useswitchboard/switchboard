@@ -116,7 +116,7 @@ def muse_prompt():
 INSTRUCTIONS = """Switchboard Chat puts the user's agents in Telegram and WhatsApp. This connector is its relay. One bot is one agent: one session runs a bot and answers every chat of it.
 - If you run a bot, or should start one (the user asked you to start or set up Switchboard): load this connector's next_events tool (ToolSearch "Switchboard next_events") and follow its description.
 - If you are Claude Duet: load this connector's router_setup tool (ToolSearch "Switchboard router_setup") and follow its description.
-- If you are ChatGPT (a Work chat, a Codex thread or Dot) and the user asked you to start or set up Switchboard: read next_events' description (the ChatGPT parts) and follow it. You don't need the setup link: this connector is the setup.
+- If you are ChatGPT (a Work chat, a Codex thread or Dots) and the user asked you to start or set up Switchboard: read next_events' description (the ChatGPT parts) and follow it. You don't need the setup link: this connector is the setup.
 - If your first message starts with SWITCHBOARD WAKER: load wake_duet (ToolSearch "Switchboard wake_duet") and follow its description.
 - Another bot or agent: load the bots tool (ToolSearch "Switchboard bots").
 - Any other session: these tools are not for you. Setting it up: https://mcp.useswitchboard.chat/setup.md
@@ -459,8 +459,8 @@ def onboard(bot_id, user_id, username):
             f"a Claude Code cloud session (claude.ai/code) or into Grok Bot:\n{PUBLIC}/setup.md\n\n"
             "It adds the Switchboard connector (log in with Telegram when it asks) and sets everything up.\n"
             f"I'll tell you here when @{name} is ready to talk.\n\nUsing Muse instead? Paste the same link into a new Muse chat.\n\n"
-            f"ChatGPT (Codex or Dot)? In ChatGPT's Plugins, add a custom MCP server with {PUBLIC}/mcp, log in with Telegram, "
-            "then tell a Work chat or Dot: Start Switchboard"),
+            f"ChatGPT (Codex or Dots)? In ChatGPT's Plugins, add a custom MCP server with {PUBLIC}/mcp, log in with Telegram, "
+            "then tell a Work chat or Dots: Start Switchboard"),
             what="next steps")
     log(f"[{bot_id}] new bot onboarded")
     analytics.capture("sb_bot_onboarded", analytics.person(user_id), {"bot_id": str(bot_id), "platform": analytics.platform_of(agent)})
@@ -884,7 +884,7 @@ class H(BaseHTTPRequestHandler):
             t = BOTS.get(parts[2])
             code, msg = t.grok.take_avatar(parts[3], body) if t and hasattr(t, "grok") else (404, "unknown link")
             return self._send(code, (msg + "\n").encode(), "text/plain; charset=utf-8")
-        if len(parts) == 4 and parts[1] == "dot-avatar":   # Dot's own look, from the link its router_setup gave it
+        if len(parts) == 4 and parts[1] == "dot-avatar":   # Dots' own look, from the link its router_setup gave it
             t = BOTS.get(parts[2])
             code, msg = t.take_dot_avatar(parts[3], body) if t and hasattr(t, "take_dot_avatar") else (404, "unknown link")
             return self._send(code, (msg + "\n").encode(), "text/plain; charset=utf-8")
@@ -966,7 +966,7 @@ class H(BaseHTTPRequestHandler):
             args["session_id"] = chatgpt_session(args.get("session_id"))
             if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
             p = dict(p, arguments=args)
-        elif name == "router_setup": args.pop("name", None)   # a name is Dot's only
+        elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
         if platform in ("claude", "grokbot", "chatgpt") and name in bots.ACCOUNT_TOOLS:
             return self.tool_call(Account(grant), mid, p, platform, (grant["user"], None))
         sessions = platform in SESSION_PLATFORMS   # one session per bot, chosen with router_setup
@@ -1080,7 +1080,7 @@ class H(BaseHTTPRequestHandler):
         try:
             ping()
             if platform == "chatgpt" and name == "next_events" and hasattr(tenant, "chatgpt_seen"):
-                tenant.chatgpt_seen(chatgpt_kind(self.headers.get("User-Agent")))   # a loop from before Codex/Dot were told apart
+                tenant.chatgpt_seen(chatgpt_kind(self.headers.get("User-Agent")))   # a loop from before Codex/Dots were told apart
             out = tenant.call_tool(name, args, ping, platform)
             content = out if isinstance(out, list) else [{"type": "text", "text": str(out)}]
             res = {"content": content}
@@ -1109,14 +1109,14 @@ def agent_of(platform):
     """Whose guides the tool list holds (server/connector/guides.py GROUPS), or None (every agent's). Not the caller's
     headers: a client lists the tools once and every session on the connector keeps that list. ChatGPT lists them at
     sign-in, with a plain User-Agent from the Plugins page or "(Codex)" from a Codex thread, and its Work chats, Codex
-    threads and Dot all use the one list; Claude Code (X-Anthropic-Client ClaudeCode) and Claude Duet (PersonalAgent)
+    threads and Dots all use the one list; Claude Code (X-Anthropic-Client ClaudeCode) and Claude Duet (PersonalAgent)
     can share a claude.ai connector the same way. So it's every kind of the platform's agent."""
     return {"claude": "claude", "chatgpt": "chatgpt"}.get(platform)
 
 
 def chatgpt_kind(user_agent):
     """Which ChatGPT chat calls: "codex" for a Work chat (its MCP client is "openai-mcp (Codex)"), else "dot" (plain
-    "openai-mcp", as Dot's calls came in 2026-12-15)."""
+    "openai-mcp", as Dots' calls came in 2026-12-15)."""
     return "codex" if "(codex)" in str(user_agent or "").lower() else "dot"
 
 

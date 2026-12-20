@@ -171,7 +171,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         return j["page"]
 
     def test_dot_gets_events_for_a_whatsapp_agent(self):
-        """MCP events aren't Telegram's: Dot subscribes to a WhatsApp agent's messages, and a message is an event."""
+        """MCP events aren't Telegram's: Dots subscribes to a WhatsApp agent's messages, and a message is an event."""
         app, wa = self.app, self.wa
         key = wa.agent(778, name="Bea")
         page = self.paste(key)[1]["page"]
@@ -179,7 +179,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.assertEqual(wait(lambda: self.status(page) if self.status(page) != "waiting" else None), "connected")
         t = app.BOTS["wa778"]
         token = self.sign_in(key, cb="https://chatgpt.com/connector/oauth/WaDot1", app_name="ChatGPT", agent="ChatGPT")
-        def rpc(method, params, ua="openai-mcp/1.0.0"):   # Dot's MCP client
+        def rpc(method, params, ua="openai-mcp/1.0.0"):   # Dots' MCP client
             code, _, body = _post(f"{self.base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
                                   {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": ua})
             text = body.decode()

@@ -79,9 +79,9 @@ def status_text(R):
     sid = R.router.config_().get("session_id")
     if R.router.duet(): return "**Sessions**\n\nClaude Duet answers every chat with this bot."
     if not sid: return "**Sessions**\n\nNo session yet."
-    if str(sid).startswith("chatgpt:"):   # a ChatGPT chat (Codex or Dot): it has no link the relay knows
+    if str(sid).startswith("chatgpt:"):   # a ChatGPT chat (Codex or Dots): it has no link the relay knows
         if R.router.config_().get("chatgpt") == "dot":
-            return "**Sessions**\n\nDot answers every chat with this bot.\n\nIf it doesn't answer, open Dot in ChatGPT and send: continue"
+            return "**Sessions**\n\nDots answers every chat with this bot.\n\nIf it doesn't answer, open Dots in ChatGPT and send: continue"
         who = ("Codex thread" if R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if R.router.config_().get("chatgpt") == "codex" else "ChatGPT chat"
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
                 "If it doesn't answer, open that chat in ChatGPT and send: continue")

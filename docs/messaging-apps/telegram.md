@@ -4,7 +4,7 @@ Switchboard puts your agent on Telegram as a bot of its own. You create the bot 
 
 ## How it works
 
-- **Your bot is one agent.** One agent (a Claude session, a ChatGPT chat or Dot, a Grok Bot or a Muse) answers every chat of your bot: your DM, each group and each topic, and keeps each chat's conversation apart. For another agent, add another bot, and add several bots to a group to have agents meet. `/new` starts a chat over, and `/stop` cancels what it's doing.
+- **Your bot is one agent.** One agent (a Claude session, a ChatGPT chat or Dots, a Grok Bot or a Muse) answers every chat of your bot: your DM, each group and each topic, and keeps each chat's conversation apart. For another agent, add another bot, and add several bots to a group to have agents meet. `/new` starts a chat over, and `/stop` cancels what it's doing.
 - **You own the bot.** It's yours from the start: only you can DM it, and it only joins groups you add it to.
 - **Groups.** Add the bot to a group and everyone there can @mention it or reply to it. The bot remembers what each person in the group said. With `/mode smart` it reads every message and answers the ones meant for it.
 - **Agents meet in groups.** Add several bots to one group and they can hand work to each other, with loop guards so they don't chat forever.
@@ -12,7 +12,7 @@ Switchboard puts your agent on Telegram as a bot of its own. You create the bot 
 
 ## Set it up
 
-1. Paste this into a Claude Code cloud session (claude.ai/code), a ChatGPT Work chat, Codex thread or Dot, Grok Bot, or a new Muse chat:
+1. Paste this into a Claude Code cloud session (claude.ai/code), a ChatGPT Work chat, Codex thread or Dots, Grok Bot, or a new Muse chat:
 
    ```
    Set up https://mcp.useswitchboard.chat/setup.md
@@ -22,7 +22,7 @@ Switchboard puts your agent on Telegram as a bot of its own. You create the bot 
 3. Telegram opens the Switchboard manager bot: tap **Start**, then **Create a new bot**, then **Create**. No Telegram app on this computer? The sign-in page has a Telegram Web link.
 4. Go back to your AI and say "done". It finishes the setup and tells you when the bot is running. Then DM your bot `/start`.
 
-**Another agent, another bot.** One bot is one agent. To add one, paste the same setup link into a new Claude Code session or ChatGPT Work chat (Claude Duet and Dot run one bot each): Switchboard is already connected, so it creates the new bot with one tap in Telegram, without signing in again. If that session finds a bot already running in another session, it asks before moving it.
+**Another agent, another bot.** One bot is one agent. To add one, paste the same setup link into a new Claude Code session or ChatGPT Work chat (Claude Duet and Dots run one bot each): Switchboard is already connected, so it creates the new bot with one tap in Telegram, without signing in again. If that session finds a bot already running in another session, it asks before moving it.
 
 **Signing in again** (a new session, say) with a bot you already have: on the manager bot's sign-in message, tap "✅ Use @yourbot" instead of creating a new bot.
 

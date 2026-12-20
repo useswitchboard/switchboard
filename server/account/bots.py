@@ -20,7 +20,7 @@ import json, time
 
 from server.connector import guides
 
-CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dot), as the server stores it
+CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dots), as the server stores it
 AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/account/oauth.py AGENTS); no default
 
 
