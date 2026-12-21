@@ -276,6 +276,11 @@ class TestServerPerBot(unittest.TestCase):
             sb.SETUP_SERVER = True; sb.BOT = "@new_a"; self.assertEqual(sb.server()[0], "https://b.example")   # sb hooks: setup's server
             sb.SETUP_SERVER = False
             with self.assertRaises(ValueError): sb.main(["cloud", "https://c.example", "Bad Name"])
+            # setup that leaves the name out still gets the server's own connection, the one its setup page names
+            sb.BOT = None; sb.main(["cloud", "https://switchboard-x.example.org"])
+            self.assertEqual(conf()["connection"], "switchboard-cloud-switchboard-x-example-org")
+            sb.main(["cloud", "https://mcp.useswitchboard.chat"]); self.assertEqual(conf()["connection"], "switchboard-cloud")
+            self.assertEqual(sb.connection_for("https://cloud.test"), "switchboard-cloud-cloud-test")   # as the server's setup page says
 
 if __name__ == "__main__":
     unittest.main()

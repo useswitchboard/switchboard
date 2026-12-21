@@ -28,6 +28,15 @@ CONF = os.path.join(ROOT, "cloud.json")
 FILES = os.path.join(ROOT, "files")
 CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL")   # tests: one connection name for every server
 DEFAULT_PROVIDER = "switchboard-cloud"   # the connection setups made before each server had its own
+HOSTED = "https://mcp.useswitchboard.chat"
+
+
+def connection_for(url):
+    """The Muse connection's name for a server, as its setup page names it (server/app.py muse_provider): the hosted
+    server keeps "switchboard-cloud", any other gets one of its own."""
+    if url == HOSTED: return DEFAULT_PROVIDER
+    host = re.sub(r"[^a-z0-9]+", "-", (urllib.parse.urlsplit(url).hostname or "").lower()).strip("-")
+    return ("switchboard-cloud-" + host)[:63].rstrip("-")
 HELPERS = os.environ.get("SB_CREDENTIAL_HELPERS", "/opt/muse/skills/custom-connector-setup/bin")
 HOOKS = os.path.expanduser(os.environ.get("RELAY_MUSE_HOOKS", "~/hooks/scripts"))
 _CA = os.environ.get("RELAY_CA_BUNDLE", "/root/.ccr/ca-bundle.crt")
@@ -149,7 +158,7 @@ def main(argv):
     c = args[:1]; n = len(args)
     if c == ["cloud"] and n in (2, 3):
         url = _check_url(args[1])
-        conn = args[2] if n == 3 else DEFAULT_PROVIDER
+        conn = args[2] if n == 3 else connection_for(url)   # the name is the server's, whether or not setup passed it
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", conn): raise ValueError(f"not a connection name: {conn}")
         try: conf = _conf()
         except (OSError, ValueError): conf = {}
