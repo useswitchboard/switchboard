@@ -110,7 +110,7 @@ MUSE_SB = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "agents"
 
 def muse_prompt():
     """The Muse's setup steps (server/agents/muse/prompts/cloud_setup.md), for this server: the page /setup-muse.md. Its
-    worker prompt is server/agents/muse/prompts/worker.md, with SB as the cloud's own client (~/switchboard-cloud/sb)."""
+    hook prompt and the Muse chat's answering rules (prompts/relay.md, handling.md) come with `SB hooks`."""
     return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=urllib.parse.urlsplit(PUBLIC).hostname or "")
 
 INSTRUCTIONS = """Switchboard Chat puts the user's agents in Telegram and WhatsApp. This connector is its relay. One bot is one agent: one session runs a bot and answers every chat of it.

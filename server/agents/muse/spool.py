@@ -2,8 +2,8 @@
 conversation.
 
 Muse has no inbound webhook. A hook (a bash script Muse polls every 5 s) starts a worker agent when its queue has new
-files, and the worker answers on Telegram itself, then ends silently (nothing is posted in the user's Muse chats).
-One bot is one agent: the bot has one lane (LANE), watched by one hook, and its worker answers every chat of the bot.
+files; the worker relays them (SB queue) to the bot's Muse chat, which answers on Telegram.
+One bot is one agent: the bot has one lane (LANE), watched by one relay hook, for every chat of the bot.
 A new Telegram chat needs no agent to set it up:
 
     <state dir>/muse/q/<lane>/<ns time>.json       one event: {"event": {...}}

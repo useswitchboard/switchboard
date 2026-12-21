@@ -1,9 +1,9 @@
-"""Muse on Switchboard Cloud: the same bot, answered by a Muse's hook workers.
+"""Muse on Switchboard Cloud: the same bot, answered by the bot's Muse chat, which its hook workers wake.
 
 The cloud holds the bot (server/bot.py, and each app's side: server/apps/telegram/bot.py, server/apps/whatsapp/bot.py). Each tenant's event sink is
 server/agents/muse/sink.py (R.muse_sink), which writes each event to its chat's lane (server/agents/muse/spool.py,
-kept in the tenant's state dir). Muse hooks (bash, every 5 s) wake a worker that runs `SB take` and answers with
-`SB send`; cli.py's take, the per-chat HISTORY, /status, /new and /stop come from those modules.
+kept in the tenant's state dir). A Muse hook (bash, every 5 s) wakes a worker that runs `SB queue` (take, then a
+request file per chat on the Muse) and wakes the bot's Muse chat with its summary; that chat answers with `SB send`; cli.py's take, the per-chat HISTORY, /status, /new and /stop come from those modules.
 
 How a Muse reaches the cloud:
 * A Muse can't be woken from outside, and its hooks get no credentials. So each hook asks a bell URL,
@@ -20,6 +20,7 @@ State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell
 """
 import base64, json, os, re, secrets, shutil, tempfile, time
 
+from server.connector import prompts
 from server.storage import persist
 from server.agents.muse import cli, sink, spool
 
@@ -116,9 +117,12 @@ class Muse:
         if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None)}
         if cmd == "hooks":
             with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())
-            self.t.became_ready()
-            hook = "switchboard-" + re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
-            return {"bell": self.bell, "lane": S.LANE, "hook": hook, "identity": bool(self._state().get("identity_at"))}
+            told = bool(self.t.became_ready())   # the bot already told its creator it's ready: no "/start" to ask for
+            slug = re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
+            v = {"BOT": "@" + str(self.t.username or self.t.id), "DIR": f"~/switchboard-cloud/requests/{slug}"}
+            return {"bell": self.bell, "lane": S.LANE, "hook": "switchboard-" + slug,
+                    "requests": slug, "identity": bool(self._state().get("identity_at")), "told": told,
+                    "prompts": {k: prompts.render("muse/" + k, **v) for k in ("relay", "handling")}}
         if cmd == "status":
             return {"out": "BOT " + json.dumps({"username": self.t.username}) + f"\n{len(S.pending(S.LANE))} waiting"}
         if cmd == "forget" and n == 1:
