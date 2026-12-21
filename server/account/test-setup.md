@@ -10,10 +10,10 @@ Look for the Switchboard Test tools. If this connector's `router_setup` descript
 
 Give the person these steps, then wait for them to finish.
 
-1. Open [demo sign-in]({{PUBLIC}}/review) in your browser. Sign in with your demo credentials and keep that tab open.
+1. Open [demo sign-in]({{PUBLIC}}/review) in your browser. Sign in with your demo credentials. Wait for the connection instructions and keep that tab open.
 2. In the same browser, open [ChatGPT Plugins](https://chatgpt.com/plugins). Choose **Add** → **Add custom MCP server**. If you already added this exact test server, reconnect it instead.
 3. Name the connector `Switchboard Test`. For **Server URL**, enter `{{PUBLIC}}/mcp`.
-4. Read the notice. If you agree, check **I understand**, choose **Create as a plugin**, then **Connect demo** within ten minutes of signing in.
+4. Read the notice. If you agree, check **I understand**, choose **Create as a plugin**, then **Connect demo** within ten minutes of signing in. If the demo is still preparing, wait for the page to update and confirm again.
 5. Come back to this chat and say **@Switchboard Test installed**. In Dot, say **done, start listening**.
 
 If the regular Telegram or WhatsApp choices appear, leave them untouched. Open {{PUBLIC}}/review in another tab of the authorization browser, sign in there and reload the original sign-in tab. If cookies are blocked, change just the path from `/authorize` to `/review/authorize` in the original window on {{PUBLIC}}. Keep the query intact. Enter the demo credentials there and choose **Connect demo**. Never share that address.

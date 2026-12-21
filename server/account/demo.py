@@ -2,6 +2,7 @@
 import hmac
 import html
 import http.client
+import json
 import os
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
+EXPECTED = {"router_setup", "bots", "next_events", "fetch_image", "fetch_file", "send", "progress", "skip"}
 CALLBACK = re.compile(r"https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]+")
 PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "same-origin",
            "X-Robots-Tag": "noindex", "Content-Security-Policy":
@@ -50,8 +52,56 @@ class Demo:
         self.sessions = {}
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(8)
+        self.probing = threading.Lock()
+        self.ready_until = self.retry_after = 0
         self.cookie = "__Host-sb-demo"
         self.clear = f"{self.cookie}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax"
+
+    def check_tools(self, timeout):
+        # A health page can respond before the simulated bot has restored its tools.
+        upstream = self.connection()
+        try:
+            upstream.timeout = timeout
+            upstream.request("POST", "/mcp", body=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+                             headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
+            response = upstream.getresponse()
+            if response.status != 200:
+                return False
+            tools = json.loads(response.read(512 * 1024))["result"]["tools"]
+            descriptions = {tool["name"]: tool["description"] for tool in tools}
+            return (descriptions.keys() == EXPECTED and
+                    descriptions["router_setup"].startswith("Telegram simulation."))
+        finally:
+            upstream.close()
+
+    def probe(self, timeout, cooldown=5):
+        # Caller holds the single probe slot. Never hold the session lock during network I/O.
+        ready = False
+        try:
+            ready = self.check_tools(timeout)
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        finally:
+            self.ready_until = time.monotonic() + 30 if ready else 0
+            self.retry_after = 0 if ready else time.monotonic() + cooldown
+            self.probing.release()
+        return ready
+
+    def warm(self):
+        now = time.monotonic()
+        if now < self.ready_until:
+            return True
+        if now >= self.retry_after and self.probing.acquire(False):
+            threading.Thread(target=self.probe, args=(90,), daemon=True).start()
+        return False
+
+    def preparing(self, h):
+        if time.monotonic() < self.retry_after:
+            return self.page(h, "<p>The demo is unavailable. Wait five seconds and reload this page to retry.</p>", 503)
+        # Reload only GET pages. Preserve the OAuth query without embedding it in the refresh header.
+        return self.page(h, '<p role="status">Preparing your demo environment…</p>'
+                         '<progress aria-label="Preparing demo"></progress><p>This page will update automatically.</p>',
+                         Refresh="2")
 
     def session(self, h):
         for part in h.headers.get("Cookie", "").split(";"):
@@ -71,8 +121,11 @@ class Demo:
             text = guide.replace("{{PUBLIC}}", self.public).replace("{{CHAT}}", self.target)
             return h._send(200, text.encode(), "text/plain; charset=utf-8", PRIVATE)
         if path == "/review":
+            ready = self.warm()
             if not self.session(h):
                 return self.page(h, '<form method="post" action="/review">' + LOGIN + '<button>Sign in</button></form>')
+            if not ready:
+                return self.preparing(h)
             return self.page(h, f"""<p>Keep this tab open. In ChatGPT, connect Switchboard and choose
                 <b>Connect demo</b> within ten minutes.</p>
                 <p>If the normal sign-in opens, you can sign in at <code>{self.public}/review</code>
@@ -91,6 +144,8 @@ class Demo:
                 if path == "/authorize":
                     return False
                 return self.page(h, "<p>Start a new connection from ChatGPT.</p>", 400)
+            if not self.warm():
+                return self.preparing(h)
             action = html.escape("/review/authorize?" + query, quote=True)
             fields = LOGIN if not session else ""
             return self.page(h, f"""<p>Connect the shared demo account to ChatGPT at chatgpt.com?
@@ -134,6 +189,11 @@ class Demo:
             return h._send(303, extra={**PRIVATE, "Location": "/review", "Set-Cookie": cookie})
         if not self.allowed(query):
             return h._send(400)
+        # A consent tab may have been idle long enough for the sandbox to sleep again.
+        # Redirect to GET on failure so a slow wake gets a full background check.
+        # Never replay credentials or issue a code without fresh confirmation.
+        if not self.probing.acquire(False) or not self.probe(5, cooldown=0):
+            return h._send(303, extra={**PRIVATE, "Location": "/review/authorize?" + query})
         if session:
             with self.lock:
                 if self.sessions.pop(session, 0) <= time.monotonic():
