@@ -423,11 +423,12 @@ class Bot:
             if mcp_tool_timeout is not None:
                 try: w["ms"] = int(str(mcp_tool_timeout).strip() or 0)
                 except ValueError: w["ms"] = 0
+                w["at"] = time.time()
                 self.log(f"Duet's waker MCP_TOOL_TIMEOUT: {w['ms']} ms")
             cfg = dict(w)
-        if "ms" not in cfg:
-            return ('CHECK_TIMEOUT: report this session\'s MCP_TOOL_TIMEOUT, as wake_duet\'s description says, by calling '
-                    'wake_duet with {"mcp_tool_timeout": "<the number>"}.')
+        # asked once, and again every RECHECK_S while it's short (a waker from before the settings step upgrades)
+        if "ms" not in cfg or (cfg["ms"] < 70_000 and time.time() - cfg.get("at", 0) >= RECHECK_S):
+            return guides.waker_check_timeout(self.handle())
         limit = WAIT_SHORT if cfg["ms"] < 70_000 else max(WAIT_SHORT, min(WAIT_MAX, cfg["ms"] // 1000 - 15))
         with self.gen_lock:
             self.waker_gen += 1; me = self.waker_gen
@@ -872,7 +873,7 @@ WAKE_DUET_TOOL = {
                    "session messaging, which the person approves.\n\n" + guides.WAKER,
     "inputSchema": {"type": "object", "properties": {
         "project": {"type": "string", "description": "Claude Duet's project id (chan_…), once you found it: remembered from then on"},
-        "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
+        "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: the number its command printed."}}},
     "title": "Wake Claude Duet",
     "annotations": {"title": "Wake Claude Duet", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
