@@ -3,6 +3,7 @@
 mode: hooks that ask the bell, take, send, files, status.
 Uses the fake Telegram API from test_cloud.py; never a real token."""
 import base64, hashlib, json, os, secrets, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+import unittest.mock
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
 
@@ -104,7 +105,9 @@ class TestCloudMuse(unittest.TestCase):
         self.assertIn("**Muse** (Meta's agent): no connector. Fetch https://cloud.test/setup-muse.md and follow it.", setup)
         for muse_only in ("curl", "hooks.add", "You are my Muse", "Their own words"): self.assertNotIn(muse_only, setup)
         prompt = urllib.request.urlopen(f"{base}/setup-muse.md").read().decode()
-        self.assertIn("SB cloud https://cloud.test", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
+        self.assertIn("SB cloud https://cloud.test switchboard-cloud-cloud-test .", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
+        self.assertIn('request_api_access with provider "switchboard-cloud-cloud-test"', prompt)   # a server of its own: its own connection
+        self.assertEqual(app.muse_provider(app.HOSTED), "switchboard-cloud")   # the hosted one keeps the name every setup used
         self.assertTrue(prompt.rstrip().endswith("don't post here about Telegram messages, unless one needs me here."))
         self.assertIn("right away, without waiting for my reply, run  SB new-bot <request>", prompt)   # setup goes on after the tap by itself
         self.assertIn('If SB hooks said "told": true', prompt)
@@ -273,6 +276,42 @@ class TestCloudMuse(unittest.TestCase):
         self.assertIs(t.R.events.EMIT_SINK, t.muse.P.deliver)
         srv.shutdown(); tg.shutdown()
 
+
+class TestServerPerBot(unittest.TestCase):
+    """One Muse computer, bots on different servers: each bot's commands go to the server its hook rings, signed in
+    with that server's connection; setup (and `sb hooks`) uses the server `sb cloud` chose last."""
+    def test_each_bot_keeps_its_server(self):
+        import importlib.util
+        with tempfile.TemporaryDirectory() as home, unittest.mock.patch.dict(os.environ, {"SB_HOME": home, "RELAY_MUSE_HOOKS": os.path.join(home, "hooks")}):
+            os.environ.pop("SB_CLOUD_CREDENTIAL", None)
+            spec = importlib.util.spec_from_file_location("sb_per_bot", CLI); sb = importlib.util.module_from_spec(spec); spec.loader.exec_module(sb)
+            conf = lambda: json.load(open(os.path.join(home, "cloud.json")))
+            # a setup from before: cloud.json names only the server, and the bot's hook script rings it
+            json.dump({"url": "https://a.example"}, open(os.path.join(home, "cloud.json"), "w"))
+            sb.hook_script("switchboard-old_bot", "https://a.example/muse-bell/b1/l1")
+            # another chat sets up a bot on the same server, now with a connection of its own: the old bot keeps its connection
+            self.assertEqual(sb.main(["cloud", "https://a.example", "switchboard-cloud-a-example"]), "CLOUD https://a.example")
+            sb.BOT = "@Old_Bot"; self.assertEqual(sb.server(), ("https://a.example", "switchboard-cloud"))
+            sb.BOT = "@new_a"; self.assertEqual(sb.server(), ("https://a.example", "switchboard-cloud-a-example"))   # setup's, before its hook
+            sb.SETUP_SERVER = True; sb.BOT = "@new_a"
+            with unittest.mock.patch.object(sb, "call", return_value={"bell": "b2", "lane": "l2", "hook": "switchboard-new_a", "identity": True, "requests": "new_a", "prompts": {}}):
+                self.assertTrue(sb.main(["@new_a", "hooks"]).startswith("HOOK "))
+            sb.SETUP_SERVER = False
+            self.assertEqual(conf()["bots"]["new_a"], {"url": "https://a.example", "connection": "switchboard-cloud-a-example"})
+            # a third chat sets up a bot on another server: the first two stay where they are
+            sb.BOT = None; sb.main(["cloud", "https://b.example", "switchboard-cloud-b-example"])
+            sb.BOT = "@old_bot"; self.assertEqual(sb.server(), ("https://a.example", "switchboard-cloud"))
+            sb.BOT = "@new_a"; self.assertEqual(sb.server(), ("https://a.example", "switchboard-cloud-a-example"))
+            sb.BOT = "@new_b"; self.assertEqual(sb.server(), ("https://b.example", "switchboard-cloud-b-example"))
+            sb.BOT = None; self.assertEqual(sb.server(), ("https://b.example", "switchboard-cloud-b-example"))   # bots, new-bot
+            sb.SETUP_SERVER = True; sb.BOT = "@new_a"; self.assertEqual(sb.server()[0], "https://b.example")   # sb hooks: setup's server
+            sb.SETUP_SERVER = False
+            with self.assertRaises(ValueError): sb.main(["cloud", "https://c.example", "Bad Name"])
+            # setup that leaves the name out still gets the server's own connection, the one its setup page names
+            sb.BOT = None; sb.main(["cloud", "https://switchboard-x.example.org"])
+            self.assertEqual(conf()["connection"], "switchboard-cloud-switchboard-x-example-org")
+            sb.main(["cloud", "https://mcp.useswitchboard.chat"]); self.assertEqual(conf()["connection"], "switchboard-cloud")
+            self.assertEqual(sb.connection_for("https://cloud.test"), "switchboard-cloud-cloud-test")   # as the server's setup page says
 
 if __name__ == "__main__":
     unittest.main()

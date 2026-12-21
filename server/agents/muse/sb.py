@@ -2,7 +2,11 @@
 """SB for a Muse on Switchboard Cloud: it sends each command to the cloud, which runs it (server/agents/muse/__init__.py). The cloud serves this file at <cloud>/muse/sb; the setup prompt saves it as
 ~/switchboard-cloud/sb. Standalone (stdlib only, no repo needed), so it always matches the cloud that served it.
 
-    sb cloud <https://cloud url>         which cloud (~/switchboard-cloud/cloud.json); prints CLOUD <url>
+    sb cloud <https://cloud url> [<connection>]
+                                         which cloud setup uses (~/switchboard-cloud/cloud.json), and the Muse
+                                         connection signed in to it (custom.<connection>; default switchboard-cloud);
+                                         prints CLOUD <url>. A bot with a hook keeps the server its hook rings,
+                                         so bots on different servers share one Muse.
 
     sb [@bot] <command> …                every other command; @bot names the bot it is for (one connection can
                                          run several bots, one per Muse side chat; without it, the first bot)
@@ -30,7 +34,17 @@ REQUESTS = os.path.join(ROOT, "requests")   # requests/<bot>/{pending,processing
 STATES = ("pending", "processing", "done")
 KEEP_DONE = 500
 RETRY_503 = [float(x) for x in os.environ.get("SB_RETRY_503", "5,15,45").split(",") if x]   # Switchboard restarting
-CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL", "custom.switchboard-cloud")
+CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL")   # tests: one connection name for every server
+DEFAULT_PROVIDER = "switchboard-cloud"   # the connection setups made before each server had its own
+HOSTED = "https://mcp.useswitchboard.chat"
+
+
+def connection_for(url):
+    """The Muse connection's name for a server, as its setup page names it (server/app.py muse_provider): the hosted
+    server keeps "switchboard-cloud", any other gets one of its own."""
+    if url == HOSTED: return DEFAULT_PROVIDER
+    host = re.sub(r"[^a-z0-9]+", "-", (urllib.parse.urlsplit(url).hostname or "").lower()).strip("-")
+    return ("switchboard-cloud-" + host)[:63].rstrip("-")
 HELPERS = os.environ.get("SB_CREDENTIAL_HELPERS", "/opt/muse/skills/custom-connector-setup/bin")
 HOOKS = os.path.expanduser(os.environ.get("RELAY_MUSE_HOOKS", "~/hooks/scripts"))
 _CA = os.environ.get("RELAY_CA_BUNDLE", "/root/.ccr/ca-bundle.crt")
@@ -38,13 +52,46 @@ CTX = ssl.create_default_context(cafile=_CA) if os.path.exists(_CA) else None
 
 
 BOT = None   # "@bot" from the command line: which bot a command is for
+SETUP_SERVER = False   # `sb hooks`: setup's server, whatever the bot's old hook rang
 
 
 class NeedsLogin(Exception): pass
 
 
+def _conf():
+    with open(CONF, encoding="utf-8") as f: return json.load(f)
+
+
+def _slug():
+    return re.sub(r"[^a-z0-9_-]", "", (BOT or "").lstrip("@").lower())[:50]
+
+
+def _hook_server(slug):
+    """The server a hook from before this change rings: its hook script holds the bell URL."""
+    try:
+        with open(os.path.join(HOOKS, f"switchboard-{slug}.sh"), encoding="utf-8") as f:
+            m = re.search(r'"(https?://[^/"\s]+)/muse-bell/', f.read())
+    except OSError: return None
+    return m.group(1) if m else None
+
+
+def server():
+    """(url, connection) for this command: the bot's own, set when `sb hooks` made its hook, so every bot on this Muse
+    keeps its server and the connection it signed in with. A bot whose hook came before that keeps the server its hook
+    rings, with the connection every setup used then. Anything else (setup, `sb hooks`, no bot): the server and
+    connection `sb cloud` chose last."""
+    conf = _conf()
+    current = (conf["url"], conf.get("connection") or DEFAULT_PROVIDER)
+    if SETUP_SERVER or not BOT: return current
+    slug = _slug()
+    bound = (conf.get("bots") or {}).get(slug)
+    if bound: return bound["url"], bound["connection"]
+    old = _hook_server(slug)
+    return (old, DEFAULT_PROVIDER) if old else current
+
+
 def cloud_url():
-    with open(CONF, encoding="utf-8") as f: return json.load(f)["url"]
+    return server()[0]
 
 
 def _check_url(url):
@@ -60,9 +107,10 @@ def _authorize(req):
     tok = os.environ.get("SB_CLOUD_TOKEN", "").strip()
     if tok: req.add_header("Authorization", f"Bearer {tok}"); return
     if HELPERS not in sys.path: sys.path.insert(0, HELPERS)
+    url = cloud_url()
     try:
         from dynamic_credentials import add_surrogate_to_request
-        add_surrogate_to_request(req, CREDENTIAL, allowed_hosts=[urllib.parse.urlsplit(cloud_url()).hostname])
+        add_surrogate_to_request(req, CREDENTIAL or "custom." + server()[1], allowed_hosts=[urllib.parse.urlsplit(url).hostname])
     except Exception as e:   # no helper, authd down, or the connection isn't signed in yet
         raise NeedsLogin(type(e).__name__) from None
 
@@ -199,22 +247,30 @@ def queue():
 
 
 def main(argv):
-    global BOT
+    global BOT, SETUP_SERVER
     args = list(argv)
     if args and args[0].startswith("@"): BOT = args.pop(0)
     c = args[:1]; n = len(args)
-    if c == ["cloud"] and n == 2:
+    if c == ["cloud"] and n in (2, 3):
         url = _check_url(args[1])
+        conn = args[2] if n == 3 else connection_for(url)   # the name is the server's, whether or not setup passed it
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", conn): raise ValueError(f"not a connection name: {conn}")
+        try: conf = _conf()
+        except (OSError, ValueError): conf = {}
+        conf.update(url=url, connection=conn)
         tmp = CONF + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f: json.dump({"url": url}, f)
+        with open(tmp, "w", encoding="utf-8") as f: json.dump(conf, f)
         os.replace(tmp, CONF)
         return f"CLOUD {url}"
     if c == ["health"]: return "running (Switchboard Cloud)"
     if c == ["hooks"]:
+        SETUP_SERVER = True   # a bot moving servers gets its hook rung by the new one
         r = call("hooks")
         if not r.get("bell"): raise RuntimeError("Muse isn't turned on for this bot yet")
         if not r.get("identity"): raise RuntimeError("NO_IDENTITY: the bot has no name and picture yet. Do step 5 first (your picture and name, then SB identity), then run SB hooks again")
-        url = cloud_url(); d = os.path.join(REQUESTS, r["requests"]); p = r.get("prompts") or {}
+        url, conn = server(); d = os.path.join(REQUESTS, r["requests"]); p = r.get("prompts") or {}
+        conf = _conf(); conf.setdefault("bots", {})[_slug()] = {"url": url, "connection": conn}   # this bot's from now on
+        _write(CONF, json.dumps(conf))
         for st in STATES: os.makedirs(os.path.join(d, st), exist_ok=True)
         _write(os.path.join(d, "HANDLING.md"), p.get("handling", "") + "\n")
         pp = os.path.join(d, "prompts", "relay.md"); _write(pp, p.get("relay", "") + "\n")
@@ -230,7 +286,7 @@ def main(argv):
     if c == ["group-photo"] and n == 3: return call("group-photo", [args[1]], "", _file(args[2]))["out"]
     if c in (["send"], ["progress"], ["edit"], ["group-desc"]) and n >= 2: return call(args[0], args[1:], sys.stdin.read())["out"]
     if c in (["take"], ["status"], ["claim"], ["react"], ["forget"], ["bots"], ["new-bot"]): return call(args[0], args[1:])["out"]
-    raise ValueError("usage: sb cloud <url> | bots | new-bot [<request>] | [@bot] status | hooks | identity | take | queue | send <chat> [--reply-to <id>] | "
+    raise ValueError("usage: sb cloud <url> [<connection>] | bots | new-bot [<request>] | [@bot] status | hooks | identity | take | queue | send <chat> [--reply-to <id>] | "
                      "progress <chat> | claim <chat> [<id>] | react <chat> <id> <emoji> | edit <chat> <id> | "
                      "send-file <chat> <path> [caption] | fetch-image <id> | fetch-file <id> | group-photo <chat> <path> | "
                      "group-desc <chat> | forget <chat>")
