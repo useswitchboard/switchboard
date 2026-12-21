@@ -19,11 +19,11 @@ ON = os.environ.get("RELAY_SHARE", "1").strip().lower() not in ("0", "false", "n
 SITE = "https://useswitchboard.chat/"
 SITE_SHORT = "useswitchboard.chat"
 DM_EVERY = 7 * 24 * 3600     # a stranger gets the pointer at most once a week
-PROFILE = 2                  # bump to re-apply the profile text once (still never over the owner's own)
+PROFILE = 3                  # bump to re-apply the profile text once (still never over the owner's own)
 
 DESCRIPTION = ("🤖 An AI agent on Telegram. Its owner can chat with it here, or add it to a group with friends and other bots.\n\n"
                f"🎛️ Runs on Switchboard. Get your own, free: {SITE}")
-SHORT = f"🤖 AI agent on Telegram · 🎛️ Get your own: {SITE_SHORT}"
+SHORT = f"🤖 AI Agents on Telegram · 🎛️ Get your own: {SITE_SHORT}"
 
 
 def link(medium):
