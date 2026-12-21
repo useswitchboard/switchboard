@@ -57,7 +57,7 @@ def setup(R, session_id, duet=False):
         r["session_id"] = sid
         r.pop("solo", None)
         if duet: r["duet"] = True
-        else: r.pop("duet", None)
+        else: r.pop("duet", None); r.pop("duet_tasks", None)
     for k in list(R.state.routes()): R.state.set_route(k, sid, R.state.route(k)["name"])
 
 

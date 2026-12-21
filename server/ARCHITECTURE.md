@@ -35,6 +35,7 @@ How the relay runs here:
 - Telegram sends updates to the server by **webhook**, so the agent's container needs no network access.
 - The `next_events` tool is the session's waiter: it is held open, and its result wakes the session. It uses `server/agents/claude/wait.py` to turn events into `ANSWER` blocks.
 - ChatGPT (a Work chat or Dots) is woken by **MCP events** instead: it subscribes to `bot.message`, and the server POSTs a signed event to ChatGPT's webhook when messages arrive; the chat then calls `next_events`, which returns at once (`connector/mcp_events.py`, [server/agents/chatgpt/ARCHITECTURE.md](agents/chatgpt/ARCHITECTURE.md), [server/agents/dot/ARCHITECTURE.md](agents/dot/ARCHITECTURE.md)). A Codex thread can't subscribe, so it loops on `next_events` in its turn ([server/agents/codex/ARCHITECTURE.md](agents/codex/ARCHITECTURE.md)).
+- Claude Duet, whose connector client speaks MCP 2026-07-28 with tasks, gets `next_events` back as a **task** instead: the server completes it with the `ANSWER` block when messages arrive (or `NO ACTIONS` after `CLOUD_TASK_RENEW_S`), and Anthropic's poller resumes Duet with it. No waker session (`connector/tasks.py`, [server/agents/duet/ARCHITECTURE.md](agents/duet/ARCHITECTURE.md)). Every other client is refused `server/discover`, so it keeps `initialize` (2025-11-25).
 - The session's rules are fixed text in the tools' descriptions (`server/connector/guides.py`), which survive compaction.
 - The manager bot gets each bot's token with `getManagedBotToken`; tokens are never stored.
 - State is in files on the server (the relay's own format), snapshotted to Postgres.
@@ -58,6 +59,7 @@ Paths are under `server/`.
 | `apps/whatsapp/api.py`, `apps/whatsapp/handler.py`, `apps/whatsapp/format.py` | WhatsApp's side of the relay: the Agent Platform, the long-poll loops, and Markdown into WhatsApp's. |
 | `apps/*.py` | What every app shares: access rules, where events go, replies, the bot's name and picture ([README.md](README.md)). |
 | `connector/` | What agents call over MCP: the tools, the ANSWER block, each chat's history, the tool descriptions (`guides.py`), the prompts, and the setup page an agent reads at `/setup.md` (`SETUP.md`, what every agent shares, plus each agent's `agents/<agent>/SETUP.md`, put together by `setup_page.py`). |
+| `connector/tasks.py` | MCP 2026-07-28 tasks for Claude Duet's `next_events`: `server/discover` (Duet's client only), `tasks/get`, `tasks/cancel`; tasks live in memory, and an unknown id after a restart completes with `RESTARTED`. |
 | `connector/mcp_events.py` | MCP events for ChatGPT: `events/list`, `events/subscribe`, `events/unsubscribe`, signed webhook delivery of `bot.message`, subscriptions in `_cloud/events.json`; a bot that moves to another chat ends the old chat's. |
 | `account/demo.py` | Optional [single-account simulation](../review/README.md). The dedicated login issues a botless OAuth grant with platform `review`. The platform survives token refresh. Only that grant routes through a bounded HTTPS proxy to the separate simulator. Disabled or unavailable simulators never fall through to production bots. |
 | `account/oauth.py` | OAuth 2.1 with PKCE and dynamic client registration, "Log in with Telegram" through the manager bot, the WhatsApp sign-in code, and the manager bot's `/start` and `/mybots`. |
@@ -147,6 +149,7 @@ It is stdlib only. It holds connections open for minutes, so it needs a long-run
 | `CLOUD_WAIT_MAX`, `CLOUD_WAIT_SHORT`, `CLOUD_WATCHDOG_S` | The long poll's longest and short waits, and when a silent session counts as down. Defaults 270, 50, 360 s. |
 | `CLOUD_REWAKE_S` | How long before waking Duet again, or re-sending a ChatGPT `bot.message` event, for an ANSWER block not yet fetched. Default 300 s. |
 | `CLOUD_TIMEOUT_RECHECK` | While a Claude session's `MCP_TOOL_TIMEOUT` is short, how often `next_events` asks again (`CHECK_TIMEOUT`). Default 600 s. |
+| `CLOUD_TASK_RENEW_S`, `CLOUD_TASKS` | Claude Duet's `next_events` task: how long it waits before it completes with `NO ACTIONS` (default 55 s: the poller slows after about a minute), and who gets tasks: `duet` (default, Duet's client only), `all` (any client that offers them) or `off`. |
 | `CLOUD_CHATGPT_WAIT` | How long `next_events` waits for a ChatGPT session (ChatGPT ends a connector call at ~120 s). Default 90 s. |
 | `CLOUD_DOT_MISSED_S`, `CLOUD_DOT_PICTURE_HOSTS` | Dots: a wake not fetched after this long counts as missed (default 150 s); the hosts its profile picture may come from (default `persistent.oaistatic.com`). |
 | `CLOUD_EVENTS_TTL_S` | How long a ChatGPT MCP events subscription lasts unless ChatGPT asks for less. Default 86400 s. |

@@ -55,6 +55,17 @@ DUET_NEXT = ("\nDuet mode is on. Duet doesn't loop on next_events: the waker wak
              "session: <your current session id>. Load this connector's wake_duet tool (ToolSearch \"Switchboard wake_duet\") "
              "and follow its description.). If this chat has a routine from an earlier setup that resumes a next_events loop, "
              "the waker replaces it: delete it, and tell the person in one line. Then, when woken, answer until next_events returns NO ACTIONS, and end your turn.")
+# what Duet does next when its client takes tasks (server/connector/tasks.py): it waits for messages itself, no waker
+DUET_TASKS_NEXT = ("\nDuet mode is on, and you wait for messages yourself: no waker session. Call next_events with "
+                   "{\"bot\": \"<bot>\"} now: it comes back at once as a background task, and its result wakes you on its own the "
+                   "moment a message arrives (or after about a minute, with NO ACTIONS). End your turn with no text. Each time a "
+                   "result arrives: answer it as next_events' description says (ANSWER: answer every chat in it), then call "
+                   "next_events again the same way and end your turn with no text. Never post a status line or a summary in "
+                   "this chat for these results: the person sees only your answers in the chats. SUPERSEDED: another wait is "
+                   "open, so end your turn with no text. RESTARTED or an error: call next_events again. When the person writes "
+                   "to you here, answer them as usual: the wait keeps running, so you needn't start another. If this chat has a "
+                   "routine from an earlier Switchboard setup that resumes a next_events loop, delete it and tell the person in "
+                   "one line that it's no longer needed.")
 DUET_WAKER_NOTE = ("⏳ Almost there: go back to your Claude Duet chat and tap Start on the waker card it shows. That "
                    "Claude Code session wakes Duet when a message comes. I'll message you here when I'm ready.")
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
@@ -414,6 +425,8 @@ class Bot:
         supersedes an older one."""
         st, W = self.R.state, self.W
         if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
+        if self.duet_tasks():   # Duet waits for messages itself now (MCP tasks): this waker is done
+            return "NOT_DUET " + json.dumps({"bot": self.handle()}) + "\nClaude Duet now waits for messages itself, so no waker is needed."
         if self.waiting_for_waker():   # the waker's first call: now Duet hears messages, so the bot is ready
             with st.editing(READY_FILE) as r: r.pop("waker_pending", None)
             self.log("duet: the waker started")
@@ -439,7 +452,7 @@ class Bot:
         while time.time() < end:
             now = self.waker_poll = time.time()
             if self.waker_gen != me: return "SUPERSEDED: a newer wake_duet call is open. End your turn."
-            if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
+            if not self.duet() or self.duet_tasks(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
             if self._held_answer():   # Duet was woken and hasn't fetched it yet: wake it again after REWAKE_S
                 if now - self.wake_at >= REWAKE_S:
                     self.wake_at = now; return wake()
@@ -558,6 +571,27 @@ class Bot:
         """Claude Duet answers this bot (woken by its waker session) instead of a Claude Code session."""
         return self.R.router.duet()
 
+    def duet_tasks(self):
+        """Claude Duet waits for this bot's messages itself, on MCP tasks (server/connector/tasks.py): no waker."""
+        return self.duet() and bool(self.R.router.config_().get("duet_tasks"))
+
+    def next_events_task(self):
+        """One next_events wait as an MCP task, in its own thread: the ANSWER block the moment messages arrive, or NO
+        ACTIONS after tasks.renew_s(). A newer wait (or tasks/cancel) ends it with SUPERSEDED, before it takes any."""
+        from server.connector import tasks
+        self.agent_seen = time.time()
+        out = self._ours(self._next_events(lambda: None, tasks.renew_s()))
+        self.log("next_events task: " + next((k for k in ("ANSWER", "NO ACTIONS", "SUPERSEDED", "MOVED", "ROUTER_NOT_SET_UP")
+                                              if k in str(out)[:400]), "text"))
+        return out
+
+    def stop_wait(self):
+        """End the open next_events wait (it returns SUPERSEDED without taking messages)."""
+        with self.gen_lock: self.gen += 1
+
+    def task_note(self):
+        return (f"Waiting for messages to {self.handle()}: the result wakes you on its own. End your turn now, with no text.")
+
     def seen(self):
         """When someone last listened for this bot: its router's next_events, or (Claude Duet, Dots) its waker's call."""
         return max(self.last_poll or 0.0, self.waker_poll if self.duet() or self.chatgpt_kind() == "dot" or self.events_on() else 0.0)
@@ -569,7 +603,8 @@ class Bot:
     def watch_after(self):
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
 
-    def t_router_setup(self, session_id, agent=None, take_over=False, name=None, picture=None, app=None):
+    def t_router_setup(self, session_id, agent=None, take_over=False, name=None, picture=None, app=None, tasks=False):
+        """tasks: set by server/app.py when the client takes MCP tasks (Claude Duet): Duet then waits on its own."""
         R = self.R
         kind = str(agent or "").lower() if str(agent or "").lower() in CHATGPT_KINDS else None   # set by server/app.py only
         duet = str(agent or "").lower() == "duet"
@@ -580,7 +615,7 @@ class Bot:
             return "LIVE_ELSEWHERE " + json.dumps({"bot": self.handle(), "session": where})
         # Every Claude Duet chat sets up as "duet", so another Duet chat can't tell it apart from the one that runs the
         # bot. While that one's waker runs, the bot is answered there: a second waker would wake two chats for one bot.
-        if duet and current == sid and self.duet() and time.time() - self.waker_poll < WAKER_LIVE_S:
+        if duet and current == sid and self.duet() and time.time() - self.waker_poll < WAKER_LIVE_S and not tasks:
             return "DUET_RUNNING " + self.handle()
         again = current == sid and state == "this" and not duet   # Duet's channel is replaced often: its setup is routine
         head = ("ALREADY_RUNNING " if again else "RUNNING ") + self.handle()
@@ -600,6 +635,9 @@ class Bot:
         if duet:
             self.set_agent(DUET)   # the bot's name and picture become Claude Duet's
             with R.state.editing(LEGACY_FILE) as w: w["waker_setup"] = int(time.time())   # set up with the waker's card
+            with R.state.editing(R.state.ROUTER) as r:   # Duet waits on its own tasks: a waker still running retires
+                if tasks: r["duet_tasks"] = int(time.time())
+                else: r.pop("duet_tasks", None)
         elif kind:
             with R.state.editing(R.state.ROUTER) as r:
                 r["chatgpt"] = kind
@@ -617,7 +655,7 @@ class Bot:
             if kind == "dot" and pic != "set":   # Dots' look didn't come with this call: say so, router_setup asks for it
                 self.log("dot: no picture in router_setup: asked Dots for it" if not picture else "dot: picture " + pic)
         elif self.agent == DUET: self.set_agent("Claude")   # a Claude Code session took over from Duet
-        if duet and time.time() - self.waker_poll >= WAKER_LIVE_S:   # no waker yet: "I'm ready" waits for it (wake_duet)
+        if duet and not tasks and time.time() - self.waker_poll >= WAKER_LIVE_S:   # no waker yet: "I'm ready" waits for it (wake_duet)
             with R.state.editing(READY_FILE) as r:
                 r.pop("notified", None); new = not r.get("waker_pending"); r["waker_pending"] = int(time.time())
             if new: self.waker_note()
@@ -650,7 +688,7 @@ class Bot:
                      "Each event then starts a turn in this chat: no loop is needed, and you may end your turn. "
                      "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex)).")
         if str(sid).startswith(bots.CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
-        if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
+        if duet: return head + (DUET_TASKS_NEXT if tasks else DUET_NEXT).replace("<bot>", self.handle())
         head += "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False)
         return head + ("\n" + guides.ENV_CARD if not again else "")   # the setup page leaves it to here
 
