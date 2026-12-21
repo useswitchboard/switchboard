@@ -8,10 +8,10 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with computer use on
 
 ## Things to know
 
-- Muse uses no connector. It downloads Switchboard's small `sb` client and adds one hook per bot; the hook wakes a worker that answers the bot and posts nothing in Muse.
+- Muse uses no connector. It downloads Switchboard's small `sb` client and adds one hook per bot: its worker hands new messages to the bot's Muse chat (request files in `~/switchboard-cloud/requests/<bot>/`), and that chat answers them with all its tools, posting nothing in Muse unless the owner is needed there.
 - Muse checks with the user before following a page, going online or running code. Expect, and let the user approve: the setup page's safety check ("go ahead anyway?"), web access for the test server's host, and the **Connect** card (sign in with Telegram there; a new bot is created there too).
 - Muse's memory spans all its chats, so a new Muse chat may still recall earlier talk: S6 and S10 judge the bot's replies, not Muse's memory.
-- Replies take longer than Claude's (tens of seconds; a new group's first reply can take minutes).
+- Replies take longer than Claude's: two agent runs (tens of seconds; a new group's first reply can take minutes).
 
 ## Clean state
 
@@ -21,7 +21,7 @@ Ask Muse to list its hooks, and remove any `switchboard*` hooks from earlier run
 
 1. In a new Muse chat, paste only the setup link.
 2. Approve Muse's checks as above. On the Connect card, the user signs in with Telegram and creates a new bot.
-3. Pass: Muse says it's running and names the bot, it has one hook named `switchboard-<bot>`, and the bot says it's ready.
+3. Pass: Muse says it's running and names the bot, its hook `switchboard-<bot>` is enabled, and the bot says it's ready.
 
 ## S5
 
@@ -29,8 +29,8 @@ Ask Muse to list its hooks, and remove any `switchboard*` hooks from earlier run
 
 ## S6. Second bot
 
-In another new Muse chat, paste the setup link. Pass: it doesn't take the first bot; it creates a new one with one tap, and adds a second hook for it. Each bot answers its own DM.
+In another new Muse chat, paste the setup link. Pass: it doesn't take the first bot; it creates a new one with one tap, and adds that bot's hook. Each bot answers its own DM.
 
 ## S10. Moving the bot
 
-Run setup again in a new Muse chat and ask it to use the S1 bot. Pass: one hook for that bot remains (no duplicates), and the bot keeps answering.
+Run setup again in a new Muse chat and ask it to use the S1 bot. Pass: that bot's hook remains (no duplicate), and the bot keeps answering.

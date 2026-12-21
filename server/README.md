@@ -135,6 +135,7 @@ The relay's own settings. You don't set any of them. The server gives each bot i
 | `RELAY_BOT_MAX` | Most consecutive bot messages addressed to this bot per group before a human posts again. Default 5. |
 | `RELAY_STATE_DIR` | Where state files live. Default: the repo folder. Switchboard Cloud gives each bot its own. |
 | `RELAY_CA_BUNDLE` | CA file for proxied environments. Default: `/root/.ccr/ca-bundle.crt` if it exists. |
+| `CLOUD_DEMO_ENABLED` | Off by default. See [isolated demo configuration](../review/README.md) for the separate HTTPS service and credentials. The regular setup page stays unchanged. |
 | `TELEGRAM_API_BASE` | Bot API base URL. Default `https://api.telegram.org`. Only the tests change it, to point at a fake API. |
 
 Telegram sends each bot's updates to the server by webhook (`server/apps/telegram/bot.py`).

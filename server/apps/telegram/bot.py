@@ -223,10 +223,11 @@ class TelegramBot(Bot):
             self.log("setMyProfilePhoto failed:", type(e).__name__); return None
 
     def became_ready(self):
-        """The agent just finished its setup: tell the creator, once (also across restarts)."""
+        """The agent just finished its setup: tell the creator, once (also across restarts). Returns whether the creator
+        got that notice (now, or when it was sent before), so a setup knows they already have a chat with the bot."""
         st = self.R.state
         with st.editing(READY_FILE) as r:
-            if r.get("notified"): return
+            if r.get("notified"): return bool(r.get("told_creator"))
             r["notified"] = int(time.time())
         self.log("agent set up: bot is ready")
         told = set()   # said by the bot itself: to who wrote to it while connecting, and to its creator
@@ -241,9 +242,12 @@ class TelegramBot(Bot):
                 analytics.capture("sb_ready_notice", analytics.person(creator), {"bot_id": str(self.id), "ok": chat in told,
                                                                                  "platform": analytics.platform_of(self.agent)})
         self.waiting.clear()
+        if creator and str(creator) in told:
+            with st.editing(READY_FILE) as r: r["told_creator"] = True
         if self.on_ready:
             try: self.on_ready(self, told)
             except Exception: self.log("on_ready failed:", traceback.format_exc(limit=2))
+        return bool(creator and str(creator) in told)
 
     def _first_steps(self, u):
         """Onboarding steps the bot sees itself, logged once each like the manager bot's (oauth.py step): its owner's
