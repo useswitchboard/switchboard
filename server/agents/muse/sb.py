@@ -218,7 +218,7 @@ def main(argv):
         for st in STATES: os.makedirs(os.path.join(d, st), exist_ok=True)
         _write(os.path.join(d, "HANDLING.md"), p.get("handling", "") + "\n")
         pp = os.path.join(d, "prompts", "relay.md"); _write(pp, p.get("relay", "") + "\n")
-        return "HOOK " + json.dumps({"hook": r["hook"], "script_path": hook_script(r["hook"], f"{url}/muse-bell/{r['bell']}/{r['lane']}"), "prompt_path": pp})
+        return "HOOK " + json.dumps({"hook": r["hook"], "script_path": hook_script(r["hook"], f"{url}/muse-bell/{r['bell']}/{r['lane']}"), "prompt_path": pp, "told": bool(r.get("told"))})
     if c == ["queue"] and n == 1: return queue()
     if c == ["identity"]:
         av, nm = os.path.join(ROOT, "avatar.png"), os.path.join(ROOT, "name.txt")

@@ -117,11 +117,11 @@ class Muse:
         if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None)}
         if cmd == "hooks":
             with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())
-            self.t.became_ready()
+            told = bool(self.t.became_ready())   # the bot already told its creator it's ready: no "/start" to ask for
             slug = re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
             v = {"BOT": "@" + str(self.t.username or self.t.id), "DIR": f"~/switchboard-cloud/requests/{slug}"}
             return {"bell": self.bell, "lane": S.LANE, "hook": "switchboard-" + slug,
-                    "requests": slug, "identity": bool(self._state().get("identity_at")),
+                    "requests": slug, "identity": bool(self._state().get("identity_at")), "told": told,
                     "prompts": {k: prompts.render("muse/" + k, **v) for k in ("relay", "handling")}}
         if cmd == "status":
             return {"out": "BOT " + json.dumps({"username": self.t.username}) + f"\n{len(S.pending(S.LANE))} waiting"}

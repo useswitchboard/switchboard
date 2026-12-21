@@ -106,6 +106,8 @@ class TestCloudMuse(unittest.TestCase):
         prompt = urllib.request.urlopen(f"{base}/setup-muse.md").read().decode()
         self.assertIn("SB cloud https://cloud.test", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
         self.assertTrue(prompt.rstrip().endswith("don't post here about Telegram messages, unless one needs me here."))
+        self.assertIn("right away, without waiting for my reply, run  SB new-bot <request>", prompt)   # setup goes on after the tap by itself
+        self.assertIn('If SB hooks said "told": true', prompt)
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{base}{gone}")
         self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertNotIn("{{", setup + prompt)
@@ -156,6 +158,8 @@ class TestCloudMuse(unittest.TestCase):
         lines = [json.loads(l[5:]) for l in out.splitlines()]
         self.assertEqual([h["hook"] for h in lines], ["switchboard-bot3001"])
         self.assertTrue(lines[0]["script_path"].endswith("/switchboard-bot3001.sh"))
+        self.assertTrue(lines[0]["told"])   # the bot told its creator it's ready, so setup doesn't ask them to /start it
+        self.assertTrue(json.loads(sb("@bot3001", "hooks")[1][5:])["told"])   # and says so again on a second run
         req = os.path.join(home, "requests", "bot3001")
         self.assertEqual(sorted(os.listdir(req)), ["HANDLING.md", "done", "pending", "processing", "prompts"])
         relay_p = open(lines[0]["prompt_path"]).read()
