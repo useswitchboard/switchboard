@@ -37,3 +37,11 @@ Follow the returned listening instructions, including any event subscription, us
 Once the bot is running and listening, send the person this link: [Open the simulated Telegram chat]({{CHAT}}/). Ask them to sign in there with the same demo credentials and send a message. Use sample data only. The chat is shared and sends nothing to Telegram.
 
 Use `bots` to list the demo bot when asked. Retrieve incoming messages with `next_events`. For photos use `fetch_image`, for documents use `fetch_file`, and reply with `send` in the same simulated chat.
+
+## 4. Keep listening in Codex
+
+If a background subscription succeeds, follow its event instructions. Otherwise, keep this turn active while listening. Share the simulated chat link as a progress update and immediately call `next_events` for the demo bot. Keep only one poll open at a time.
+
+After handling an incoming message, including a photo or document, call `next_events` again immediately. Do the same after `NO ACTIONS` or a normal polling timeout. If the person asks about bot status in this thread, answer in a progress update and resume polling without ending the turn. A `bots` result alone does not confirm that a listener is active.
+
+Stop if the person asks you to stop or the session loses access to the bot. If polling fails and cannot resume, tell the person that listening stopped and explain why.
