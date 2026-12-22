@@ -2,7 +2,7 @@
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
-import base64, hashlib, json, os, secrets, sys, time, unittest, urllib.parse, urllib.request
+import base64, hashlib, json, os, secrets, sys, tempfile, time, unittest, urllib.parse, urllib.request
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -70,6 +70,62 @@ class TestStepKeys(unittest.TestCase):
         finally: analytics.TOKEN = saved
 
 
+class TestBotCreated(unittest.TestCase):
+    """A bot created through the manager bot is sb_owner_new (their first ever) or sb_bot_added (another one), on
+    OAuth itself: no app, no Telegram calls on this path."""
+    def setUp(self):
+        from server.account import oauth
+        self.oauth, self.an = oauth, oauth.analytics   # the analytics copy oauth uses
+        os.environ["SB_ANALYTICS_DRY_RUN"] = "1"
+        self.saved_token, self.an.TOKEN = self.an.TOKEN, "phc_test"; self.an.flush(); self.an.sent = []
+        self.dir = tempfile.mkdtemp(); self.running = {}
+
+    def tearDown(self):
+        self.an.TOKEN, self.an.sent = self.saved_token, None
+
+    def auth(self):
+        a = self.oauth.OAuth(self.dir, "https://cloud.test", lambda: dict(self.running), lambda *x: None)
+        return a
+
+    def create(self, a, user, bot):
+        a._manager_update({"managed_bot": {"user": {"id": user}, "bot": {"id": bot, "username": f"b{bot}"}}})
+
+    def events(self):
+        self.an.flush()
+        return [(e["event"], e["distinct_id"], e["properties"].get("bot_id"), e["properties"].get("bots"))
+                for e in self.an.sent if e["event"] in ("sb_owner_new", "sb_bot_added")]
+
+    def test_first_bot_then_another(self):
+        a = self.auth()
+        self.create(a, 70, 4001); self.create(a, 70, 4002)
+        self.assertEqual(self.events(), [("sb_owner_new", "tg:70", "4001", None), ("sb_bot_added", "tg:70", "4002", 2)])
+        self.assertEqual(json.load(open(a.file))["owners"], ["70"])
+
+    def test_a_deleted_only_bot_still_makes_them_an_owner(self):
+        a = self.auth()
+        self.create(a, 70, 4001); a.forget_bot("4001"); self.create(a, 70, 4002)
+        self.assertEqual(self.events(), [("sb_owner_new", "tg:70", "4001", None), ("sb_bot_added", "tg:70", "4002", 1)])
+
+    def test_a_change_to_a_known_bot_is_neither(self):
+        """Telegram sends managed_bot again for a new token or a transfer: neither event."""
+        a = self.auth()
+        self.create(a, 70, 4001); self.create(a, 70, 4001); self.create(a, 80, 4001)
+        self.running["4002"] = object(); self.create(a, 90, 4002)   # running, no creator on record (from before creators)
+        self.assertEqual(self.events(), [("sb_owner_new", "tg:70", "4001", None)])
+
+    def test_owners_are_seeded_from_the_creators_on_record(self):
+        with open(os.path.join(self.dir, "oauth.json"), "w") as f:
+            json.dump({"clients": {}, "tokens": {}, "grants": {}, "creators": {"4001": "70", "4002": "70", "4003": "80"}}, f)
+        a = self.auth()
+        self.assertEqual(json.load(open(a.file))["owners"], ["70", "80"])
+        a.forget_bot("4003"); self.create(a, 80, 4004); self.create(a, 90, 4005)
+        self.assertEqual(self.events(), [("sb_bot_added", "tg:80", "4004", 1), ("sb_owner_new", "tg:90", "4005", None)])
+
+    def test_no_state_file_is_written_at_start(self):
+        a = self.auth()
+        self.assertFalse(os.path.exists(a.file))
+
+
 class TestAnalyticsEvents(MC.TestManagedBotChanges):
     test_new_bot_is_onboarded_once = test_new_token = test_new_owner = None   # those run in their own module
 
@@ -107,6 +163,9 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
             self.assertIn(s, steps)
         self.assertTrue(all(e["distinct_id"] == f"tg:{OWNER}" for e in self.events("sb_onboard_step")))
         self.assertTrue(self.events("sb_bot_onboarded"))
+        owner_new = self.events("sb_owner_new")   # created, then picked and confirmed at sign-in: one first bot, nothing else
+        self.assertEqual([(e["distinct_id"], e["properties"]["bot_id"]) for e in owner_new], [(f"tg:{OWNER}", BOT)])
+        self.assertEqual(self.events("sb_bot_added"), [])
 
         msgs = {e["properties"]["outcome"]: e["properties"] for e in self.events("sb_message")}
         self.assertEqual(msgs["delivered"]["chat_type"], "private"); self.assertTrue(msgs["delivered"]["from_owner"])

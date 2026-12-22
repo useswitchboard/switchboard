@@ -9,6 +9,12 @@ PostHog outage never changes what a user or an agent gets. Stdlib only, like the
 What is sent, and only this:
 * sb_onboard_step      a step of someone's onboarding (the manager bot's "onboard <user> [<bot>]: <step>" log lines),
                        as a fixed key such as "bot_created", plus the agent platform when the step names one.
+* sb_owner_new         someone created their first bot ever through the manager bot (server/account/oauth.py keeps
+                       everyone who ever did in oauth.json "owners", so deleting a bot doesn't make them new again).
+                       The bot_id. PostHog alerts on it.
+* sb_bot_added         someone who already created a bot created another: the bot_id, and how many bots they now
+                       created (bots). Counted, not alerted. Exactly one of the two per bot created; picking or
+                       confirming an existing bot sends neither. Test accounts are filtered out in PostHog.
 * sb_bot_onboarded     a new bot started.
 * sb_message           a message reached a bot: delivered to the agent, or skipped (a group message that didn't
                        address the bot). Chat type, whether the sender is the bot's owner, the agent platform.
@@ -186,6 +192,13 @@ def onboard_step(uid, what, bot=None):
     if plat: props["platform"] = plat
     if bot: props["bot_id"] = str(bot)
     capture("sb_onboard_step", person(uid), props)
+
+
+def bot_created(uid, bot, first, bots):
+    """A bot created through the manager bot: sb_owner_new if it's their first ever, else sb_bot_added with how many
+    they created."""
+    if first: capture("sb_owner_new", person(uid), {"bot_id": str(bot)})
+    else: capture("sb_bot_added", person(uid), {"bot_id": str(bot), "bots": bots})
 
 
 def signin_picker(client_id, client, step, platform=None):
