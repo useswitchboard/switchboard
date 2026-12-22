@@ -68,6 +68,7 @@ class Muse:
         moved = self.S.merge_old_lanes()
         if moved: self.t.log(f"muse: {moved} waiting events moved to the bot's one lane")
         self.S.drop_taken()
+        if self.own_memory: self.S.forget_all_history()   # an older server ran in between (a rollback) and kept some
         self.R.events.set_emit(self.P.deliver)
 
     def set_own_memory(self, own):

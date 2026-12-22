@@ -290,6 +290,8 @@ class TestCloudMuse(unittest.TestCase):
         t.R.events.set_emit(None); t.muse.start()
         self.assertEqual(t.muse.S.pending("switchboard-2"), [])
         self.assertTrue(type(t.muse)(t).own_memory)   # remembered across a restart
+        t.muse.S.remember("52", "Ann", "kept by an older server")   # after a rollback: deleted at the next start
+        t.muse.start(); self.assertFalse(os.path.exists(hist))
         # going back to an older setup (its worker takes): the history starts again
         self.assertIn('"late"', sb("@bot3001", "take")[1])
         self.assertFalse(t.muse.own_memory); self.assertEqual(os.listdir(hist), ["52.jsonl"])
