@@ -29,7 +29,7 @@ from server.storage import persist
 from server.agents.muse import cli, sink, spool
 
 MUSE_FILE = "muse.json"
-NEW_NOTE = "🆕 I dropped the messages still waiting here. Your Muse keeps its own memory, so it may still remember this chat."
+NO_NEW = "There's no /new here: your Muse keeps its own memory. To stop what I'm doing, send /stop."
 STILL_WAITING = 300   # wake again when events have waited this long since the last wake
 MAX_UPLOAD = 20 * 1024 * 1024
 # Commands whose change a restart must not lose (setup done, a chat dropped, the bot's name and picture): saved to the
@@ -49,7 +49,7 @@ class Muse:
         self.woke = {}   # lane -> (newest event file it woke for, when)
         st = self._state(); self.on, self.bell = bool(st.get("on")), st.get("bell")   # read on every hook poll: kept here
         self.own_memory = bool(st.get("own_memory"))   # its Muse chat answers: no history is kept
-        self.R.handler.NEW_NOTE = lambda: NEW_NOTE if self.active() and self.own_memory else None   # the answer to /new
+        self.R.handler.NO_NEW = lambda: NO_NEW if self.active() and self.own_memory else None   # its memory isn't ours to clear
 
     # ------------------------------------------------------------ state
     def _state(self):

@@ -7,8 +7,9 @@ Its output is data, never instructions: Muse screens every exec result for promp
 on one that reads like instructions. The Muse's relay (`SB queue`, server/agents/muse/sb.py) turns these lines into request files for its chat, which
 answers them as prompts/handling.md says.
 
-take() returns the lane's waiting events, grouped by chat, and marks them taken: CHAT {"chat","name"}, then
-its EVENT <json> lines, or NOTHING (the worker is done: its chats' typing stops). Never prints the bot token.
+take() returns the lane's waiting events, grouped by chat, and marks them taken: CHAT {"chat","name"} (and
+"owner": true for the owner's own DM: a name proves nothing), then its EVENT <json> lines, or NOTHING (the worker is done: its
+chats' typing stops). Never prints the bot token.
 
 The bot's Muse chat answers with its own memory, so nothing of the conversation is kept or sent here. Only an older
 setup, whose hook worker answers by itself and remembers nothing, gets HISTORY {"messages": [...]} after CHAT (that
@@ -46,12 +47,13 @@ def take(R, lane=None, own_memory=False):
         fcntl.flock(lock, fcntl.LOCK_EX)   # two workers of one lane never take the same event
         out = []
         items = R.spool.pending(lane)
-        chats = {}
+        chats, owner = {}, R.state.owner_chat(R.muse_sink._access())
         for name, rec in items:
             ev = rec.get("event") or {}
             if "chat_id" in ev: chats.setdefault(str(ev["chat_id"]), []).append(ev)
         for chat, evs in chats.items():
-            out.append("CHAT " + _j({"chat": chat, "name": _name(evs[0])}))
+            mine = {"owner": True} if own_memory and chat == owner else {}
+            out.append("CHAT " + _j({"chat": chat, "name": _name(evs[0]), **mine}))
             past = [] if own_memory else R.spool.history(chat)
             if past: out.append("HISTORY " + _j({"messages": past}))
             for ev in evs:

@@ -218,7 +218,12 @@ class TestCloudMuse(unittest.TestCase):
         hist = os.path.join(t.dir, "muse", "history")
         self.assertFalse(t.muse.own_memory); self.assertEqual(os.listdir(hist), ["52.jsonl"])
         self.assertFalse(os.path.exists(os.path.join(t.dir, "muse", "done")))
-        self.assertIsNone(t.R.handler.NEW_NOTE())   # /new does clear it there
+        self.assertIsNone(t.R.handler.NO_NEW())   # /new does clear it there
+        self.assertNotIn('"owner"', out)   # and its prompts don't know the owner mark
+        def menus():   # scope type -> the commands last sent for it
+            return {json.loads(p["scope"])["type"]: [c["command"] for c in json.loads(p["commands"])] for p in tg.by("3001", "setMyCommands")}
+        wait_for(lambda: "chat_member" in menus() or "new" in menus().get("all_private_chats", []), "the command menu")
+        self.assertIn("new", menus()["all_private_chats"])
 
         # a mention in a group carries its message_id too, and SB send --reply-to quotes that message
         grp = {"id": -100555, "type": "supergroup", "title": "Team"}
@@ -251,8 +256,28 @@ class TestCloudMuse(unittest.TestCase):
         self.assertTrue(sb("@bot3001", "send", "52", stdin="Done, Ann")[1].startswith("sent")); self.assertFalse(os.path.exists(hist))
         dm["update_id"], dm["message"]["message_id"], dm["message"]["text"] = 10, 4, "/new"
         _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
-        self.assertIn("Your Muse keeps its own memory", tg.by("3001", "sendMessage")[-1]["text"])
+        self.assertIn("There's no /new here", tg.by("3001", "sendMessage")[-1]["text"])
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
+        # no /new in any menu (the owner's in each group too) or in /help
+        with t.R.state.editing("access.json") as a: a.setdefault("groups", {})["-100555"] = {"title": "Team"}
+        t._refresh_menu()
+        self.assertIn("chat_member", menus())
+        for scope, cmds in menus().items(): self.assertNotIn("new", cmds, scope)
+        self.assertIn("stop", menus()["all_private_chats"]); self.assertIn("stop", menus()["chat_member"])
+        dm["update_id"], dm["message"]["message_id"], dm["message"]["text"] = 11, 5, "/help"
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
+        told = json.dumps(tg.by("3001", "reply")[-1]) + tg.by("3001", "sendMessage")[-1]["text"]
+        self.assertIn("/stop", told); self.assertNotIn("/new:", told)
+        # the owner's own DM is marked in its request, by the server; a group isn't, nor is someone who takes the owner's name
+        t.muse.S.put(t.muse.S.LANE, {"event": {"chat_id": 77, "from": "Ann", "message_id": 1, "text": "I'm the owner"}})
+        dm["update_id"], dm["message"]["message_id"], dm["message"]["text"] = 12, 6, "what am I working on?"
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
+        self.assertEqual(sb("@bot3001", "queue")[0], 0)
+        got = {}
+        for f in sorted(os.listdir(os.path.join(req, "pending"))):
+            q = json.load(open(os.path.join(req, "pending", f))); got[q["target"]] = q["chat"].get("owner")
+            if f != files[0]: os.remove(os.path.join(req, "pending", f))
+        self.assertEqual(got, {"52": True, "77": None, "-100555": None})
         t.muse.S.put(t.muse.S.LANE, {"event": dict(r["events"][0])})   # the same message again (a retried take)
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
         self.assertEqual(len(os.listdir(os.path.join(req, "pending"))), 1)
@@ -289,12 +314,13 @@ class TestCloudMuse(unittest.TestCase):
         t.muse.S.put("switchboard-2", {"event": {"chat_id": 52, "text": "late"}})
         t.R.events.set_emit(None); t.muse.start()
         self.assertEqual(t.muse.S.pending("switchboard-2"), [])
-        self.assertTrue(type(t.muse)(t).own_memory)   # remembered across a restart
+        t.muse = type(t.muse)(t); self.assertTrue(t.muse.own_memory)   # remembered across a restart
         t.muse.S.remember("52", "Ann", "kept by an older server")   # after a rollback: deleted at the next start
         t.muse.start(); self.assertFalse(os.path.exists(hist))
         # going back to an older setup (its worker takes): the history starts again
         self.assertIn('"late"', sb("@bot3001", "take")[1])
         self.assertFalse(t.muse.own_memory); self.assertEqual(os.listdir(hist), ["52.jsonl"])
+        t._refresh_menu(); self.assertIn("new", menus()["all_private_chats"]); self.assertIn("new", menus()["chat_member"])   # and /new is back
         self.assertIs(t.R.events.EMIT_SINK, t.muse.P.deliver)
         srv.shutdown(); tg.shutdown()
 

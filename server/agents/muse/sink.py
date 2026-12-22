@@ -4,8 +4,8 @@ lane, a spool queue that a Muse hook watches (spool.py), because nothing outside
 hook's worker relays them to the bot's Muse chat, which answers on Telegram (prompts/relay.md, prompts/handling.md).
 
 Handled here, with no agent: system events (owner_claimed, group_added, group_migrated, pairing_request); the bot
-leaving a chat (its history and waiting events are forgotten); /status; /new (the chat's waiting events are
-dropped; an older setup's history of it is cleared too); /stop (the chat's waiting events are dropped; server/apps/telegram/handler.py drops late replies).
+leaving a chat (its history and waiting events are forgotten); /status; /new (older setups only:
+the chat's waiting events and history are dropped); /stop (the chat's waiting events are dropped; server/apps/telegram/handler.py drops late replies).
 Everything else goes to the lane as {"event": ...}. An edited message carries "edited": true.
 """
 import sys
@@ -54,7 +54,7 @@ def handled_here(R, d):
         try: R.messenger.send(reply_target(d), R.muse_sink.status_text(d), claim_pending=False)
         except Exception as e: R.muse_sink._log(f"/status failed: {R.config.describe(e)}")
         return True
-    if cmd == "new" and "chat_id" in d:   # the relay answers it (NEW_NOTE)
+    if cmd == "new" and "chat_id" in d:   # older setups only (R.handler.NO_NEW)
         R.spool.drop_chat(d["chat_id"]); R.spool.forget_history(d["chat_id"]); return True
     if cmd == "stop" and "chat_id" in d:  # the relay says "Stopped" and drops late replies
         R.spool.drop_chat(d["chat_id"]); return True

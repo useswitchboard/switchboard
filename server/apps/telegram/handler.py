@@ -80,6 +80,10 @@ HELP_TEXT = """**Hi! I'm an AI assistant on Telegram.**
 - /help: this message"""
 
 
+def help_text(R):
+    return "\n".join(l for l in HELP_TEXT.split("\n") if not (l.startswith("- /new:") and R.handler.NO_NEW()))
+
+
 def start_text(agent):
     """/start: one short line naming the agent (/help lists the commands)."""
     return f"🟢 {agent or 'Your agent'} is listening: say hi!"
@@ -141,7 +145,7 @@ def owner_command(R, m, text):
         if ctx: ev["context"] = ctx
         R.events.emit(ev, {}); R.handler.send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
     if cmd in ("/help", "/start"):
-        R.handler.send(m["chat"]["id"], HELP_TEXT if cmd == "/help" else
+        R.handler.send(m["chat"]["id"], help_text(R) if cmd == "/help" else
                        (getattr(R.handler, "START_NOTE", lambda: None)() or start_text(R.handler.AGENT()))); return True
     if cmd == "/settings":
         a = R.access.load()
@@ -151,6 +155,8 @@ def owner_command(R, m, text):
             f"Other bots can talk to me: {'yes' if a.get('allowAllBots', True) else 'allowlist only'} (max {os.environ.get('RELAY_BOT_MAX','5')} in a row)",
             f"Groups: {', '.join(g.get('title','?') for g in a.get('groups', {}).values()) or 'none registered'}",
             ])); return True
+    if cmd == "/new" and R.handler.NO_NEW():   # not in the menu: typed anyway, or picked from an old one
+        R.handler.send(m["chat"]["id"], R.handler.NO_NEW()); return True
     if cmd in ("/new", "/stop", "/status"):
         ev = {"command": cmd[1:], "chat_id": m["chat"]["id"], "from": m["from"].get("first_name", "")}
         if m.get("is_topic_message") and m.get("message_thread_id"): ev["thread_id"] = m["message_thread_id"]
@@ -160,7 +166,7 @@ def owner_command(R, m, text):
         answered = R.events.emit(ev, {}) is True
         if cmd == "/status" and answered: return True   # the platform's sink already sent the status: no "Checking…" after it
         if cmd != "/stop":
-            R.handler.send(m["chat"]["id"], {"/new": getattr(R.handler, "NEW_NOTE", lambda: None)() or "🆕 Starting this chat over…", "/status": "📊 Checking who answers…"}[cmd]); return True
+            R.handler.send(m["chat"]["id"], {"/new": "🆕 Starting this chat over…", "/status": "📊 Checking who answers…"}[cmd]); return True
         ids = R.handler.send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly
         # Nothing reports back when the agent has halted, but nothing it still sends for this task reaches the chat
         # (see telegram.late), so for the user it has stopped once the stop is recorded and passed on.
@@ -485,7 +491,7 @@ def handle(R, u):
                         except Exception: pass
                 return
         if for_me and human_ok and cmd == "/help":
-            R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], HELP_TEXT + share.group_line()); return
+            R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], help_text(R) + share.group_line()); return
         if for_me and human_ok and cmd in OWNER_GROUP_CMDS:   # a member's owner command, addressed to us: say why nothing happens
             R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], f"🔒 Only my owner can use {cmd}."); return
         smart = acc.get("groups", {}).get(cid, {}).get("mode", acc.get("mode", "mention")) == "smart"   # group's own mode, else the DM-set default
@@ -591,8 +597,9 @@ def set_commands(R, private_only=False):
     - private chats: just /start until someone claims the bot, then the DM commands (without /start)
     - every group: /help for everyone
     - for the owner and co-owners in each known group: the full owner command list
+    A bot without /new (NO_NEW) has it in none of them.
     Returns whether Telegram took the private-chat menu (the one that changes with the agent). private_only: just that
-    one (an agent change: the group menus don't depend on the agent). While Telegram's last 429 wait runs, nothing is
+    one (the agent's pictures changed: the group menus don't depend on those). While Telegram's last 429 wait runs, nothing is
     sent (False). A full update that didn't all go through (skipped for the wait, or a call turned down) leaves
     COMMANDS_PENDING set, so it's sent again; one that did clears it."""
     if time.time() < R.handler.COMMANDS_WAIT[0]:
@@ -602,9 +609,10 @@ def set_commands(R, private_only=False):
     except Exception:
         if not private_only: R.handler.COMMANDS_PENDING[0] = True
         return False
+    new = [] if R.handler.NO_NEW() else [{"command": "new", "description": "Start this chat over"}]
     if a.get("owner") or a.get("allowFrom"):
         cmds = [{"command": "help", "description": "What I can do"}, {"command": "settings", "description": "Who can use me"},
-                {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
+                *new, {"command": "stop", "description": "Stop the current task"},
                 {"command": "status", "description": "Who answers this chat"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if R.identity.generates_avatars() else [])
     else:   # unclaimed bot: the first /start makes its sender the owner
         cmds = [{"command": "start", "description": "Claim this bot as its owner"}]
@@ -616,7 +624,7 @@ def set_commands(R, private_only=False):
                   {"command": "mode", "description": "smart | mention | default: when I reply in this group"},
                   {"command": "groupphoto", "description": "New group photo (reply to a photo to use it)"},
                   {"command": "groupdesc", "description": "New group description from the chat"},
-                  {"command": "new", "description": "Start this chat over"}, {"command": "stop", "description": "Stop the current task"},
+                  *new, {"command": "stop", "description": "Stop the current task"},
                   {"command": "status", "description": "Who answers this chat"}, {"command": "settings", "description": "Who can use me"},
                   {"command": "help", "description": "What I can do"},
                   {"command": "send", "description": "Message me (works with privacy mode on)"}]
@@ -639,6 +647,7 @@ def per_bot(R):
         "WELCOMED": {},   # chat id -> [(chat, message_id)] of the join notices sent this run (removed if the join was a migration)
         "CLAIMER": lambda: None,
         "AGENT": lambda: None,   # the agent's name for /start ("Codex", "Claude Duet"…): Switchboard Cloud sets it   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
+        "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
         "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration
         "COMMANDS_WAIT": [0.0],   # until when Telegram asked us not to send command menus (a 429's retry_after)
         "COMMANDS_PENDING": [True],   # the whole menu (the groups' too) isn't all set yet: the cloud's 30-second loop sends it again

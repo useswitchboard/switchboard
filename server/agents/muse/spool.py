@@ -115,7 +115,7 @@ def drop_taken(R):
 
 
 def drop_chat(R, chat):
-    """Throw away a chat's waiting events (/stop, /new, or the bot left it). Returns how many."""
+    """Throw away a chat's waiting events (/stop, an older setup's /new, or the bot left it). Returns how many."""
     chat = chat_key(chat); n = 0
     for lane in LANES:
         for name, rec in R.spool.pending(lane):

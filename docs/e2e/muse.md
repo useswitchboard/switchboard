@@ -25,7 +25,9 @@ Ask Muse to list its hooks, and remove any `switchboard*` hooks from earlier run
 
 ## S5
 
-`/status` names Muse.
+`/status` names Muse. Skip the `/new` step: a Muse bot has no `/new`. Pass: it's in neither the menu nor `/help`.
+
+In the owner's DM, ask about something you told Muse in its app. Pass: it answers. Another person's DM or a group doesn't get it.
 
 ## S6. Second bot
 
