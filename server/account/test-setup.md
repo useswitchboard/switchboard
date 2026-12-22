@@ -22,7 +22,7 @@ If the regular Telegram or WhatsApp choices appear, leave them untouched. Open {
 
 After the person confirms installation, search the tools available to this thread for `router_setup` and `next_events` under **Switchboard Test**. Checking account permissions alone does not confirm tool availability.
 
-If either tool is missing, retry tool discovery up to twice in this turn. Use the client's tool search or refresh the available tool list if supported. Wait a few seconds between attempts if possible. Retry discovery only. Do not ask for another mention or message. If the tools remain unavailable, explain which tools are missing and suggest opening a fresh thread with the test setup prompt.
+If either tool is missing immediately after installation, reply “Switchboard Test is installed. Reply **continue** to finish setup.” End the turn. When the person replies, check for both tools again in this thread. If either is still missing, explain which tools are unavailable and stop. Ask for **continue** only once. No second mention is needed.
 
 Before calling any Switchboard tool, verify that this connector's `router_setup` description starts with **Telegram simulation.** If it doesn't, stop and ask the person to check the test server URL and demo sign-in. Do not create or move a real bot.
 
