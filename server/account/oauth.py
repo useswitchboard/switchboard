@@ -308,7 +308,8 @@ class OAuth:
                 if first: owners.append(uid)
                 self._save(d)
             if before is None: self.step(user.get("id"), "bot created", bot.get("id"))
-            if created: analytics.bot_created(uid, bid, first, sum(1 for c in d["creators"].values() if c == uid))
+            if created: analytics.bot_created(uid, bid, first, sum(1 for c in d["creators"].values() if c == uid),
+                                              self.waiting_platform(uid))
             if self.on_new_bot: self.on_new_bot(bid, uid, bot.get("username"), before)
             return
         if "callback_query" in u:
@@ -413,6 +414,19 @@ class OAuth:
         """Where this sign-in's token goes: the host of its redirect address (e.g. claude.ai), as people should see it
         before they approve. Anyone can register an app, under any name, so the name alone proves nothing."""
         return (urllib.parse.urlsplit(lg.get("redirect_uri") or "").hostname or "an unknown address").lower()
+
+    def waiting_platform(self, uid):
+        """The agent platform ("muse", "claude" …) the bot uid is creating right now is for: their sign-in that waits
+        for a bot (resume_login), else an agent's request for a new bot of theirs (resume_add). None when neither
+        waits: they came to the manager bot by themselves. For analytics only, so it never raises."""
+        try:
+            now, uid = time.time(), str(uid)
+            for lg in list(self.logins.values()):
+                if lg["status"] == "waiting_bot" and lg["user"] == uid and lg["exp"] > now: return lg.get("platform")
+            waiting = self._waiting_adds(uid, now)
+            return analytics.platform_of(max(waiting, key=lambda a: a["exp"])["agent"]) if waiting else None
+        except Exception:
+            return None
 
     def resume_login(self, uid, bot_id, username):
         """A bot was just created by uid: if a sign-in from the connector was waiting for it, connect it now.
@@ -686,13 +700,18 @@ class OAuth:
         self.step(a["user"], f"added a bot to {a['agent']}", bot_id)
         return True
 
+    def _waiting_adds(self, uid, now):
+        """The agents' requests for a new bot that wait for uid (a Telegram user id, as a string) to create or pick one."""
+        me = self.ident("telegram", uid)
+        return [a for a in self.adds.values() if a["kind"] in ("new", "pick", "any") and a["status"] == "waiting" and a["exp"] > now
+                and (uid in a["openers"] if a["kind"] == "any" else self.same_person(a["grant"], me))]
+
     def resume_add(self, uid, bot_id, username):
         """A bot was just created by uid: if an agent is waiting for a new bot from this person, it joins that grant.
         The request whose suggested username it kept wins, else the newest. Returns the agent, else None."""
         now, uid = time.time(), str(uid)
         me = self.ident("telegram", uid)
-        waiting = [a for a in self.adds.values() if a["kind"] in ("new", "pick", "any") and a["status"] == "waiting" and a["exp"] > now
-                   and (uid in a["openers"] if a["kind"] == "any" else self.same_person(a["grant"], me))]
+        waiting = self._waiting_adds(uid, now)
         if not waiting: return None
         a = next((a for a in waiting if a["suggested"] == str(username or "").lower()), max(waiting, key=lambda a: a["exp"]))
         if a["kind"] == "any":   # /add's Telegram half: at once for the sign-in's own user, else after the code
