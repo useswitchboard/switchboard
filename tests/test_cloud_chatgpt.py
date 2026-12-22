@@ -115,7 +115,20 @@ class TestCloudChatGPT(unittest.TestCase):
         # ChatGPT gets the session tools, and the instructions point it at the connector itself (no setup link)
         init = _mcp(base, tok, "initialize", {"protocolVersion": "2025-11-25"})["result"]["instructions"]
         self.assertIn("If you are ChatGPT", init)
-        names = {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]}
+        listed = _mcp(base, tok, "tools/list")["result"]["tools"]
+        names = {x["name"] for x in listed}
+        # Compare the same bot after OpenAI discovery to catch changes to shared annotations.
+        original = {x["name"]: x["annotations"] for x in app.BOTS["3001"].tools("claude", "claude")}
+        changed = {"send", "progress", "router_setup"}
+        self.assertTrue(changed <= names)
+        for name in changed:
+            self.assertIs(original[name]["destructiveHint"], False)
+        for tool in listed:
+            name = tool["name"]
+            expected = dict(original[name])
+            if name in changed:
+                expected["destructiveHint"] = True
+            self.assertEqual(tool["annotations"], expected, name)
         self.assertTrue({"router_setup", "next_events", "send", "bots", "add_bot"} <= names, names)
         # ChatGPT lists the tools once, at sign-in (a plain User-Agent from the Plugins page, "(Codex)" from a Codex
         # thread), and every chat on the connector keeps that list: it holds every ChatGPT chat's loop either way

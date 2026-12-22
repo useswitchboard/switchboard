@@ -246,15 +246,17 @@
   // the sign-in itself
   function say(t, c) { var s = document.getElementById('s'); s.textContent = t; s.className = 'lede ' + (c || ''); }
   document.querySelectorAll('[data-plug]').forEach(function (a) { a.addEventListener('click', plugIn); });
-  // Telegram didn't open (no app), or the bot couldn't be created there (t.me's "Open in Web" may pick Telegram Web K,
-  // which can't create bots): a few seconds on with no bot yet, offer to open the same sign-in again, in Telegram Web A
+  // Telegram opened without the manager bot's chat (Telegram Desktop launched from closed, often on Windows), Telegram
+  // didn't open (no app), or the bot couldn't be created there (t.me's "Open in Web" may pick Telegram Web K, which
+  // can't create bots): a few seconds on with no bot yet, offer the same sign-in again, in the app or in Telegram Web A
   var atBot = false, webTimer = null;
   function webHints(show) {
     var hs = document.querySelectorAll('[data-tg-web]');
     hs.forEach(function (h) { h.hidden = !show; });
     if (show && hs.length) trackOnce('open_again_shown');
   }
-  document.querySelectorAll('[data-tg-web] a').forEach(function (a) { a.addEventListener('click', function () { track('open_again_clicked'); }); });
+  document.querySelectorAll('[data-tg-webl]').forEach(function (a) { a.addEventListener('click', function () { track('open_again_clicked'); }); });
+  document.querySelectorAll('[data-tg-app]').forEach(function (a) { a.addEventListener('click', function () { track('open_again_app_clicked'); }); });
   function webLater(ms) { clearTimeout(webTimer); webTimer = setTimeout(function () { webHints(true); }, ms); }
   document.querySelectorAll('[data-plug], #tg-pick').forEach(function (a) {
     a.addEventListener('click', function () { track('telegram_opened'); if (!atBot) webLater(4000); });
@@ -288,6 +290,8 @@
       if (j.status === 'waiting_bot' && !atBot) {   // they reached the bot: now the question is whether creating the bot works
         atBot = true; webHints(false); webLater(8000);
         document.querySelectorAll('[data-tg-q]').forEach(function (q) { q.textContent = 'Creating the bot didn\'t work?'; });
+        document.querySelectorAll('[data-tg-again]').forEach(function (a) { a.hidden = true; });   // Telegram got there: Web A is what's left
+        document.querySelectorAll('[data-tg-webl]').forEach(function (a) { a.textContent = 'Open again'; });   // in Web A
       }
       if (j.status && j.status !== 'new') plugIn();   // they reached the bot (or found Telegram another way)
     } catch (e) { trackOnce('poll_failed'); }

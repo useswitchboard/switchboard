@@ -140,6 +140,23 @@ run.start()
         self.assertNotEqual(user, Demo(public, target, password, secrets.token_urlsafe(32)).user)
         self.assertNotEqual(user, Demo(public, "https://other.example.org", password, key).user)
 
+    def test_gateway_readiness(self):
+        from server.account.demo import Demo, EXPECTED
+        demo = Demo("https://gateway.example.org", "https://demo.example.org",
+                    secrets.token_urlsafe(32), secrets.token_urlsafe(32))
+        with patch.object(demo, "connection") as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            def accepts(names, marker):
+                tools = [dict(name=name, description=marker) for name in names]
+                response.read.return_value = json.dumps(dict(result=dict(tools=tools))).encode()
+                return demo.check_tools(5)
+            self.assertFalse(accepts(EXPECTED - {"next_events"}, "Telegram simulation."))
+            self.assertFalse(accepts(EXPECTED, "Regular bot"))
+            self.assertTrue(accepts(EXPECTED, "Telegram simulation."))
+            response.status = 503
+            self.assertFalse(demo.check_tools(5))
+
     def test_gateway(self):
         public = "https://gateway.example.org"
         key = self.env["REVIEW_GATEWAY_KEY"] = secrets.token_urlsafe(32)
@@ -217,7 +234,48 @@ run.start()
             self.assertEqual(status, 303)
             self.assertIn("Secure", headers["Set-Cookie"])
             return headers["Set-Cookie"].split(";")[0]
-        cookie = sign_in()
+        # Block the real sandbox probe while the reviewer signs in. Ordinary users
+        # never wait for it and concurrent reviewer pages share the same request.
+        self.assertEqual(demo.ready_until, 0)
+        started, resume = threading.Event(), threading.Event()
+        check = demo.check_tools
+        def delayed(timeout):
+            started.set()
+            resume.wait(5)
+            return check(timeout)
+        with patch.object(demo, "check_tools", side_effect=delayed) as probe:
+            try:
+                self.assertIn(b'name="password"', self.request("/review")[2])
+                self.assertTrue(started.wait(2))
+                cookie = sign_in()
+                for path, value in (("/review", cookie), (url, cookie), (alt, "")):
+                    status, headers, page = self.request(path, Cookie=value)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(headers["Refresh"], "2")
+                    self.assertIn(b"<progress", page)
+                    self.assertNotIn(b"Connect demo", page)
+                self.assertEqual(self.request(alt, login, Origin=public)[1]["Location"], alt)
+                self.assertEqual(ordinary(), old)
+                self.assertEqual(probe.call_count, 1)
+            finally:
+                resume.set()
+            self.assertTrue(demo.probing.acquire(timeout=5))
+            demo.probing.release()
+        self.assertIn(b"Keep this tab open", self.request("/review", Cookie=cookie)[2])
+        # A failed click-time recheck must not consume consent or lose OAuth state.
+        with patch.object(demo, "connection", side_effect=TimeoutError):
+            status, headers, _ = self.request(alt, "", Origin=public, Cookie=cookie)
+            self.assertEqual(status, 303)
+            self.assertEqual(headers["Location"], alt)
+            self.assertNotIn(b"Connect demo", self.request(alt, Cookie=cookie)[2])
+            self.assertTrue(demo.probing.acquire(timeout=5))
+            demo.probing.release()
+            self.assertEqual(self.request(alt, Cookie=cookie)[0], 503)
+            self.assertEqual(ordinary(), old)
+        demo.retry_after = 0
+        demo.warm()
+        self.assertTrue(demo.probing.acquire(timeout=5))
+        demo.probing.release()
         self.assertIn(b"Connect demo", self.request(url, Cookie=cookie)[2])
         self.assertEqual(self.request("/setup.md", Cookie=cookie)[2], setup)
         demo.sessions[cookie.split("=")[1]] = 0

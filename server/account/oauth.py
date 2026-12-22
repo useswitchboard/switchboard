@@ -68,7 +68,8 @@ def bot_app(bot_id):
 CODE_TTL = 120
 POLL_GAP = 10   # the sign-in page asks every 1.5 s: a longer silence means it was in the background, or gone
 # what the sign-in page may report about itself (static/signin.js, page_event): fixed names, nothing it shows or holds
-PAGE_EVENTS = ("viewed", "telegram_opened", "hidden", "visible", "open_again_shown", "open_again_clicked", "poll_failed",
+PAGE_EVENTS = ("viewed", "telegram_opened", "hidden", "visible", "open_again_shown", "open_again_clicked",
+               "open_again_app_clicked", "poll_failed",
                "going_back", "expired_shown", "left")
 PAGE_STATUSES = ("new", "waiting_bot", "approved", "expired")
 MAX_PAGE_EVENTS = 60   # per sign-in page
@@ -152,6 +153,10 @@ class OAuth:
             for g in grants.values():
                 if not g.get("app") and bot_app((g.get("bots") or [None])[0]):
                     g["app"] = bot_app(g["bots"][0]); fixed = True
+            # Everyone who ever created a bot through us, kept when they delete it (forget_bot drops its creator), so a
+            # second bot isn't counted as a new owner's first. Seeded once from the creators on record when it began.
+            if "owners" not in d and os.path.exists(self.file):
+                d["owners"] = sorted(set(d.get("creators", {}).values())); fixed = True
             if made or fixed: self._save(d)
 
     def _bots(self, d, t):
@@ -292,11 +297,19 @@ class OAuth:
     def _manager_update(self, u):
         if "managed_bot" in u:   # a bot was created through us, or its token or its owner changed: it doesn't say which
             mb = u["managed_bot"]; bot, user = mb.get("bot") or {}, mb.get("user") or {}
+            bid, uid = str(bot.get("id")), str(user.get("id"))
+            created = bid not in self.bots_fn()   # a bot we run, with no creator on record, is a change, not a new bot
             with _lock:   # remember who owns it (for the first login); the app compares with who did before
-                d = self._load(); before = d["creators"].get(str(bot.get("id")))
-                d["creators"][str(bot.get("id"))] = str(user.get("id")); self._save(d)
+                d = self._load(); before = d["creators"].get(bid)
+                d["creators"][bid] = uid
+                created = created and before is None
+                owners = d.setdefault("owners", [])
+                first = created and uid not in owners
+                if first: owners.append(uid)
+                self._save(d)
             if before is None: self.step(user.get("id"), "bot created", bot.get("id"))
-            if self.on_new_bot: self.on_new_bot(str(bot.get("id")), str(user.get("id")), bot.get("username"), before)
+            if created: analytics.bot_created(uid, bid, first, sum(1 for c in d["creators"].values() if c == uid))
+            if self.on_new_bot: self.on_new_bot(bid, uid, bot.get("username"), before)
             return
         if "callback_query" in u:
             cq = u["callback_query"]; data = cq.get("data") or ""; uid = str(cq["from"]["id"])
@@ -1191,12 +1204,19 @@ class OAuth:
         """Telegram (the manager bot creates or picks a bot; link opens it) or WhatsApp (paste the agent's key here), as
         two cards, for a sign-in or an agent's /add request. The page's poll takes it from there. WhatsApp opens a
         step-by-step guide with a phone that acts out each step (static/wa-guide.js); alt is a line under its steps."""
-        # shown a few seconds after the Telegram button while no bot is picked or created (no app, or Telegram Web K,
-        # which can't create bots): the same sign-in, straight in Telegram Web A. signin.js words the question per stage.
-        again = (f'<p class="hint" data-tg-web hidden><span data-tg-q>Didn\'t work?</span> <a href="{html.escape(self.web_link(link))}" target="_blank" '
-                 f'rel="noopener">Open again</a></p>') if self.manager_username else ""
+        # shown a few seconds after the Telegram button while no bot is picked or created. First: the same link again.
+        # Telegram Desktop launched from closed (often on Windows) may open without the manager bot's chat, and the
+        # second tap, with Telegram running, gets there. Then: the same sign-in straight in Telegram Web A (no app, or
+        # Telegram Web K, which can't create bots). signin.js words it per stage: at the manager bot, only Web A is left.
+        # One line, so it stays short.
+        def again(button):   # button: the page already has its own "Open Telegram again" button for the app
+            app = "" if button else (f'<span data-tg-again><a href="{html.escape(link)}" data-tg-app target="_blank" '
+                                     f'rel="noopener">Open again</a> · </span>')
+            return (f'<p class="hint" data-tg-web hidden><span data-tg-q>Didn\'t work?</span> {app}<a href="'
+                    f'{html.escape(self.web_link(link))}" data-tg-webl target="_blank" rel="noopener">'
+                    f'{"Try Telegram Web" if button else "Telegram Web"}</a></p>') if self.manager_username else ""
         if not wa:   # Telegram alone: no button, Telegram in the scene opens it (signin.js)
-            return again
+            return again(False)
         tg_card = f"""
 <a class="card tg" id="tg-pick" href="{html.escape(link)}" target="_blank" rel="noopener">
   <i class="jack" aria-hidden="true"></i><span class="logo"><img src="/assets/telegram.svg" alt=""></span>
@@ -1205,7 +1225,7 @@ class OAuth:
         tg_wait = f"""
 <div id="tg" class="step-view" hidden>
   <a class="btn" data-plug href="{html.escape(link)}" target="_blank" rel="noopener"><img src="/assets/telegram.svg" alt="">Open Telegram again</a>
-  {again}
+  {again(True)}
   <button class="back" type="button" data-back>← Choose again</button>
 </div>""" if self.manager_username else ""
         return f"""
