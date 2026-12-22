@@ -274,8 +274,11 @@ class TestCloudChatGPT(unittest.TestCase):
         bad = _mcp(base, tok, "events/subscribe", dict(sub, delivery=dict(sub["delivery"], url="https://8.8.4.4/hook")))
         self.assertEqual((bad["error"]["code"], bad["error"]["data"]["reason"]), (-32015, "challenge_failed"))
         echo["ok"] = True
+        t0 = time.time()
         dm(2, "event me FIG-9")
         wait_for(lambda: any(x[5].get("name") == "bot.message" for x in posts), "the event")
+        self.assertLess(time.time() - t0, 0.9)   # sent as the message arrives: no batching wait, not even the 1 s tick
+        dm(3, "and the FIG-10 one")   # before Dots wakes: it joins the held batch, with no event of its own
         url, secret, sid, msg_id, body, ev = [x for x in posts if x[5].get("name") == "bot.message"][0]
         self.assertEqual((url, sid, msg_id, ev["data"]["bot"]), ("https://8.8.8.8/hook", r["id"], ev["eventId"], "@bot3001"))
         self.assertIn("FIG-9", ev["data"]["preview"]); self.assertIsNone(ev["cursor"])
@@ -290,6 +293,8 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])
         out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
         self.assertIn("FIG-9", out); self.assertNotIn("NOT_SUBSCRIBED", out)
+        self.assertIn("FIG-10", out); self.assertEqual(out.count("\nCHAT 52 "), 1)
+        self.assertEqual(len([x for x in posts if x[5].get("name") == "bot.message"]), 1)
         t._watchdog_tick(); self.assertEqual(len(missed()), 1)   # fetched: nothing more to say
         # a batch held while Dots was still answering: its send says so, so Dots fetches it before its turn ends
         out, err = ucall(base, tok, DOT_UA, "send", bot="@bot3001", chat="52", text="on it")
@@ -308,14 +313,14 @@ class TestCloudChatGPT(unittest.TestCase):
         class Spy:   # inbox_lock: how old wake_at is each time the held batch is read or written
             def __enter__(s): ages.append(time.time() - t.wake_at); return real.__enter__()
             def __exit__(s, *a): return real.__exit__(*a)
-        with mock.patch.object(t, "_take_batch", lambda: batch.pop() if batch else None), \
+        with mock.patch.object(t, "_take_batch", lambda **k: batch.pop() if batch else None), \
                 mock.patch.object(app.EVENTS, "fire", lambda *a: None):
             t.inbox_lock = Spy()
             try: t.event_tick()
             finally: t.inbox_lock = real
         self.assertLess(ages[-1], 1)   # written: wake_at was already this wake's
         t._watchdog_tick(); self.assertEqual(len(missed()), 1)
-        t._held_answer(take=True)
+        t._take_held()
         self.assertGreater(t.seen(), time.time() - 30)   # the event tick counts as listening (the watchdog stays quiet)
         n = len(posts); time.sleep(2); self.assertEqual(len(posts), n)   # fetched: not sent again
         self.assertEqual(_mcp(base, tok, "events/unsubscribe", {k: sub[k] for k in ("name", "arguments")} |

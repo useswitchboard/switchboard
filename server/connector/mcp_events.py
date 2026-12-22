@@ -89,6 +89,7 @@ class Events:
         """still(sub): the sign-in behind it may still drive its bot (checked before every delivery)."""
         self.path, self.bots, self.log, self.still, self.save, self.post = path, bots, log, still, save, poster
         self.lock = threading.Lock(); self.verified = {}
+        self.arrived = threading.Event()   # a subscribed bot got a message: app.py's loop looks at once
         self.load()
 
     def load(self):

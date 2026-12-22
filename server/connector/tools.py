@@ -13,17 +13,44 @@ connector. The tests also drive it through a stdio MCP server (tests/harness/mcp
 
 Stdlib only. Never prints or logs the bot token.
 """
-import json, os, threading
+import json, os, threading, time
 
 from server.apps.replies import Queued
 from server.connector import router
 from server.storage import state
 
 
+LONG_TEXT = 4000   # Telegram apps split a longer text (4096 is the limit) into several messages
+
+
 def inbox_write(R, d):
-    """Append one event as a JSON line to inbox.jsonl, for wait.py."""
+    """Append one event as a JSON line to inbox.jsonl, for wait.py, and wake whoever waits for it (wait_new)."""
     with R.tools._inbox_lock, open(R.tools.INBOX, "a") as f:
         f.write(R.config.redact(json.dumps(d)) + "\n"); f.flush()
+    with R.tools._arrived:
+        R.tools.ARRIVALS += 1; R.tools._arrived.notify_all()
+    R.tools.ON_ARRIVAL()
+
+
+def wait_new(R, seen, timeout):
+    """Wait until an event arrives, or timeout seconds. seen: ARRIVALS as it was before the caller looked at the inbox,
+    so one that arrived since then ends the wait at once."""
+    with R.tools._arrived: R.tools._arrived.wait_for(lambda: R.tools.ARRIVALS != seen, timeout)
+
+
+def more_coming(u):
+    """Whether this update (Telegram's, or a WhatsApp message) is likely one of several the app sent together: a photo
+    of an album, forwarded messages, a long text it split."""
+    if not isinstance(u, dict): return False
+    if u.get("type") in ("image", "video"): return True   # WhatsApp: each photo is a message of its own, and nothing links them
+    m = u.get("message")
+    if not isinstance(m, dict): return False
+    return bool(m.get("media_group_id") or m.get("forward_origin") or len(m.get("text") or "") >= LONG_TEXT)
+
+
+def note_more(R, u):
+    """An update came that others may follow within a moment: wait.py's collect waits for them."""
+    if more_coming(u): R.tools.MORE_AT = time.time()
 
 
 def event_sink(R, d, u):
@@ -32,6 +59,7 @@ def event_sink(R, d, u):
     if d.get("command") == "status" and "chat_id" in d:
         try: R.messenger.send(router.key_of(d), R.router.status_text(), claim_pending=False); return True
         except Exception: pass
+    R.tools.note_more(u)   # before the event itself: whoever reads it already knows more may follow
     R.tools.inbox_write(d)
 
 # ---------------------------------------------------------------- tools (thin wrappers over relay)
@@ -247,8 +275,10 @@ TOOL_FUNCS = {"send": "t_send", "edit": "t_edit", "react": "t_react", "send_file
 
 
 def per_bot(R):
-    """This bot's inbox, its tools (named for its messaging app) and their functions. Its events go to the inbox."""
+    """This bot's inbox, its tools (named for its messaging app) and their functions. Its events go to the inbox.
+    ARRIVALS counts them (wait_new), ON_ARRIVAL is called after each (server/bot.py), MORE_AT: see note_more."""
     R.events.set_emit(R.tools.event_sink)
-    return {"INBOX": f"{R.config.STATE}/inbox.jsonl", "_inbox_lock": threading.Lock(), "TOOLS": tools(R.config.MESSENGER_NAME),
+    return {"ARRIVALS": 0, "_arrived": threading.Condition(), "ON_ARRIVAL": lambda: None, "MORE_AT": 0.0,
+            "INBOX": f"{R.config.STATE}/inbox.jsonl", "_inbox_lock": threading.Lock(), "TOOLS": tools(R.config.MESSENGER_NAME),
             "ANNOTATIONS": annotations(R.config.MESSENGER_NAME),
             "FUNCS": {name: getattr(R.tools, fn) for name, fn in TOOL_FUNCS.items()}}

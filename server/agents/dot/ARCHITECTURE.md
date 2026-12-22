@@ -9,7 +9,7 @@ How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md
 ```mermaid
 flowchart TB
     subgraph sb["Switchboard"]
-        tick["event_tick (every second)<br/>holds a new batch"]
+        tick["event_tick (on a new message)<br/>holds a new batch"]
         ne["next_events<br/>always at once"]
         tools["reply tools"]
     end
@@ -31,7 +31,7 @@ flowchart TB
 
 **Dots' picture.** Without its own, the bot shows Blossie, Dots' default look, from ChatGPT's own assets (`server/static/dot-avatar.png`). Dots passes its profile picture's URL as `picture` in its first `router_setup` call (from `persistent.oaistatic.com` only, `CLOUD_DOT_PICTURE_HOSTS`; `dot_picture` in `server/bot.py`). If it didn't, the reply's PICTURE step comes first, before the events step: placed after it, Dots subscribed and ended its turn without the picture (2026-12-16), and the log now says `dot: no picture in router_setup`. Dots' private profile tool also returns its look as a PNG preview, and Dots' workspace can send it out with `curl`. So `router_setup` also returns a PICTURE link, `POST /dot-avatar/<bot>/<token>`, which is one-time and good for 10 minutes. Dots saves its PNG and uploads it there. The server takes PNG or JPEG up to 1 MB, puts it on Dots' soft blue background (`framed` in `server/bot.py`) and makes it the bot's picture, which wins over the default. Dots asks the owner before it sends to a new address; if the owner says no, the bot keeps Blossie. Tested 2026-12-15: a 512×512 PNG; Telegram showed it on the bot. Never a generated picture.
 
-**MCP events wake Dots.** The connector declares `events` (for ChatGPT tokens only) and one event, `bot.message` with `{"bot": "@<bot>"}` ([OpenAI: MCP Events](https://developers.openai.com/plugins/build/mcp-events), `server/connector/mcp_events.py`). `router_setup` tells Dots to subscribe (its LISTEN line). ChatGPT calls `events/subscribe` with a webhook URL and a `whsec_` secret; the server checks the bot is the sign-in's, verifies the callback with a challenge, and keeps the subscription in `_cloud/events.json`. Every second, `event_tick` holds a new batch and POSTs it as a signed event (Standard Webhooks), again after `REWAKE_S` if it isn't fetched. If Dots' bot moves to another chat, its subscription ends (`EVENTS.moved`) and a renewal is refused. The event runs in Dots' own chat, not a separate task: Dots wakes, calls `next_events` (which returns the held batch) and answers. Dots never waits in its own chat: its `next_events` always returns at once, and adds `NOT_SUBSCRIBED` (subscribe now) when it has no subscription. Each of Dots' turns starts with one `next_events` call (`Loop (Dots)` in `server/connector/guides.py`), so an event that came while Dots was busy is still answered. ChatGPT may not run an event that arrives while Dots' turn is still going, so when Dots calls `send` or `skip` while a batch is held, the result ends with `MORE_WAITING` and Dots calls `next_events` again before its turn ends (`TURN_END_TOOLS` in `server/bot.py`). If an event's batch is still unfetched after `DOT_MISSED_S` (`CLOUD_DOT_MISSED_S`, 150 s), the bot DMs the owner "Dots didn't pick up new messages… send: continue", once per missed event.
+**MCP events wake Dots.** The connector declares `events` (for ChatGPT tokens only) and one event, `bot.message` with `{"bot": "@<bot>"}` ([OpenAI: MCP Events](https://developers.openai.com/plugins/build/mcp-events), `server/connector/mcp_events.py`). `router_setup` tells Dots to subscribe (its LISTEN line). ChatGPT calls `events/subscribe` with a webhook URL and a `whsec_` secret; the server checks the bot is the sign-in's, verifies the callback with a challenge, and keeps the subscription in `_cloud/events.json`. When a message arrives (and every second, as a fallback), `event_tick` holds a new batch and POSTs it as a signed event (Standard Webhooks), again after `REWAKE_S` if it isn't fetched. If Dots' bot moves to another chat, its subscription ends (`EVENTS.moved`) and a renewal is refused. The event runs in Dots' own chat, not a separate task: Dots wakes, calls `next_events` (which returns the held batch, with whatever arrived since) and answers. Dots never waits in its own chat: its `next_events` always returns at once, and adds `NOT_SUBSCRIBED` (subscribe now) when it has no subscription. Each of Dots' turns starts with one `next_events` call (`Loop (Dots)` in `server/connector/guides.py`), so an event that came while Dots was busy is still answered. ChatGPT may not run an event that arrives while Dots' turn is still going, so when Dots calls `send` or `skip` while a batch is held, the result ends with `MORE_WAITING` and Dots calls `next_events` again before its turn ends (`TURN_END_TOOLS` in `server/bot.py`). If an event's batch is still unfetched after `DOT_MISSED_S` (`CLOUD_DOT_MISSED_S`, 150 s), the bot DMs the owner "Dots didn't pick up new messages… send: continue", once per missed event.
 
 Tested on staging, 2026-12-15: a custom connector (added by URL) gets `events/list` after Refresh tools; Dots subscribed when asked, the event ran in Dots' own chat, and three DMs within two minutes were each answered in 26-37 s (event sent about 5 s after the message). ChatGPT's task definition shows `"max_iterations_per_hour": 2` with `"timing_mode": "condition_watch"`: that limits scheduled runs, not events.
 
@@ -53,11 +53,11 @@ sequenceDiagram
     participant S as Switchboard
     participant G as ChatGPT
     participant D as Dots
-    Note over S: every second, event_tick: new messages are held as one batch
+    Note over S: a message arrives, event_tick: held as a batch
     S->>G: POST bot.message (signed)
     G->>D: a new turn, in Dots' own chat
     D->>S: next_events (every turn starts with it)
-    S-->>D: the held ANSWER block, at once (NOT_SUBSCRIBED if it has no subscription)
+    S-->>D: the held ANSWER block, with what arrived since (NOT_SUBSCRIBED if it has no subscription)
     D->>S: send · progress · skip
     Note over D: ends its turn
     opt not fetched after 150 s (DOT_MISSED_S)
