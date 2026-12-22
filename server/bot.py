@@ -420,6 +420,7 @@ class Bot:
             self.became_ready()
         with st.editing(WAKER_FILE) as w:
             if project: w["project"] = str(project)
+            if project and mcp_tool_timeout is None: w.pop("ms", None)   # a new waker (its first call has the project): ask it, whatever the last one had
             if mcp_tool_timeout is not None:
                 try: w["ms"] = int(str(mcp_tool_timeout).strip() or 0)
                 except ValueError: w["ms"] = 0

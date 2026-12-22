@@ -196,6 +196,8 @@ class TestDuet(unittest.TestCase):
         th = threading.Thread(target=lambda: box.update(out=self.call(tok, "wake_duet", {})))
         th.start(); time.sleep(1.5); self.assertTrue(th.is_alive()); t.waker_gen += 1; th.join(5)
         self.assertTrue(box["out"].startswith("SUPERSEDED"), box["out"])
+        # a new waker is asked, whatever the last one had: its machine may be on the 60 s default
+        self.assertTrue(self.call(tok, "wake_duet", {"project": "chan_D"}).startswith("CHECK_TIMEOUT"))
 
     def test_a_name_its_owner_chose_stays(self):
         self.tg.names = {"4001": "Jarvis"}   # renamed in Telegram's Create Bot dialog
