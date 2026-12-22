@@ -42,7 +42,7 @@ Before 2026-12-20 the hook's worker answered Telegram itself and ended silently,
 
 **Setups from before one lane per bot** had three hooks (`switchboard-1` to `-3`) and lanes per chat. `switchboard-1` keeps working as it is; the bell answers `-2` and `-3` "silent: no such lane", and at boot, events left in their lanes move to the bot's one lane. Running setup again removes the old hooks.
 
-**The bell.** A hook has no credentials, so its script only asks `GET <cloud>/muse-bell/<bell>/<lane>`, which answers `wake` or `silent`, a reason and a count (`wake|silent <TAB> reason <TAB> {"waiting": n}`). It says wake once per new event, and again when events have waited 5 minutes, and never while the lane's worker is busy. The bell id is random and in the hook script; it reveals nothing but those counts. This needs `curl` and network access in Muse's hook runner.
+**The bell.** A hook has no credentials, so its script only asks `GET <cloud>/muse-bell/<bell>/<lane>`, which answers `wake` or `silent`, a reason and a count (`wake|silent <TAB> reason <TAB> {"waiting": n}`). With nothing new it waits up to 15 s for an event before it says silent (`HOLD`; the hook's `curl` gives up at 20 s), so a message wakes the hook at once instead of at its next poll. At most a quarter of the server's connections wait like this; the other bells are answered right away. It says wake once per new event, and again when events have waited 5 minutes (1 minute when that wake came after a wait, as the computer may have gone down meanwhile), and never while the lane's worker is busy. The bell id is random and in the hook script; it reveals nothing but those counts. This needs `curl` and network access in Muse's hook runner.
 
 **The Muse remembers; the cloud doesn't.** The chat that answers is the owner's own Muse, with its memory and data, so the cloud keeps no conversation and sends none: a request holds only the new messages. `SB queue` says so in its `take` (`"own_memory": true`), and the first time a bot's take says it, the cloud deletes the history it had for that bot. An event is deleted from the cloud once taken, and on the Muse an answered request in `done/` is cut down to its target and message ids at the next `SB queue` (they keep a message from being handed over twice). `/new` couldn't clear a Muse's memory, so these bots don't have it (`R.handler.NO_NEW`): it's in no menu and not in `/help`, and typing it gets one line that says so.
 
@@ -77,7 +77,7 @@ sequenceDiagram
     participant S as Switchboard
     participant C as The bot's Muse chat
     loop every 5 s
-        H->>S: GET /muse-bell/#lt;bell#gt;/#lt;lane#gt;
+        H->>S: GET /muse-bell/#lt;bell#gt;/#lt;lane#gt; (waits up to 15 s)
         S-->>H: silent, or wake (a new event, or events waiting 5 min)
     end
     H->>W: wake: a worker with the relay prompt
@@ -105,7 +105,7 @@ sequenceDiagram
 | `/status` | the cloud answers |
 | Removed from a group | the cloud forgets its waiting events |
 
-Latency: the hook polls every 5 s, then it takes two agent runs, the relay worker's and the Muse chat's, so even a simple reply takes tens of seconds. The Muse chat handles one request at a time across all chats of the bot; long work goes to background browser tasks or subagents. The relay's 👀 and the typing indicator cover the wait: typing goes on until the reply is sent.
+Latency: the bell answers as soon as a message comes, then it takes two agent runs, the relay worker's and the Muse chat's, so even a simple reply takes tens of seconds. The Muse chat handles one request at a time across all chats of the bot; long work goes to background browser tasks or subagents. The relay's 👀 and the typing indicator cover the wait: typing goes on until the reply is sent.
 
 ## After the computer is replaced
 

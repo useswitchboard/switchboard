@@ -103,6 +103,7 @@ SMALL_BODY = 1024 * 1024      # every other request: sign-in, webhooks, MCP call
 SOCKET_TIMEOUT = float(os.environ.get("CLOUD_SOCKET_TIMEOUT", "30"))   # a connection that sends nothing this long is closed
 BODY_DEADLINE = float(os.environ.get("CLOUD_BODY_DEADLINE", "120"))    # a body still arriving after this is dropped
 MAX_CONNECTIONS = int(os.environ.get("CLOUD_MAX_CONNECTIONS", "200"))  # open connections at once; more are closed at once
+BELL_WAITS = threading.BoundedSemaphore(max(1, MAX_CONNECTIONS // 4))   # Muse bells waiting for an event at once; the rest answer right away
 
 
 MUSE_SB = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "agents", "muse", "sb.py"), "rb").read()   # served at /muse/sb
@@ -831,7 +832,11 @@ class H(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[1] == "muse-bell":   # a Muse hook: wake or not (no content, no credentials)
             t = _bell_bot(parts[2])
             if not t: return self._send(404, b"silent\tunknown bell\t{}\n", "text/plain")
-            verb, why, data = t.muse.ring(parts[3], dry="dry=1" in query.split("&"))
+            dry = "dry=1" in query.split("&")
+            if not dry and BELL_WAITS.acquire(blocking=False):
+                try: verb, why, data = t.muse.wait_ring(parts[3])
+                finally: BELL_WAITS.release()
+            else: verb, why, data = t.muse.ring(parts[3], dry=dry)
             return self._send(200, f"{verb}\t{why}\t{json.dumps(data)}\n".encode(), "text/plain", {"Cache-Control": "no-store"})
         if path.startswith("/assets/") and path[8:] in STATIC:   # the sign-in page's script, styles, fonts and logos
             name = path[8:]

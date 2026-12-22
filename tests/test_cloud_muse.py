@@ -38,6 +38,8 @@ class TestCloudMuse(unittest.TestCase):
         app = load_app("cloud_app_muse_test")
         os.makedirs(app.CLOUD_DIR, exist_ok=True)
         app.boot()
+        muse_mod = sys.modules["server.agents.muse"]
+        self.addCleanup(setattr, muse_mod, "HOLD", muse_mod.HOLD); muse_mod.HOLD = 0.2   # a bell with nothing new waits 15 s
         slow = app.TelegramBot._privacy_off   # the setup after the webhook takes seconds in Telegram: as long here
         app.TelegramBot._privacy_off = lambda t: (time.sleep(1.5), slow(t))[1]
         self.addCleanup(setattr, app.TelegramBot, "_privacy_off", slow)
@@ -265,6 +267,18 @@ class TestCloudMuse(unittest.TestCase):
             _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
         self.assertIn("part 21", sb("@bot3001", "queue")[1]); self.assertTrue(os.path.exists(typ))
         self.assertTrue(sb("@bot3001", "send", "52", stdin="Both done")[1].startswith("sent")); self.assertFalse(os.path.exists(typ))
+        # the bell waits for an event and wakes at once; that wake may have reached nobody, so it repeats after 1 min, not 5
+        muse_mod.HOLD = 10; rang = []
+        th = threading.Thread(target=lambda: rang.append((hook(), time.time()))); th.start(); time.sleep(1)
+        self.assertEqual(rang, [])
+        dm["update_id"], dm["message"]["message_id"] = 22, 22; at = time.time()
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh); th.join(8)
+        self.assertTrue(rang and rang[0][0].startswith("WAKE telegram "), rang); self.assertLess(rang[0][1] - at, 1.5)
+        muse_mod.HOLD = 0.2
+        self.assertTrue(hook().startswith("SILENT nothing new"))
+        n, when, again = t.muse.woke[t.muse.S.LANE]; t.muse.woke[t.muse.S.LANE] = (n, when - 61, again)
+        self.assertTrue(hook().startswith("WAKE telegram (still waiting)"))
+        sb("@bot3001", "queue"); sb("@bot3001", "send", "52", stdin="ok")
         for f in os.listdir(os.path.join(req, "pending")):
             if f != files[0]: os.remove(os.path.join(req, "pending", f))
         # no /new in any menu (the owner's in each group too) or in /help
@@ -330,7 +344,7 @@ class TestCloudMuse(unittest.TestCase):
         self.assertIn('"late"', sb("@bot3001", "take")[1])
         self.assertFalse(t.muse.own_memory); self.assertEqual(os.listdir(hist), ["52.jsonl"])
         t._refresh_menu(); self.assertIn("new", menus()["all_private_chats"]); self.assertIn("new", menus()["chat_member"])   # and /new is back
-        self.assertIs(t.R.events.EMIT_SINK, t.muse.P.deliver)
+        self.assertEqual(t.R.events.EMIT_SINK, t.muse.deliver)
         srv.shutdown(); tg.shutdown()
 
 

@@ -22,7 +22,7 @@ answers and remembers nothing, so the cloud still keeps and sends each chat's re
 
 State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell", "on", "hooks_at", "own_memory"}; the spool under muse/.
 """
-import base64, json, os, re, secrets, shutil, tempfile, time
+import base64, json, os, re, secrets, shutil, tempfile, threading, time
 
 from server.connector import prompts
 from server.storage import persist
@@ -31,6 +31,8 @@ from server.agents.muse import cli, sink, spool
 MUSE_FILE = "muse.json"
 NO_NEW = "There's no /new here: your Muse keeps its own memory. To stop what I'm doing, send /stop."
 STILL_WAITING = 300   # wake again when events have waited this long since the last wake
+HOLD = 15             # the bell waits this long for an event before it says silent (the hook's curl gives up at 20 s)
+HELD_RETRY = 60       # a wake answered after a wait may reach nobody (the computer went down meanwhile): sooner again
 MAX_UPLOAD = 20 * 1024 * 1024
 # Commands whose change a restart must not lose (setup done, a chat dropped, the bot's name and picture): saved to the
 # database before they return, like the routing tools (server/bot.py SAVE_NOW). The rest keep the throttled save.
@@ -46,7 +48,8 @@ class Muse:
         self.S = self.R.add("spool", spool)
         self.P = self.R.add("muse_sink", sink)
         self.C = self.R.add("muse_cli", cli)
-        self.woke = {}   # lane -> (newest event file it woke for, when)
+        self.woke = {}   # lane -> (newest event file it woke for, when, how long until it wakes for it again)
+        self.came = threading.Condition()   # an event was spooled: a bell that is waiting looks again
         st = self._state(); self.on, self.bell = bool(st.get("on")), st.get("bell")   # read on every hook poll: kept here
         self.own_memory = bool(st.get("own_memory"))   # its Muse chat answers: no history is kept
         self.R.handler.NO_NEW = lambda: NO_NEW if self.active() and self.own_memory else None   # its memory isn't ours to clear
@@ -69,7 +72,7 @@ class Muse:
         if moved: self.t.log(f"muse: {moved} waiting events moved to the bot's one lane")
         self.S.drop_taken()
         if self.own_memory: self.S.forget_all_history()   # an older server ran in between (a rollback) and kept some
-        self.R.events.set_emit(self.P.deliver)
+        self.R.events.set_emit(self.deliver)
 
     def set_own_memory(self, own):
         """Who answers this bot, as its take says: its Muse chat (own), or an older setup's worker. When its Muse chat
@@ -86,12 +89,27 @@ class Muse:
             m["on"] = True
             m.setdefault("bell", secrets.token_urlsafe(24))
             self.on, self.bell = True, m["bell"]
-        self.R.events.set_emit(self.P.deliver)
+        self.R.events.set_emit(self.deliver)
         self.t.log("muse: on")
         persist.save_now(f"bot:{self.t.id}")
 
+    def deliver(self, d, u):
+        r = self.P.deliver(d, u)
+        with self.came: self.came.notify_all()
+        return r
+
     # ------------------------------------------------------------ the hooks' bell
-    def ring(self, lane, dry=False):
+    def wait_ring(self, lane):
+        """ring(), but with nothing new it waits up to HOLD seconds for an event, so the hook hears of one at once
+        instead of at its next poll."""
+        end = time.time() + HOLD; held = False
+        with self.came:   # taken before looking: an event that comes in between is not missed
+            while True:
+                r = self.ring(lane, held=held); left = end - time.time()
+                if r[0] == "wake" or lane not in self.S.LANES or left <= 0: return r
+                self.came.wait(min(left, 1)); held = True   # 1 s: the lane's worker finishing is not notified
+
+    def ring(self, lane, dry=False, held=False):
         S = self.S
         if lane not in S.LANES: return "silent", "no such lane", {}
         files = [n for n, _ in S.pending(lane)]
@@ -101,11 +119,11 @@ class Muse:
         except OSError: busy = None
         data = {"lane": lane, "waiting": n}
         if busy is not None and busy < S.BUSY_TTL: return "silent", "worker busy", {"waiting": n}
-        last, at = self.woke.get(lane, (None, 0))
+        last, at, again = self.woke.get(lane, (None, 0, STILL_WAITING))
         if newest != last: why = "telegram"
-        elif now - at >= STILL_WAITING: why = "telegram (still waiting)"
+        elif now - at >= again: why = "telegram (still waiting)"
         else: return "silent", "nothing new", {"waiting": n}
-        if not dry: self.woke[lane] = (newest, now)
+        if not dry: self.woke[lane] = (newest, now, HELD_RETRY if held else STILL_WAITING)
         return "wake", why, data
 
     # ------------------------------------------------------------ SB commands
