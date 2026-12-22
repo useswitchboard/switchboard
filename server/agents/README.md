@@ -24,6 +24,38 @@ The relay speaks to Telegram by default, or to WhatsApp agents ([docs/messaging-
 | **GrokBot** (Grok Bot agents) | The adapter adds `sink.py` to the bot's `R` (`R.add`) as its event sink (`R.events.set_emit`): it handles system events and `/status` itself, and POSTs the ANSWER block, signed, to the one webhook routine that answers every chat. | the connector's `send` tool | `server/agents/grokbot/` (`__init__.py`, `sink.py`) |
 | **Muse** (Meta's personal agent) | The adapter adds `sink.py` to the bot's `R` as its event sink, which writes each event to the bot's lane (`spool.py`). The bot's one Muse hook asks the cloud's bell every 5 s, and wakes a worker that runs `SB take` and answers on Telegram itself. `SB` is `server/agents/muse/sb.py`, which calls `POST /muse/<command>`; the cloud answers with `cli.py` and the relay's tools. | `SB send` (Muse has no MCP) | `server/agents/muse/` (`__init__.py`, `sb.py`, `sink.py`, `spool.py`, `cli.py`) |
 
+## How agents wake
+
+An agent must notice a message without a person prompting it. There are three ways, best first. For a new platform, use the first one it supports.
+
+| | How it works | Who uses it | Model calls while idle |
+|---|---|---|---|
+| **1. Push** | Switchboard calls the agent when a message arrives: an MCP event, or a POST to the agent's webhook. | MCP events: ChatGPT Work chats, Dots. Webhook: Grok Bot. | None |
+| **2. MCP tasks** | `next_events` returns a task at once and the agent's turn ends. The agent's client polls the task, and wakes the agent when it completes. | Claude Duet | 2 per renewal |
+| **3. Long polling** | The agent holds a `next_events` call open, and calls again when it ends. | Claude Code (270 s calls), Codex (90 s at most) | 1 per call |
+
+Muse polls too, but outside the model: a hook on its computer asks the bell, and wakes a worker only when there are messages.
+
+**Tasks or long polling?** Tasks leave the agent free to talk while it waits, aren't cut by a tool timeout, and recover from a server restart. What they cost depends on how long each task may wait, and that depends on who polls it:
+
+- **Claude Code on a person's computer** polls a task itself, every second, however long the task has run (measured to 12 minutes).
+- **In Anthropic's cloud** (Claude Duet, claude.ai/code) a poller does it: every ~1.3 s for about the first minute, then every ~10 s, then every ~30 s after ten minutes. A longer task is cheaper but notices a message later.
+
+Measured on December 22 with Claude Code 2.1.354 (Sonnet, a ~40k-token context) against this server and a fake Telegram, 12 idle minutes and 8 messages for each row:
+
+| Wait | Model calls per idle hour | Idle cost per hour, in input tokens* | Message to reply on a computer | Extra delay in the cloud** |
+|---|---|---|---|---|
+| Long poll, 270 s | 13 | 66k | 5.8 s | none |
+| Long poll, 50 s (the cloud's default 60 s timeout) | 70 | 322k | 5.7 s | none |
+| Task, 55 s | 132 | 648k | 5.8 s | 0.7 s on average, 1.3 s at most |
+| Task, 270 s | 33 | 147k | 6.3 s | 4 s on average, 10 s at most |
+| Task, 25 min | about 5 (estimated) | about 27k (estimated) | 5.8 s | 11 s on average, 30 s at most |
+
+About 4.4 s of each reply is the relay waiting for the sender to finish (`RELAY_BATCH_SECS`).
+
+\* Weighted by price: a cached token counts 0.1, a token written to the cache 2, an output token 5. It grows with the session's context.
+\*\* Calculated from the poll gaps measured in a claude.ai/code session, for a message at a random moment. Not timed with messages.
+
 ## Adding a new platform
 
 Every platform plugs into the same relay, so a new agent needs a small adapter in the cloud. Look at `server/agents/grokbot/__init__.py` and `server/agents/muse/__init__.py`: each is a class the tenant creates per bot (`server/bot.py`).
