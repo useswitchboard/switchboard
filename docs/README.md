@@ -34,7 +34,6 @@ server/             the server: every bot runs here, one process (see server/ARC
     guides.py · prompts.py · templates/   tool descriptions, prompt templates
     SETUP.md · setup_page.py              the setup page, with each agent's agents/<agent>/SETUP.md
     mcp_events.py · local.py   ChatGPT's MCP event wake-ups; the tools as a local stdio server
-    tasks.py        Claude Duet's next_events as an MCP task (protocol 2026-07-28)
   storage/          state.py (routing state) · persist.py (Postgres snapshots) · keybox.py (encrypted keys)
   account/          oauth.py (sign-in) · bots.py (which bots a connector runs)
 tests/              tests against a fake Telegram API; harness/ runs the relay as a stdio MCP server for them

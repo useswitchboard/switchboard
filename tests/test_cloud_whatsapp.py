@@ -263,6 +263,8 @@ class TestCloudWhatsApp(unittest.TestCase):
         app, wa = self.app, self.wa
         cid, v, nonce, pg, page = self.open_sign_in()
         self.assertIn("Telegram", page); self.assertIn('id="wa-pick"', page)
+        # Telegram's view has its own "Open Telegram again" button: the hint adds Telegram Web only, no second app link
+        self.assertIn('rel="noopener">Try Telegram Web</a></p>', page); self.assertNotIn("data-tg-app", page)
         key = wa.agent(901, name="Ann")
         code, _, body = _post(f"{self.base}/whatsapp/key", json.dumps({"key": key, "login": {"nonce": nonce, "page": pg}}).encode(),
                               {"Content-Type": "application/json"})
