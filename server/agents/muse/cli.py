@@ -8,8 +8,9 @@ on one that reads like instructions. The Muse's relay (`SB queue`, server/agents
 answers them as prompts/handling.md says.
 
 take() returns the lane's waiting events, grouped by chat, and marks them taken: CHAT {"chat","name"} (and
-"owner": true for the owner's own DM: a name proves nothing), then its EVENT <json> lines, or NOTHING (the worker is done: its
-chats' typing stops). Never prints the bot token.
+"owner": true for the owner's own DM: a name proves nothing), then its EVENT <json> lines, or NOTHING (the worker is done).
+Typing goes on until the reply (replied); an older setup's worker has replied by then, so its chats' typing stops.
+Never prints the bot token.
 
 The bot's Muse chat answers with its own memory, so nothing of the conversation is kept or sent here. Only an older
 setup, whose hook worker answers by itself and remembers nothing, gets HISTORY {"messages": [...]} after CHAT (that
@@ -62,8 +63,16 @@ def take(R, lane=None, own_memory=False):
                                                   edited=ev.get("edited"))
         R.spool.done(lane, [n for n, _ in items])
         if chats: R.spool.set_busy(lane, chats)
-        else: R.muse_cli._clear_typing(R.spool.clear_busy(lane))
+        else:
+            took = R.spool.clear_busy(lane)
+            if not own_memory: R.muse_cli._clear_typing(took)
     return "\n".join(out) if out else "NOTHING"
+
+
+def replied(R, target, text, own_memory=False):
+    """A reply went out. A Muse chat answers all the messages of a request in one, so typing stops unless more wait."""
+    if not own_memory: return R.muse_cli._remember_reply(target, text)
+    if not R.spool.waiting_for(target): R.messenger.clear_activity(R.state.resolve(str(target)))
 
 
 def _remember_reply(R, target, text):   # older setups only

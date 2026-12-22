@@ -155,7 +155,7 @@ class Muse:
                 if i + 1 >= len(args): raise ValueError("--reply-to needs a message id")
                 reply = args[i + 1]; del args[i:i + 2]
             r = s.t_send(args[0], stdin, reply_to_message_id=reply)
-            if r.startswith("sent") and not self.own_memory: C._remember_reply(args[0], stdin)
+            if r.startswith("sent"): C.replied(args[0], stdin, self.own_memory)
             return {"out": r}
         if cmd == "progress" and n == 1: return {"out": s.t_progress(args[0], stdin)}
         if cmd == "claim" and n in (1, 2): return {"out": s.t_claim(args[0], args[1] if n == 2 else None)}

@@ -258,6 +258,15 @@ class TestCloudMuse(unittest.TestCase):
         _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
         self.assertIn("There's no /new here", tg.by("3001", "sendMessage")[-1]["text"])
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
+        # typing goes on after the relay took the messages, until the Muse chat's one reply to them
+        typ = os.path.join(t.R.config.TYP, "52")
+        for i in (20, 21):
+            dm["update_id"], dm["message"]["message_id"], dm["message"]["text"] = i, i, f"part {i}"
+            _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
+        self.assertIn("part 21", sb("@bot3001", "queue")[1]); self.assertTrue(os.path.exists(typ))
+        self.assertTrue(sb("@bot3001", "send", "52", stdin="Both done")[1].startswith("sent")); self.assertFalse(os.path.exists(typ))
+        for f in os.listdir(os.path.join(req, "pending")):
+            if f != files[0]: os.remove(os.path.join(req, "pending", f))
         # no /new in any menu (the owner's in each group too) or in /help
         with t.R.state.editing("access.json") as a: a.setdefault("groups", {})["-100555"] = {"title": "Team"}
         t._refresh_menu()
