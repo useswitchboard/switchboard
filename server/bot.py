@@ -189,7 +189,7 @@ class Bot:
 
     def _observe(self, kind, d):
         """server/events.observe: one sb_message per message that reached the bot, delivered to the agent or skipped
-        (a group message that didn't address it). Ids, flags and the chat's type only (server/analytics.py)."""
+        (a group message that never got to it, and why). Ids, flags and the chat's type only (server/analytics.py)."""
         if not analytics.enabled() or any(k in d for k in ("group_added", "group_removed", "group_migrated")): return
         cid = d.get("chat_id")
         if cid is None: return
@@ -203,7 +203,8 @@ class Bot:
         plat = analytics.platform_of(self.agent)
         if plat: props["platform"] = plat
         if kind == "skipped":
-            props.update(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")))
+            props.update(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")),
+                         reason=str(d.get("reason") or "not_addressed"))
         elif d.get("maybe_for_you"): props["smart_mode"] = True
         analytics.capture("sb_message", analytics.person(owner), props)
 
@@ -776,7 +777,14 @@ class Bot:
         duet = agent in (None, "duet", "claude")
         own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
             ([WAKE_DUET_TOOL] if duet else [])
-        return [_with_bot(t) for t in own] + [bots.bots_tool(agent, app), bots.add_bot_tool()]
+        tools = [_with_bot(t) for t in own] + [bots.bots_tool(agent, app), bots.add_bot_tool()]
+        if platform == "chatgpt":
+            # Sends can be irreversible, progress can replace a status, and moving a bot
+            # ends the old session's subscriptions. Never mutate shared annotations.
+            for tool in tools:
+                if tool["name"] in ("send", "progress", "router_setup"):
+                    tool["annotations"] = dict(tool["annotations"], destructiveHint=True)
+        return tools
 
     def app(self):
         """The messaging app this bot is in: its subclass's APP ("telegram", "whatsapp")."""

@@ -101,6 +101,22 @@ class TestBotCreated(unittest.TestCase):
         self.assertEqual(self.events(), [("sb_owner_new", "tg:70", "4001", None), ("sb_bot_added", "tg:70", "4002", 2)])
         self.assertEqual(json.load(open(a.file))["owners"], ["70"])
 
+    def test_the_platform_of_a_waiting_sign_in(self):
+        """Created while a sign-in waits for the bot: both events say which agent it is for, and the person keeps the
+        first one. Created at the manager bot by themselves: no platform."""
+        a = self.auth()
+        a.logins["n1"] = {"status": "waiting_bot", "user": "70", "exp": time.time() + 60, "platform": "muse"}
+        self.create(a, 70, 4001)
+        a.logins["n1"]["platform"] = "claude"; self.create(a, 70, 4002)
+        a.logins["n1"]["exp"] = time.time() - 1; self.create(a, 70, 4003)   # that sign-in expired
+        self.create(a, 80, 4004)
+        self.an.flush()
+        got = [(e["event"], e["distinct_id"], e["properties"].get("platform"), e["properties"].get("$set_once"))
+               for e in self.an.sent if e["event"] in ("sb_owner_new", "sb_bot_added")]
+        self.assertEqual(got, [("sb_owner_new", "tg:70", "muse", {"first_platform": "muse"}),
+                               ("sb_bot_added", "tg:70", "claude", {"first_platform": "claude"}),
+                               ("sb_bot_added", "tg:70", None, None), ("sb_owner_new", "tg:80", None, None)])
+
     def test_a_deleted_only_bot_still_makes_them_an_owner(self):
         a = self.auth()
         self.create(a, 70, 4001); a.forget_bot("4001"); self.create(a, 70, 4002)
@@ -170,6 +186,16 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         msgs = {e["properties"]["outcome"]: e["properties"] for e in self.events("sb_message")}
         self.assertEqual(msgs["delivered"]["chat_type"], "private"); self.assertTrue(msgs["delivered"]["from_owner"])
         self.assertEqual(msgs["skipped"]["chat_type"], "group"); self.assertFalse(msgs["skipped"]["from_owner"])
+        self.assertEqual(msgs["skipped"]["reason"], "not_addressed")
+        connected = [e["properties"] for e in self.events("sb_onboard_step") if e["properties"]["step"] == "agent_connected"]
+        self.assertTrue(connected and all(c["$set_once"] == {"first_platform": c["platform"]} for c in connected))
+
+        # addressed to the bot by a member the owner's settings keep out: skipped too, and it says so
+        acc = t.R.access.load(); acc["allowGroupMembers"] = False; t.R.access.save(acc)
+        self.group_msg(555, f"@{t.R.handler.BOT} is the order ready?")
+        T._until(lambda: any(e["properties"].get("reason") == "member_not_allowed" for e in self.events("sb_message")))
+        kept_out = [e["properties"] for e in self.events("sb_message") if e["properties"].get("reason") == "member_not_allowed"]
+        self.assertEqual([(k["outcome"], k["chat_type"], k["from_bot"]) for k in kept_out], [("skipped", "group", False)])
 
         init = self.events("$mcp_initialize")[0]["properties"]
         self.assertEqual((init["$mcp_client_name"], init["$mcp_server_name"]), ("claude-ai", "switchboard"))

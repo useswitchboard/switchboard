@@ -31,7 +31,7 @@ Only an agent's creator can write to it, so the code's sender owns the agent. A 
 
 Env: MANAGER_BOT_TOKEN (the manager bot, with management mode on).
 """
-import base64, hashlib, html, json, os, secrets, ssl, threading, time, urllib.parse, urllib.request
+import base64, hashlib, html, json, os, re, secrets, ssl, threading, time, urllib.parse, urllib.request
 
 from server import analytics, plugins
 from server.account.bots import AGENT_OF_PLATFORM
@@ -308,7 +308,8 @@ class OAuth:
                 if first: owners.append(uid)
                 self._save(d)
             if before is None: self.step(user.get("id"), "bot created", bot.get("id"))
-            if created: analytics.bot_created(uid, bid, first, sum(1 for c in d["creators"].values() if c == uid))
+            if created: analytics.bot_created(uid, bid, first, sum(1 for c in d["creators"].values() if c == uid),
+                                              self.waiting_platform(uid))
             if self.on_new_bot: self.on_new_bot(bid, uid, bot.get("username"), before)
             return
         if "callback_query" in u:
@@ -413,6 +414,19 @@ class OAuth:
         """Where this sign-in's token goes: the host of its redirect address (e.g. claude.ai), as people should see it
         before they approve. Anyone can register an app, under any name, so the name alone proves nothing."""
         return (urllib.parse.urlsplit(lg.get("redirect_uri") or "").hostname or "an unknown address").lower()
+
+    def waiting_platform(self, uid):
+        """The agent platform ("muse", "claude" …) the bot uid is creating right now is for: their sign-in that waits
+        for a bot (resume_login), else an agent's request for a new bot of theirs (resume_add). None when neither
+        waits: they came to the manager bot by themselves. For analytics only, so it never raises."""
+        try:
+            now, uid = time.time(), str(uid)
+            for lg in list(self.logins.values()):
+                if lg["status"] == "waiting_bot" and lg["user"] == uid and lg["exp"] > now: return lg.get("platform")
+            waiting = self._waiting_adds(uid, now)
+            return analytics.platform_of(max(waiting, key=lambda a: a["exp"])["agent"]) if waiting else None
+        except Exception:
+            return None
 
     def resume_login(self, uid, bot_id, username):
         """A bot was just created by uid: if a sign-in from the connector was waiting for it, connect it now.
@@ -686,13 +700,18 @@ class OAuth:
         self.step(a["user"], f"added a bot to {a['agent']}", bot_id)
         return True
 
+    def _waiting_adds(self, uid, now):
+        """The agents' requests for a new bot that wait for uid (a Telegram user id, as a string) to create or pick one."""
+        me = self.ident("telegram", uid)
+        return [a for a in self.adds.values() if a["kind"] in ("new", "pick", "any") and a["status"] == "waiting" and a["exp"] > now
+                and (uid in a["openers"] if a["kind"] == "any" else self.same_person(a["grant"], me))]
+
     def resume_add(self, uid, bot_id, username):
         """A bot was just created by uid: if an agent is waiting for a new bot from this person, it joins that grant.
         The request whose suggested username it kept wins, else the newest. Returns the agent, else None."""
         now, uid = time.time(), str(uid)
         me = self.ident("telegram", uid)
-        waiting = [a for a in self.adds.values() if a["kind"] in ("new", "pick", "any") and a["status"] == "waiting" and a["exp"] > now
-                   and (uid in a["openers"] if a["kind"] == "any" else self.same_person(a["grant"], me))]
+        waiting = self._waiting_adds(uid, now)
         if not waiting: return None
         a = next((a for a in waiting if a["suggested"] == str(username or "").lower()), max(waiting, key=lambda a: a["exp"]))
         if a["kind"] == "any":   # /add's Telegram half: at once for the sign-in's own user, else after the code
@@ -1566,18 +1585,41 @@ class OAuth:
         told apart (by its app) without a line every few seconds. `gone`: the app has no sign-in left, and was told
         invalid_client; some apps (Muse) retry such a token forever whatever they're told, so that is logged once a
         day."""
-        now, k, every = time.time(), (client_id, why), REFUSED_GONE_LOG_S if gone else 60
+        again = self._again((client_id, why), REFUSED_GONE_LOG_S if gone else 60)
+        if again is None: return
+        self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}; {self._client(client_id)}): {why}"
+                 f"{'; the app has no sign-in left (invalid_client)' if gone else ''}{again}")
+
+    def _again(self, k, every):
+        """A refusal's log line at most once per `every` seconds: None (don't log this one), or what to end the line
+        with: how many there were since the last line."""
+        now = time.time()
         last = self.refused.setdefault(k, [0, 0])
         last[1] += 1
-        if now - last[0] < every: return
+        if now - last[0] < every: return None
         took = now - last[0]
         again = (f", {last[1]} refusals in " + (f"{took / 3600:.0f}h" if took >= 3600 else f"{took:.0f}s")
                  if last[0] and last[1] > 1 else "")
         self.refused[k] = [now, 0]
         if len(self.refused) > 1000:   # a client that went quiet: forgotten after a day
             self.refused = {key: v for key, v in self.refused.items() if now - v[0] < REFUSED_GONE_LOG_S}
-        self.log(f"oauth: refresh refused ({(t or {}).get('platform') or '?'}; {self._client(client_id)}): {why}"
-                 f"{'; the app has no sign-in left (invalid_client)' if gone else ''}{again}")
+        return again
+
+    def muse_refused(self, auth_header, cmd):
+        """Log an SB command turned away as not signed in (NEEDS_LOGIN): why, and the app and its bots when the token still
+        names them, so a setup that stops there can be told from a Muse that never came back. Anyone can post to this
+        address: once a minute per reason, app and bots, and never the token or an unknown command's text."""
+        d = self._load()
+        key = auth_header[7:].strip() if (auth_header or "").startswith("Bearer ") else ""
+        t = d["tokens"].get(self._h(key)) if key else None
+        grant = d.get("grants", {}).get((t or {}).get("grant"))
+        why = ("no token sent" if not key else "no such token (wrong, already rotated, or expired a while ago)" if not t else
+               "not an access token" if t["kind"] != "access" else "expired" if t["exp"] < time.time() else
+               "its sign-in is gone" if not grant else f"a {t.get('platform') or '?'} token, not Muse's")
+        who = f" ({self._client(t.get('client_id'))}; bots {', '.join(map(str, (grant or {}).get('bots') or [])) or 'none'})" if t else ""
+        again = self._again(("muse", why, who), 60)
+        if again is None: return
+        self.log(f"oauth: muse {cmd if re.fullmatch('[a-z-]{1,20}', cmd) else '?'} refused, NEEDS_LOGIN{who}: {why}{again}")
 
     # ------------------------------------------------------------ helpers
     def _prune(self):

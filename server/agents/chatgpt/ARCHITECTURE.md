@@ -6,6 +6,8 @@ ChatGPT runs a bot through the **Switchboard connector**: the person adds it in 
 
 ChatGPT's plain chat mode can't subscribe to events (its Automations have no event sources) and isn't a target.
 
+Work chats, Codex and Dots share the ChatGPT tool list. It sets `destructiveHint` to true for `send` (delivery can be irreversible), `progress` (a status can be overwritten or sent to a chat) and `router_setup` (moving a bot ends the old session's subscriptions). Other platforms keep their existing annotations.
+
 How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block's format and the reply tools: [What `next_events` returns](../claude/ARCHITECTURE.md#what-next_events-returns).
 
 ```mermaid
