@@ -68,7 +68,8 @@ def bot_app(bot_id):
 CODE_TTL = 120
 POLL_GAP = 10   # the sign-in page asks every 1.5 s: a longer silence means it was in the background, or gone
 # what the sign-in page may report about itself (static/signin.js, page_event): fixed names, nothing it shows or holds
-PAGE_EVENTS = ("viewed", "telegram_opened", "hidden", "visible", "open_again_shown", "open_again_clicked", "poll_failed",
+PAGE_EVENTS = ("viewed", "telegram_opened", "hidden", "visible", "open_again_shown", "open_again_clicked",
+               "open_again_app_clicked", "poll_failed",
                "going_back", "expired_shown", "left")
 PAGE_STATUSES = ("new", "waiting_bot", "approved", "expired")
 MAX_PAGE_EVENTS = 60   # per sign-in page
@@ -1191,12 +1192,18 @@ class OAuth:
         """Telegram (the manager bot creates or picks a bot; link opens it) or WhatsApp (paste the agent's key here), as
         two cards, for a sign-in or an agent's /add request. The page's poll takes it from there. WhatsApp opens a
         step-by-step guide with a phone that acts out each step (static/wa-guide.js); alt is a line under its steps."""
-        # shown a few seconds after the Telegram button while no bot is picked or created (no app, or Telegram Web K,
-        # which can't create bots): the same sign-in, straight in Telegram Web A. signin.js words the question per stage.
-        again = (f'<p class="hint" data-tg-web hidden><span data-tg-q>Didn\'t work?</span> <a href="{html.escape(self.web_link(link))}" target="_blank" '
-                 f'rel="noopener">Open again</a></p>') if self.manager_username else ""
+        # shown a few seconds after the Telegram button while no bot is picked or created. First: the same link again.
+        # Telegram Desktop launched from closed (often on Windows) may open without the manager bot's chat, and the
+        # second tap, with Telegram running, gets there. Then: the same sign-in straight in Telegram Web A (no app, or
+        # Telegram Web K, which can't create bots). signin.js words it per stage: at the manager bot, only Web A is left.
+        def again(button):   # button: the page already shows an "Open Telegram again" button to point at
+            app = ('Tap <b>Open Telegram again</b>' if button else
+                   f'<a href="{html.escape(link)}" data-tg-app target="_blank" rel="noopener">Open Telegram again</a>')
+            return (f'<p class="hint" data-tg-web hidden><span data-tg-q>No Switchboard chat in Telegram?</span> '
+                    f'<span data-tg-again>{app}, or </span><a href="{html.escape(self.web_link(link))}" data-tg-webl '
+                    f'target="_blank" rel="noopener">use Telegram Web</a></p>') if self.manager_username else ""
         if not wa:   # Telegram alone: no button, Telegram in the scene opens it (signin.js)
-            return again
+            return again(False)
         tg_card = f"""
 <a class="card tg" id="tg-pick" href="{html.escape(link)}" target="_blank" rel="noopener">
   <i class="jack" aria-hidden="true"></i><span class="logo"><img src="/assets/telegram.svg" alt=""></span>
@@ -1205,7 +1212,7 @@ class OAuth:
         tg_wait = f"""
 <div id="tg" class="step-view" hidden>
   <a class="btn" data-plug href="{html.escape(link)}" target="_blank" rel="noopener"><img src="/assets/telegram.svg" alt="">Open Telegram again</a>
-  {again}
+  {again(True)}
   <button class="back" type="button" data-back>← Choose again</button>
 </div>""" if self.manager_username else ""
         return f"""

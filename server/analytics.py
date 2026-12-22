@@ -23,8 +23,10 @@ What is sent, and only this:
                        (site_visitor: read, never set). So the person's website visits, sign-in page and later events
                        are one person. sb_signin "opened" says whether that cookie came (site_cookie).
 * sb_signin_page      what the sign-in page says happened in the browser (static/signin.js): viewed, telegram_opened,
-                       hidden, visible, open_again_shown/clicked, poll_failed, going_back, expired_shown, left. The
-                       seconds since it loaded, the status it last saw, the signin_id, the User-Agent. Never the page's
+                       hidden, visible, open_again_shown, open_again_app_clicked (the same link again: Telegram
+                       Desktop started from closed may skip the bot), open_again_clicked (Telegram Web A),
+                       poll_failed, going_back, expired_shown, left. The seconds since it loaded, the status it last
+                       saw, the signin_id, the User-Agent. Never the page's
                        URL, links, nonce, page secret, code or state. Both: the person once Telegram named them, else
                        "signin_<id>" with no person profile.
 * Session replay of every page the server serves (static/replay.js through OAuth._page; posthog-js in the browser,

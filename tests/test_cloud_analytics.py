@@ -196,6 +196,8 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         poll()
         self.assertEqual(self.page_event(nonce, pg, "telegram_opened", t=3.1), 204)
         self.assertEqual(self.page_event(nonce, pg, "hidden", t=3.4), 204)
+        # Telegram opened without the bot's chat: they tap the hint's "Open Telegram again", and the link gets there
+        self.assertEqual(self.page_event(nonce, pg, "open_again_app_clicked", t=9.0), 204)
         self.mgr({"message": {"chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER}, "text": f"/start login_{nonce}"}})
         for verb in ("ok", "go"):
             self.mgr({"callback_query": {"id": "c", "data": f"{verb}:{nonce}:{BOT}", "from": {"id": OWNER},
@@ -233,10 +235,11 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         self.assertTrue(others and all(e["properties"].get("$geoip_disable") is True and "$ip" not in e["properties"] for e in others))
 
         pages = [e for e in self.events("sb_signin_page") if e["properties"]["signin_id"] == sid]
-        self.assertEqual([e["properties"]["action"] for e in pages][:5], ["viewed", "telegram_opened", "hidden", "visible", "going_back"])
+        self.assertEqual([e["properties"]["action"] for e in pages][:6],
+                         ["viewed", "telegram_opened", "hidden", "open_again_app_clicked", "visible", "going_back"])
         self.assertEqual(pages[0]["distinct_id"], f"signin_{sid}")
-        self.assertEqual(pages[3]["distinct_id"], f"tg:{OWNER}")
-        self.assertEqual((pages[3]["properties"]["t"], pages[3]["properties"]["status"]), (41.0, "waiting_bot"))
+        self.assertEqual(pages[4]["distinct_id"], f"tg:{OWNER}")
+        self.assertEqual((pages[4]["properties"]["t"], pages[4]["properties"]["status"]), (41.0, "waiting_bot"))
         self.assertIn("iPhone", pages[0]["properties"]["$raw_user_agent"])
 
         everything = json.dumps(self.events())
