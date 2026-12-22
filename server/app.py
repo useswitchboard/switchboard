@@ -41,7 +41,7 @@ from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.config import no_network  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
-from server.connector import guides, mcp_events as events, prompts, setup_page, tasks  # noqa: E402
+from server.connector import guides, mcp_events as events, prompts, setup_page  # noqa: E402
 from server.storage import keybox, persist  # noqa: E402
 
 BASE = os.environ.get("CLOUD_STATE_DIR", "/tmp/switchboard-state")
@@ -947,8 +947,6 @@ class H(BaseHTTPRequestHandler):
         except ValueError: return self._send(400)
         if isinstance(msg, list) or msg.get("id") is None: return self._send(202)   # notifications, responses
         method, mid, p = msg.get("method"), msg.get("id"), msg.get("params") or {}
-        self.modern_mcp = tasks.modern(p)
-        if self.modern_mcp: return self.modern(grant, mid, method, p, platform)
         if platform == "chatgpt" and method not in ("tools/call", "ping"):   # what ChatGPT asks besides tools (events)
             log(f"[account] mcp {method} from ChatGPT ({(self.headers.get('User-Agent') or '')[:40]})")
         if method == "initialize":
@@ -979,47 +977,11 @@ class H(BaseHTTPRequestHandler):
             return self._json({"jsonrpc": "2.0", "id": mid, "result": result})
         return self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
 
-    def modern(self, grant, mid, method, p, platform):
-        """MCP 2026-07-28 (server/connector/tasks.py): only Claude Duet's client is answered on it, for tasks: its
-        next_events comes back as a task. Every other client gets -32601 for server/discover, and so keeps the
-        2025-11-25 protocol (initialize) it uses today."""
-        ok = lambda r: self._json({"jsonrpc": "2.0", "id": mid, "result": {"resultType": "complete", **r}})
-        err = lambda code, msg: self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": msg}})
-        duet = platform == "claude" and tasks.offers_tasks(p) and tasks.is_duet_client(p)
-        if method == "server/discover":
-            c = tasks.client(p)
-            if not duet: return err(-32601, f"method not found: {method}")
-            log(f"[account] mcp {tasks.PROTOCOL} with tasks for user {grant['user']} ({str(c.get('name'))[:30]} {str(c.get('version'))[:30]})")
-            return ok({"supportedVersions": [tasks.PROTOCOL, PROTOCOLS[-1]],
-                       "capabilities": {"tools": {}, "extensions": {tasks.EXT: {}}},
-                       "_meta": {"io.modelcontextprotocol/serverInfo": server_info()}, "instructions": instructions(platform)})
-        if method == "ping": return ok({})
-        if method == "tools/list":
-            t = _any_bot()
-            if not t: return self._send(503, b'{"error":"no bot running"}')
-            return ok({"tools": analytics.with_model_arg(t.tools(platform, agent_of(platform), bots.grant_app(AUTH, grant)))})
-        if method == "tools/call": return self.call(grant, mid, p, platform, tasks_ok=tasks.offers_tasks(p))
-        if method == "tasks/get":
-            v = tasks.get(grant["id"], str(p.get("taskId") or ""))
-            if "RESTARTED" in str(v.get("result"))[:120]: log(f"[account] task {str(p.get('taskId'))[:8]} polled after a restart, for user {grant['user']}")
-            return ok(v)
-        if method == "tasks/cancel":
-            v = tasks.cancel(grant["id"], str(p.get("taskId") or ""))
-            return ok(v) if v else err(-32602, "unknown task")
-        return err(-32601, f"method not found: {method}")
-
-    def _rt(self):
-        """resultType, which every 2026-07-28 result carries."""
-        return {"resultType": "complete"} if getattr(self, "modern_mcp", False) else {}
-
-    def call(self, grant, mid, p, platform, tasks_ok=False):
-        """A tool call: the account's own tools (bots, add_bot), or one bot's, picked by server/account/bots.py resolve.
-        tasks_ok: the client takes a task for an answer (Claude Duet, MCP 2026-07-28): its next_events gets one."""
+    def call(self, grant, mid, p, platform):
+        """A tool call: the account's own tools (bots, add_bot), or one bot's, picked by server/account/bots.py resolve."""
         p = dict(p, arguments=dict(p.get("arguments") or {}))
         self.model = analytics.take_model(p)   # llm_model leaves the arguments here, before any tool sees them
         name, args = p.get("name"), p["arguments"]
-        args.pop("tasks", None)   # set here only, from the protocol: never the model's say
-        if tasks_ok and name == "router_setup": args["tasks"] = True
         key = (grant["id"], self.headers.get("Mcp-Session-Id") or "")
         if platform == "chatgpt" and ("session_id" in args or name == "router_setup"):
             args["session_id"] = chatgpt_session(args.get("session_id"))
@@ -1052,16 +1014,12 @@ class H(BaseHTTPRequestHandler):
             early = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, grant, BOTS, args.get("session_id")))
         if early:
             log(f"[account] {name} for user {grant['user']}: {early.split(chr(10))[0][:80]}")
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": {**self._rt(), "content": [{"type": "text", "text": early}]}})
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": early}]}})
         tenant = BOTS.get(bid)
         if not tenant: return self._send(503, b'{"error":"bot not running"}')
         if key[1]:
             if len(SESSIONS) > 20000: SESSIONS.clear()   # only a hint (calls can name their bot): never let it grow
             SESSIONS[key] = bid
-        if tasks_ok and name == "next_events" and tenant.duet():   # Claude Duet waits on its own: a task
-            view = tasks.start(grant["id"], tenant.next_events_task, tenant.stop_wait, tenant.log, tenant.collected)
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"resultType": "task", **view, "_meta": {
-                "io.modelcontextprotocol/model-immediate-response": tenant.task_note()}}})
         return self.tool_call(tenant, mid, dict(p, arguments=args), platform, (grant["user"], bid))
 
     def _is_list_token(self):
@@ -1140,19 +1098,18 @@ class H(BaseHTTPRequestHandler):
         def ping():
             with lk: self.wfile.write(b": ping\n\n"); self.wfile.flush()
         t0 = time.time()
-        rt = {"resultType": "complete"} if getattr(self, "modern_mcp", False) else {}   # every 2026-07-28 result says so
         try:
             ping()
             if platform == "chatgpt" and name == "next_events" and hasattr(tenant, "chatgpt_seen"):
                 tenant.chatgpt_seen(chatgpt_kind(self.headers.get("User-Agent")))   # a loop from before Codex/Dots were told apart
             out = tenant.call_tool(name, args, ping, platform)
             content = out if isinstance(out, list) else [{"type": "text", "text": str(out)}]
-            res = {**rt, "content": content}
+            res = {"content": content}
         except (BrokenPipeError, ConnectionResetError):
             tenant.log(f"tool {name}: client went away after {time.time() - t0:.0f}s"); report("cancelled"); return
         except Exception as e:
             tenant.log(f"tool {name} failed:", traceback.format_exc(limit=3))
-            res = {**rt, "content": [{"type": "text", "text": f"error: {tenant.describe(e)}"}], "isError": True}
+            res = {"content": [{"type": "text", "text": f"error: {tenant.describe(e)}"}], "isError": True}
         report("internal" if res.get("isError") else None)
         plugins.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),
                       **({"chat": str(args["chat"])} if isinstance(args, dict) and args.get("chat") is not None else {}),
