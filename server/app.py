@@ -1056,7 +1056,7 @@ class H(BaseHTTPRequestHandler):
             if len(SESSIONS) > 20000: SESSIONS.clear()   # only a hint (calls can name their bot): never let it grow
             SESSIONS[key] = bid
         if tasks_ok and name == "next_events" and tenant.duet():   # Claude Duet waits on its own: a task
-            view = tasks.start(grant["id"], tenant.next_events_task, tenant.stop_wait)
+            view = tasks.start(grant["id"], tenant.next_events_task, tenant.stop_wait, tenant.log)
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"resultType": "task", **view, "_meta": {
                 "io.modelcontextprotocol/model-immediate-response": tenant.task_note()}}})
         return self.tool_call(tenant, mid, dict(p, arguments=args), platform, (grant["user"], bid))

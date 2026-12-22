@@ -108,6 +108,20 @@ class TestDuetTasks(unittest.TestCase):
         # a waker still running from before retires
         self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))
 
+    def test_a_quiet_poller_is_logged(self):
+        from server.connector import tasks
+        old, tasks.QUIET_S = tasks.QUIET_S, 0.3
+        self.addCleanup(setattr, tasks, "QUIET_S", old)
+        lines = []
+        tid = tasks.start("g", lambda: "NO ACTIONS", log=lines.append)["taskId"]
+        time.sleep(0.8)
+        self.assertEqual(len(lines), 1, lines); self.assertIn("result not collected", lines[0])
+        self.assertEqual(self.text(tasks.get("g", tid)), "NO ACTIONS")   # late, but still there
+        self.assertEqual(len(lines), 2, lines); self.assertIn("polled again after", lines[1])
+        tid = tasks.start("g", lambda: "NO ACTIONS", log=lines.append)["taskId"]
+        time.sleep(0.1); tasks.get("g", tid); time.sleep(0.5)
+        self.assertEqual(len(lines), 2, lines)   # collected in time: nothing to say
+
     def test_a_duet_without_tasks_keeps_its_waker(self):
         tok = self.login(); t = self.app.BOTS["4001"]
         out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet", "tasks": True})   # not the model's say

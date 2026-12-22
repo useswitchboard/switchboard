@@ -18,8 +18,9 @@ PROTOCOL = "2026-07-28"
 EXT = "io.modelcontextprotocol/tasks"
 POLL_MS = 1000
 KEEP_S = 3600   # a finished task's result stays this long for tasks/get
+QUIET_S = 60   # the poller's own gaps reach ~30 s: longer than this without a poll is logged
 
-_tasks = {}   # taskId -> dict(grant, status, created, updated, result)
+_tasks = {}   # taskId -> dict(grant, status, created, updated, result, polled, collected, log)
 _lock = threading.Lock()
 
 
@@ -67,14 +68,16 @@ def _view(tid, t):
     return v
 
 
-def start(grant_id, run, stop=None):
-    """A new task whose result is run()'s text (in a thread); stop() ends run() early (tasks/cancel). Returns its view."""
+def start(grant_id, run, stop=None, log=None):
+    """A new task whose result is run()'s text (in a thread); stop() ends run() early (tasks/cancel). Returns its view.
+    log: gets a line when the client goes quiet: a result nobody collected in QUIET_S, or a poll after a longer gap."""
     now = time.time()
     tid = str(uuid.uuid4())
     with _lock:
         for k in [k for k, t in _tasks.items() if t["status"] != "working" and now - t["updated"] > KEEP_S]:
             del _tasks[k]
-        _tasks[tid] = t = {"grant": grant_id, "status": "working", "created": now, "updated": now, "result": None, "stop": stop}
+        _tasks[tid] = t = {"grant": grant_id, "status": "working", "created": now, "updated": now, "result": None, "stop": stop,
+                             "polled": now, "collected": threading.Event(), "log": log or (lambda s: None)}
 
     def go():
         try:
@@ -85,6 +88,8 @@ def start(grant_id, run, stop=None):
             if t["status"] != "working": return
             t["result"] = {"content": [{"type": "text", "text": str(text)}], **({"isError": True} if err else {})}
             t["status"], t["updated"] = "completed", time.time()
+        if not t["collected"].wait(QUIET_S):
+            t["log"](f"task {tid[:8]}: result not collected after {QUIET_S} s (last poll {time.time() - t['polled']:.0f} s ago)")
     threading.Thread(target=go, daemon=True).start()
     return _view(tid, t)
 
@@ -100,9 +105,14 @@ def get(grant_id, tid):
                     "ttlMs": KEEP_S * 1000, "pollIntervalMs": POLL_MS,
                     "result": {"resultType": "complete", "content": [{"type": "text", "text":
                                "RESTARTED: Switchboard restarted while you waited. Call next_events again."}]}}
+        now = time.time()
+        gap, t["polled"] = now - t["polled"], now
         v = _view(tid, t)
-        if t["status"] == "completed": v["result"] = {"resultType": "complete", **t["result"]}
-        return v
+        if t["status"] == "completed":
+            v["result"] = {"resultType": "complete", **t["result"]}
+            t["collected"].set()
+    if gap > QUIET_S: t["log"](f"task {tid[:8]}: polled again after {gap:.0f} s ({v['status']})")
+    return v
 
 
 def cancel(grant_id, tid):
