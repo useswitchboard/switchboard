@@ -153,6 +153,10 @@ class OAuth:
             for g in grants.values():
                 if not g.get("app") and bot_app((g.get("bots") or [None])[0]):
                     g["app"] = bot_app(g["bots"][0]); fixed = True
+            # Everyone who ever created a bot through us, kept when they delete it (forget_bot drops its creator), so a
+            # second bot isn't counted as a new owner's first. Seeded once from the creators on record when it began.
+            if "owners" not in d and os.path.exists(self.file):
+                d["owners"] = sorted(set(d.get("creators", {}).values())); fixed = True
             if made or fixed: self._save(d)
 
     def _bots(self, d, t):
@@ -293,11 +297,19 @@ class OAuth:
     def _manager_update(self, u):
         if "managed_bot" in u:   # a bot was created through us, or its token or its owner changed: it doesn't say which
             mb = u["managed_bot"]; bot, user = mb.get("bot") or {}, mb.get("user") or {}
+            bid, uid = str(bot.get("id")), str(user.get("id"))
+            created = bid not in self.bots_fn()   # a bot we run, with no creator on record, is a change, not a new bot
             with _lock:   # remember who owns it (for the first login); the app compares with who did before
-                d = self._load(); before = d["creators"].get(str(bot.get("id")))
-                d["creators"][str(bot.get("id"))] = str(user.get("id")); self._save(d)
+                d = self._load(); before = d["creators"].get(bid)
+                d["creators"][bid] = uid
+                created = created and before is None
+                owners = d.setdefault("owners", [])
+                first = created and uid not in owners
+                if first: owners.append(uid)
+                self._save(d)
             if before is None: self.step(user.get("id"), "bot created", bot.get("id"))
-            if self.on_new_bot: self.on_new_bot(str(bot.get("id")), str(user.get("id")), bot.get("username"), before)
+            if created: analytics.bot_created(uid, bid, first, sum(1 for c in d["creators"].values() if c == uid))
+            if self.on_new_bot: self.on_new_bot(bid, uid, bot.get("username"), before)
             return
         if "callback_query" in u:
             cq = u["callback_query"]; data = cq.get("data") or ""; uid = str(cq["from"]["id"])
