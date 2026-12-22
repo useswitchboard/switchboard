@@ -76,20 +76,15 @@ class TestBotCreated(unittest.TestCase):
     def setUp(self):
         from server.account import oauth
         self.oauth, self.an = oauth, oauth.analytics   # the analytics copy oauth uses
-        self.saved_env = os.environ.get("SB_ANALYTICS_EXCLUDE")
-        os.environ["SB_ANALYTICS_DRY_RUN"] = "1"; os.environ.pop("SB_ANALYTICS_EXCLUDE", None)
+        os.environ["SB_ANALYTICS_DRY_RUN"] = "1"
         self.saved_token, self.an.TOKEN = self.an.TOKEN, "phc_test"; self.an.flush(); self.an.sent = []
         self.dir = tempfile.mkdtemp(); self.running = {}
-        self.steps = []
 
     def tearDown(self):
         self.an.TOKEN, self.an.sent = self.saved_token, None
-        if self.saved_env is None: os.environ.pop("SB_ANALYTICS_EXCLUDE", None)
-        else: os.environ["SB_ANALYTICS_EXCLUDE"] = self.saved_env
 
     def auth(self):
         a = self.oauth.OAuth(self.dir, "https://cloud.test", lambda: dict(self.running), lambda *x: None)
-        a.step = lambda uid, what, bot=None: (self.steps.append((str(uid), what)), self.an.onboard_step(uid, what, bot))
         return a
 
     def create(self, a, user, bot):
@@ -117,15 +112,6 @@ class TestBotCreated(unittest.TestCase):
         self.create(a, 70, 4001); self.create(a, 70, 4001); self.create(a, 80, 4001)
         self.running["4002"] = object(); self.create(a, 90, 4002)   # running, no creator on record (from before creators)
         self.assertEqual(self.events(), [("sb_owner_new", "tg:70", "4001", None)])
-
-    def test_excluded_ids_send_neither_but_keep_their_steps(self):
-        os.environ["SB_ANALYTICS_EXCLUDE"] = " 70 , 71"
-        a = self.auth()
-        self.create(a, 70, 4001); self.create(a, 70, 4002); self.create(a, 72, 4003)
-        self.assertEqual(self.events(), [("sb_owner_new", "tg:72", "4003", None)])
-        self.an.flush()
-        steps = [e["distinct_id"] for e in self.an.sent if e["event"] == "sb_onboard_step"]
-        self.assertEqual(steps, ["tg:70", "tg:70", "tg:72"])
 
     def test_owners_are_seeded_from_the_creators_on_record(self):
         with open(os.path.join(self.dir, "oauth.json"), "w") as f:

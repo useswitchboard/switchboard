@@ -14,9 +14,7 @@ What is sent, and only this:
                        The bot_id. PostHog alerts on it.
 * sb_bot_added         someone who already created a bot created another: the bot_id, and how many bots they now
                        created (bots). Counted, not alerted. Exactly one of the two per bot created; picking or
-                       confirming an existing bot sends neither. Neither is sent for the Telegram ids in
-                       SB_ANALYTICS_EXCLUDE (comma-separated: the owner's own and test accounts), whose onboarding
-                       steps are still sent.
+                       confirming an existing bot sends neither. Test accounts are filtered out in PostHog.
 * sb_bot_onboarded     a new bot started.
 * sb_message           a message reached a bot: delivered to the agent, or skipped (a group message that didn't
                        address the bot). Chat type, whether the sender is the bot's owner, the agent platform.
@@ -196,16 +194,9 @@ def onboard_step(uid, what, bot=None):
     capture("sb_onboard_step", person(uid), props)
 
 
-def excluded(uid):
-    """Whether this Telegram id is in SB_ANALYTICS_EXCLUDE (the owner's own and test accounts)."""
-    ids = {x.strip() for x in os.environ.get("SB_ANALYTICS_EXCLUDE", "").split(",")}
-    return str(uid) in ids - {""}
-
-
 def bot_created(uid, bot, first, bots):
     """A bot created through the manager bot: sb_owner_new if it's their first ever, else sb_bot_added with how many
-    they created. Neither for an excluded id."""
-    if excluded(uid): return
+    they created."""
     if first: capture("sb_owner_new", person(uid), {"bot_id": str(bot)})
     else: capture("sb_bot_added", person(uid), {"bot_id": str(bot), "bots": bots})
 
