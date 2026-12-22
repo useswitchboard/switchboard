@@ -31,25 +31,27 @@ An agent must notice a message without a person prompting it. There are three wa
 | | How it works | Who uses it | Model calls while idle |
 |---|---|---|---|
 | **1. Push** | Switchboard calls the agent when a message arrives: an MCP event, or a POST to the agent's webhook. | MCP events: ChatGPT Work chats, Dots. Webhook: Grok Bot. | None |
-| **2. MCP tasks** | `next_events` returns a task at once and the agent's turn ends. The agent's client polls the task, and wakes the agent when it completes. | Claude Duet | 2 per renewal |
-| **3. Long polling** | The agent holds a `next_events` call open, and calls again when it ends. | Claude Code (270 s calls), Codex (90 s at most) | 1 per call |
+| **2. MCP tasks** | `next_events` returns a task at once and the agent's turn ends. The agent's client polls the task, and wakes the agent when it completes. | Claude Duet | 2 or 3 per renewal |
+| **3. Long polling** | The agent holds a `next_events` call open, and calls again when it ends. | Claude Code (270 s calls), Codex (90 s at most) | 1 per call, or 2 or 3 when the call runs over 120 s in Claude Code |
 
 Muse polls too, but outside the model: a hook on its computer asks the bell, and wakes a worker only when there are messages.
 
-**Tasks or long polling?** Tasks leave the agent free to talk while it waits, aren't cut by a tool timeout, and recover from a server restart. What they cost depends on how long each task may wait, and that depends on who polls it:
+**Tasks or long polling?** For the same wait, both cost about the same. Tasks aren't cut by a tool timeout, recover from a server restart, and leave the session free from the first second. A long poll blocks it: Claude Code moves a call to the background only after 120 s, and until then what the person types waits. Typed 20 s into a wait, a question was answered after 105 s with a long poll, and after 1.3 s with a task.
+
+How long a task may wait depends on who polls it:
 
 - **Claude Code on a person's computer** polls a task itself, every second, however long the task has run (measured to 12 minutes).
 - **In Anthropic's cloud** (Claude Duet, claude.ai/code) a poller does it: every ~1.3 s for about the first minute, then every ~10 s, then every ~30 s after ten minutes. A longer task is cheaper but notices a message later.
 
 Measured on December 22 with Claude Code 2.1.354 (Sonnet, a ~40k-token context) against this server and a fake Telegram, 12 idle minutes and 8 messages for each row:
 
-| Wait | Model calls per idle hour | Idle cost per hour, in input tokens* | Message to reply on a computer | Extra delay in the cloud** |
-|---|---|---|---|---|
-| Long poll, 270 s | 13 | 66k | 5.8 s | none |
-| Long poll, 50 s (the cloud's default 60 s timeout) | 70 | 322k | 5.7 s | none |
-| Task, 55 s | 132 | 648k | 5.8 s | 0.7 s on average, 1.3 s at most |
-| Task, 270 s | 33 | 147k | 6.3 s | 4 s on average, 10 s at most |
-| Task, 25 min | about 5 (estimated) | about 27k (estimated) | 5.8 s | 11 s on average, 30 s at most |
+| Wait | Model calls per idle hour | Idle cost per hour, in input tokens* | Message to reply on a computer | Extra delay in the cloud** | Session blocked while it waits |
+|---|---|---|---|---|---|
+| Long poll, 270 s | 33 | 156k | 5.8 s | none | first 120 s of each call |
+| Long poll, 50 s (the cloud's default 60 s timeout) | 70 | 322k | 5.7 s | none | always |
+| Task, 55 s | 132 | 648k | 5.8 s | 0.7 s on average, 1.3 s at most | no |
+| Task, 270 s | 33 | 148k | 6.3 s | 4 s on average, 10 s at most | no |
+| Task, 25 min | about 5 (estimated) | about 27k (estimated) | 5.8 s | 11 s on average, 30 s at most | no |
 
 About 4.4 s of each reply is the relay waiting for the sender to finish (`RELAY_BATCH_SECS`).
 
