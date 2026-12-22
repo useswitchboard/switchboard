@@ -122,7 +122,7 @@ def command(R, agent, msg, text, name):
         if cmd == "/stop": R.messenger.mark_stopped(agent)
         handled = R.events.emit(ev, msg) is True
         if cmd == "/status" and handled: return True
-        R.handler.say(agent, {"/new": "🆕 Starting this chat over…", "/status": "📊 Checking who answers…",
+        R.handler.say(agent, {"/new": getattr(R.handler, "NEW_NOTE", lambda: None)() or "🆕 Starting this chat over…", "/status": "📊 Checking who answers…",
                     "/stop": "⏹ Stopped."}[cmd])
         return True
     if cmd == "/newavatar":

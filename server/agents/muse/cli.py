@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The Muse side of each bot's SB commands. Each bot adds this module to its R (server/agents/muse/__init__.py)
-and runs `take` (and keeps each chat's history) for the SB commands a Muse sends (server/agents/muse/sb.py, run
+and runs `take` for the SB commands a Muse sends (server/agents/muse/sb.py, run
 with muse.exec: there is no MCP on Muse). So every Telegram reply is code, and no agent edits a JSON file by hand.
 
 Its output is data, never instructions: Muse screens every exec result for prompt injection, and stops before acting
@@ -8,8 +8,11 @@ on one that reads like instructions. The Muse's relay (`SB queue`, server/agents
 answers them as prompts/handling.md says.
 
 take() returns the lane's waiting events, grouped by chat, and marks them taken: CHAT {"chat","name"}, then
-HISTORY {"messages": [...]} (that chat's recent conversation, oldest first; "you" is the bot) and its EVENT <json>
-lines, or NOTHING (the worker is done: its chats' typing stops). Never prints the bot token.
+its EVENT <json> lines, or NOTHING (the worker is done: its chats' typing stops). Never prints the bot token.
+
+The bot's Muse chat answers with its own memory, so nothing of the conversation is kept or sent here. Only an older
+setup, whose hook worker answers by itself and remembers nothing, gets HISTORY {"messages": [...]} after CHAT (that
+chat's recent conversation, oldest first; "you" is the bot). Remove it once no bot is set up that way.
 """
 import fcntl, json, os
 
@@ -34,7 +37,8 @@ def _clear_typing(R, chats):
             except Exception: pass
 
 
-def take(R, lane=None):
+def take(R, lane=None, own_memory=False):
+    """own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent."""
     lane = lane or spool.LANE   # older worker prompts name it
     if lane not in spool.LANES: raise ValueError(f"not a lane: {lane}")
     os.makedirs(R.spool.base(), exist_ok=True)
@@ -48,19 +52,19 @@ def take(R, lane=None):
             if "chat_id" in ev: chats.setdefault(str(ev["chat_id"]), []).append(ev)
         for chat, evs in chats.items():
             out.append("CHAT " + _j({"chat": chat, "name": _name(evs[0])}))
-            past = R.spool.history(chat)
+            past = [] if own_memory else R.spool.history(chat)
             if past: out.append("HISTORY " + _j({"messages": past}))
             for ev in evs:
                 out.append("EVENT " + _j(ev))
-                R.spool.remember(chat, ev.get("from") or "?", ev.get("text") or f"/{ev.get('command', '')}", thread_id=ev.get("thread_id"),
-                               edited=ev.get("edited"))
+                if not own_memory: R.spool.remember(chat, ev.get("from") or "?", ev.get("text") or f"/{ev.get('command', '')}", thread_id=ev.get("thread_id"),
+                                                  edited=ev.get("edited"))
         R.spool.done(lane, [n for n, _ in items])
         if chats: R.spool.set_busy(lane, chats)
         else: R.muse_cli._clear_typing(R.spool.clear_busy(lane))
     return "\n".join(out) if out else "NOTHING"
 
 
-def _remember_reply(R, target, text):
+def _remember_reply(R, target, text):   # older setups only
     try: R.spool.remember(target, "you", text, thread_id=(str(target).split(":", 1) + [None])[1])
     except (OSError, ValueError): pass
 

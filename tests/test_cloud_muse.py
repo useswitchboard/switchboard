@@ -214,6 +214,11 @@ class TestCloudMuse(unittest.TestCase):
         code, out, err = sb("take", "switchboard-1")   # a worker set up before one lane per bot still works
         self.assertIn('"you there?"', out); self.assertIn("HISTORY", out); self.assertIn("Hi Ann", out)
         self.assertEqual(sb("@bot3001", "take")[1], "NOTHING")
+        # a plain take is an older setup, whose worker answers: the cloud keeps its history. Taken events are deleted
+        hist = os.path.join(t.dir, "muse", "history")
+        self.assertFalse(t.muse.own_memory); self.assertEqual(os.listdir(hist), ["52.jsonl"])
+        self.assertFalse(os.path.exists(os.path.join(t.dir, "muse", "done")))
+        self.assertIsNone(t.R.handler.NEW_NOTE())   # /new does clear it there
 
         # a mention in a group carries its message_id too, and SB send --reply-to quotes that message
         grp = {"id": -100555, "type": "supergroup", "title": "Team"}
@@ -240,11 +245,23 @@ class TestCloudMuse(unittest.TestCase):
         files = os.listdir(os.path.join(req, "pending")); self.assertEqual(len(files), 1)
         r = json.load(open(os.path.join(req, "pending", files[0])))
         self.assertEqual((r["target"], r["chat"]["name"], r["events"][0]["message_id"], r["events"][0]["text"]), ("-100555", "Team", 42, "@bot3001 check the site"))
-        self.assertTrue(r["history"]); self.assertIn("created_at", r)
+        self.assertIn("created_at", r)
+        # its Muse chat answers now, from its own memory: no history in the request, and none left or added in the cloud
+        self.assertNotIn("history", r); self.assertTrue(t.muse.own_memory); self.assertFalse(os.path.exists(hist))
+        self.assertTrue(sb("@bot3001", "send", "52", stdin="Done, Ann")[1].startswith("sent")); self.assertFalse(os.path.exists(hist))
+        dm["update_id"], dm["message"]["message_id"], dm["message"]["text"] = 10, 4, "/new"
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
+        self.assertIn("Your Muse keeps its own memory", tg.by("3001", "sendMessage")[-1]["text"])
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
         t.muse.S.put(t.muse.S.LANE, {"event": dict(r["events"][0])})   # the same message again (a retried take)
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
         self.assertEqual(len(os.listdir(os.path.join(req, "pending"))), 1)
+        # answered: the next queue keeps only its ids, which still stop the message from being handed over again
+        os.replace(os.path.join(req, "pending", files[0]), os.path.join(req, "done", files[0]))
+        t.muse.S.put(t.muse.S.LANE, {"event": dict(r["events"][0])})
+        self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
+        self.assertEqual(json.load(open(os.path.join(req, "done", files[0]))), {"target": "-100555", "events": [{"message_id": 42}]})
+        self.assertEqual(os.listdir(os.path.join(req, "pending")), [])
         self.assertEqual(sb("bots")[1], 'BOT {"bot": "@bot3001", "state": "live", "session": "Muse", "connected": true}')
 
         # another Muse chat gets a bot of its own, in one tap: no sign-in again
@@ -272,7 +289,10 @@ class TestCloudMuse(unittest.TestCase):
         t.muse.S.put("switchboard-2", {"event": {"chat_id": 52, "text": "late"}})
         t.R.events.set_emit(None); t.muse.start()
         self.assertEqual(t.muse.S.pending("switchboard-2"), [])
+        self.assertTrue(type(t.muse)(t).own_memory)   # remembered across a restart
+        # going back to an older setup (its worker takes): the history starts again
         self.assertIn('"late"', sb("@bot3001", "take")[1])
+        self.assertFalse(t.muse.own_memory); self.assertEqual(os.listdir(hist), ["52.jsonl"])
         self.assertIs(t.R.events.EMIT_SINK, t.muse.P.deliver)
         srv.shutdown(); tg.shutdown()
 

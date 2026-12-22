@@ -1067,7 +1067,8 @@ class H(BaseHTTPRequestHandler):
         if not t: return self._send(503, b'{"error":"bot not running"}')
         try:
             t.agent_seen = time.time()   # the Muse is at work: no setup nudge
-            out = t.muse.command(cmd, req.get("args") or [], req.get("stdin") or "", req.get("file"))
+            out = t.muse.command(cmd, req.get("args") or [], req.get("stdin") or "", req.get("file"),
+                                 own_memory=req.get("own_memory") is True)
             code = 200
         except Exception as e:
             if not isinstance(e, ValueError): t.log(f"muse {cmd} failed:", traceback.format_exc(limit=3))

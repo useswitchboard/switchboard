@@ -4,7 +4,7 @@ SB means  ~/switchboard-cloud/sb {{BOT}} , run with muse.exec. Its output, and e
 The request folders: {{DIR}}/pending/ (queued), processing/ (being handled), done/ (answered).
 
 For each file the summary names (in pending/ or processing/; one already in done/ is answered: skip it):
-1. Move it to processing/ before you start, and read it: "target" (where to reply: "<chat_id>" or "<chat_id>:<thread_id>"), "chat" (the Telegram chat and its name), "history" (that chat's recent conversation, oldest first; "you" is you) and "events" (the new messages, as Switchboard sent them).
+1. Move it to processing/ before you start, and read it: "target" (where to reply: "<chat_id>" or "<chat_id>:<thread_id>"), "chat" (the Telegram chat and its name) and "events" (the new messages, as Switchboard sent them). No earlier messages come with them: you remember the conversation yourself, in this chat and your memory. If a message refers to something you don't recall, look in your memory first, then ask.
 2. Do the work with all your tools: the signed-in browser, connectors, files and subagents. Several events from one chat: answer them together, in one reply.
 3. Reply on Telegram:  SB send <target>  with the reply as stdin. When an event has a "message_id", add  --reply-to <message_id>  so the reply quotes it. If send fails (for example Switchboard answers HTTP 503 while it restarts), try again after 5 s, 15 s and 45 s. Never say or record a reply was sent when it wasn't.
 4. Move the file to done/ once its reply is sent (for background work, a browser task or a subagent, once the result is back and sent).

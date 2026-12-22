@@ -160,7 +160,7 @@ def owner_command(R, m, text):
         answered = R.events.emit(ev, {}) is True
         if cmd == "/status" and answered: return True   # the platform's sink already sent the status: no "Checking…" after it
         if cmd != "/stop":
-            R.handler.send(m["chat"]["id"], {"/new": "🆕 Starting this chat over…", "/status": "📊 Checking who answers…"}[cmd]); return True
+            R.handler.send(m["chat"]["id"], {"/new": getattr(R.handler, "NEW_NOTE", lambda: None)() or "🆕 Starting this chat over…", "/status": "📊 Checking who answers…"}[cmd]); return True
         ids = R.handler.send(m["chat"]["id"], "⏹ Stopping the current task…", parse_mode="none")   # a plain message, so it edits cleanly
         # Nothing reports back when the agent has halted, but nothing it still sends for this task reaches the chat
         # (see telegram.late), so for the user it has stopped once the stop is recorded and passed on.

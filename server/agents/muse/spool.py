@@ -7,22 +7,21 @@ One bot is one agent: the bot has one lane (LANE), watched by one relay hook, fo
 A new Telegram chat needs no agent to set it up:
 
     <state dir>/muse/q/<lane>/<ns time>.json       one event: {"event": {...}}
-    <state dir>/muse/done/<lane>/                  the last events taken (kept for debugging, capped)
     <state dir>/muse/busy/<lane>                   a worker is answering this lane: the hook doesn't start another
                                                    (stale after BUSY_TTL, so a worker that died is replaced)
     <state dir>/muse/active/<lane>                 the chats that worker took (their typing stops when it's done)
-    <state dir>/muse/history/<chat>.jsonl          the chat's recent messages and the bot's replies: the workers have no
-                                                   chat history of their own, so `take` hands them this
+    <state dir>/muse/history/<chat>.jsonl          older setups only, whose workers answer and have no memory of the
+                                                   chat: its recent messages and the bot's replies, for `take`. A bot
+                                                   its Muse chat answers has none: the Muse remembers by itself
 
 The sink writes events; `take` (cli.py) reads and moves them; the hooks' bell (server/agents/muse/__init__.py) only looks.
 Nothing here talks to Telegram.
 """
-import json, os, re, time
+import json, os, re, shutil, time
 
 LANE = "switchboard-1"   # the bot's one lane (its hook's bell asks about it). Setups before one lane per bot had
 LANES = [LANE]           # switchboard-2 and -3 too: their hooks now hear "no such lane", and old events move here
-KEEP_DONE = 50
-KEEP_HISTORY = 40          # entries kept per chat
+KEEP_HISTORY = 40          # entries kept per chat (older setups)
 SHOW_HISTORY = 20          # entries `take` shows
 SHOW_CHARS = 8000          # and at most this much text
 BUSY_TTL = 180             # seconds
@@ -104,14 +103,15 @@ def pending(R, queue):
 
 
 def done(R, queue, names):
-    """Move taken files to done/<queue>/, keeping only the last KEEP_DONE."""
-    src, dst = R.spool.base("q", _check(queue)), R.spool.base("done", queue); os.makedirs(dst, exist_ok=True)
+    """Delete taken files: the Muse has them now."""
     for n in names:
-        try: os.replace(os.path.join(src, n), os.path.join(dst, n))
+        try: os.remove(R.spool.base("q", _check(queue), n))
         except FileNotFoundError: pass
-    for n in sorted(os.listdir(dst))[:-KEEP_DONE]:
-        try: os.remove(os.path.join(dst, n))
-        except OSError: pass
+
+
+def drop_taken(R):
+    """Delete the copies of taken events that were kept for debugging before."""
+    shutil.rmtree(R.spool.base("done"), ignore_errors=True)
 
 
 def drop_chat(R, chat):
@@ -189,3 +189,8 @@ def history(R, chat):
 def forget_history(R, chat):
     try: os.remove(R.spool._history_path(chat))
     except FileNotFoundError: pass
+
+
+def forget_all_history(R):
+    """Every chat's history: the bot's Muse chat answers now, and remembers by itself."""
+    shutil.rmtree(R.spool.base("history"), ignore_errors=True)

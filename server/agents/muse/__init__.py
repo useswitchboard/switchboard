@@ -3,7 +3,7 @@
 The cloud holds the bot (server/bot.py, and each app's side: server/apps/telegram/bot.py, server/apps/whatsapp/bot.py). Each tenant's event sink is
 server/agents/muse/sink.py (R.muse_sink), which writes each event to its chat's lane (server/agents/muse/spool.py,
 kept in the tenant's state dir). A Muse hook (bash, every 5 s) wakes a worker that runs `SB queue` (take, then a
-request file per chat on the Muse) and wakes the bot's Muse chat with its summary; that chat answers with `SB send`; cli.py's take, the per-chat HISTORY, /status, /new and /stop come from those modules.
+request file per chat on the Muse) and wakes the bot's Muse chat with its summary; that chat answers with `SB send`; cli.py's take, /status, /new and /stop come from those modules.
 
 How a Muse reaches the cloud:
 * A Muse can't be woken from outside, and its hooks get no credentials. So each hook asks a bell URL,
@@ -16,7 +16,11 @@ How a Muse reaches the cloud:
   which the cloud serves at /muse/sb (the Muse saves it as ~/switchboard-cloud/sb).
 * Files travel in the request and response bodies (base64), as the Muse and the cloud share no disk.
 
-State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell", "on", "hooks_at"}; the spool under muse/.
+The Muse chat that answers is the owner's own Muse, with its memory: the cloud keeps no conversation for it. `SB queue`
+says so ("own_memory" in its request). A bot whose take doesn't say it is an older setup, where the hook's worker
+answers and remembers nothing, so the cloud still keeps and sends each chat's recent history for that bot.
+
+State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell", "on", "hooks_at", "own_memory"}; the spool under muse/.
 """
 import base64, json, os, re, secrets, shutil, tempfile, time
 
@@ -25,6 +29,7 @@ from server.storage import persist
 from server.agents.muse import cli, sink, spool
 
 MUSE_FILE = "muse.json"
+NEW_NOTE = "🆕 I dropped the messages still waiting here. Your Muse keeps its own memory, so it may still remember this chat."
 STILL_WAITING = 300   # wake again when events have waited this long since the last wake
 MAX_UPLOAD = 20 * 1024 * 1024
 # Commands whose change a restart must not lose (setup done, a chat dropped, the bot's name and picture): saved to the
@@ -43,6 +48,8 @@ class Muse:
         self.C = self.R.add("muse_cli", cli)
         self.woke = {}   # lane -> (newest event file it woke for, when)
         st = self._state(); self.on, self.bell = bool(st.get("on")), st.get("bell")   # read on every hook poll: kept here
+        self.own_memory = bool(st.get("own_memory"))   # its Muse chat answers: no history is kept
+        self.R.handler.NEW_NOTE = lambda: NEW_NOTE if self.active() and self.own_memory else None   # the answer to /new
 
     # ------------------------------------------------------------ state
     def _state(self):
@@ -60,7 +67,18 @@ class Muse:
         if not self.active(): return
         moved = self.S.merge_old_lanes()
         if moved: self.t.log(f"muse: {moved} waiting events moved to the bot's one lane")
+        self.S.drop_taken()
         self.R.events.set_emit(self.P.deliver)
+
+    def set_own_memory(self, own):
+        """Who answers this bot, as its take says: its Muse chat (own), or an older setup's worker. When its Muse chat
+        takes over, the history kept for the worker is deleted, here and in the saved copy."""
+        if own == self.own_memory: return
+        with self.R.state.editing(MUSE_FILE) as m: m["own_memory"] = own
+        self.own_memory = own
+        if own: self.S.forget_all_history()
+        self.t.log("muse: its Muse chat answers, no history kept" if own else "muse: an older setup's worker answers, history kept")
+        persist.save_now(f"bot:{self.t.id}")
 
     def activate(self):
         with self.R.state.editing(MUSE_FILE) as m:
@@ -105,8 +123,9 @@ class Muse:
     def _download(path):
         return {"file": {"name": os.path.basename(path), "data": base64.b64encode(open(path, "rb").read()).decode()}}
 
-    def command(self, cmd, args, stdin="", upload=None):
+    def command(self, cmd, args, stdin="", upload=None, own_memory=False):
         """One SB command, run here. Returns {"out": text}, or {"file": {...}} for fetch-*, or {"bell", "lanes"}."""
+        if cmd == "take": self.set_own_memory(bool(own_memory))
         out = self._command(cmd, args, stdin, upload)
         if cmd in SAVE_NOW: persist.save_now(f"bot:{self.t.id}")
         return out
@@ -114,7 +133,7 @@ class Muse:
     def _command(self, cmd, args, stdin="", upload=None):
         C, S, s, R = self.C, self.S, self.t.rs, self.R
         args = [str(a) for a in (args or [])]; stdin = stdin or ""; n = len(args)
-        if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None)}
+        if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None, own_memory=self.own_memory)}
         if cmd == "hooks":
             with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())
             told = bool(self.t.became_ready())   # the bot already told its creator it's ready: no "/start" to ask for
@@ -135,7 +154,7 @@ class Muse:
                 if i + 1 >= len(args): raise ValueError("--reply-to needs a message id")
                 reply = args[i + 1]; del args[i:i + 2]
             r = s.t_send(args[0], stdin, reply_to_message_id=reply)
-            if r.startswith("sent"): C._remember_reply(args[0], stdin)
+            if r.startswith("sent") and not self.own_memory: C._remember_reply(args[0], stdin)
             return {"out": r}
         if cmd == "progress" and n == 1: return {"out": s.t_progress(args[0], stdin)}
         if cmd == "claim" and n in (1, 2): return {"out": s.t_claim(args[0], args[1] if n == 2 else None)}
@@ -151,7 +170,7 @@ class Muse:
                 if cmd == "send-file" and n in (1, 2):
                     caption = args[1] if n == 2 else None
                     r = s.t_send_file(args[0], path, caption)
-                    if r.startswith("sent"): C._remember_reply(args[0], f"[file {os.path.basename(path)}] {caption or ''}".strip())
+                    if r.startswith("sent") and not self.own_memory: C._remember_reply(args[0], f"[file {os.path.basename(path)}] {caption or ''}".strip())
                     return {"out": r}
             finally:
                 shutil.rmtree(os.path.dirname(path), ignore_errors=True)
