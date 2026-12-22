@@ -291,7 +291,7 @@
         atBot = true; webHints(false); webLater(8000);
         document.querySelectorAll('[data-tg-q]').forEach(function (q) { q.textContent = 'Creating the bot didn\'t work?'; });
         document.querySelectorAll('[data-tg-again]').forEach(function (a) { a.hidden = true; });   // Telegram got there: Web A is what's left
-        document.querySelectorAll('[data-tg-webl]').forEach(function (a) { a.textContent = 'Use Telegram Web'; });
+        document.querySelectorAll('[data-tg-webl]').forEach(function (a) { a.textContent = 'Open again'; });   // in Web A
       }
       if (j.status && j.status !== 'new') plugIn();   // they reached the bot (or found Telegram another way)
     } catch (e) { trackOnce('poll_failed'); }

@@ -1196,12 +1196,13 @@ class OAuth:
         # Telegram Desktop launched from closed (often on Windows) may open without the manager bot's chat, and the
         # second tap, with Telegram running, gets there. Then: the same sign-in straight in Telegram Web A (no app, or
         # Telegram Web K, which can't create bots). signin.js words it per stage: at the manager bot, only Web A is left.
-        def again(button):   # button: the page already shows an "Open Telegram again" button to point at
-            app = ('Tap <b>Open Telegram again</b>' if button else
-                   f'<a href="{html.escape(link)}" data-tg-app target="_blank" rel="noopener">Open Telegram again</a>')
-            return (f'<p class="hint" data-tg-web hidden><span data-tg-q>No Switchboard chat in Telegram?</span> '
-                    f'<span data-tg-again>{app}, or </span><a href="{html.escape(self.web_link(link))}" data-tg-webl '
-                    f'target="_blank" rel="noopener">use Telegram Web</a></p>') if self.manager_username else ""
+        # One line, so it stays short.
+        def again(button):   # button: the page already has its own "Open Telegram again" button for the app
+            app = "" if button else (f'<span data-tg-again><a href="{html.escape(link)}" data-tg-app target="_blank" '
+                                     f'rel="noopener">Open again</a> · </span>')
+            return (f'<p class="hint" data-tg-web hidden><span data-tg-q>Didn\'t work?</span> {app}<a href="'
+                    f'{html.escape(self.web_link(link))}" data-tg-webl target="_blank" rel="noopener">'
+                    f'{"Try Telegram Web" if button else "Telegram Web"}</a></p>') if self.manager_username else ""
         if not wa:   # Telegram alone: no button, Telegram in the scene opens it (signin.js)
             return again(False)
         tg_card = f"""
