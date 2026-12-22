@@ -1050,6 +1050,7 @@ class H(BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization")
         grant = AUTH.grant(auth)
         if not grant or AUTH.platform(auth) != "muse":
+            AUTH.muse_refused(auth, cmd)
             return self._send(401, b'{"error":"NEEDS_LOGIN"}', extra={"WWW-Authenticate": AUTH.www_authenticate()})
         try: req = json.loads(body or b"{}")
         except ValueError: return self._send(400, b'{"error":"bad request"}')
@@ -1059,12 +1060,16 @@ class H(BaseHTTPRequestHandler):
                 if cmd == "bots": out = {"out": bots.list_bots(AUTH, grant, dict(BOTS), agent="Muse")}
                 else: out = {"out": bots.add_bot(AUTH, grant, dict(BOTS), lambda: None, request=args[0] if args else None)}
             except ValueError as e: out = {"error": str(e)}
+            self._muse_log(grant, cmd, out)
             return self._send(200, json.dumps(out).encode(), extra={"Cache-Control": "no-store"})
         bid = bots._find(req["bot"], grant["bots"], BOTS) if req.get("bot") else (grant["bots"] or [None])[0]
         if req.get("bot") and not bid:
+            self._muse_log(grant, cmd, {"error": "NOT_CONNECTED, a bot this sign-in doesn't have"})
             return self._send(200, json.dumps({"error": "NOT_CONNECTED " + json.dumps({"bot": str(req["bot"])})}).encode())
         t = BOTS.get(bid)
-        if not t: return self._send(503, b'{"error":"bot not running"}')
+        if not t:
+            log(f"[{bid or 'no bot'}] muse {cmd}: bot not running")
+            return self._send(503, b'{"error":"bot not running"}')
         try:
             t.agent_seen = time.time()   # the Muse is at work: no setup nudge
             out = t.muse.command(cmd, req.get("args") or [], req.get("stdin") or "", req.get("file"))
@@ -1074,6 +1079,19 @@ class H(BaseHTTPRequestHandler):
             out, code = {"error": t.describe(e)}, 200
         if cmd not in ("hooks",): t.log(f"muse {cmd}" + (f": {out.get('error')}" if "error" in out else ""))
         return self._send(code, t.redact(json.dumps(out)).encode(), extra={"Cache-Control": "no-store"})
+
+    def _muse_log(self, grant, cmd, out):
+        """A line for a command about the sign-in, not one bot (setup's first is `bots`), under the sign-in's first bot:
+        how many bots it was told of, or the answer's keyword. Never its text: it holds links."""
+        if "error" in out: said = out["error"]
+        elif cmd == "bots":
+            ls = [json.loads(ln[4:]) for ln in out["out"].splitlines() if ln.startswith("BOT ")]
+            on = [b for b in ls if b["connected"]]
+            said = f"{len(on)} connected, {sum(b['state'] == 'free' for b in on)} of them free; {len(ls) - len(on)} not connected"
+        else: said = out["out"].split(" ", 1)[0]
+        bid = (grant["bots"] or [None])[0]; t = BOTS.get(bid)
+        if t: t.log(f"muse {cmd}: {said}")
+        else: log(f"[{bid or 'no bot'}] muse {cmd}: {said}")
 
     def tool_call(self, tenant, mid, p, platform, who=None):
         """Answer as an SSE stream: comments keep a long call alive, then one result event."""
