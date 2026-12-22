@@ -26,15 +26,17 @@ The relay speaks to Telegram by default, or to WhatsApp agents ([docs/messaging-
 
 ## How agents wake
 
-An agent must notice a message without a person prompting it. There are three ways, best first. For a new platform, use the first one it supports.
+An agent must notice a message without a person prompting it. There are three ways, best first. For a new platform, use push if it supports it, and long polling if it doesn't: no agent uses tasks today (see below).
 
 | | How it works | Who uses it | Model calls while idle |
 |---|---|---|---|
 | **1. Push** | Switchboard calls the agent when a message arrives: an MCP event, or a POST to the agent's webhook. | MCP events: ChatGPT Work chats, Dots. Webhook: Grok Bot. | None |
-| **2. MCP tasks** | `next_events` returns a task at once and the agent's turn ends. The agent's client polls the task, and wakes the agent when it completes. | Claude Duet | 2 or 3 per renewal |
-| **3. Long polling** | The agent holds a `next_events` call open, and calls again when it ends. | Claude Code (270 s calls), Codex (90 s at most) | 1 per call, or 2 or 3 when the call runs over 120 s in Claude Code |
+| **2. MCP tasks** | `next_events` returns a task at once and the agent's turn ends. The agent's client polls the task, and wakes the agent when it completes. | None today | 2 or 3 per renewal |
+| **3. Long polling** | The agent holds a `next_events` call open, and calls again when it ends. | Claude Code (270 s calls), Codex (90 s at most), Claude Duet through its waker (a Claude Code session) | 1 per call, or 2 or 3 when the call runs over 120 s in Claude Code |
 
 Muse polls too, but outside the model: a hook on its computer asks the bell, and wakes a worker only when there are messages.
+
+**Why no agent uses tasks.** Claude Duet was tried on them without a waker (December 22, branch `duet-mcp-tasks`). It renewed 55 s tasks cleanly for about 1 h 37 min. Then its client called `next_events` without task support, and after three ordinary waits Duet stopped listening, with nothing to start it again. In an earlier run, a finished task was not collected for about 23 minutes. An agent on tasks needs a backup that starts it again.
 
 **Tasks or long polling?** For the same wait, both cost about the same. Tasks aren't cut by a tool timeout, recover from a server restart, and leave the session free from the first second. A long poll blocks it: Claude Code moves a call to the background only after 120 s, and until then what the person types waits. Typed 20 s into a wait, a question was answered after 105 s with a long poll, and after 1.3 s with a task.
 
