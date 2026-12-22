@@ -115,6 +115,9 @@ class TestCloudMuse(unittest.TestCase):
         self.assertTrue(prompt.rstrip().endswith("don't post here about Telegram messages, unless one needs me here."))
         self.assertIn("right away, without waiting for my reply, run  SB new-bot <request>", prompt)   # setup goes on after the tap by itself
         self.assertIn('If SB hooks said "told": true', prompt)
+        # setup again in a bot's own chat updates that bot: this comes before "every bot is live, so make a new one"
+        self.assertLess(prompt.index("this chat already runs one of them"), prompt.index('"state": "free": that\'s it'))
+        self.assertLess(prompt.index('"state": "free": that\'s it'), prompt.index("this chat gets a new bot"))
         # one job for all the Muse's bots keeps its computer on (hooks don't run while it's off), and the owner is told
         self.assertIn('"id": "switchboard-keep-awake"', prompt); self.assertIn('"every": "5m"', prompt)
         self.assertIn("Never make a second one", prompt); self.assertIn("pause “Switchboard: keep awake”", prompt)

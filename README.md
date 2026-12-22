@@ -160,7 +160,7 @@ In the Switchboard manager bot, `/mybots` lets you make a bot private, disconnec
 
 Muse's computer turns off when it's idle, and your bot can't hear messages then. Setup adds one small scheduled job, "Switchboard: keep awake", that keeps it on. All your Muse bots share it, and it uses a little of your Muse limit. You can pause it in Muse's scheduled tasks: your bot then answers only while Muse is already awake, for example when you have its app open.
 
-Set up your bot before this was added? Run the setup again in its Muse chat to get the job.
+Set up your bot before this was added? Paste the setup link again in the Muse chat that runs it: that updates the bot and adds the job.
 
 </details>
 

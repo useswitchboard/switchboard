@@ -30,6 +30,10 @@ Ask Muse to list its hooks, and remove any `switchboard*` hooks and the schedule
 
 In the owner's DM, ask about something you told Muse in its app. Pass: it answers. Another person's DM or a group doesn't get it.
 
+## Updating a bot
+
+In the S1 chat, paste the setup link again, without naming the bot. Pass: Muse sets the same bot up again. It offers no link for a new bot, there is still one hook and one `switchboard-keep-awake` job, and the bot keeps answering.
+
 ## S6. Second bot
 
 In another new Muse chat, paste the setup link. Pass: it doesn't take the first bot; it creates a new one with one tap, and adds that bot's hook. There is still one `switchboard-keep-awake` job. Each bot answers its own DM.
