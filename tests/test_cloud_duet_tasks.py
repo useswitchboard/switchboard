@@ -108,6 +108,25 @@ class TestDuetTasks(unittest.TestCase):
         # a waker still running from before retires
         self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))
 
+    def test_messages_nobody_collected_go_to_the_next_wait_once(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.tool(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        a = self.tool(tok, "next_events", {"bot": "@bot4001"})
+        self.dm(t, 1, "are you there?")
+        T._until(lambda: t._held_answer())   # taken, and the poller has gone quiet
+        from server.connector import tasks
+        old = dict(tasks._tasks); tasks._tasks.clear()   # a restart: the task is gone, the bot's state is not
+        self.assertTrue(self.text(self.rpc(tok, "tasks/get", {"taskId": a["taskId"]})["result"]).startswith("RESTARTED"))
+        b = self.tool(tok, "next_events", {"bot": "@bot4001"})
+        T._until(lambda: tasks._tasks[b["taskId"]]["status"] == "completed")
+        tasks._tasks.update(old)
+        got = [self.text(self.until_done(tok, x["taskId"])) for x in (b, a, b)]
+        self.assertIn("are you there?", got[0])
+        self.assertTrue(got[1].startswith("SUPERSEDED"), got[1])   # the first wait, collected late: never twice
+        self.assertEqual(got[2], got[0])   # the same task polled again keeps its answer
+        c = self.tool(tok, "next_events", {"bot": "@bot4001"})
+        self.assertEqual(self.text(self.until_done(tok, c["taskId"])), "NO ACTIONS")
+
     def test_a_quiet_poller_is_logged(self):
         from server.connector import tasks
         old, tasks.QUIET_S = tasks.QUIET_S, 0.3

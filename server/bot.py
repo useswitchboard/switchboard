@@ -78,6 +78,7 @@ DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots 
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
 WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
+WAIT_ENDS = ("SUPERSEDED", "MOVED", "ROUTER_NOT_SET_UP")   # a next_events result with no messages in it (NO ACTIONS too)
 DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
 # throttled background save, so a restart or deploy right after setup can't lose them.
@@ -577,13 +578,30 @@ class Bot:
 
     def next_events_task(self):
         """One next_events wait as an MCP task, in its own thread: the ANSWER block the moment messages arrive, or NO
-        ACTIONS after tasks.renew_s(). A newer wait (or tasks/cancel) ends it with SUPERSEDED, before it takes any."""
+        ACTIONS after tasks.renew_s(). A newer wait (or tasks/cancel) ends it with SUPERSEDED, before it takes any.
+        Messages stay held until Duet collects the result (collected): its poller can go quiet for a long time, and
+        a wait started meanwhile, or after a restart, gets them instead."""
         from server.connector import tasks
         self.agent_seen = time.time()
-        out = self._ours(self._next_events(lambda: None, tasks.renew_s()))
+        out = self._next_events(lambda: None, tasks.renew_s())
+        if out.split(None, 1)[0].rstrip(":") not in WAIT_ENDS and not out.startswith("NO ACTIONS"):
+            with self.inbox_lock, open(self._held_path(), "w") as f: f.write(out)
         self.log("next_events task: " + next((k for k in ("ANSWER", "NO ACTIONS", "SUPERSEDED", "MOVED", "ROUTER_NOT_SET_UP")
                                               if k in str(out)[:400]), "text"))
         return out
+
+    def collected(self, out):
+        """Duet collects a wait's result: held messages are now delivered. Returns what it gets: its messages, or
+        SUPERSEDED when another wait already delivered them."""
+        if out.split(None, 1)[0].rstrip(":") in WAIT_ENDS or out.startswith("NO ACTIONS"): return self._ours(out)
+        with self.inbox_lock:
+            try: held = open(self._held_path()).read()
+            except FileNotFoundError: held = None
+            if held == out:
+                os.remove(self._held_path())
+                return self._ours(out)
+        self.log("next_events task: collected late, its messages went to another wait")
+        return "SUPERSEDED: another next_events call already has these messages. End your turn."
 
     def stop_wait(self):
         """End the open next_events wait (it returns SUPERSEDED without taking messages)."""

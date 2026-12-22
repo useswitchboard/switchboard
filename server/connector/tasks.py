@@ -68,8 +68,10 @@ def _view(tid, t):
     return v
 
 
-def start(grant_id, run, stop=None, log=None):
+def start(grant_id, run, stop=None, log=None, collect=None):
     """A new task whose result is run()'s text (in a thread); stop() ends run() early (tasks/cancel). Returns its view.
+    collect: called with run()'s text when the client first collects it; returns the text it gets (so messages count as
+    delivered only then, and never twice).
     log: gets a line when the client goes quiet: a result nobody collected in QUIET_S, or a poll after a longer gap."""
     now = time.time()
     tid = str(uuid.uuid4())
@@ -77,7 +79,8 @@ def start(grant_id, run, stop=None, log=None):
         for k in [k for k, t in _tasks.items() if t["status"] != "working" and now - t["updated"] > KEEP_S]:
             del _tasks[k]
         _tasks[tid] = t = {"grant": grant_id, "status": "working", "created": now, "updated": now, "result": None, "stop": stop,
-                             "polled": now, "collected": threading.Event(), "log": log or (lambda s: None)}
+                             "polled": now, "collected": threading.Event(), "log": log or (lambda s: None),
+                             "collect": collect}
 
     def go():
         try:
@@ -109,6 +112,8 @@ def get(grant_id, tid):
         gap, t["polled"] = now - t["polled"], now
         v = _view(tid, t)
         if t["status"] == "completed":
+            if t["collect"] and not t["collected"].is_set() and not t["result"].get("isError"):
+                t["result"] = {"content": [{"type": "text", "text": t["collect"](t["result"]["content"][0]["text"])}]}
             v["result"] = {"resultType": "complete", **t["result"]}
             t["collected"].set()
     if gap > QUIET_S: t["log"](f"task {tid[:8]}: polled again after {gap:.0f} s ({v['status']})")

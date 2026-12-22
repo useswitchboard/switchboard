@@ -999,7 +999,10 @@ class H(BaseHTTPRequestHandler):
             if not t: return self._send(503, b'{"error":"no bot running"}')
             return ok({"tools": analytics.with_model_arg(t.tools(platform, agent_of(platform), bots.grant_app(AUTH, grant)))})
         if method == "tools/call": return self.call(grant, mid, p, platform, tasks_ok=tasks.offers_tasks(p))
-        if method == "tasks/get": return ok(tasks.get(grant["id"], str(p.get("taskId") or "")))
+        if method == "tasks/get":
+            v = tasks.get(grant["id"], str(p.get("taskId") or ""))
+            if "RESTARTED" in str(v.get("result"))[:120]: log(f"[account] task {str(p.get('taskId'))[:8]} polled after a restart, for user {grant['user']}")
+            return ok(v)
         if method == "tasks/cancel":
             v = tasks.cancel(grant["id"], str(p.get("taskId") or ""))
             return ok(v) if v else err(-32602, "unknown task")
@@ -1056,7 +1059,7 @@ class H(BaseHTTPRequestHandler):
             if len(SESSIONS) > 20000: SESSIONS.clear()   # only a hint (calls can name their bot): never let it grow
             SESSIONS[key] = bid
         if tasks_ok and name == "next_events" and tenant.duet():   # Claude Duet waits on its own: a task
-            view = tasks.start(grant["id"], tenant.next_events_task, tenant.stop_wait, tenant.log)
+            view = tasks.start(grant["id"], tenant.next_events_task, tenant.stop_wait, tenant.log, tenant.collected)
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"resultType": "task", **view, "_meta": {
                 "io.modelcontextprotocol/model-immediate-response": tenant.task_note()}}})
         return self.tool_call(tenant, mid, dict(p, arguments=args), platform, (grant["user"], bid))
