@@ -156,6 +156,15 @@ In the Switchboard manager bot, `/mybots` lets you make a bot private, disconnec
 ## Troubleshooting 🛠️
 
 <details>
+<summary><b>Why does my Muse have a job that runs every 5 minutes?</b></summary>
+
+Muse's computer turns off when it's idle, and your bot can't hear messages then. Setup adds one small scheduled job, "Switchboard: keep awake", that keeps it on. All your Muse bots share it, and it uses a little of your Muse limit. You can pause it in Muse's scheduled tasks: your bot then answers only while Muse is already awake, for example when you have its app open.
+
+Set up your bot before this was added? Run the setup again in its Muse chat to get the job.
+
+</details>
+
+<details>
 <summary><b>Muse says the setup page "didn't pass a safety check"</b></summary>
 
 Sometimes Muse won't follow the setup link, because it's a web page that tells an agent what to do. Saying you approve doesn't always change that.

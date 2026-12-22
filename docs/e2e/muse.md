@@ -15,13 +15,14 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with computer use on
 
 ## Clean state
 
-Ask Muse to list its hooks, and remove any `switchboard*` hooks from earlier runs (only within the cleanup the user authorized).
+Ask Muse to list its hooks, and remove any `switchboard*` hooks and the scheduled job `switchboard-keep-awake` from earlier runs (only within the cleanup the user authorized).
 
 ## S1. First setup
 
 1. In a new Muse chat, paste only the setup link.
 2. Approve Muse's checks as above. On the Connect card, the user signs in with Telegram and creates a new bot.
-3. Pass: Muse says it's running and names the bot, its hook `switchboard-<bot>` is enabled, and the bot says it's ready.
+3. Pass: Muse says it's running and names the bot, its hook `switchboard-<bot>` is enabled, the scheduled job `switchboard-keep-awake` runs every 5 minutes, Muse tells the user about that job, and the bot says it's ready.
+4. Close the Muse app for 20 minutes, then message the bot. Pass: it answers as fast as before, and the job posted nothing in Muse.
 
 ## S5
 
@@ -31,7 +32,7 @@ In the owner's DM, ask about something you told Muse in its app. Pass: it answer
 
 ## S6. Second bot
 
-In another new Muse chat, paste the setup link. Pass: it doesn't take the first bot; it creates a new one with one tap, and adds that bot's hook. Each bot answers its own DM.
+In another new Muse chat, paste the setup link. Pass: it doesn't take the first bot; it creates a new one with one tap, and adds that bot's hook. There is still one `switchboard-keep-awake` job. Each bot answers its own DM.
 
 ## S10. Moving the bot
 

@@ -107,6 +107,14 @@ sequenceDiagram
 
 Latency: the bell answers as soon as a message comes, then it takes two agent runs, the relay worker's and the Muse chat's, so even a simple reply takes tens of seconds. The Muse chat handles one request at a time across all chats of the bot; long work goes to background browser tasks or subagents. The relay's 👀 and the typing indicator cover the wait: typing goes on until the reply is sent.
 
+## Keeping the computer on
+
+Hooks run only while the Muse's computer is on, and they don't keep it on: an idle one was off for 10.5 of 10.8 hours, and messages waited until something woke it. Muse's scheduler can turn the computer on, so setup adds one scheduled job, `switchboard-keep-awake`, which runs a one-line command every 5 minutes. All the bots of a Muse share it.
+
+Why 5 minutes (measured 2026-12-22): the computer goes off about 100 s after a job starts, unless the next one is near. Jobs every 2, 3 and 5 minutes kept the hook asking with no gap over 12 s, also while Muse replaced the computer. Every 7 minutes left it off for 5 minutes of each 7, and every 10 for longer. 6 wasn't tested.
+
+Muse's scheduler has no kind that runs only a command, so each run starts a small agent and uses some of the owner's weekly limit. Every minute cost about 3-4% of a free limit a day; every 5 minutes is a fifth of the runs. Setup tells the owner about the job. Pausing it is safe: the bot then answers only while the computer is on for something else.
+
 ## After the computer is replaced
 
 Muse replaces its computer from time to time (often hourly). The home folder (`~/switchboard-cloud`, `~/hooks`) survives, but processes don't. Nothing needs restarting: the cloud keeps receiving, and hooks are part of Muse itself, so they keep asking the bell. Messages that arrive meanwhile wait in the spool.
@@ -131,6 +139,7 @@ sequenceDiagram
     M->>S: SB hooks
     S-->>M: HOOK {"hook", "script_path", "prompt_path"}
     M->>M: hooks.add (with its prompt), dry_run, enable
+    M->>M: cron.add switchboard-keep-awake, every 5 min (once per Muse)
 ```
 
 Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks once whether to follow a web page's instructions: say yes). That page is [server/connector/SETUP.md](../../connector/SETUP.md); its Muse line sends Muse to `/setup-muse.md`, which is [prompts/cloud_setup.md](prompts/cloud_setup.md). The Muse:
@@ -139,6 +148,7 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks
 2. Asks for the server's connection (`custom.switchboard-cloud` on the hosted server); the owner taps **Connect** and logs in with Telegram, which creates their bot. `SB bots` lists the account's bots: a bot no hook answers yet is this chat's; if every bot already has a hook (another Muse chat runs it), `SB new-bot` creates one more in one tap.
 3. Saves its own Muse picture and name in `~/switchboard-cloud/` and runs `SB identity`: the bot takes that name and picture (as it is, never fitted to a circle). `SB hooks` answers `NO_IDENTITY` until it has.
 4. Runs `SB @<bot> hooks`, which makes `~/switchboard-cloud/requests/<bot>/{pending,processing,done}/`, saves `HANDLING.md` there, writes the hook's script and prompt (filled in by the cloud), and prints `HOOK {"hook", "script_path", "prompt_path"}`. The Muse adds, dry-runs and enables the hook with the prompt at `prompt_path`. Then the bot says "🟢 I'm ready".
+5. Adds the scheduled job `switchboard-keep-awake`, or updates it if an earlier setup made it ([Keeping the computer on](#keeping-the-computer-on)), and tells the owner about it.
 
 The person who created the bot is its owner from the start: their first DM already reaches the Muse. Nobody else can use it in DMs.
 
