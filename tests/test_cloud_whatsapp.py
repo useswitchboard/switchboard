@@ -214,6 +214,21 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.assertTrue(wait(lambda: any(k == "tool" and d["name"] == "next_events" for b, k, d in fake_plugin.EVENTS)))
         self.assertNotIn(key, json.dumps([fake_plugin.INBOUND, fake_plugin.OUTBOUND, fake_plugin.EVENTS], default=str))
 
+    def test_duet_without_a_waker_says_so_and_shows_no_typing(self):
+        key = self.wa.agent(779, name="Ann"); self.connect(key); token = self.sign_in(key); t = self.app.BOTS["wa779"]
+        self.assertTrue(self.tool(token, "router_setup", session_id="duet", agent="duet").startswith("RUNNING "))
+        note = lambda: sum("tap Start on the waker card" in x for x in self.texts(key))
+        self.assertTrue(wait(note)); n = note(); t.away_told.clear()
+        typing = lambda: [b for b in self.wa.statuses(key)[seen:] if b.get("typing_indicator")]
+        time.sleep(0.5); seen = len(self.wa.statuses(key))
+        self.wa.say(key, "hello"); self.wa.say(key, "anyone?")
+        self.assertTrue(wait(lambda: len(self.wa.statuses(key)) >= seen + 2)); time.sleep(0.5)
+        self.assertEqual((note(), typing()), (n + 1, []))   # read, told once, and no typing
+        out = self.tool(token, "next_events", wait_s=5); self.assertIn("hello", out); self.assertIn("anyone?", out)
+        self.assertIn("NO_WAKER: ", self.tool(token, "next_events", wait_s=1))
+        self.tool(token, "wake_duet", project="chan_D"); self.assertTrue(self.said(key, "🟢 I'm ready"))   # the waker runs
+        t.away_told.clear(); self.wa.say(key, "and now?"); self.assertTrue(wait(typing)); self.assertEqual(note(), n + 1)
+
     def test_deleted_agents_are_forgotten(self):
         """A key WhatsApp keeps rejecting (its agent deleted) is dropped after the grace period, and its tenant, left with
         no key, is forgotten with all its data, like a deleted Telegram bot."""

@@ -19,9 +19,11 @@ Read [README.md](README.md) first. Runner: Codex or Claude, driving the Duet app
 
 1. In a new Duet channel, paste only the setup link.
 2. If Duet asks the user to search for "Switchboard Chat" in Settings > Plugins, the user connects it and picks Telegram or WhatsApp, then signs in as in [claude-code.md](claude-code.md) S1 step 5.
-3. Before the user taps it: the bot tells them to go back to the Claude Duet chat and tap Start on the waker card (not "I'm ready"); `/start` says the same.
+3. Before the user taps it: the bot tells them to go back to the Claude Duet chat and tap Start on the waker card (not "I'm ready"); `/start` and a DM say the same, and a DM shows no typing.
 4. The user taps the waker's **Start** card.
 5. Pass: Duet says Switchboard is running and names the bot, and the bot says it's ready once the waker runs.
+
+Without the waker: don't tap the card, send the bot a DM, then write anything to Duet in its chat. Pass: Duet answers the DM and offers the waker's Start card again (once, and not after the user declines it). After Start, the bot says it's ready and answers the next DM by itself.
 
 ## S5
 
