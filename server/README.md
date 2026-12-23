@@ -80,7 +80,7 @@ The hooks put an item on a bounded queue and return; one thread hands it to the 
 ## Tests
 
 ```bash
-python3 tests/run.py   # the test files in parallel; or: env -u TELEGRAM_BOT_TOKEN python3 -m unittest discover -s tests -v
+python3 tests/run.py   # the test files in parallel, each in a process of its own
 ```
 
 The tests never use a real token. They run against a fake Telegram HTTP server (`TELEGRAM_API_BASE`), with a fake token.

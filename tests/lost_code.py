@@ -135,7 +135,7 @@ def check(root, wanted, jobs, kept_in, say=print):
     names = sorted(p[6:-3] for p in files if re.fullmatch(r"tests/test_\w+\.py", p) and p[6:-3] not in SKIP)
     shared = hashlib.sha256(repr([sys.version, [(p, d) for p, d in files.items() if p.startswith(("server/", "review/", "tests/")) and p[6:-3] not in names and p != RECORD]]).encode()).hexdigest()
     hashes = {n: hashlib.sha256(shared.encode() + files[f"tests/{n}.py"]).hexdigest()[:24] for n in names}
-    kept = Kept(kept_in, set(hashes.values())); work = tempfile.mkdtemp(prefix="lost-code-"); folders, began = threading.local(), time.time()
+    kept = Kept(kept_in, set(hashes.values())); work = tempfile.mkdtemp(prefix="lost-code-"); folders = threading.local()
 
     def runs(name):
         """Which statements the test file runs, of these files and the record's (so the next time knows), and how long it takes."""
@@ -174,6 +174,7 @@ def check(root, wanted, jobs, kept_in, say=print):
     try:
         say(f"{len(todo)} statements to try. First, which of them each of the {len(names)} test files runs…")
         got = dict(zip(names, ex.map(runs, names))); ran, took = {n: set(g["ran"]) for n, g in got.items()}, {n: g["s"] for n, g in got.items()}
+        before = sum(any(kept.get(hashes[n], f"{s.file} {s.text}") for n in names) for s in todo)   # known from the last time
         lost, last = [], time.time(); began = last; asked = {ex.submit(noticed, s): s for s in todo}
         for i, f in enumerate(concurrent.futures.as_completed(asked), 1):
             s = asked[f]
@@ -181,7 +182,7 @@ def check(root, wanted, jobs, kept_in, say=print):
                 lost.append((s, sum(f"{s.file} {s.text}" in ran[n] for n in names)))
                 say(f"  not noticed: {s.file}:{s.line}  {s.text}")
             if time.time() - last > 60:
-                last = time.time(); say(f"{i} of {len(todo)} tried, {len(lost)} not noticed, about {(last - began) / i * (len(todo) - i) / 60:.0f} min left")
+                last = time.time(); say(f"{i} of {len(todo)} tried, {len(lost)} not noticed, about {(last - began) / max(1, i - before) * (len(todo) - i) / 60:.0f} min left")
         return sorted(lost), gone, moved
     finally:
         tests.stop(); ex.shutdown(cancel_futures=True); shutil.rmtree(work, ignore_errors=True)

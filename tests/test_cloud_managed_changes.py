@@ -104,6 +104,8 @@ class TestManagedBotChanges(setups.OneBot, unittest.TestCase):
         def ring(): rang.append(T.http(f"{self.base}/muse-bell/{hooks['bell']}/{hooks['lane']}")[2].split(b"\t")[0])
         self.dm(OWNER, "one"); ring(); waits = threading.Thread(target=ring); waits.start(); time.sleep(0.2); self.dm(OWNER, "two"); waits.join(10)
         self.assertEqual(rang, [b"wake", b"wake"]); out = self.muse(me, "take")["out"]; self.assertIn("one", out); self.assertIn("two", out)
+        signin.tap(self.base, self.tg, OWNER, f"m:dis!:{BOT}")   # disconnected: its hook is nobody's
+        self.assertEqual(T.http(f"{self.base}/muse-bell/{hooks['bell']}/{hooks['lane']}")[0], 404)
 
     def muse(self, me, cmd):
         code, _, body = T.http(f"{self.base}/muse/{cmd}", {"args": []}, {"Authorization": f"Bearer {me['access']}"})
