@@ -11,43 +11,50 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser signe
 ## Things to know
 
 - One Grok Build cloud chat answers the bot: the chat Switchboard was set up in. It shows as working while it listens, and "Triggers 1" is its restart timer.
-- The MCP server's address is `<server>/grok-build`. GrokBot's connector (`/mcp`) works too.
-- An account can have 20 Telegram bots. At the limit, Telegram's Create button does nothing but show a short "Bot Limit Exceeded" notice.
+- What matters is where the chat runs. A cloud chat is the same in the browser and in the desktop app. A chat on the computer can't run the bot.
+- The MCP server's address is `<server>/grok-build`. GrokBot's connector (`/mcp`) works too. A cloud chat sees the MCP servers added on the website, and none that were added only on the computer.
+- Grok Build can remember a sign-in by address. If the Sign In card doesn't show, remove every MCP server with that address and start a new chat.
 
 ## Clean state
 
-Archive the test chats, and remove the test MCP server at grok.com/dashboard/plugins (only within the cleanup the user authorized).
+Archive the test chats, and remove the test MCP servers at grok.com/dashboard/plugins (only within the cleanup the user authorized). Stop a chat that still listens before you use its bot in another one.
 
-## S1. First setup
+## Regular run
 
-1. In a new Grok Build chat with Cloud selected, paste only the setup link. Without the MCP server, it gives the link where to add it.
-2. Add it, and say "done" in the same chat. Pass: a Sign In card shows in the chat, and once you signed in it goes on by itself. Everything happens in this one chat.
-3. Pass: the bot says it's ready, and nothing had to be pasted from Grok Build into Switchboard.
-4. Send the bot a message, then a follow-up. Pass: each is answered within about 10 seconds.
+A first-time user: a cloud chat in the browser, no Switchboard connector in the account, and a new bot. It goes through every step a person can meet in the setup, and through the wake-up, the answers and the commands.
 
-## Closed app
+1. **S1.** In a new chat with Cloud selected, paste only the setup link.
+   - It gives the address where to add the MCP server, with the name and address to type. Add it, and say "done" in the same chat.
+   - A Sign In card shows in the chat. Once you signed in, it goes on by itself.
+   - Pass: the chat says the bot is ready before it starts to listen, and the bot says so too. Everything happened in this one chat, and nothing had to be pasted from Grok Build into Switchboard.
+2. **S2, S3.** Pass: each message is answered within about 10 seconds.
+3. **Closed app.** Close every cursor.com tab, and quit the Grok Build app if it's open. Check that no process of the app is left: its folder may still be `Cursor.app`. Send the bot a message. Pass: it answers as fast as before.
+4. **S5.** Pass, for `/status`: it links to the Grok Build chat.
 
-1. Quit the Grok Build app and close every cursor.com tab. Check that no process of the app is left: its folder may still be `Cursor.app`.
-2. Send the bot a message. Pass: it answers.
+## Complete suite
 
-## Long run
+The regular run, then the rest of the setup cases, then the rest of the tests of the running bot.
 
-1. Leave the bot alone for over an hour, then send a message. Pass: it answers within seconds.
-2. Do the same after a night, with the app and every tab closed.
-3. Press Stop in the listening chat, and send a message. Pass: the timer starts the chat again within about 10 minutes, the log shows a `listen` call, and the message is answered.
+### Setup cases
 
-## A chat on the computer
+Run S1 and S2 in each. For the cases in the browser, start with only the connector that the case names.
 
-In the desktop app, start a chat that runs on this computer and paste the setup link. Pass: it says to start a new chat with Cloud selected, and sets up nothing.
+| Where the chat runs | Opened in | Connector already in the account | Pass |
+|---|---|---|---|
+| Cloud | Browser | none | the regular run |
+| Cloud | Browser | Grok Build's | nothing to add and no sign-in. It shows the link to create the bot once, waits, and starts listening by itself |
+| Cloud | Browser | GrokBot's | the same. The new bot has Grok Build's name and picture, and GrokBot's own bot still answers as before |
+| Cloud | Browser | only one added on the computer | the chat doesn't see it, and goes on as with none |
+| Cloud | Desktop app | none, or one of the above | the same as in the browser |
+| Computer | Desktop app | any | it says to start a new chat with Cloud selected, and sets up nothing |
 
-## S5
+### The running bot
 
-`/status` links to the Grok Build chat.
+The chat and the server are the same whichever way the bot was set up, so run these on one case, or two to feel safe:
 
-## S1 on GrokBot's connector
-
-With GrokBot's connector in the account and no Grok Build one, paste the setup link in a new Grok Build chat and ask for a new bot. Pass: nothing to add and no sign-in; it shows the link to create the bot, waits, and starts listening by itself. The new bot has Grok Build's name and picture, and GrokBot's own bot still answers as before.
-
-## S7
-
-In another new chat, paste the setup link and ask to move @<bot> there. Pass: the new chat answers, and the old one says it no longer runs the bot and stops.
+1. **An hour of quiet.** Leave the bot alone for an hour with the app and every tab closed, then send a message. Pass: it answers within seconds.
+2. **A stopped chat.** Press Stop in the listening chat, and send a message. Pass: the timer starts the chat again within about 10 minutes, the log shows a `listen` call, and the message is answered.
+3. **A server restart.** Deploy the test server again while the chat listens, and send a message once it's up. Pass: it answers.
+4. **S4**, **S6**, **S8** and **S9**.
+5. **S7.** Paste the setup link in the chat that listens. It's read only once the chat's turn ends, so press Stop first.
+6. **S10.** In another new chat, paste the setup link and ask to move @<bot> there. Pass: the new chat answers, and the old one says it no longer runs the bot and stops.
