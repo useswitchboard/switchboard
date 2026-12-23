@@ -43,7 +43,7 @@ def command(url):
 ON_COMPUTER = ("ON_COMPUTER: nothing was changed. If you have cursor-cloud tools, call listen again with this chat's own id (bc-…), as "
                "run-info gives it. If you have none, this chat runs on the person's computer. Unless they already chose that, ask them: "
                "\"This chat runs on your computer, so your bot will answer only while the computer is on and awake. Should I set it up here anyway? "
-               "To have it answer all the time, start a new chat with Cloud selected (Premium plan or above), and paste the setup link there.\" On yes, "
+               "To have it answer all the time, start a new chat with Cloud selected (Premium plan or above), and paste the setup link there.\" On any kind of yes (yes, go, sure), "
                "call listen again with \"on_computer\": true and \"chat_id\": what `echo $CURSOR_CONVERSATION_ID` prints in your Shell tool.")
 
 # What keeps the chat listening, for each place it runs in (cloud_listen.md)
@@ -57,9 +57,10 @@ COMPUTER = {"KEEP": "You run on the person's computer, so you answer while it's 
 
 
 def install_link(public):
-    """Adds the connector to the Grok Build app on this computer, for its chats there (cloud chats don't see it)."""
+    """Adds the connector to the Grok Build app on this computer, for its chats there. Those don't see the account's connectors,
+    and the app drops an install, without a word, when the account has one of that name: so it has a name of its own."""
     config = base64.b64encode(json.dumps({"url": f"{public}/grok-build"}).encode()).decode()
-    return "cursor://anysphere.cursor-deeplink/mcp/install?" + urllib.parse.urlencode({"name": "Switchboard", "config": config})
+    return "cursor://anysphere.cursor-deeplink/mcp/install?" + urllib.parse.urlencode({"name": "Switchboard Local", "config": config}, quote_via=urllib.parse.quote)
 
 
 class GrokBuild:
@@ -95,7 +96,8 @@ class GrokBuild:
             self.told = sid
             return (f"TELL_FIRST: not listening yet. Write the person this message now, outside any tool call: \"{t.handle()} is "
                     "ready, and this chat answers it from now on" + ("" if cloud else ", while your computer is on and awake") +
-                    ". What you write here waits while it listens, so use a new chat for anything else.\" Then, in this same turn, call listen again with the same arguments: until you do, "
+                    ". What you write here waits while it listens, so use a new chat for anything else." +
+                    ("" if cloud else " If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you.") + "\" Then, in this same turn, call listen again with the same arguments: until you do, "
                     "nobody answers the bot.")
         t.grok.stand_down()
         t.grok.answers_for("Grok Build")

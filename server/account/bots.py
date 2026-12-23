@@ -39,6 +39,11 @@ def session_where(session_id, duet=False):
     return f"https://claude.ai/code/{sid}"
 
 
+def on_computer(session_id):
+    """Whether the bot's chat runs on the owner's own computer (Grok Build's cloud chats have a bc- id)."""
+    return str(session_id).startswith(GROKBUILD_SESSION) and not str(session_id).startswith(GROKBUILD_SESSION + "bc-")
+
+
 def grokbuild_chat(session_id):
     """The link to a Grok Build chat, or "" for one on the person's computer: it has none."""
     chat = str(session_id)[len(GROKBUILD_SESSION):]

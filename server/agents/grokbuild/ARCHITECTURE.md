@@ -33,7 +33,7 @@ sequenceDiagram
 - **Cloud, or the person's computer.** A cloud chat (Premium plan or above) is the better place, since a chat on the computer stops when the computer does. So the setup asks first: here, knowing that, or in a cloud chat. `listen` refuses a chat that isn't in the cloud until its person said yes (`ON_COMPUTER`).
 - **On the computer**, the chat runs the same command, with network access asked for, since the app's sandbox blocks it. Its id is `$CURSOR_CONVERSATION_ID`. It has no `subscribe_timer`. The app tells a chat when its background command ends, so WAKE can start it again after its turn ended.
 - **One chat at a time.** A chat that takes the bot over gets a new bell. The old chat's command prints STOP, and that chat ends. The same chat calling `listen` again keeps its bell.
-- **If it stops**, the owner is told in Telegram or WhatsApp once, with a link to a cloud chat, or that it runs on their computer (`Bot._watchdog_tick`).
+- **If it stops**, the owner is told in Telegram or WhatsApp once, with a link to the chat (`Bot._watchdog_tick`). A computer sleeps every night, so for a chat there the owner is told only when messages wait for it, at most once in 6 hours, and not that it's back (`_computer_tick`).
 
 | | GrokBot | Grok Build |
 |---|---|---|
@@ -60,7 +60,7 @@ What we tried on 2026-12-23, in Switchboard's order of preference:
 
 ## Adding the connector
 
-What matters is where the chat runs, not where it's opened: a cloud chat uses the connectors of the account, in the browser and in the desktop app. A chat on the computer uses the app's own, and the install link below adds one there (`install_link`).
+What matters is where the chat runs, not where it's opened: a cloud chat uses the connectors of the account, in the browser and in the desktop app. A chat on the computer doesn't see those, only the ones added on that computer. The install link below adds one there (`install_link`). When the account has a connector of the same name, the app closes the screen and saves nothing (2026-12-24), so ours is called Switchboard Local.
 
 **Signing in differs.** The app registers two return addresses, `https://www.cursor.com/agents/mcp/oauth/callback` and `http://localhost:8787/callback`. The website signs in with the first and the desktop app with the second, on the person's own computer. `register` keeps https addresses only, so `_returns_to` in `server/account/oauth.py` allows exactly that one, and only for an app that registered the first.
 

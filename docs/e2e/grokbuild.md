@@ -58,5 +58,5 @@ The chat and the server are the same whichever way the bot was set up, so run th
 3. **A server restart.** Deploy the test server again while the chat listens, and send a message once it's up. Pass: it answers.
 4. **S4**, **S6**, **S8** and **S9**.
 5. **S7.** Paste the setup link in the chat that listens. It's read only once the chat's turn ends, so press Stop first.
-6. **The computer asleep** (a chat on the computer). Let the computer sleep for 5 minutes, and send a message. Pass: the owner is told that the bot stopped and why. Once the computer is awake, the message is answered.
+6. **The computer asleep** (a chat on the computer). Let the computer sleep for 10 minutes, then send a message. Pass: the owner is told once that messages wait and why, and nothing before the message. Once the computer is awake, the message is answered.
 7. **S10.** In another new chat, paste the setup link and ask to move @<bot> there. Pass: the new chat answers, and the old one says it no longer runs the bot and stops.

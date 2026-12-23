@@ -185,9 +185,10 @@ class TestCloudGrokBuild(unittest.TestCase):
         self.assertIn(ask, page); self.assertIn(ask, self.call("prompt", name="setup")[0])
         link = re.search(r'"cursor://([^"]+)"', page).group(1)
         q = parse_qs(link.split("?")[1])
-        self.assertEqual((q["name"], json.loads(base64.b64decode(q["config"][0]))), (["Switchboard"], {"url": "https://cloud.test/grok-build"}))
+        self.assertEqual((q["name"], json.loads(base64.b64decode(q["config"][0]))), (["Switchboard Local"], {"url": "https://cloud.test/grok-build"}))
 
-        self.assertIn("while your computer is on and awake", self.call("listen", chat_id=mac, on_computer=True)[0])
+        out = self.call("listen", chat_id=mac, on_computer=True)[0]
+        self.assertIn("while your computer is on and awake", out); self.assertIn("Always Run", out)
         out, cmd = self.listen(chat_id=mac, on_computer=True)
         self.assertNotIn("subscribe_timer", out); self.assertNotIn("timer", out); self.assertIn("full_network", out); self.assertNotIn("{", out.split("The loop")[0])
         self.assertTrue(self.call("listen", chat_id=mac)[0].startswith("LISTENING"))   # again, after "continue": it isn't asked twice
@@ -196,8 +197,13 @@ class TestCloudGrokBuild(unittest.TestCase):
         out = self.call("listen", chat_id="bc-1")[0]
         self.assertTrue(out.startswith("LIVE_ELSEWHERE")); self.assertIn("a Grok Build chat on your computer", out)
 
-        self.t.last_poll = time.time() - 3600; self.t.watch = {"since": 0}; self.t._watchdog_tick()
-        self.assertIn("It runs on your computer", [m["text"] for m in self.tg.by("3001", "sendMessage")][-1])
+        # the computer sleeps: the owner hears of it only once messages wait, once, and not that it's back
+        alerts = lambda: [m["text"] for m in self.tg.by("3001", "sendMessage") if "It runs on your computer" in m["text"] or "listening again" in m["text"]]
+        def asleep(): self.t.last_poll = time.time() - 3600; self.t.watch = {"since": 0}; self.t._watchdog_tick()
+        asleep(); self.assertEqual(alerts(), [])
+        self.message("anyone?"); wait_for(self.t.batch_waits, "the message"); asleep(); self.assertEqual(len(alerts()), 1)
+        self.assertIn("anyone?", self.call("messages")[0]); self.t.last_poll = time.time(); self.t._watchdog_tick()
+        self.message("again?"); wait_for(self.t.batch_waits, "the message"); asleep(); asleep(); self.assertEqual(len(alerts()), 1)
         out, _ = self.listen(chat_id="bc-1")   # and it can move to the cloud
         self.assertIn("subscribe_timer", out); self.assertNotIn("full_network", out)
 

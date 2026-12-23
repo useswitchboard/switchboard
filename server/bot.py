@@ -77,6 +77,7 @@ LINGER_PING = 2   # often: a chat that went away must not be handed a message
 DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots hasn't fetched this long after = missed
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
+COMPUTER_QUIET_S = 6 * 3600   # a chat on the owner's computer: how long until the owner may be told again that it's away
 WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
 DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
@@ -965,6 +966,18 @@ class Bot:
     def _housekeeping(self):
         """Every 30 s, on the watchdog's thread: what an app's bot retries on its own (Telegram: its command menu)."""
 
+    def _computer_tick(self, sid, r, down):
+        """The watchdog for a chat on the owner's computer. That one sleeps every night, and may wake for seconds at a time:
+        the owner is told only when messages wait for it, at most once in COMPUTER_QUIET_S, and never that it's back."""
+        if not down or not self.batch_waits() or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S: return
+        self._clear_activity()
+        with self.R.state.editing(self.R.state.ROUTER) as w: w["computer_alerted"] = time.time()
+        try: self._owner_alert("⚠️ Messages to this bot are waiting, and Grok Build isn't answering.\n\n"
+                               "It runs on your computer, and answers while the computer is on and awake. If it is, open the Grok Build "
+                               "chat that runs it and send: continue")
+        except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
+        persist.save_now(f"bot:{self.id}"); self.log("watchdog: the chat on the owner's computer is away, owner alerted")
+
     def _watchdog_tick(self):
         st = self.R.state
         if (self.R.access.load().get("name_pending") or [None, 9e99])[1] <= time.time():   # a rename Telegram put off (429)
@@ -986,6 +999,7 @@ class Bot:
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             self.log(f"watchdog: {who} missed a wake, owner alerted")
             return
+        if bots.on_computer(sid): return self._computer_tick(sid, r, down)
         if down and r.get("down_alerted") != sid:
             self._clear_activity()   # nothing is working on them now: no typing, and no "Still working…" over the alert
             try:
@@ -1000,8 +1014,7 @@ class Bot:
                 elif str(sid).startswith(bots.GROKBUILD_SESSION):
                     where = bots.grokbuild_chat(sid)
                     self._owner_alert("⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      + (f"To restart it, open {where} and send: continue" if where else
-                                         "It runs on your computer, and answers while the computer is on and awake. If it is, open the Grok Build chat that runs it and send: continue"))
+                                      f"To restart it, open {where} and send: continue")
                 else:
                     self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, open https://claude.ai/code/{sid} and send: resume")
