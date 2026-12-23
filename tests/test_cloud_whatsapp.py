@@ -237,9 +237,12 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
 
     def test_a_file_a_plugin_got_isnt_kept(self):
         key = self.wa.agent(777, name="Ann"); self.connect(key); t = self.app.BOTS["wa777"]
-        there = lambda: sorted(f for _, _, files in os.walk(t.dir) for f in files); before = there()
-        media = self.wa.put_media(key, b"a picture", "image/png")
-        self.assertEqual(self.app._plugin_fetch("wa777", media), b"a picture"); self.assertEqual(there(), before)
+        media = self.wa.put_media(key, b"a picture", "image/png"); self.assertEqual(self.app._plugin_fetch("wa777", media), b"a picture")
+        for d, _, files in os.walk(t.dir):
+            for f in files:   # the bot may be saving its own meanwhile
+                try:
+                    with open(os.path.join(d, f), "rb") as g: self.assertNotIn(b"a picture", g.read(), f)
+                except FileNotFoundError: pass
 
     def test_muse_signs_in_with_telegram_only(self):
         """Muse is built into WhatsApp, so its sign-in page offers Telegram alone, with no WhatsApp code."""
