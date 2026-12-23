@@ -141,8 +141,8 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
     if request:
         link = auth.unshown_link(request, grant["id"])
         if link:
-            return ("SHOW_LINK: not waiting yet. The person can't see tool results. Write them a message now, outside any tool "
-                    f"call: \"[Create your bot]({link}), then come back here.\" Then call this again to wait: "
+            return ("SHOW_LINK: not waiting yet. The person can't see tool results. If you already wrote them this link in a message, "
+                    f"just call this again. If not, write it now, outside any tool call: \"[Create your bot]({link}), then come back here.\" Then call this again to wait: "
                     + json.dumps({"request": request}))
         end, last = time.time() + WAIT, time.time()
         while True:
