@@ -2,7 +2,7 @@
 <cloud>/muse) and creating its bot through the manager bot, then the real `SB` (server/agents/muse/cli.py) in cloud
 mode: hooks that ask the bell, take, send, files, status.
 Uses the fake Telegram API from inside.py; never a real token."""
-import json, os, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
+import http.client, json, os, socket, struct, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 import unittest.mock
 from http.server import ThreadingHTTPServer
 
@@ -267,13 +267,19 @@ class TestCloudMuse(unittest.TestCase):
         # a hook that hangs up while it waits spends no wake: the next one hears of the message at once
         muse_mod.HOLD = 10; errors = []; srv.handle_error = lambda *a: errors.append(sys.exc_info()[1])
         gone = socket.create_connection(srv.server_address)
-        gone.sendall(f"GET /muse-bell/{t.muse.bell}/{t.muse.S.LANE}?dry=0 HTTP/1.1\r\nHost: x\r\n\r\n".encode()); time.sleep(0.3); gone.close()
+        gone.sendall(f"GET /muse-bell/{t.muse.bell}/{t.muse.S.LANE}?dry=0 HTTP/1.1\r\nHost: x\r\n\r\n".encode()); time.sleep(0.3)
+        gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); gone.close()   # cut off: reading it again would be an error in the logs
         dm["update_id"], dm["message"]["message_id"] = 23, 23
         _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
         wait_for(lambda: any("muse: a hook hung up after 0s" in l for l in logs) or errors, "the hang-up to be noticed")
         muse_mod.HOLD = 0.2; self.assertTrue(hook().startswith('WAKE telegram {'))
         self.assertEqual(errors, []); self.assertNotIn(t.muse.bell, "\n".join(logs))
         sb("@bot3001", "queue"); sb("@bot3001", "send", "52", stdin="ok")
+        # looking whether a hook hung up leaves its connection as it was: the next request on it is answered too
+        c = http.client.HTTPConnection(*srv.server_address, timeout=10); c.connect(); used = c.sock
+        for _ in range(2):
+            c.request("GET", f"/muse-bell/{t.muse.bell}/{t.muse.S.LANE}?dry=0"); self.assertTrue(c.getresponse().read().startswith(b"silent\tnothing new")); time.sleep(0.2)
+        self.assertIs(c.sock, used); c.close()
         for f in os.listdir(os.path.join(req, "pending")):
             if f != files[0]: os.remove(os.path.join(req, "pending", f))
         # no /new in any menu (the owner's in each group too) or in /help

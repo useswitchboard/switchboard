@@ -63,8 +63,9 @@ class TestMyBots(setups.OneBot, unittest.TestCase):
 
     def test_a_muses_bot_goes_to_claude(self):
         """Disconnected from Muse, it's nobody's: it says so. Then Claude's: what comes in waits for Claude, not for Muse's hooks."""
-        signin.sign_in(self.base, self.tg, OWNER, BOT, "muse"); T._until(lambda: BOT in self.app.BOTS)
-        t = self.app.BOTS[BOT]; T._until(t.muse.active)
+        logs = []; signin.log_to(self.app, lambda *a: logs.append(" ".join(str(x) for x in a)))
+        signin.sign_in(self.base, self.tg, OWNER, BOT, "muse")
+        T._until(lambda: any("new bot onboarded" in l for l in logs)); self.assertTrue(self.app.BOTS[BOT].muse.active())
         says = lambda uid: [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(uid)]
         self.dm(77, "hi"); self.assertTrue(says(77)[0].startswith("⏳ Connecting Muse to me."))
         self.tap(OWNER, f"m:dis!:{BOT}")
