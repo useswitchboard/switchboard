@@ -17,14 +17,13 @@ the server. After a change that's meant, this rewrites it, and the pull request 
 
 The child process gets a few changes, all to Python's own library: .test addresses
 go to the test, any other host is refused, and the clock can start at another time (saved state is of its day)."""
-import ast, base64, difflib, glob, hashlib, importlib, json, os, queue, re, secrets, shutil, signal, subprocess, sys, tempfile, threading, time
-import urllib.error, urllib.parse, urllib.request
+import ast, difflib, glob, importlib, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from fake_telegram import reply_text
 from fake_whatsapp import FakeWhatsApp
 from inside import MGR, FakeTG, http
-from signin import CALLBACKS, PUBLIC
+from signin import PUBLIC
 import signin
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

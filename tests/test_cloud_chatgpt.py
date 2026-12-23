@@ -1,20 +1,18 @@
 """Switchboard Cloud with ChatGPT (a Work chat, a Codex thread or Dots), offline: ChatGPT's custom connector signs in (it registers
 a chatgpt.com callback), its token is ChatGPT's, a chat sets the bot up with an id it made up, and next_events never
 asks it for MCP_TOOL_TIMEOUT. Uses the fake Telegram API from inside.py; never a real token."""
-import base64, hashlib, json, os, re, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
+import base64, hashlib, json, os, re, sys, tempfile, threading, time, unittest, urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
-from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import signin  # noqa: E402
 from inside import MGR, FakeTG, _mcp, _post, call, load_app, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from server.account import bots
 from server.connector import guides  # noqa: E402
 
-CHATGPT_CB = "https://chatgpt.com/connector/oauth/TLp7SMa5DhYK"
 CODEX_UA, DOT_UA = "openai-mcp/1.0.0 (Codex)", "openai-mcp/1.0.0"   # a Work chat's MCP client, and Dots'
 
 
@@ -57,46 +55,27 @@ class TestCloudChatGPT(unittest.TestCase):
         app.boot()
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_address[1]}"
-        mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
 
         # Ann (52) creates a bot through the manager bot
-        upd = {"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}}
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(upd).encode(), mh)
+        signin.create_bot(base, tg, 52, "3001")
         wait_for(lambda: "3001" in app.BOTS and app.BOTS["3001"].username, "the tenant")
 
         # ChatGPT's connector signs in: it registers a chatgpt.com callback, as client "ChatGPT"
-        _, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [CHATGPT_CB], "client_name": "ChatGPT"}).encode(),
-                          {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]
-        v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": CHATGPT_CB, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s"})
-        page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
+        lg = signin.open_page(base, "chatgpt", signin.register(base, "chatgpt", "ChatGPT")); page = lg["html"]
         self.assertIn("to connect ChatGPT.", page)
         self.assertIn("chatgpt-mark.svg", page)
         self.assertEqual(urllib.request.urlopen(f"{base}/assets/chatgpt-mark.svg").status, 200)
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 2, "message": {"chat": {"id": 52, "type": "private"},
-              "from": {"id": 52}, "text": f"/start login_{nonce}"}}).encode(), mh)
+        signin.say(base, tg, 52, f"/start login_{lg['nonce']}")
         ask = tg.by("1000", "sendMessage")[-1]
         self.assertTrue(ask["text"].startswith("Connect ChatGPT to your bot"), ask["text"])
         self.assertIn("chatgpt.com", ask["text"])
         kb = json.loads(ask["reply_markup"])["inline_keyboard"]
         self.assertEqual(kb[0][0]["text"], "✅ Use @bot3001")
         self.assertIn("name=ChatGPT", kb[1][0]["url"])   # a new bot from here is named for ChatGPT
-        for i, data in ((3, kb[0][0]["callback_data"]), (4, "go:" + kb[0][0]["callback_data"][3:])):
-            _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": i, "callback_query": {"id": "c", "data": data,
-                  "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}}).encode(), mh)
-        go = json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
-        self.assertTrue(go.startswith(CHATGPT_CB))
-        code = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
-        st, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,
-                                                                   "redirect_uri": CHATGPT_CB, "code_verifier": v}).encode(),
-                           {"Content-Type": "application/x-www-form-urlencoded"})
-        self.assertEqual(st, 200, tok)
-        tok = json.loads(tok)["access_token"]
-        self.assertEqual(app.AUTH.platform(f"Bearer {tok}"), "chatgpt")
-        self.assertEqual(app.AUTH.agent_of("3001"), "ChatGPT")
+        for data in (kb[0][0]["callback_data"], "go:" + kb[0][0]["callback_data"][3:]): signin.tap(base, tg, 52, data)
+        tok = signin.finish(base, lg)["access"]
+        self.assertEqual(signin.platform_of(app, tok), "chatgpt")
+        self.assertEqual(signin.agent_of(app, "3001"), "ChatGPT")
         wait_for(lambda: tg.by("3001", "setMyName"), "the bot's name")
         self.assertEqual(tg.by("3001", "setMyName")[-1]["name"], "ChatGPT")
         wait_for(lambda: tg.by("3001", "setMyProfilePhoto"), "the bot's picture")   # ChatGPT's mark, not a generated one

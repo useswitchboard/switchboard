@@ -5,7 +5,8 @@ test_outside.py because the sign-in is a part of its own."""
 import json, re, unittest, urllib.parse
 
 import signin
-from outside import CALLBACKS, World, addresses, answer, as_json, check_record, http, probe
+from signin import CALLBACKS
+from outside import World, addresses, answer, as_json, check_record, http, probe
 
 FORM = {"Content-Type": "application/x-www-form-urlencoded"}
 

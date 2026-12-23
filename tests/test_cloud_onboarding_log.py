@@ -3,6 +3,7 @@ manager-bot message reached them. Every step is one "onboard <user> [<bot>]: <st
 "manager → <chat> <what>: sent" or "failed: <Telegram's reason>". Ids and labels only, never what anyone wrote.
 Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
 import io, json, os, re, secrets, sys, time, unittest
+from unittest import mock
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -170,6 +171,26 @@ class TestOnboardingLog(setups.OneBot, unittest.TestCase):
         """(status, error) of a refresh."""
         st, t = signin.token(self.base, grant_type="refresh_token", refresh_token=refresh_token, **({"client_id": client_id} if client_id else {}))
         return st, t.get("error")
+
+    def test_a_refused_muse_command_says_why(self):
+        """And whose it was, when the token still says."""
+        me = signin.sign_in(self.base, self.tg, OWNER, BOT, "muse")
+        A, key = self.app.AUTH, me["access"]
+        def refused(headers, path="bots"):
+            n = len(self.logs); self.assertEqual(T._post(f"{self.base}/muse/{path}", b"{}", headers)[0], 401)
+            return [ln for ln in self.logs[n:] if "NEEDS_LOGIN" in ln]
+        self.assertEqual(refused({}), ["oauth: muse bots refused, NEEDS_LOGIN: no token sent"])
+        self.assertEqual(refused({}), [])   # the same reason again within a minute: no second line
+        h = A._h(key); real = A._load
+        def changed(**kw):   # the stored token as it would be then
+            d = json.loads(json.dumps(real())); d["tokens"][h].update(kw); return d
+        whose = f"(?, app '?', client {me['client'][:8]}; bots {BOT})"
+        for kw, why in (({"exp": 1}, "expired"), ({"platform": "claude"}, "a claude token, not Muse's")):
+            with mock.patch.object(A, "_load", lambda kw=kw: changed(**kw)):
+                self.assertEqual(refused({"Authorization": f"Bearer {key}"}), [f"oauth: muse bots refused, NEEDS_LOGIN {whose}: {why}"])
+        A.refused.clear()
+        self.assertEqual(refused({}, "x%0Aforged"), ["oauth: muse ? refused, NEEDS_LOGIN: no token sent"])   # never a caller's text
+        self.assertFalse([ln for ln in self.logs if key in ln or me["refresh"] in ln])
 
     def test_a_refused_refresh_names_the_app_once_a_minute(self):
         """A client retrying a dead refresh token: its line names the app (agent, registered name, id start), never
