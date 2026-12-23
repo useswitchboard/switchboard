@@ -107,6 +107,10 @@ class TestCloudWhatsApp(unittest.TestCase):
         time.sleep(0.3); wa.say(key, "hi")
         self.assertEqual(wait(lambda: self.status(page) if self.status(page) != "waiting" else None), "connected")
         t = app.BOTS["wa777"]
+        # with no agent connected yet, the next step names every agent WhatsApp can use (Muse is WhatsApp's own there)
+        for text in (t._not_ready_text(), app.whatsapp_page().decode()):
+            for agent in ("Claude Code", "Claude Duet", "ChatGPT", "Codex", "Dots", "Grok Bot"): self.assertIn(agent, text)
+            self.assertIn("Set up https://cloud.test/setup.md", text); self.assertNotIn("Muse", text)
         # a WhatsApp agent has no Telegram webhook: /tg/ for it is a plain 404
         try: urllib.request.urlopen(urllib.request.Request(f"{self.base}/tg/wa777/x", b"{}", {"Content-Type": "application/json"}))
         except urllib.error.HTTPError as e: self.assertEqual(e.code, 404)
