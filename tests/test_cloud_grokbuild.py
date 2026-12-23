@@ -43,14 +43,16 @@ class TestCloudGrokBuild(unittest.TestCase):
         return _post(f"{self.base}/tg/3001/{self.t.webhook_path}", json.dumps(upd).encode(),
                      {"X-Telegram-Bot-Api-Secret-Token": self.t.webhook_secret, **JSON})[0]
 
-    def sign_in(self):
-        """Grok Build's sign-in for <public>/grok-build -> its access token."""
+    path = "/grok-build"
+
+    def sign_in(self, agent="Grok Build", mark="grokbuild-mark.svg"):
+        """A sign-in for this connector's address (Grok Build's own, or /mcp, Grok Bot's) -> its access token."""
         cid = json.loads(_post(f"{self.base}/register", json.dumps({"redirect_uris": [GROK_CB]}).encode(), JSON)[2])["client_id"]
         v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
         q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": GROK_CB, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s", "resource": "https://cloud.test/grok-build"})
+                                    "code_challenge_method": "S256", "state": "s", "resource": "https://cloud.test" + self.path})
         page = urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
-        self.assertIn("Plug the cord into <b>Telegram</b> to connect Grok Build.", page); self.assertIn("grokbuild-mark.svg", page)
+        self.assertIn(f"Plug the cord into <b>Telegram</b> to connect {agent}.", page); self.assertIn(mark, page)
         nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
         self.manager({"update_id": 2, "message": {"chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": f"/start login_{nonce}"}})
         data = json.loads(self.tg.by("1000", "sendMessage")[-1]["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
@@ -64,7 +66,7 @@ class TestCloudGrokBuild(unittest.TestCase):
         return json.loads(tok)["access_token"]
 
     def rpc(self, method, params=None):
-        raw = _post(f"{self.base}/grok-build", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode(),
+        raw = _post(self.base + self.path, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode(),
                     {"Authorization": f"Bearer {self.tok}", "Accept": "application/json, text/event-stream", **JSON})[2].decode()
         return json.loads(next((l[6:] for l in raw.splitlines() if l.startswith("data: ")), raw))["result"]
 
@@ -170,6 +172,32 @@ class TestCloudGrokBuild(unittest.TestCase):
         self.message("are you there?"); th.join(10)
         wait_for(lambda: self.hook.posts, "the wake after all")
         self.assertIn("are you there?", json.loads(self.hook.posts[0][1])["answer"]); self.assertIsNone(b.waiter)
+
+    def test_on_grok_bots_connector(self):
+        """Both apps see one account's connectors, and their calls look the same: Grok Build says who it is, and the bot
+        becomes Grok Build's once its automation is connected."""
+        self.path = "/mcp"
+        self.tok = self.sign_in("Grok Bot", "grokbot-mark.svg")
+        self.assertEqual(self.app.AUTH.platform(f"Bearer {self.tok}"), "grokbot"); self.assertEqual(self.t.agent, "Grok Bot")
+        self.assertIn("webhook_key", self.call("prompt", name="setup")[0])   # Grok Bot, as before
+        self.assertIn("Switchboard automation", self.call("prompt", name="setup", agent="grok-build")[0])
+        link = json.loads(self.call("add_bot", agent="grok-build")[0][4:])["request"]
+        self.assertEqual(self.app.AUTH.add_page(link)["agent"], "Grok Build")
+        self.assertEqual(self.app.AUTH.add_page(json.loads(self.call("add_bot")[0][4:])["request"])["agent"], "Grok Bot")
+        self.connect(); self.hook.posts.clear()
+        self.assertEqual((self.t.agent, self.app.AUTH.agent_of("3001")), ("Grok Build", "Grok Build"))
+        self.assertEqual(self.tg.by("3001", "setMyName")[-1]["name"], "Grok Build")
+        self.message("hello"); wait_for(lambda: self.hook.posts, "the wake")
+        self.assertEqual(self.hook.posts[0][0], f"Bearer {KEY}")
+        self.assertTrue(self.call("send", bot="@bot3001", chat="52", text="Hi!")[0].startswith("sent"))
+
+        # and back: Grok Bot sets it up with a key of its own
+        self.call("identity", name="SB Grok")
+        self.assertEqual((self.t.agent, self.app.AUTH.agent_of("3001")), ("Grok Bot", "Grok Bot"))
+        key = self.call("webhook_key")[0].split()[1]
+        self.assertFalse(self.call("set_router_webhook", url=self.hook.url)[1]); self.assertNotEqual(key, KEY)
+        self.hook.posts.clear(); self.message("again"); wait_for(lambda: self.hook.posts, "the wake")
+        self.assertTrue(self.hook.posts[0][0].startswith("t="))
 
     def test_a_key_is_never_reused_for_grok_bot(self):
         self.tok = self.sign_in(); self.connect()

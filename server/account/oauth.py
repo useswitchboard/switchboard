@@ -210,6 +210,11 @@ class OAuth:
             if bot_id in (g.get("bots") or []): return AGENTS.get(g.get("platform"))
         return None
 
+    def set_bot_agent(self, bot_id, agent):
+        """This bot answers to another agent now (Grok Bot and Grok Build on one connector)."""
+        with _lock:
+            d = self._load(); d.setdefault("agents", {})[str(bot_id)] = agent; self._save(d)
+
     def managed_token(self, bot_id):
         """(token or None, deleted), from one getManagedBotToken. deleted only when Telegram says the bot no longer
         exists (its owner deleted it): other errors are not proof."""
@@ -478,14 +483,15 @@ class OAuth:
         return rid
 
     # ------------------------------------------------------------ a new bot in any messaging app: /add?r=
-    def start_add_any(self, grant, duet=False):
+    def start_add_any(self, grant, duet=False, agent=None):
         """The agent behind `grant` asks for a new bot: the link opens /add, where the person picks the
         messaging app, then that app's own flow, as at sign-in (Telegram: the manager bot, to create or pick a bot;
         WhatsApp: paste the agent's key and say hi). No app hands off to another. The link works for whoever opens
         it, so the bot joins the grant at once only when its app shows it's the sign-in's own person (a Telegram
         sign-in's user, in Telegram); otherwise once the page gets the code the sign-in's existing bot sends its owner
-        (owner_tell), in whatever app that bot is. Returns {"id", "link"}."""
-        agent = AGENTS[grant["platform"]]
+        (owner_tell), in whatever app that bot is. agent: who it's for, when it isn't the one that signed in (Grok Build on
+        Grok Bot's connector). Returns {"id", "link"}."""
+        agent = agent or AGENTS[grant["platform"]]
         rid = self._new_request("a_", {"kind": "any", "grant": grant["id"], "user": None, "openers": [], "cands": {}, "tries": 0,
                                        "owner": str(grant["user"]),
                                        "agent": agent, "host": grant["host"], "suggested": None,

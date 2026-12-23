@@ -130,6 +130,7 @@ class Bot:
         self.grok = Grok(self)
         self.grok_funcs = self.grok.funcs()
         self.grokbuild = GrokBuild(self)
+        self.on_agent = lambda t, agent: t.set_agent(agent)   # app.py also saves it: Grok Bot's and Grok Build's bots can change hands
         self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
@@ -819,6 +820,7 @@ class Bot:
     def _call_tool(self, name, args, ping, platform):
         if platform in GROK_PLATFORMS:   # the reply tools, and the setup tools of server/agents/grokbot/ or grokbuild/
             if platform == "grokbuild" and name in grokbuild.NAMES: return self.grokbuild.call(name, args, ping)
+            if platform == "grokbot" and name in grokbuild.SHARED_NAMES: return self.grokbuild.call(name, args, ping)
             if platform == "grokbot" and name in self.grok_funcs: return self.grok_funcs[name](**args)
             if name not in REPLY_TOOLS: raise ValueError(f"unknown tool {name}")
             if "chat" in args and name in CHAT_TOOLS: self.R.router.check_target(str(args["chat"]))   # only chats that reached it
@@ -911,7 +913,7 @@ class Bot:
             return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + grokbuild.TOOLS] + grokbuild.ACCOUNT_TOOLS
         if platform == "grokbot":
             from server.agents.grokbot import ACCOUNT_TOOLS as GROK_ACCOUNT
-            return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS] + GROK_ACCOUNT
+            return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS + grokbuild.SHARED] + GROK_ACCOUNT
         duet = agent in (None, "duet", "claude")
         own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
             ([WAKE_DUET_TOOL] if duet else [])

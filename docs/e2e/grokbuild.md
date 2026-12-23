@@ -11,7 +11,7 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser signe
 ## Things to know
 
 - Grok Build answers through a webhook automation named "Switchboard @<bot>", in its cloud. A first message takes 10 to 15 seconds; one sent within 45 seconds of an answer takes about half that.
-- The MCP server's address is `<server>/grok-build`, not `/mcp`.
+- The MCP server's address is `<server>/grok-build`. GrokBot's connector (`/mcp`) works too.
 
 ## Clean state
 
@@ -19,8 +19,8 @@ Delete any "Switchboard …" automations for the test server at cursor.com/autom
 
 ## S1. First setup
 
-1. In a new Grok Build chat, paste only the setup link. Without the MCP server, it says how to add it and stops.
-2. Add it and sign in, as it says. Then paste the setup link again.
+1. In a new Grok Build chat, paste only the setup link. Without the MCP server, it gives the link where to add it.
+2. Add it, and say "done" in the same chat. Pass: a Sign In card shows in the chat, and once you signed in it goes on by itself. Everything happens in this one chat.
 3. Pass: it ends its turn with the link to Switchboard's page.
 4. On the page: **Open Grok Build**, **Create**, **Edit**, then paste the webhook address and the auth header, and **Connect**. Never put the header in a chat, a screenshot or a log.
 5. Pass: the page says "Connected", and the bot (or the manager bot, if the bot's chat wasn't started) says it's ready.
@@ -35,6 +35,10 @@ Delete any "Switchboard …" automations for the test server at cursor.com/autom
 
 `/status` names Grok Build.
 
+## S1 on GrokBot's connector
+
+With GrokBot's connector in the account and no Grok Build one, paste the setup link in a new Grok Build chat. Pass: nothing to add and no sign-in; it adds a new bot, or uses a free one, and gives the page's link. Once connected, the bot has Grok Build's name and picture.
+
 ## S7
 
-Paste the setup link again. The bot shows as `live`, so Grok Build asks whether to set it up again. Pass: the new automation answers, and the old one is no longer woken.
+Paste the setup link again and name the bot: "Set up @<bot> again". (Without a name, a live bot is left alone and a new one is added.) Pass: the new automation answers, and the old one is no longer woken.

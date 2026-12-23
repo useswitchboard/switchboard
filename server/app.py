@@ -224,7 +224,7 @@ def start_telegram_bot(bot_id, token=None):
         except ValueError as e: log(e); return None
         if not persist.restore(d, f"bot:{bot_id}"): return None   # its sealed snapshot doesn't open: left as it is
         t = TelegramBot(bot_id, token, d, log)
-        t.on_ready = on_ready
+        t.on_ready = on_ready; t.on_agent = _new_agent
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
         t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
         with _bots_lock: BOTS[bot_id] = t
@@ -233,6 +233,13 @@ def start_telegram_bot(bot_id, token=None):
         if _passing(e): _start_again(bot_id, lambda: _bring_up_again(t), e)   # until then Telegram has no address for it
         else: log(f"[{bot_id}] start failed:", traceback.format_exc(limit=3))
     return t
+
+
+def _new_agent(t, agent):
+    """A bot changed hands between Grok Bot and Grok Build, which can share a connector: it takes the new one's name."""
+    AUTH.set_bot_agent(t.id, agent)
+    t.set_agent(agent)
+    persist.save_now("cloud")
 
 
 def _bring_up(t):
@@ -315,7 +322,7 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
             if not keys: log(f"[{tid}] no WhatsApp key that opens with this CLOUD_KEY_SECRET; skipped"); return None
         os.makedirs(d, exist_ok=True)
         t = WhatsAppBot(tid, keys, d, log, since=since)
-        t.on_ready = on_ready
+        t.on_ready = on_ready; t.on_agent = _new_agent
         t.on_code = _wa_code
         t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
         t.on_unlink = _wa_unlink
@@ -1063,6 +1070,8 @@ class H(BaseHTTPRequestHandler):
         if sessions and name == "router_setup" and args.get("request"):   # waiting for the person's tap
             return self.tool_call(Picker(grant, key), mid, dict(p, arguments=args), platform, (grant["user"], None))
         bid, early = bots.resolve(grant, args, SESSIONS.get(key), BOTS, name)
+        if not bid and not early and platform in ("grokbot", "grokbuild") and name == "prompt" and args.get("name") == "setup":
+            bid = grant["bots"][-1]   # the setup steps pick the bot themselves: any bot's copy will do
         if sessions and name == "router_setup" and early in (None, "NO_BOT"):
             # The person chooses the bot in Telegram when there's a choice to make: several bots, none, or one that runs
             # in another session right now. Without Telegram (WhatsApp), the session asks them (take_over then counts).

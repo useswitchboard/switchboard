@@ -138,7 +138,8 @@ class TestCloudGrokBot(unittest.TestCase):
         tools = _mcp(base, tok, "tools/list")["result"]["tools"]; names = {x["name"] for x in tools}
         self.assertTrue(all(x.get("title") and all(h in x["annotations"] for h in ("readOnlyHint", "destructiveHint", "openWorldHint")) for x in tools))
         self.assertEqual(names, {"send", "progress", "skip", "claim", "edit", "react", "fetch_image", "fetch_file",
-                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook", "identity", "bots", "add_bot"})
+                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook", "identity", "bots", "add_bot",
+                                 "automation", "wait_for_more"})   # the last two: Grok Build, on this same connector
         self.assertTrue(all("bot" in x["inputSchema"]["properties"] for x in tools if x["name"] not in ("bots", "add_bot")))
         # setup starts by picking this Bot's bot: the connector's one bot, free (no routine answers it yet)
         self.assertEqual(call(base, tok, "bots")[0], 'BOT {"bot": "@bot3001", "state": "free", "session": "Grok Bot", "connected": true}')

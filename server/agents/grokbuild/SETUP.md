@@ -1,6 +1,6 @@
 <!-- Grok Build: its part of the short /setup.md (assembled by server/connector/setup_page.py). -->
 ## Which agent
-- **Grok Build** (formerly Cursor): step 2, then call the Switchboard `prompt` tool with name `setup`.
+- **Grok Build** (formerly Cursor): step 2, then call the Switchboard `prompt` tool with name `setup` and agent `grok-build`.
 
 ## Connector
-- **Grok Build**: it has a connector address of its own, so skip this only if you have the Switchboard `automation` tool. You can't add the connector yourself. Tell the person: "Open https://grok.com/dashboard/plugins?mcp=add, enter the name `Switchboard Build` and the URL `{{PUBLIC}}/grok-build`, and click Add server. Then open https://cursor.com/customize/mcps/user and click Sign In next to it. When that's done, paste this setup link in a new chat."
+- **Grok Build**: a Switchboard connector from Grok Bot works for you too. If it's in your list but needs a sign-in, call its `mcp_auth`, and tell the person "Click Sign In." If there's none, you can't add it yourself: tell the person "Open https://grok.com/dashboard/plugins?mcp=add, enter the name `Switchboard` and the URL `{{PUBLIC}}/grok-build`, and click Add server. Then say done here." On "done", call `mcp_auth` on it, and go on in this same chat.

@@ -147,7 +147,9 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
         if bid in grant["bots"]: return "ADDED " + _name(running.get(bid), bid)
         r = auth.start_add(grant, bot=bid)
         return "CONFIRM " + json.dumps({"bot": _name(running.get(bid), bid), "request": r["id"]})
-    r = auth.start_add_any(grant, duet=str(agent or "").lower() == "duet")
+    agent = str(agent or "").lower()
+    build = agent == "grok-build" and (grant or {}).get("platform") == "grokbot"   # Grok Build on Grok Bot's connector
+    r = auth.start_add_any(grant, duet=agent == "duet", agent="Grok Build" if build else None)
     return "ADD " + json.dumps({"link": r["link"], "request": r["id"]})
 
 

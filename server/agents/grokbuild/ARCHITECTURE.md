@@ -8,7 +8,7 @@ Delivery is GrokBot's ([its ARCHITECTURE.md](../grokbot/ARCHITECTURE.md)): one w
 
 | | GrokBot | Grok Build |
 |---|---|---|
-| Connector address | `<server>/mcp` | `<server>/grok-build` |
+| Connector address | `<server>/mcp` | `<server>/grok-build`, or GrokBot's |
 | Who adds the connector | the Bot | the person (a chat can't) |
 | Who creates the webhook | the Bot (a routine) | the person, on Switchboard's one-time page (an automation) |
 | The webhook's key | the server issues it, and signs each wake with it | Grok Build issues it, and each wake carries it (`Authorization: Bearer <key>`) |
@@ -17,11 +17,13 @@ Delivery is GrokBot's ([its ARCHITECTURE.md](../grokbot/ARCHITECTURE.md)): one w
 
 **Why its own address.** Both apps sign in with the same OAuth callback (`www.cursor.com`), so the callback can't tell them apart. The address can: a sign-in for `<server>/grok-build` is Grok Build's (`OWN_URL` in `server/account/oauth.py`), as Muse's `/muse` is.
 
+**On GrokBot's connector.** A connector GrokBot added is in Grok Build's list too, already signed in, and calls from the two apps look the same (`User-Agent: Cursor/1.0.0`, seen 2026-12-23). So Grok Build says who it is: it passes `agent: "grok-build"` to `prompt` and `add_bot`. The bot becomes Grok Build's, name and picture included, when its automation is connected (`Grok.answers_for`).
+
 ## Why a webhook
 
 | Way to wake it | In Grok Build |
 |---|---|
-| MCP events | not available: a chat can't subscribe to them |
+| MCP events | not released: automations have an MCP event trigger in their data, but the editor calls it invalid and won't save it (tried 2026-12-23) |
 | **Webhook automation** | **used**: runs in the cloud, costs nothing between messages |
 | Background MCP tasks | not available |
 | A long-polling chat | would have to keep running, and use the plan, between messages |
@@ -36,9 +38,12 @@ sequenceDiagram
     participant G as Grok Build
     participant S as Switchboard
     P->>G: pastes the setup link in a chat
-    G-->>P: how to add the MCP server
-    P->>S: adds it and signs in: picks the messaging app and the bot
-    P->>G: says it's done
+    opt no Switchboard connector yet
+        G-->>P: the link where to add it
+        P->>G: adds it, and says done in the same chat
+    end
+    G-->>P: a Sign In card in the chat (mcp_auth)
+    P->>S: signs in: picks the messaging app and the bot
     G->>S: prompt, bots, automation
     S-->>G: a one-time page
     G-->>P: the page's link

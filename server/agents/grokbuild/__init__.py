@@ -4,7 +4,10 @@ One bot is one agent: one automation answers every chat of the bot. Delivery is 
 __init__.py keeps the webhook, and its sink.py POSTs the ANSWER block). What differs is here:
 
 * Its own connector address, <public>/grok-build. Grok Build and Grok Bot sign in with the same OAuth callback, so the
-  address is what tells them apart (as Muse's does).
+  address is what tells them apart at sign-in (as Muse's does).
+* Grok Bot's connector (/mcp) works too: both apps see one account's connectors, and their calls look the same. There Grok
+  Build says who it is (agent "grok-build" in prompt and add_bot), and a bot becomes Grok Build's when its automation is
+  connected.
 * The person connects the automation. A Grok Build chat can't create an automation, and Grok Build makes the webhook's
   key itself. So the connector's automation tool returns a one-time page (setup_page): it opens Grok Build's editor with
   the whole automation filled in, and takes the webhook's address and auth header. The header goes from the person's
@@ -67,7 +70,7 @@ class GrokBuild:
         tenant.grok.handoff = self.hand_over
 
     # ------------------------------------------------------------ tools
-    def t_prompt(self, name="setup"):
+    def t_prompt(self, name="setup", agent=None):
         if name != "setup": raise ValueError("the only prompt is setup")
         return prompts.render("grokbuild/cloud_setup", self.t.R.config.MESSENGER)
 
@@ -185,7 +188,7 @@ _S = lambda **p: {"type": "object", "properties": p}
 _str = {"type": "string"}
 TOOLS = [
     {"name": "prompt", "description": "The Switchboard setup steps. Start here when the user asks to set up Switchboard.",
-     "inputSchema": _S(name={"type": "string", "enum": ["setup"]}),
+     "inputSchema": _S(name={"type": "string", "enum": ["setup"]}, agent={"type": "string", "enum": [grokbot.BUILD]}),
      "title": "Get the setup steps", "annotations": {"title": "Get the setup steps", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
     {"name": "automation", "description": "Connects the Grok Build automation that answers the bot. Pass connector: this "
      "connector's name in the user's MCP list. Returns PAGE <link>, a one-time page (an hour) where the user creates the "
@@ -198,11 +201,15 @@ TOOLS = [
      "title": "Wait for a follow-up", "annotations": {"title": "Wait for a follow-up", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
 ]
 NAMES = tuple(t["name"] for t in TOOLS)
+# On Grok Bot's connector: what Grok Build needs beyond Grok Bot's tools
+SHARED = [dict(t, description="Only for Grok Build. " + t["description"]) for t in TOOLS if t["name"] != "prompt"]
+SHARED_NAMES = tuple(t["name"] for t in SHARED)
 
 # The account's tools (server/account/bots.py), described for Grok Build: what to do with their results is in the setup prompt.
 ACCOUNT_TOOLS = [
     dict(t, description=t["description"].replace("a Grok Bot's routine answers it", "an automation answers it").replace(
-        "for this Grok Bot", "for Grok Build")) for t in grokbot.ACCOUNT_TOOLS]
+        "for this Grok Bot", "for Grok Build"), inputSchema=json.loads(json.dumps(t["inputSchema"]).replace(" Grok Bot leaves it out.", "")))
+    for t in grokbot.ACCOUNT_TOOLS]
 
 INSTRUCTIONS = """Switchboard connects a Telegram or WhatsApp bot to Grok Build. One bot is one agent: Switchboard Cloud receives every message to the bot and wakes one Grok Build automation, which answers every chat of the bot through this connector's send tool.
 Setup: when the user asks to set up Switchboard, call this connector's prompt tool with name "setup" and follow what it returns.
