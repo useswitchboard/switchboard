@@ -45,11 +45,11 @@ class TestCloudGrokBuild(unittest.TestCase):
 
     path = "/grok-build"
 
-    def sign_in(self, agent="Grok Build", mark="grokbuild-mark.svg"):
+    def sign_in(self, agent="Grok Build", mark="grokbuild-mark.svg", back=GROK_CB):
         """A sign-in for this connector's address (Grok Build's own, or /mcp, Grok Bot's) -> its access token."""
         cid = json.loads(_post(f"{self.base}/register", json.dumps({"redirect_uris": [GROK_CB]}).encode(), JSON)[2])["client_id"]
         v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": GROK_CB, "code_challenge": ch,
+        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": back, "code_challenge": ch,
                                     "code_challenge_method": "S256", "state": "s", "resource": "https://cloud.test" + self.path})
         page = urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
         self.assertIn(f"Plug the cord into <b>Telegram</b> to connect {agent}.", page); self.assertIn(mark, page)
@@ -59,9 +59,10 @@ class TestCloudGrokBuild(unittest.TestCase):
         for i, d in enumerate((data, "go:" + data[3:])):
             self.manager({"update_id": 3 + i, "callback_query": {"id": "c", "data": d, "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}})
         go = json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
+        self.assertTrue(go.startswith(back + "?"), go)
         st, _, tok = _post(f"{self.base}/token", urllib.parse.urlencode({
             "grant_type": "authorization_code", "code": parse_qs(urllib.parse.urlsplit(go).query)["code"][0], "client_id": cid,
-            "redirect_uri": GROK_CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+            "redirect_uri": back, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
         self.assertEqual(st, 200, tok)
         return json.loads(tok)["access_token"]
 
@@ -95,6 +96,18 @@ class TestCloudGrokBuild(unittest.TestCase):
         for path, res in (("/grok-build", "grok-build"), ("/mcp", "mcp"), ("", "mcp"), ("/muse", "muse")):
             got = json.loads(urllib.request.urlopen(f"{self.base}/.well-known/oauth-protected-resource{path}").read())
             self.assertEqual(got["resource"], f"https://cloud.test/{res}")
+
+    def test_the_desktop_app_signs_in_on_the_computer(self):
+        """It registers the website's address and its own, then signs in with its own (localhost)."""
+        self.sign_in(back="http://localhost:8787/callback")
+        self.assertIn("the app at localhost (your computer)", json.dumps(self.tg.calls))
+        for registered, back in ((GROK_CB, "http://localhost:8788/callback"), (GROK_CB, "http://localhost:8787/other"),
+                                 ("https://claude.ai/api/mcp/auth_callback", "http://localhost:8787/callback")):
+            cid = json.loads(_post(f"{self.base}/register", json.dumps({"redirect_uris": [registered]}).encode(), JSON)[2])["client_id"]
+            q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": back, "code_challenge": "a" * 43,
+                                        "code_challenge_method": "S256"})
+            with self.assertRaises(urllib.error.HTTPError) as e: urllib.request.urlopen(f"{self.base}/authorize?{q}")
+            self.assertEqual(e.exception.code, 400)
 
     def test_end_to_end(self):
         self.tok = self.sign_in()
