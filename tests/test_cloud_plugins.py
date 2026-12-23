@@ -5,8 +5,7 @@ import importlib, io, json, os, sys, tempfile, threading, time, unittest, urllib
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_cloud import MGR, FakeTG, _post, load_app  # noqa: E402
-from test_cloud_grokbot import wait_for  # noqa: E402
+from inside import MGR, FakeTG, _post, load_app, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)

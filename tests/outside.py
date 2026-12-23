@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from fake_telegram import reply_text
 from fake_whatsapp import FakeWhatsApp
-from test_cloud import CB, GROK_CB, MGR, FakeTG
+from inside import CB, GROK_CB, MGR, FakeTG, http
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PUBLIC = "https://cloud.test"
@@ -60,29 +60,6 @@ app = os.path.join(root, "server", "app.py")
 sys.argv, sys.path[0] = [app, "0"], os.path.dirname(app)
 runpy.run_path(app, run_name="__main__")
 '''
-
-
-def http(url, data=None, headers=None, method=None, timeout=30):
-    """(status, headers, body) of one request; redirects are answers, not followed. A tool that waits keeps its call
-    alive, so the whole answer has timeout seconds, too."""
-    if isinstance(data, (dict, list)): data, headers = json.dumps(data).encode(), {"Content-Type": "application/json", **(headers or {})}
-    req = urllib.request.Request(url, data, headers or {}, method=method)
-    try:
-        with _OPEN.open(req, timeout=timeout) as r:
-            got, end = [], time.time() + timeout
-            while not got or got[-1]:
-                if time.time() > end: raise AssertionError(f"no answer from {url} in {timeout} s")
-                got.append(r.read1(65536))
-            return r.status, r.headers, b"".join(got)
-    except urllib.error.HTTPError as e:
-        with e: return e.code, e.headers, e.read()
-
-
-class _Stay(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *a, **k): return None
-
-
-_OPEN = urllib.request.build_opener(_Stay, urllib.request.ProxyHandler({}))
 
 
 def until(cond, what, timeout=20):

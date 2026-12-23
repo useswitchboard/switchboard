@@ -1,31 +1,12 @@
 """Switchboard Cloud state across restarts and deploys, offline: routing changes are saved to the database at once,
 a deploy's new server takes the old one's state over before restoring (server/app.py take_over and /_handover), and
-each Grok Bot delivery is logged with its path. The database is an in-memory fake of the one table server/storage/persist.py
-uses; Telegram is the fake API from test_cloud.py."""
+each Grok Bot delivery is logged with its path. The database (an in-memory fake of the one table
+server/storage/persist.py uses) and Telegram are inside.py's fakes."""
 import json, os, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_cloud import MGR, FakeTG, _post, load_app  # noqa: E402
-from test_cloud_grokbot import Routine, wait_for  # noqa: E402
-
-
-class FakeDB:
-    """The snapshots table, as server/storage/persist.py queries it."""
-    def __init__(self): self.rows = {}; self.writes = []
-
-    def sql(self, query, params=()):
-        q = " ".join(query.split())
-        if q.startswith("CREATE TABLE"): return {}
-        if q.startswith("SELECT id FROM snapshots"): return {"rows": [{"id": k} for k in self.rows if k.startswith(params[0][:-1])]}
-        if q.startswith("SELECT data FROM snapshots"): return {"rows": [{"data": self.rows[params[0]]}] if params[0] in self.rows else []}
-        if q.startswith("INSERT INTO snapshots"): self.rows[params[0]] = params[1]; self.writes.append(params[0]); return {}
-        if q.startswith("DELETE FROM snapshots"): self.rows.pop(params[0], None); return {}
-        raise AssertionError(f"unexpected query {q}")
-
-    def files(self, key, persist=None):
-        import base64, zlib
-        return json.loads(zlib.decompress(base64.b64decode(self.rows[key])))
+from inside import MGR, FakeDB, FakeTG, Routine, _post, load_app, wait_for  # noqa: E402
 
 
 class TestCloudDurable(unittest.TestCase):

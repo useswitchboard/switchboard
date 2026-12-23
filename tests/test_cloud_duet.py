@@ -6,7 +6,7 @@ from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T   # noqa: E402
+import inside as T   # noqa: E402
 from fake_telegram import reply_text   # noqa: E402
 
 U = 60

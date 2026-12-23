@@ -1,14 +1,13 @@
 """Switchboard Cloud with Grok Bot, offline: a bot created through the manager bot, Grok Bot's connector signing in
 (it registers Cursor's OAuth callback), the server-issued routine keys, and signed wakes to fake routine webhooks.
-Uses the fake Telegram API from test_cloud.py; never a real token."""
-import base64, hashlib, hmac, importlib.util, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+Uses the fake Telegram API from inside.py; never a real token."""
+import base64, hashlib, hmac, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_cloud import MGR, FakeTG, _mcp, _post, load_app, reply_text  # noqa: E402
-
-GROK_CB = "https://www.cursor.com/agents/mcp/oauth/callback"
+from fake_telegram import reply_text  # noqa: E402
+from inside import GROK_CB, MGR, FakeTG, Routine, _mcp, _post, call, load_app, wait_for  # noqa: E402
 
 
 def _rgba_png(w, h, rows):
@@ -21,43 +20,10 @@ def _rgba_png(w, h, rows):
 PNG = _rgba_png(2, 1, [[(0, 0, 0, 0), (255, 160, 0, 255)]])   # a transparent pixel and an orange one
 
 
-class Routine(ThreadingHTTPServer):
-    """A fake Grok Bot routine webhook: records (Authorization, raw body)."""
-    daemon_threads = True
-
-    def __init__(self):
-        super().__init__(("127.0.0.1", 0), _RoutineH); self.posts = []; self.status = 200
-        threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-
-    @property
-    def url(self): return f"http://127.0.0.1:{self.server_address[1]}/automations/webhook/x"
-
-
-class _RoutineH(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        self.server.posts.append((self.headers.get("Authorization"), body))
-        self.send_response(self.server.status); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
-
-
 def signed_ok(auth, body, key):
     parts = dict(p.split("=", 1) for p in auth.split(","))
     want = hmac.new(key.encode(), parts["t"].encode() + b"." + body, hashlib.sha256).hexdigest()
     return abs(time.time() - int(parts["t"])) < 60 and hmac.compare_digest(parts["v1"], want)
-
-
-def call(base, tok, tool, **args):
-    r = _mcp(base, tok, "tools/call", {"name": tool, "arguments": args})["result"]
-    return r["content"][0]["text"], r.get("isError", False)
-
-
-def wait_for(pred, what):
-    for _ in range(100):
-        if pred(): return
-        time.sleep(0.1)
-    raise AssertionError(f"timed out waiting for {what}")
 
 
 class TestCloudGrokBot(unittest.TestCase):

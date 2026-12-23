@@ -4,7 +4,7 @@ Nobody else can do any of it. Uses test_cloud_managed_changes' set-up: a bot cre
 import json, os, sys, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T   # noqa: E402
+import inside as T   # noqa: E402
 import test_cloud_managed_changes as MC   # noqa: E402
 BOT, OWNER = MC.BOT, MC.OWNER
 

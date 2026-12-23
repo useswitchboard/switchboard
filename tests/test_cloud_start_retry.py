@@ -2,7 +2,7 @@
 up. Each start gives it a new webhook address, so one left half started would get no messages until the next deploy."""
 import os, tempfile, threading, time, unittest, urllib.error
 
-from test_cloud import MGR, FakeTG, load_app
+from inside import MGR, FakeTG, load_app
 
 DOWN = urllib.error.URLError(OSError(101, "Network is unreachable"))
 

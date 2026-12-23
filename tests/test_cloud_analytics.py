@@ -6,7 +6,7 @@ import base64, hashlib, json, os, secrets, sys, tempfile, time, unittest, urllib
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T   # noqa: E402
+import inside as T   # noqa: E402
 import test_cloud_managed_changes as MC   # noqa: E402
 from server import analytics   # noqa: E402
 BOT, OWNER = MC.BOT, MC.OWNER
@@ -148,7 +148,7 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
     def setUp(self):
         super().setUp()
         os.environ["SB_ANALYTICS_DRY_RUN"] = "1"
-        self.an = self.app.analytics   # the copy this test's app loaded (test_cloud.load_app imports cloud.* afresh)
+        self.an = self.app.analytics   # the copy this test's app loaded (load_app imports server.* afresh)
         self.an.TOKEN = "phc_test"; self.an.flush(); self.an.sent = []
 
     def tearDown(self):

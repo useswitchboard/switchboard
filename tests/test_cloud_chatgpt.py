@@ -1,14 +1,13 @@
 """Switchboard Cloud with ChatGPT (a Work chat, a Codex thread or Dots), offline: ChatGPT's custom connector signs in (it registers
 a chatgpt.com callback), its token is ChatGPT's, a chat sets the bot up with an id it made up, and next_events never
-asks it for MCP_TOOL_TIMEOUT. Uses the fake Telegram API from test_cloud.py; never a real token."""
+asks it for MCP_TOOL_TIMEOUT. Uses the fake Telegram API from inside.py; never a real token."""
 import base64, hashlib, json, os, re, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_cloud import MGR, FakeTG, _mcp, _post, load_app  # noqa: E402
-from test_cloud_grokbot import call, wait_for  # noqa: E402
+from inside import MGR, FakeTG, _mcp, _post, call, load_app, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)

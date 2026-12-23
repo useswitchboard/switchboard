@@ -5,7 +5,7 @@ from http.server import ThreadingHTTPServer
 
 TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TESTS)
-import test_cloud as T   # noqa: E402 (its fake Telegram and HTTP helpers)
+import inside as T   # noqa: E402 (its fake Telegram and HTTP helpers)
 from fake_telegram import reply_text   # noqa: E402
 from session_stub import SESSION   # noqa: E402
 

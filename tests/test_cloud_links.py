@@ -5,7 +5,7 @@ choose-a-bot menu goes to every Telegram account of theirs. A sign-in with no Te
 import json, os, sys, threading, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T             # noqa: E402
+import inside as T             # noqa: E402
 import test_guide_layers as GL     # noqa: E402
 
 A, B, C, D = 70, 71, 72, 79   # the sign-in's Telegram account, the person's second one, and two strangers (D: no @username)

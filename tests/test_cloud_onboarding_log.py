@@ -6,7 +6,7 @@ import base64, hashlib, io, json, os, re, secrets, sys, time, unittest, urllib.p
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T   # noqa: E402
+import inside as T   # noqa: E402
 import test_cloud_managed_changes as MC   # noqa: E402
 BOT, OWNER = MC.BOT, MC.OWNER
 

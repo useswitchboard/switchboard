@@ -5,7 +5,7 @@ import base64, hashlib, json, os, re, secrets, shutil, tempfile, threading, time
 from http.server import ThreadingHTTPServer
 
 from fake_whatsapp import FakeWhatsApp
-from test_cloud import CB, MGR, FakeTG, _mcp, _post, load_app
+from inside import CB, MGR, FakeDB, FakeTG, _mcp, _post, load_app
 
 
 def wait(cond, timeout=15, step=0.05):
@@ -295,7 +295,6 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
     free instance restarts after sleeping): the sealed key, the owner, the sign-in and the router all come back."""
 
     def setUp(self):
-        from test_cloud_durable import FakeDB
         self.saved = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.saved)))
         self.tg, self.wa, self.db = FakeTG(), FakeWhatsApp(hold=0.5, rate_limits=False), FakeDB()
         self.addCleanup(self.tg.shutdown); self.addCleanup(self.wa.shutdown)

@@ -2,7 +2,7 @@
 instead of waiting for every bot's call to time out and logging a traceback for each."""
 import os, tempfile, unittest, urllib.error
 
-from test_cloud import MGR, load_app
+from inside import MGR, load_app
 
 
 class TestDeletedBotCheckOffline(unittest.TestCase):

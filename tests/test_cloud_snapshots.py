@@ -3,8 +3,7 @@ then sealed, a snapshot that doesn't open never overwritten, and a restored file
 import base64, json, os, shutil, sys, tempfile, unittest, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_cloud_durable import FakeDB  # noqa: E402
-from test_cloud import load_app  # noqa: E402
+from inside import FakeDB, load_app  # noqa: E402
 
 SECRET, OTHER = "a-test-secret-of-32-characters!!", "another-secret-of-32-characters!"
 NOTE = "my bank PIN is 4321"

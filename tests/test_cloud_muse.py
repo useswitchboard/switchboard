@@ -1,25 +1,18 @@
 """Switchboard Cloud with Muse, offline: a Muse connection signing in with OAuth (dynamic registration, resource
 <cloud>/muse) and creating its bot through the manager bot, then the real `SB` (server/agents/muse/cli.py) in cloud
 mode: hooks that ask the bell, take, send, files, status.
-Uses the fake Telegram API from test_cloud.py; never a real token."""
+Uses the fake Telegram API from inside.py; never a real token."""
 import base64, hashlib, json, os, secrets, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 import unittest.mock
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_cloud import MGR, FakeTG, _post, load_app  # noqa: E402
+from inside import MGR, FakeTG, _post, load_app, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLI = os.path.join(ROOT, "server", "agents", "muse", "sb.py")   # the Muse-side SB the cloud serves at /muse/sb
 MUSE_CB = "https://muse.example/oauth/callback"   # whatever Muse registers: the resource, not the host, marks it
-
-
-def wait_for(pred, what):
-    for _ in range(100):
-        if pred(): return
-        time.sleep(0.1)
-    raise AssertionError(f"timed out waiting for {what}")
 
 
 class TestCloudMuse(unittest.TestCase):

@@ -170,7 +170,7 @@ class TestLayeredConnector(unittest.TestCase):
         self.h.tearDown()
 
     def tools(self, client=None):
-        import test_cloud as T
+        import inside as T
         h = {"Authorization": f"Bearer {self.tok}", "Content-Type": "application/json"}
         if client: h["X-Anthropic-Client"] = client
         _, _, body = T._post(f"{self.h.base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(), h)
@@ -250,7 +250,7 @@ class TestLayeredWhatsApp(unittest.TestCase):
         self.h.tearDown()
 
     def test_whatsapp_agent(self):
-        from test_cloud import _mcp
+        from inside import _mcp
         import test_cloud_whatsapp as W
         h, wa = self.h, self.h.wa
         key = wa.agent(778, name="Bo")
@@ -287,14 +287,14 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.h.tearDown()
 
     def mgr(self, u):
-        from test_cloud import _post
+        from inside import _post
         A = self.h.app.AUTH
         _post(f"{self.h.base}/tg-manager/{A.mhook}", json.dumps(u).encode(),
               {"X-Telegram-Bot-Api-Secret-Token": A.mhook_header, "Content-Type": "application/json"})
 
     def token_for(self, user, bot=None):
         """A connector sign-in for `user` (a Telegram id, or a WhatsApp tenant's owner) holding `bot`."""
-        from test_cloud import CB, _post
+        from inside import CB, _post
         _, _, reg = _post(f"{self.h.base}/register", json.dumps({"redirect_uris": [CB]}).encode(), {"Content-Type": "application/json"})
         return self.h.app.AUTH._issue(json.loads(reg)["client_id"], user, "claude", bot=bot)["access_token"]
 
@@ -327,7 +327,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         return json.loads(out[4:])
 
     def code(self, rid, code):
-        from test_cloud import _post
+        from inside import _post
         return json.loads(_post(f"{self.h.base}/add/code", json.dumps({"r": rid, "code": code}).encode(), {"Content-Type": "application/json"})[2])
 
     def status(self, rid):
@@ -336,7 +336,7 @@ class TestOneSignInBothApps(unittest.TestCase):
 
     def connect_wa(self, key, login=None, expect=("connected", "updated")):
         import test_cloud_whatsapp as W
-        from test_cloud import _post
+        from inside import _post
         code, _, body = _post(f"{self.h.base}/whatsapp/key", json.dumps({"key": key, **({"login": login} if login else {})}).encode(),
                               {"Content-Type": "application/json"})
         self.assertEqual(code, 200, body); page = json.loads(body)["page"]; self.last_wa_page = page
@@ -344,7 +344,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.assertIn(W.wait(lambda: self.h.status(page) if self.h.status(page) != "waiting" else None), expect)
 
     def tg_sign_in(self, uid, bid):
-        import test_cloud as T
+        import inside as T
         self.new_bot(uid, bid)
         T._until(lambda: str(bid) in self.h.app.BOTS and self.h.app.BOTS[str(bid)].username)
         return self.token_for(str(uid), str(bid))
@@ -362,7 +362,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.assertIn('id="scene"', page); self.assertIn("/assets/signin.js", page)   # the sign-in's board and cords
         self.assertIn('id="ask"', page); self.assertIn('id="no"', page)   # waiting for the owner's Approve, and their Decline
         self.assertIn("It expired. Ask your agent for a new one.", urllib.request.urlopen(f"{self.h.base}/add?r=a_forged").read().decode())
-        tools = {t["name"]: t for t in __import__("test_cloud")._mcp(self.h.base, tok, "tools/list")["result"]["tools"]}
+        tools = {t["name"]: t for t in __import__("inside")._mcp(self.h.base, tok, "tools/list")["result"]["tools"]}
         self.assertNotIn("app", tools["add_bot"]["inputSchema"]["properties"])
         self.assertIn("- ADD ", tools["bots"]["description"]); self.assertNotIn("- CREATE ", tools["bots"]["description"])
 
@@ -374,7 +374,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.say_mgr(67, f"/start add_{req['request']}")   # someone else opened the link first: that claims nothing
         self.say_mgr(66, f"/start add_{req['request']}")
         self.new_bot(66, 5011)
-        import test_cloud as T
+        import inside as T
         T._until(lambda: "5011" in h.app.BOTS and h.app.BOTS["5011"].username)
         self.assertEqual(h.tool(tok, "add_bot", request=req["request"]), "ADDED @bot5011")
         self.assertEqual(self.tg_codes("5010"), {})
@@ -409,7 +409,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         tap(kb(asks()[0])[0]["callback_data"])
         self.assertEqual(self.status(rid), {"status": "done"})
         self.assertEqual(h.tool(tok, "add_bot", request=rid), "ADDED wa779")
-        import test_cloud as T
+        import inside as T
         T._until(lambda: h.app.AUTH.agent_of("wa779") == "Claude")
         self.assertIsNone(h.app.AUTH.agent_of("wa785"))
         self.assertTrue(h.said(key, "Connecting Claude to me")); self.assertFalse(any("/setup.md" in x for x in h.texts(key)))
@@ -427,7 +427,7 @@ class TestOneSignInBothApps(unittest.TestCase):
         self.say_mgr(62, f"/start add_{rid}")
         self.new_bot(62, 5002)
         code = self.wa_code(key, "the Telegram bot @bot5002")   # the sign-in's WhatsApp agent told its owner
-        import test_cloud as T
+        import inside as T
         T._until(lambda: any("Type it on the Switchboard page" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
         self.assertFalse(any("paste this link" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
         self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
@@ -462,7 +462,7 @@ class TestOneSignInBothApps(unittest.TestCase):
     def test_an_expired_add_is_not_connected(self):
         h, wa = self.h, self.h.wa
         key = wa.agent(783, name="Gi")
-        from test_cloud import _post
+        from inside import _post
         code, _, body = _post(f"{h.base}/whatsapp/key", json.dumps({"key": key, "login": {"add": "a_gone"}}).encode(), {"Content-Type": "application/json"})
         page = json.loads(body)["page"]; time.sleep(0.3); wa.say(key, "hi")
         import test_cloud_whatsapp as W
