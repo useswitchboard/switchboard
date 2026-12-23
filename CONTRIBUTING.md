@@ -26,6 +26,14 @@ python tests/run.py
 
 CI runs the same tests on Python 3.10 to 3.13 on each pull request.
 
+Did you change something the AI reads (a guide, a tool description, a tool's result)? Then also run the AI decision tests: a real Claude uses your version against the same fake Telegram, and each scenario checks what it did.
+
+```sh
+python3 tests/ai/run.py
+```
+
+They need the `claude` command line and use your own plan or API key (about $1.40 for all of them on Sonnet), so `tests/run.py` and CI never start them. Put the table in the pull request. [docs/e2e/README.md](docs/e2e/README.md#before-this-the-ai-decision-tests) says more.
+
 ## Pull requests
 
 - Keep each PR focused on one change. PRs are squash-merged, so the PR title becomes the commit message.
