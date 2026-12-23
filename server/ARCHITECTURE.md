@@ -119,7 +119,7 @@ Telegram bot tokens are never stored. WhatsApp keys are the only credentials Swi
 
 A bot deleted in Telegram is forgotten within about 10 minutes, and one whose owner taps "Delete my data" in `/mybots` at once: its state, its snapshot and its sign-ins. While Telegram can't be reached, that check stops at the first bot and tries again 10 minutes later.
 
-**When Telegram can't be reached.** Outbound calls to `api.telegram.org` can fail on their own while Telegram's webhooks still come in (2026-12-20, 20:49–21:04 UTC, from Render's Oregon region, while the database and ChatGPT were reached). Each call then fails within 20 s, an agent's reply waits in its bot's outbox and goes out when Telegram answers again, and the outage is logged once (see [README.md](README.md), under the relay's settings).
+**When Telegram can't be reached.** Outbound calls to `api.telegram.org` can fail on their own while Telegram's webhooks still come in (2026-12-20, 20:49–21:04 UTC, from Render's Oregon region, while the database and ChatGPT were reached). Each call then fails within 20 s, an agent's reply waits in its bot's outbox and goes out when Telegram answers again, and the outage is logged once (see [README.md](README.md), under the relay's settings). A bot whose start fails this way is started again in the background (after 5, 15, 30, then every 60 s) until it's up: each start gives it a new webhook address, so until Telegram has that address the bot gets no messages.
 
 ## Running it
 
