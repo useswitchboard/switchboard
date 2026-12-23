@@ -2,7 +2,7 @@
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
-import json, os, sys, threading, time, unittest, urllib.parse, urllib.request
+import json, os, signal, sys, threading, time, unittest, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
@@ -143,6 +143,10 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         kept_out = [e["properties"] for e in self.events("sb_message") if e["properties"].get("reason") == "member_not_allowed"]
         self.assertEqual([(k["outcome"], k["chat_type"], k["from_bot"]) for k in kept_out], [("skipped", "group", False)])
 
+        # a group where the agent decides which messages are for it
+        acc = t.R.access.load(); acc["groups"] = {str(GROUP): {"mode": "smart"}}; t.R.access.save(acc); self.group_msg(OWNER, "who opens tomorrow?")
+        T._until(lambda: any(e["properties"].get("smart_mode") is True for e in self.events("sb_message")))
+
         init = self.events("$mcp_initialize")[0]["properties"]
         self.assertEqual((init["$mcp_client_name"], init["$mcp_client_version"], init["$mcp_server_name"]), ("claude-ai", "1.0", "switchboard"))
         calls = self.events("$mcp_tool_call")
@@ -162,6 +166,25 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         everything = json.dumps(self.events())
         for leak in ("4321", "chairs", "Shop staff", "Staff"):
             self.assertNotIn(leak, everything)
+
+    def test_a_call_its_app_gave_up_on_is_reported(self):
+        t, tok = self.set_up(); signin.wait_for_taps(self.app, 0); request = json.loads(self.call(tok, "add_bot")[4:])["request"]
+        clock = signin.wait_for_taps(self.app, 600); wait = T.OpenCall(self.base, tok, "add_bot", request=request); T._until(lambda: wait.pings); wait.cut()
+        def gave_up(): clock.ahead += 4; return [e["properties"]["$mcp_tool_name"] for e in self.events("$mcp_tool_call") if e["properties"].get("$mcp_error_type") == "cancelled"]
+        self.assertEqual(T.wait_for(gave_up), ["add_bot"])
+
+    def test_a_server_that_hands_over_or_stops_sends_what_it_has(self):
+        """While PostHog is slow to answer, events wait."""
+        busy, go_on = threading.Event(), threading.Event(); self.addCleanup(go_on.set)
+        class Sent(list):
+            def extend(self, batch):
+                if threading.current_thread().name == "analytics": busy.set(); go_on.wait(20)
+                super().extend(batch)
+        self.an.sent = Sent(); self.an.capture("first", "tg:1"); self.assertTrue(busy.wait(10))
+        with mock.patch.object(os, "_exit") as gone:
+            for name, end in (("handover", self.app.hand_over), ("stop", lambda: signal.raise_signal(signal.SIGTERM))):
+                self.an.capture(name, "tg:1"); end(); self.assertEqual(self.an.sent[-1]["event"], name)
+        gone.assert_called_once_with(0)
 
     def test_calling_model_is_captured_and_never_reaches_a_tool(self):
         t, tok = self.set_up()

@@ -1,12 +1,13 @@
 """Switchboard Cloud's request limits, offline: a request can't make the server read an unbounded or oversized body, and
 idle, stalled or too many connections can't hold its threads (see server/app.py: Server, H._body)."""
-import json, os, shutil, socket, tempfile, threading, time, unittest
+import json, os, shutil, socket, socketserver, tempfile, threading, time, unittest
+from unittest import mock
 
 from inside import MGR, FakeTG, _post, load_app
 
 
-def raw(port, data, wait=5.0):
-    """Send raw bytes; return what the server answered (b"" if it just closed the connection)."""
+def raw(port, data, wait=5.0, whole=False):
+    """Send raw bytes; return what the server answered (b"" if it just closed the connection). whole: until it closed it."""
     s = socket.create_connection(("127.0.0.1", port), timeout=wait)
     try:
         try: s.sendall(data)
@@ -18,7 +19,7 @@ def raw(port, data, wait=5.0):
             except ConnectionResetError: break   # closed at once: the same as a plain close here
             if not c: break
             out += c
-            if b"\r\n\r\n" in out: break
+            if b"\r\n\r\n" in out and not whole: break
         return out
     finally: s.close()
 
@@ -51,6 +52,20 @@ class TestCloudLimits(unittest.TestCase):
         self.assertTrue(self.post("/register", "-1", b"x" * 1000).startswith(b"HTTP/1.1 400"))
         self.assertTrue(self.post("/register", "abc").startswith(b"HTTP/1.1 400"))
         self.assertTrue(self.post("/register", "1e9").startswith(b"HTTP/1.1 400"))
+
+    def test_a_refused_body_is_never_read_as_the_next_request(self):
+        inside = b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n"
+        for length, code in (("abc", b"400"), (2 * 1024 * 1024, b"413")):
+            out = raw(self.port, f"POST /register HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n".encode() + inside, whole=True)
+            self.assertEqual([part[:3] for part in out.split(b"HTTP/1.1 ")[1:]], [code])
+        # nor what comes after the time for a body is over
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=5); out = b""
+        s.sendall(b"POST /register HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n")
+        try:
+            for part in (b"x", b"x", b"x", b"x", inside, inside): time.sleep(0.4); s.sendall(part)
+            while c := s.recv(65536): out += c
+        except OSError: pass   # closed
+        s.close(); self.assertEqual(out, b"")
 
     def test_large_bodies_need_a_signed_in_muse(self):
         # 2 MB announced to an unauthenticated route: refused before a byte of it is read
@@ -90,6 +105,12 @@ class TestCloudLimits(unittest.TestCase):
         finally:
             for s in held: s.close()
         time.sleep(1.5)   # their threads end (the socket timeout ends any still reading)
+        self.assertTrue(raw(self.port, b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n").startswith(b"HTTP/1.1 200"))
+
+    def test_connections_that_got_no_thread_take_no_place(self):
+        with mock.patch.object(socketserver.ThreadingMixIn, "process_request", side_effect=RuntimeError("can't start new thread")), \
+             mock.patch.object(self.srv, "handle_error"):
+            for _ in range(6): self.assertEqual(raw(self.port, b""), b"")
         self.assertTrue(raw(self.port, b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n").startswith(b"HTTP/1.1 200"))
 
 

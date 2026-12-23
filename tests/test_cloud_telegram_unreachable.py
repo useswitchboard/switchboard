@@ -1,9 +1,9 @@
 """The 10-minute deleted-bot check, while Telegram can't be reached: it stops at the first bot with one log line,
 instead of waiting for every bot's call to time out and logging a traceback for each."""
-import os, tempfile, unittest, urllib.error
+import contextlib, io, os, tempfile, unittest, urllib.error
 
 import signin
-from inside import MGR, load_app
+from inside import MGR, FakeTG, load_app
 
 
 class TestDeletedBotCheckOffline(unittest.TestCase):
@@ -29,6 +29,13 @@ class TestDeletedBotCheckOffline(unittest.TestCase):
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("deleted-bot check stopped: Telegram unreachable", lines[0])
         self.assertNotIn("Traceback", lines[0])
+
+    def test_the_log_says_when_telegram_is_gone_and_when_its_back(self):
+        app, tg, err = self.app, FakeTG(), io.StringIO(); self.addCleanup(tg.shutdown); app.log = lambda *a: None; app.BOTS["111"] = object()
+        with contextlib.redirect_stderr(err):
+            app.forget_gone(); app.forget_gone()
+            os.environ["TELEGRAM_API_BASE"] = f"http://127.0.0.1:{tg.server_address[1]}"; app.forget_gone(); app.forget_gone()
+        self.assertEqual([l.split(":")[0].split(" after")[0] for l in err.getvalue().splitlines()], ["Telegram unreachable", "Telegram reachable again"])
 
 
 if __name__ == "__main__":

@@ -73,6 +73,11 @@ class TestListening(setups.OneBot, unittest.TestCase):
             self.clock.ahead += 60; wait = self.open(tok, "wake_duet"); self.still_there(wait); self.assertIsNone(wait.answer)
             self.clock.ahead += 210; self.assertTrue(wait.text().startswith("WAKE "), wait.answer)
 
+    def test_what_duet_was_woken_for_survives_a_restart(self):
+        t, tok = self.duet(); self.call(tok, "wake_duet"); wait = self.open(tok, "wake_duet", mcp_tool_timeout="2400000"); self.dm(OWNER, "hello", DUETS); wait.text()
+        t.stop(); del self.app.BOTS[DUETS]; self.app.start_telegram_bot(DUETS)
+        self.assertIn("hello", self.call(tok, "next_events", mcp_tool_timeout="2400000"))
+
     def test_each_new_setup_of_duet_waits_for_its_waker(self):
         """Whether the last waker stopped or never started, setting up again asks for the waker's Start, and says ready after it."""
         t, tok = self.duet(); start, ready = "⏳ Almost there: go back to your Claude Duet chat", "🟢 I'm ready. Claude Duet is listening"

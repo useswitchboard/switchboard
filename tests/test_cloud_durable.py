@@ -33,9 +33,9 @@ class TestCloudDurable(unittest.TestCase):
         self.servers.append(srv)
         return f"http://127.0.0.1:{srv.server_address[1]}"
 
-    def _boot(self, name, tg, db, public, logs, wait="5"):
+    def _boot(self, name, tg, db, public, logs, wait="5", **env):
         self._env(tg, public, tempfile.mkdtemp())
-        os.environ["CLOUD_HANDOVER_TIMEOUT"] = wait
+        os.environ.update(env, CLOUD_HANDOVER_TIMEOUT=wait)
         app = load_app(name)
         app.persist._sql = db.sql
         app.log = lambda *a: logs.append(" ".join(str(x) for x in a))
@@ -120,6 +120,23 @@ class TestCloudDurable(unittest.TestCase):
         self.assertEqual(db.writes[writes:], ["bot:3001"] * 3)
         t2.muse.command("status", [])   # a read: no write
         self.assertEqual(len(db.writes), writes + 3)
+
+    def test_a_server_that_cant_open_its_sign_ins_doesnt_start(self):
+        """Saved with another CLOUD_KEY_SECRET. Running without them, it would save an empty list over them."""
+        tg, db = FakeTG(), FakeDB(); self.servers.append(tg)
+        self._boot("cloud_app_sealed_1", tg, db, "http://127.0.0.1:9", [], CLOUD_KEY_SECRET="a-test-secret-of-32-characters!!").persist.save_all(force=True)
+        row = db.rows["cloud"]
+        with self.assertRaises(SystemExit) as end: self._boot("cloud_app_sealed_2", tg, db, "http://127.0.0.1:9", [], CLOUD_KEY_SECRET="another-secret-of-32-characters!")
+        self.assertIn("CLOUD_KEY_SECRET", str(end.exception)); self.assertEqual(db.rows["cloud"], row)
+
+    def test_every_bot_there_is_starts(self):
+        """One that only the database knows (the list of bots was saved before it), and the server's own (TELEGRAM_BOT_TOKEN)."""
+        tg, db = FakeTG(), FakeDB(); self.servers.append(tg)
+        app = self._boot("cloud_app_every_bot_1", tg, db, "http://127.0.0.1:9", []); app.persist.save_all(force=True); cloud = db.rows["cloud"]
+        signin.create_bot(self._serve(app), tg, 52, "3001"); wait_for(lambda: "3001" in app.BOTS and app.BOTS["3001"].username, "the bot")
+        app.persist.save_all(force=True); db.rows["cloud"] = cloud
+        app = self._boot("cloud_app_every_bot_2", tg, db, "http://127.0.0.1:9", [], TELEGRAM_BOT_TOKEN="9001:its-own")
+        self.assertEqual((set(app.BOTS), set(app._registry())), ({"3001", "9001"},) * 2)
 
     def _deploy_with_a_slow_save(self, name, save_s, wait):
         """A deploy whose old server needs save_s seconds to save a change its throttle was holding back.

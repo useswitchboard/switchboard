@@ -1,11 +1,11 @@
 """Switchboard Cloud end to end, offline: two bots created through the manager bot, two owners, Telegram sign-in,
 and MCP calls that must reach only the caller's own bot. Uses a fake Telegram API that accepts any token."""
-import json, os, sys, tempfile, threading, time, unittest, urllib.request
+import json, os, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.request
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import signin  # noqa: E402
-from inside import MGR, FakeTG, _mcp, _post, _until, load_app  # noqa: E402
+from inside import MGR, FakeTG, _mcp, _post, _until, http, load_app  # noqa: E402
 
 
 class TestCloud(unittest.TestCase):   # a TestCase, so `unittest discover` (CI) runs it
@@ -28,6 +28,22 @@ class TestCloud(unittest.TestCase):   # a TestCase, so `unittest discover` (CI) 
         saved = dict(os.environ)
         try: _run_parallel_boot()
         finally: os.environ.clear(); os.environ.update(saved)
+
+    def test_the_command_that_starts_it(self):
+        """As the host runs it: on a new disk, at the address Render gives it. Without an address it says what to set."""
+        tg = FakeTG(); self.addCleanup(tg.shutdown)
+        with socket.create_server(("127.0.0.1", 0)) as s: port = s.getsockname()[1]
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "PORT"))}
+        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, RELAY_CA_BUNDLE="/nonexistent",
+                   CLOUD_STATE_DIR=os.path.join(tempfile.mkdtemp(), "new"))
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        start = lambda **more: subprocess.Popen([sys.executable, "server/app.py", str(port)], cwd=root, env={**env, **more}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        p = start(); self.assertIn("set CLOUD_PUBLIC_URL", p.communicate(timeout=30)[0]); self.assertEqual(p.returncode, 1)
+        p = start(RENDER_EXTERNAL_URL="https://render.test"); self.addCleanup(p.communicate); self.addCleanup(p.kill)
+        def page():
+            try: return http(f"http://127.0.0.1:{port}/setup.md")[2].decode()
+            except OSError: self.assertIsNone(p.poll(), "it ended")
+        self.assertIn("https://render.test/mcp", _until(page, "the server"))
 
 
 def _run():

@@ -40,6 +40,20 @@ class RotatingH(FakeH):
         super().do_POST()
 
 
+CODEX_UA, DOT_UA = "openai-mcp/1.0.0 (Codex)", "openai-mcp/1.0.0"   # a Work chat's MCP client, and Dots'
+
+
+def ucall(base, tok, ua, tool, **args):
+    """A tool call as one ChatGPT client makes it (its User-Agent says Codex or not)."""
+    code, _, body = _post(f"{base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": tool, "arguments": args}}).encode(),
+                          {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": ua})
+    assert code == 200, (code, body)
+    text = body.decode()
+    r = json.loads(text if text.startswith("{") else [l for l in text.splitlines() if l.startswith("data: ")][-1][6:])["result"]
+    return r["content"][0]["text"], r.get("isError", False)
+
+
 class OneBot:
     """One Telegram bot, BOT: set_up() has it created and signed in by OWNER, claimed, and its router up."""
     def setUp(self):

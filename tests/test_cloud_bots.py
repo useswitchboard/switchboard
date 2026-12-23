@@ -93,8 +93,9 @@ class TestBots(unittest.TestCase):
         self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]}).startswith("WAITING"))
         # the person creates a new bot from the menu: B runs it, A keeps its own
         self.create("5002")
-        out = self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]})
+        out = self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"], "bot": "@bot5001"}, sid="mcp-new")   # the choice counts
         self.assertEqual(out.split("\nENVIRONMENT ")[0], 'RUNNING @bot5002\nTITLE "Telegram Claude (@bot5002)"')
+        self.assertTrue(self.call(tok, "next_events", {}, sid="mcp-new").startswith("CHECK_TIMEOUT"))   # its MCP session's calls go to that bot, unnamed
         self.assertEqual(self.app.BOTS["5002"].agent, "Claude")   # it answers to Claude, as a sign-in's bot would
         self.assertEqual(self.app.AUTH.grant(f"Bearer {tok}")["bots"], ["5001", "5002"])
         self.assertEqual(self.app.BOTS["5001"].R.router.config_()["session_id"], "session_A")
@@ -107,11 +108,12 @@ class TestBots(unittest.TestCase):
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_B"}).splitlines()[0], "ALREADY_RUNNING @bot5002")
         # session C: both bots are live, so both can be moved; the person moves @bot5001 there
         out = self.call(tok, "router_setup", {"session_id": "session_C"})
-        req = json.loads(out[7:])
+        req, db = json.loads(out[7:]), T.FakeDB().attach(self.app)
         rows = [r[0] for r in json.loads(self.tg.by("1000", "sendMessage")[-1]["reply_markup"])["inline_keyboard"]]
         self.assertEqual([r["text"] for r in rows], ["↪️ Move @bot5001 here", "↪️ Move @bot5002 here", "🤖 Create a new bot"])
         self.tap(U, rows[0]["callback_data"])
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_C", "request": req["request"]}).splitlines()[0], "RUNNING @bot5001")
+        self.assertTrue(db.has_all(self.app, "cloud"))
         self.assertTrue(self.tg.by("1000", "editMessageText")[-1]["text"].startswith("✅ @bot5001 now runs in that Claude session."))
         self.assertEqual(self.app.BOTS["5001"].R.router.config_()["session_id"], "session_C")
         self.assertTrue(self.call(tok, "next_events", {}).startswith("WHICH_BOT"))
@@ -138,6 +140,7 @@ class TestBots(unittest.TestCase):
         self.tap(U, cb)
         self.assertEqual(self.call(tok, "add_bot", {"request": req["request"]}), "ADDED @bot5003")
         self.assertTrue(self.tg.by("1000", "editMessageText")[-1]["text"].startswith("✅ Claude is connected to @bot5003"))
+        self.assertEqual(signin.agent_of(self.app, "5003"), "Claude")
 
         # a refreshed token keeps every bot of its grant
         self.assertEqual(signin.refresh(self.base, t)[0], 200)

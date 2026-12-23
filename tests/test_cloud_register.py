@@ -48,6 +48,18 @@ class TestRegister(unittest.TestCase):
         self.assertEqual(len(self.clients()), 3)                          # the used one, the legacy one, the new one
         self.assertIn(used, self.clients()); self.assertIn(legacy, self.clients())
 
+    def test_expired_sign_ins_are_dropped(self):
+        cid = self.reg(redirect_uris=[CB])[1]["client_id"]; self.auth._issue(cid, "42", "claude"); d = self.auth._load()
+        for t in d["tokens"].values(): t["exp"] = time.time() - 1
+        self.auth._save(d); self.auth._issue(cid, "43", "claude"); d = self.auth._load()
+        self.assertEqual([{r["user"] for r in d[k].values()} for k in ("tokens", "grants")], [{"43"}, {"43"}])
+
+    def test_no_sign_in_without_a_manager_bot(self):
+        """Its name comes from Telegram at boot: until then the page says so."""
+        cid = self.reg(redirect_uris=[CB])[1]["client_id"]
+        code, _, page = self.auth.authorize(f"response_type=code&client_id={cid}&redirect_uri={CB}&code_challenge={'c' * 43}&code_challenge_method=S256")
+        self.assertEqual(code, 503); self.assertIn("Sign-in unavailable", str(page))
+
     def test_waiting_sign_ins_are_bounded(self):
         self.auth.manager_username = "mgr_bot"
         cid = self.reg(redirect_uris=[CB])[1]["client_id"]

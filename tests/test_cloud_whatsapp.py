@@ -211,6 +211,17 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         self.assertEqual(t.keys, [key])
         self.assertIn("wa777", app.BOTS)
 
+    def test_a_server_that_hands_over_stops_asking_for_messages(self):
+        """WhatsApp ends one server's request when another's comes: two that ask would take turns."""
+        key = self.wa.agent(777, name="Ann"); self.connect(key); self.app.hand_over(); time.sleep(0.6)   # a request takes 0.5 s here
+        asked = self.wa.keys[key].poll_gen; time.sleep(0.8); self.assertEqual(self.wa.keys[key].poll_gen, asked)
+
+    def test_a_file_a_plugin_got_isnt_kept(self):
+        key = self.wa.agent(777, name="Ann"); self.connect(key); t = self.app.BOTS["wa777"]
+        there = lambda: sorted(f for _, _, files in os.walk(t.dir) for f in files); before = there()
+        media = self.wa.put_media(key, b"a picture", "image/png")
+        self.assertEqual(self.app._plugin_fetch("wa777", media), b"a picture"); self.assertEqual(there(), before)
+
     def test_muse_signs_in_with_telegram_only(self):
         """Muse is built into WhatsApp, so its sign-in page offers Telegram alone, with no WhatsApp code."""
         page = signin.open_page(self.base, resource="https://cloud.test/muse")["html"]
@@ -299,6 +310,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
         self.assertIn("are you still there?", T.tool(token, "next_events", wait_s=10))
         T.tool(token, "send", chat="555", text="yes")
         self.assertTrue(wait(lambda: T.texts(key)[-1] == "yes"))
+        wa.say(key, "/start"); self.assertTrue(T.said(key, "🟢 Claude is listening: say hi!"))
 
     def test_chatgpt_renews_its_events_under_the_bots_old_name(self):
         """An agent goes by its id until a restart, then by the person's WhatsApp name, which they can change. ChatGPT renews

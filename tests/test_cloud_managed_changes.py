@@ -1,11 +1,11 @@
 """Switchboard Cloud, offline: Telegram sends the manager bot a managed_bot update when a bot is created through it,
 and again when the bot's owner makes a new token or transfers the bot in BotFather. A known bot must not be onboarded
 again: a new token is swapped into the running tenant, and a transfer starts the bot fresh for its new owner. The fake API here revokes a bot's old token once it has a new one."""
-import json, os, sys, time, unittest
+import json, os, sys, threading, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import inside as T   # noqa: E402
-import setups   # noqa: E402
+import setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402
 
 NEW_OWNER = 60
@@ -77,6 +77,38 @@ class TestManagedBotChanges(setups.OneBot, unittest.TestCase):
         self.assertEqual(self.app.AUTH.check(f"Bearer {tok2}"), (str(NEW_OWNER), BOT))
         self.assertEqual(self.call(tok2, "router_setup", session_id="session_N").splitlines()[0], "RUNNING @" + self.app.BOTS[BOT].username)
         self.assertEqual(self.app.BOTS[BOT].R.state.route(str(NEW_OWNER))["id"], "session_N")   # the new owner's DM
+
+    # ------------------------------------------------------------ a bot that starts
+    def says(self): return [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(OWNER)]
+
+    def test_a_bot_whose_start_was_cut_off_starts_with_telegrams_next_update(self):
+        """The server stopped right after it noted who created the bot. The next update for it runs it, now and after a restart."""
+        onboard, self.app.onboard = self.app.onboard, lambda *a: None
+        self.managed_bot(OWNER); self.app.onboard = onboard; self.managed_bot(OWNER)
+        T._until(lambda: BOT in self.app.BOTS); self.assertIn(BOT, self.app._registry())
+
+    def test_a_new_bot_says_by_itself_that_its_agent_isnt_ready(self):
+        signin.sign_in(self.base, self.tg, OWNER, BOT); T._until(self.says); self.assertTrue(self.says()[0].startswith("⏳ "), self.says())
+
+    def test_a_bot_knows_its_agent_before_its_first_message(self):
+        """Telegram has the bot's address before its start is through."""
+        self.tg.meanwhile["setWebhook"] = lambda bot, p: bot == BOT and self.dm(OWNER, "/start")
+        signin.sign_in(self.base, self.tg, OWNER, BOT, "muse"); T._until(self.says); self.assertTrue(self.says()[0].startswith("⏳ Connecting Muse to me."), self.says())
+
+    def test_a_muse_that_picks_a_claudes_bot_gets_what_comes_next(self):
+        self.set_up(); signin.tap(self.base, self.tg, OWNER, f"m:dis!:{BOT}")
+        me = signin.sign_in(self.base, self.tg, OWNER, BOT, "muse", pick=True); T._until(lambda: self.app.BOTS[BOT].agent == "Muse")
+        hooks, rang = self.muse(me, "hooks"), []
+        # its hook asks for news and waits: only so many may, and one that ended leaves its place
+        self.app.BELL_WAITS = threading.BoundedSemaphore(1)
+        def ring(): rang.append(T.http(f"{self.base}/muse-bell/{hooks['bell']}/{hooks['lane']}")[2].split(b"\t")[0])
+        self.dm(OWNER, "one"); ring(); waits = threading.Thread(target=ring); waits.start(); time.sleep(0.2); self.dm(OWNER, "two"); waits.join(10)
+        self.assertEqual(rang, [b"wake", b"wake"]); out = self.muse(me, "take")["out"]; self.assertIn("one", out); self.assertIn("two", out)
+
+    def muse(self, me, cmd):
+        code, _, body = T.http(f"{self.base}/muse/{cmd}", {"args": []}, {"Authorization": f"Bearer {me['access']}"})
+        self.assertEqual(code, 200, body); return json.loads(body)
+
 
 if __name__ == "__main__":
     unittest.main()

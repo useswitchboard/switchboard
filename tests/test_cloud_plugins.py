@@ -78,7 +78,7 @@ class TestPluginsModule(unittest.TestCase):
             for i in range(50): P.event("1", "log", {"i": i})
             self.assertLess(time.time() - t0, 1)   # never waits for the plugin
             self.assertGreater(P._dropped[0], 0)
-            self.assertTrue(any("queue full" in x for x in self.logs), self.logs)
+            self.assertEqual(sum("queue full" in x for x in self.logs), 1, self.logs)   # once a minute, not once per item
             gate.set()
         finally:
             os.environ.pop("CLOUD_PLUGINS_QUEUE", None); sys.modules.pop("blocking_plugin", None)
