@@ -877,7 +877,7 @@ class H(BaseHTTPRequestHandler):
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             add = f"{PUBLIC}/claude"
             text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
-                "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC).replace("{{GROKBUILD_INSTALL}}", grokbuild.install_link(PUBLIC))
+                "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC).replace("{{GROKBUILD_INSTALL}}", grokbuild.install_link(PUBLIC)).replace("{{ANTIGRAVITY_DIR}}", antigravity.folder(PUBLIC))
             analytics.setup_fetched(self.headers, query, "short")
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other
@@ -929,6 +929,14 @@ class H(BaseHTTPRequestHandler):
             return self._json(dict(st, tag=tag) if tag else st, {"Cache-Control": "no-store"})
         if path in MCP_PATHS: return self._send(405)
         if len(parts) == 4 and parts[1:3] == ["grok-build", "bell"]: return self._bell("grokbuild", parts[3])
+        if path == "/antigravity/sb": return self._send(200, antigravity.SB.replace("{{PUBLIC}}", PUBLIC).encode(), "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
+        if path == "/antigravity/signed-in":   # the code stays off the page that is shown
+            where = "/antigravity/connected" if AUTH.hold_code(query) else "/antigravity/not-connected"
+            return self._send(302, b"", extra={"Location": PUBLIC + where, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        if path == "/antigravity/connected":
+            return self._send(200, AUTH._page("You're connected", '<p class="lede">Go back to Antigravity to finish the setup.</p>'), "text/html; charset=utf-8")
+        if path == "/antigravity/not-connected":
+            return self._send(400, OAuth.error_page("Can't sign in", "This sign-in isn't plugged in", "Ask your Antigravity chat for a new link."), "text/html; charset=utf-8")
         if len(parts) == 4 and parts[1:3] == ["antigravity", "bell"]: return self._bell("antigravity", parts[3])
         if self._plugin("GET", path, query, b""): return
         if "text/html" in (self.headers.get("Accept") or ""):   # a person in a browser: the website's 404, not a blank page
@@ -998,6 +1006,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/authorize/event": return self._send(AUTH.page_event(body, self.headers.get("User-Agent")))
         if path == "/register":
             code, obj = AUTH.register(body); return self._send(code, json.dumps(obj).encode())
+        if path == "/antigravity/code": return self._json(AUTH.held_code(body), {"Cache-Control": "no-store"})
         if path == "/token":
             code, obj = AUTH.token(body, self.headers.get("Content-Type"))
             if code == 200: persist.save_now("cloud")   # a new token must outlive a crash, not wait for the 10-min save

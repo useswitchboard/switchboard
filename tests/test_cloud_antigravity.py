@@ -1,6 +1,6 @@
 """Switchboard Cloud with Antigravity, offline: its sign-in is told by its callback, on the computer and in the cloud, and a
 chat runs the bot as Grok Build's does (test_cloud_grokbuild.py), with its own name, prompts and bell."""
-import json, os, re, subprocess, sys, time, unittest, urllib.error, urllib.request
+import json, os, re, shutil, subprocess, sys, tempfile, time, unittest, urllib.error, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_cloud_grokbuild as gb  # noqa: E402
@@ -10,7 +10,7 @@ LOCAL_CB, CLOUD_CB = "https://antigravity.google/oauth-callback", "https://antig
 
 
 class TestCloudAntigravity(unittest.TestCase):
-    for _n in ("setUp", "tearDown", "manager", "message", "rpc", "call", "listen", "wait", "done"):
+    for _n in ("setUp", "tearDown", "manager", "message", "approve", "rpc", "call", "listen", "wait", "done"):
         locals()[_n] = getattr(gb.TestCloudGrokBuild, _n)
     path = "/mcp"
 
@@ -68,6 +68,51 @@ class TestCloudAntigravity(unittest.TestCase):
         from server.agents.grokbuild import command
         out = subprocess.run(command("http://127.0.0.1:1/", 1), shell=True, capture_output=True, text=True, timeout=30)
         self.assertEqual(out.stdout, "AGAIN\n")
+
+    def test_the_script_signs_in_and_calls_the_tools(self):
+        """What the setup page says, with the script as the server serves it: no connector, and no code to paste."""
+        page = urllib.request.urlopen(self.base + "/setup.md").read().decode()
+        self.assertIn("mkdir -p ~/.switchboard-cloud/cloud.test && curl -fsS https://cloud.test/antigravity/sb", page)
+        home = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, home); path = os.path.join(home, "sb")
+        with open(path, "wb") as f: f.write(urllib.request.urlopen(self.base + "/antigravity/sb").read())
+        def sb(*args, stdin=""):
+            # the server says it's https://cloud.test: the script reaches it at its real address, and signs in as if there
+            code = "import sys, runpy, urllib.request as u; o = u.urlopen; b = sys.argv[1]\n" \
+                   "def f(r, **k): r.full_url = r.full_url.replace('https://cloud.test', b); return o(r, **k)\n" \
+                   "u.urlopen = f; sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+            return subprocess.run([sys.executable, "-c", code, self.base, path, *args], input=stdin, capture_output=True, text=True, timeout=60)
+        self.assertEqual(sb("bots").stdout, "NEEDS_LOGIN: run sb login\n")
+        link = sb("login").stdout.strip(); self.assertTrue(link.startswith("LINK https://cloud.test/authorize?"), link)
+        page = urllib.request.urlopen(link[5:].replace("https://cloud.test", self.base)).read().decode()
+        self.assertIn("to connect Antigravity", page)
+        go = self.approve(page); self.assertTrue(go.startswith("https://cloud.test/antigravity/signed-in?"), go)
+        class Stay(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a): return None
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.build_opener(Stay).open(go.replace("https://cloud.test", self.base))
+        self.assertEqual(e.exception.headers["Location"], "https://cloud.test/antigravity/connected")   # no code on the page shown
+        self.assertEqual(sb("login", "wait").stdout, "SIGNED_IN\n"); self.assertEqual(sb("login").stdout, "SIGNED_IN\n")
+        self.assertEqual(os.stat(os.path.join(home, "login.json")).st_mode & 0o777, 0o600)
+        self.assertEqual(sorted(os.listdir(home)), ["lock", "login.json", "sb"])
+        self.assertIn("@bot3001", sb("bots").stdout); self.assertIn("listen:", sb("tools").stdout)
+        self.assertIn("~/.switchboard-cloud/cloud.test/sb", sb("prompt").stdout)
+        sb("listen", '{"chat_id": "otter7"}'); self.assertIn("LISTENING @bot3001", sb("listen", '{"chat_id": "otter7"}').stdout)
+        self.message("hello"); self.assertIn("hello", sb("messages").stdout)
+        out = sb("send", "-", stdin=json.dumps({"bot": "@bot3001", "chat": "52", "text": "It's $5, `Ann`"}))
+        self.assertTrue(out.stdout.startswith("sent"), out)
+        self.assertIn("$5", json.dumps(self.tg.calls))
+        with open(os.path.join(home, "login.json")) as f: d = json.load(f)
+        old = d["access"]; d["exp"] = 0
+        with open(os.path.join(home, "login.json"), "w") as f: json.dump(d, f)
+        self.assertIn("@bot3001", sb("bots").stdout)   # refreshed
+        with open(os.path.join(home, "login.json")) as f: self.assertNotEqual(json.load(f)["access"], old)
+
+    def test_a_held_sign_in_is_only_for_who_has_its_state(self):
+        ask = lambda s: json.loads(gb._post(self.base + "/antigravity/code", json.dumps({"state": s}).encode(), gb.JSON)[2])
+        self.assertEqual(ask("x" * 43), {}); self.assertEqual(ask(""), {})
+        self.assertFalse(self.app.AUTH.hold_code("code=nope&state=" + "x" * 43)); self.assertEqual(ask("x" * 43), {})
+        self.app.AUTH.hold_code("error=access_denied&state=" + "y" * 43)
+        self.assertEqual(ask("y" * 43), {"error": "refused"}); self.assertEqual(ask("y" * 43), {})   # once
 
     def test_a_bell_is_its_own_sides(self):
         self.tok = self.sign_in(); _, cmd = self.listen(chat_id="otter7")

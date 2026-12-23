@@ -86,7 +86,11 @@ class GrokBuild:
     # ------------------------------------------------------------ tools
     def t_prompt(self, name="setup", agent=None):
         if name != "setup": raise ValueError("the only prompt is setup")
-        return prompts.render(self.PROMPTS + "/cloud_setup", self.t.R.config.MESSENGER)
+        return prompts.render(self.PROMPTS + "/cloud_setup", self.t.R.config.MESSENGER, **self.values())
+
+    def values(self):
+        """What its prompts need besides."""
+        return {}
 
     def in_cloud(self, chat):
         """Whether this chat runs in the agent's cloud, and not on the person's computer."""
@@ -123,7 +127,7 @@ class GrokBuild:
         t.t_router_setup(sid, take_over=True)
         t.last_poll = time.time()   # t_router_setup starts a new router's clock at 0
         text = prompts.render(self.PROMPTS + "/cloud_listen", t.R.config.MESSENGER, BOT=t.handle(), SETUP=guides.SETUP_LINK,
-                              COMMAND=command(f"{t.public}{self.BELL}{self.bell}", self.WAIT_S), AWAIT_MS=str(AWAIT_MS),
+                              COMMAND=command(f"{t.public}{self.BELL}{self.bell}", self.WAIT_S), AWAIT_MS=str(AWAIT_MS), **self.values(),
                               **{k: v.replace("{bot}", t.handle()) for k, v in (self.IN_CLOUD if cloud else self.ON_PC).items()})
         return f"LISTENING {t.handle()}\n" + guides.for_app(text, t.app())
 

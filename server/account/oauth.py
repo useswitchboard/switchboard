@@ -53,6 +53,7 @@ MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waitin
 MAX_STATE_LEN = 1024
 PICKABLE = ("claude", "chatgpt", "grokbot", "grokbuild", "antigravity", "muse")   # the agents a person can name at sign-in (OWN_URL ones usually come by it)
 # agents with an address of their own, <public>/<path>: the sign-in's resource names it. Grok Build's callback is the same as Grok Bot's
+ANTIGRAVITY_BACK = "/antigravity/signed-in"   # where the sign-in of an Antigravity chat's script returns (hold_code)
 OWN_URL = {"muse": "muse", "grok-build": "grokbuild"}
 # the sign-in's "Which AI?" cards: every AI Switchboard runs, each with the platform its sign-in is for (Claude Duet signs
 # in as Claude, Codex and Dots as ChatGPT), its logo and its color
@@ -121,6 +122,7 @@ class OAuth:
         self.mhook_header = secrets.token_urlsafe(24)
         self.manager_username = None
         self.logins = {}   # nonce -> {page, client_id, redirect_uri, challenge, state, exp, user, status}
+        self.held = {}     # a chat's sign-in, by its state's hash -> {code or error, exp} (hold_code)
         self.codes = {}    # code -> {client_id, redirect_uri, challenge, user, exp, sid, at}
         self.used = {}     # code hash -> {sid, platform, exp}: codes already traded, so a second try is told apart from a wrong code
         self.pages = {}    # nonce -> {page, sid, platform, user, n, exp}: who may report a sign-in page's own events
@@ -428,6 +430,7 @@ class OAuth:
         """Where this sign-in's token goes: the host of its redirect address (e.g. claude.ai), as people should see it
         before they approve. Anyone can register an app, under any name, so the name alone proves nothing."""
         if lg.get("redirect_uri") == CURSOR_DESKTOP_CALLBACK: return "localhost (your computer)"
+        if lg.get("redirect_uri") == self.public + ANTIGRAVITY_BACK: return "your Antigravity chat's computer"
         return (urllib.parse.urlsplit(lg.get("redirect_uri") or "").hostname or "an unknown address").lower()
 
     def waiting_platform(self, uid):
@@ -1604,10 +1607,11 @@ class OAuth:
         connectors register https://claude.ai/api/mcp/auth_callback; Grok Bot's and Grok Build's Cursor's
         (https://www.cursor.com/agents/mcp/oauth/callback; Grok Build signs in for its own address, OWN_URL); ChatGPT's custom connectors (Codex and Dots)
         https://chatgpt.com/connector/oauth/<id>; Antigravity's https://antigravity.google/oauth-callback on the person's computer
-        and https://antigravity.google.com/oauth/callback in its cloud chats."""
+        and https://antigravity.google.com/oauth/callback in its cloud chats, or our own address (hold_code)."""
         uris = (self._load()["clients"].get(client_id) or {}).get("redirect_uris") or []
         hosts = {(urllib.parse.urlsplit(u).hostname or "").lower() for u in uris}
         def on(domain): return any(h == domain or h.endswith("." + domain) for h in hosts)
+        if self.public + ANTIGRAVITY_BACK in uris: return "antigravity"   # the chat's own script
         if on("cursor.com"): return "grokbot"
         if on("chatgpt.com"): return "chatgpt"
         if on("antigravity.google") or on("antigravity.google.com"): return "antigravity"   # chats on the computer; cloud chats
@@ -1781,6 +1785,28 @@ class OAuth:
             d.setdefault("agents", {})[str(bot_id)] = agent
             self._save(d)
         return True
+
+    def hold_code(self, query):
+        """An Antigravity chat signs in with a script (server/agents/antigravity/sb.py), which has no address of its own to
+        come back to: the browser comes here, and the script fetches the code by its state, a secret only it and this
+        sign-in's link know. Without the script's PKCE verifier the code is worth nothing."""
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        state, now = q.get("state") or "", time.time()
+        with _lock:
+            self.held = {k: v for k, v in self.held.items() if v["exp"] > now}
+            c = self.codes.get(q.get("code") or "")
+            ok = bool(c) and c["redirect_uri"] == self.public + ANTIGRAVITY_BACK and len(state) >= 32
+            if ok or (q.get("error") and len(state) >= 32 and len(self.held) < MAX_LOGINS):
+                self.held[self._h(state)] = {"code": q["code"]} if ok else {"error": "refused"}
+                self.held[self._h(state)]["exp"] = now + CODE_TTL
+        return ok
+
+    def held_code(self, body):
+        """The script's question: {"code"} once, {"error"} once, or {} (not yet)."""
+        try: state = str(json.loads(body or b"{}").get("state") or "")
+        except (ValueError, AttributeError): return {}
+        with _lock: got = self.held.pop(self._h(state), None)
+        return {k: v for k, v in (got or {}).items() if k != "exp"} if got and got["exp"] > time.time() else {}
 
     @staticmethod
     def _redirect(uri, **params):

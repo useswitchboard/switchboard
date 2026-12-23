@@ -53,18 +53,22 @@ class TestCloudGrokBuild(unittest.TestCase):
                                     "code_challenge_method": "S256", "state": "s", "resource": "https://cloud.test" + self.path})
         page = urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
         self.assertIn(f"Plug the cord into <b>Telegram</b> to connect {agent}.", page); self.assertIn(mark, page)
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        self.manager({"update_id": 2, "message": {"chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": f"/start login_{nonce}"}})
-        data = json.loads(self.tg.by("1000", "sendMessage")[-1]["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
-        for i, d in enumerate((data, "go:" + data[3:])):
-            self.manager({"update_id": 3 + i, "callback_query": {"id": "c", "data": d, "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}})
-        go = json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
+        go = self.approve(page)
         self.assertTrue(go.startswith(back + "?"), go)
         st, _, tok = _post(f"{self.base}/token", urllib.parse.urlencode({
             "grant_type": "authorization_code", "code": parse_qs(urllib.parse.urlsplit(go).query)["code"][0], "client_id": cid,
             "redirect_uri": back, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
         self.assertEqual(st, 200, tok)
         return json.loads(tok)["access_token"]
+
+    def approve(self, page):
+        """The person picks their bot in Telegram -> where the browser goes next."""
+        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
+        self.manager({"update_id": 2, "message": {"chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": f"/start login_{nonce}"}})
+        data = json.loads(self.tg.by("1000", "sendMessage")[-1]["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
+        for i, d in enumerate((data, "go:" + data[3:])):
+            self.manager({"update_id": 3 + i, "callback_query": {"id": "c", "data": d, "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}})
+        return json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
 
     def rpc(self, method, params=None):
         raw = _post(self.base + self.path, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode(),

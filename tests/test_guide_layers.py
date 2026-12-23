@@ -206,7 +206,7 @@ class TestLayeredConnector(unittest.TestCase):
         short = urllib.request.urlopen(f"{self.h.base}/setup.md").read().decode()
         self.assertNotIn("{{", short); self.assertIn("`https://cloud.test/mcp`", short); self.assertIn("(https://cloud.test/claude)", short)
         head = short
-        self.assertLess(len(head.splitlines()), 45)
+        self.assertLess(len(head.splitlines()), 46)
         self.assertNotIn("MCP_TOOL_TIMEOUT", head)   # the environment card is in router_setup's result now
         for sid in ('"session_id": "duet", "agent": "duet"', '"dot"', "get_session"): self.assertIn(sid, head)
         self.assertNotIn("SB cloud", short)   # Muse's steps are a page of their own: /setup-muse.md

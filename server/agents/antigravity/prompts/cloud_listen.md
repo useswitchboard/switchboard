@@ -1,5 +1,5 @@
 This chat runs the {{MESSENGER}} bot {{BOT}} now. One bot is one agent: you answer every chat of it yourself, the owner's DM, every group and every forum topic. Switchboard receives the messages, hands you each chat's new ones with its recent conversation, and handles the commands (/new, /stop, /status) and the group's comings and goings in code.
-Every Switchboard call: "Switchboard <tool>" below means the Switchboard connector's tool of that name. Pass "bot": "{{BOT}}" in every call to it.
+Every Switchboard call: "Switchboard <tool>" below means: run `{{SB}} <tool> - <<'SB_END'`, then the tool's arguments as one JSON object, then a line with only SB_END (without arguments: `{{SB}} <tool>`). `{{SB}} tools` lists the tools and their arguments. A picture or a file comes back as SAVED and its path. On NEEDS_LOGIN, run `{{SB}} login` and show me its link as "[Sign in to Switchboard](<link>)". If this chat has the Switchboard connector, call its tool of that name instead. Pass "bot": "{{BOT}}" in every call to it.
 
 {{KEEP}}The loop, which runs forever:
 1. Start this command with run_command, exactly as written, with IsDaemon false and WaitMsBeforeAsync 500: `{{COMMAND}}`

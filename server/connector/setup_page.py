@@ -7,7 +7,7 @@ HTML comments (<!-- -->) are notes for whoever edits the files, never served."""
 import os, re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "muse")   # their order on the page
+AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "antigravity", "muse")   # their order on the page
 PARTS = {"Which agent": "AGENTS", "Connector": "CONNECTORS", "Page": "PAGES"}
 
 

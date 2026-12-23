@@ -9,18 +9,27 @@ and app closed.
   doesn't wake the chat (all tested 2026-12-23).
 * A chat in the cloud answers all the time. One on the person's computer answers while the computer is on and awake: the
   person chooses that knowingly (ON_COMPUTER). Its id gets a "pc-" (chat ids here are made up by the chats themselves).
+* A chat can't add a connector by itself: a cloud chat not at all, and one on the computer ends with a code to paste. So the
+  setup saves a script, sb.py, in the chat's computer. It signs in (server/account/oauth.py hold_code) and calls the
+  connector's tools. A chat that has the connector uses that.
 * Its sign-in is told by its callback (server/account/oauth.py _platform_of), so it uses the connector's usual address, /mcp.
 
 State, in the tenant's state dir: antigravity.json = {"bell"}, and router.json's session_id, "antigravity:<chat id>".
 """
-import json
+import json, os, re, urllib.parse
 
 from server.account import bots
 from server.agents import grokbuild
 
 NO_ID = "NO_CHAT_ID: nothing was changed. Call listen again with chat_id: a short random word you make up once for this chat, and keep."
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sb.py"), encoding="utf-8") as _f: SB = _f.read()   # served at /antigravity/sb
 WAIT_S = 500   # its last request takes up to HOLD + 20 seconds more: under Antigravity's 10 minutes
 PC = "pc-"     # what the id of a chat on the person's computer starts with
+
+
+def folder(public):
+    """Where a chat keeps the script for this server (a computer can have bots on several)."""
+    return "~/.switchboard-cloud/" + re.sub(r"[^a-z0-9.-]", "", (urllib.parse.urlsplit(public).hostname or "cloud").lower())
 
 
 class Antigravity(grokbuild.GrokBuild):
@@ -30,6 +39,9 @@ class Antigravity(grokbuild.GrokBuild):
 
     WAIT_S = WAIT_S
     IN_CLOUD, ON_PC = {"KEEP": ""}, {"KEEP": "You run on my computer, so you answer while it's on and awake.\n"}
+
+    def values(self):
+        return {"SB": folder(self.t.public) + "/sb"}
 
     def in_cloud(self, chat):
         return not chat.startswith(PC)
