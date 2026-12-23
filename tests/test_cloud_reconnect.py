@@ -32,7 +32,7 @@ class TestReconnect(unittest.TestCase):
     def login(self, pick=None):
         """A Claude sign-in: a new bot (3001) is created, or `pick` is tapped. Returns the access token."""
         tok = signin.sign_in(self.base, self.tg, U, pick or "3001", pick=bool(pick))["access"]
-        T._until(lambda: "3001" in self.app.BOTS)
+        T._until(lambda: "3001" in self.app.BOTS and self.app.BOTS["3001"].username)   # Telegram said its name, which messages show
         return tok
 
     def call(self, tok, name, **a):

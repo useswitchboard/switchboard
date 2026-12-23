@@ -34,7 +34,7 @@ class TestDuet(unittest.TestCase):
     def login(self):
         """A sign-in from claude.ai (Duet uses the account's connector) that creates bot 4001. Returns the token."""
         tok = signin.sign_in(self.base, self.tg, U, "4001")["access"]
-        T._until(lambda: "4001" in self.app.BOTS)
+        T._until(lambda: "4001" in self.app.BOTS and self.app.BOTS["4001"].username)   # Telegram said its name, which answers show
         return tok
 
     def call(self, tok, name, args):

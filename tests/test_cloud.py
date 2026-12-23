@@ -349,6 +349,7 @@ def _run_entry():
     assert "## 1. Which agent are you?" in md and "## 2. The connector" in md and "Grok Bot" in md and "update_environment" not in md
 
     # 3. with a bot, opening the manager bot again shows it and the connector URL
+    _until(lambda: "3001" in app.BOTS and app.BOTS["3001"].username)
     signin.say(base, tg, 50, "hi")
     assert "@bot3001" in sent()[-1]["text"] and "https://cloud.test/mcp" in sent()[-1]["text"]
 
