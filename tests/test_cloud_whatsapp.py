@@ -294,25 +294,29 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
     """A WhatsApp agent survives a restart that keeps nothing but the database (Render's disk is thrown away, and a
     free instance restarts after sleeping): the sealed key, the owner, the sign-in and the router all come back."""
 
-    def test_an_agent_survives_a_restart(self):
+    def setUp(self):
         from test_cloud_durable import FakeDB
-        saved = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
-        tg, wa, db = FakeTG(), FakeWhatsApp(hold=0.5, rate_limits=False), FakeDB()
-        self.addCleanup(tg.shutdown); self.addCleanup(wa.shutdown)
+        self.saved = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.saved)))
+        self.tg, self.wa, self.db = FakeTG(), FakeWhatsApp(hold=0.5, rate_limits=False), FakeDB()
+        self.addCleanup(self.tg.shutdown); self.addCleanup(self.wa.shutdown)
 
-        def boot(name):
-            env = {k: v for k, v in saved.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "WHATSAPP_"))}
-            env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=tempfile.mkdtemp(),
-                       CLOUD_PUBLIC_URL="http://127.0.0.1:9", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
-                       WHATSAPP_API_BASE=wa.base, CLOUD_KEY_SECRET="test-secret-" + "x" * 32, RELAY_TIME_SCALE="0.05",
-                       DATABASE_URL="postgresql://u:p@db.fake/db", CLOUD_HANDOVER_TIMEOUT="2")
-            os.environ.clear(); os.environ.update(env)
-            app = load_app(name); app.persist._sql = db.sql
-            os.makedirs(app.CLOUD_DIR, exist_ok=True); app.boot()
-            srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H)
-            threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-            self.addCleanup(srv.shutdown)
-            return app, f"http://127.0.0.1:{srv.server_address[1]}"
+    def boot(self, name):
+        """A server on a fresh disk, with the database the last one left."""
+        env = {k: v for k, v in self.saved.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "WHATSAPP_"))}
+        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=tempfile.mkdtemp(),
+                   CLOUD_PUBLIC_URL="http://127.0.0.1:9", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
+                   WHATSAPP_API_BASE=self.wa.base, CLOUD_KEY_SECRET="test-secret-" + "x" * 32, RELAY_TIME_SCALE="0.05",
+                   DATABASE_URL="postgresql://u:p@db.fake/db", CLOUD_HANDOVER_TIMEOUT="2")
+        os.environ.clear(); os.environ.update(env)
+        app = load_app(name); app.persist._sql = self.db.sql
+        os.makedirs(app.CLOUD_DIR, exist_ok=True); app.boot()
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H)
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return app, f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def test_an_agent_survives_a_restart(self):
+        wa, db, boot = self.wa, self.db, self.boot
 
         # the first server: connect the agent from the sign-in page, and set the router up
         app1, base = boot("cloud_app_wa_restart_1")
@@ -346,3 +350,59 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
         self.assertIn("are you still there?", T.tool(token, "next_events", wait_s=10))
         T.tool(token, "send", chat="555", text="yes")
         self.assertTrue(wait(lambda: T.texts(key)[-1] == "yes"))
+
+    def test_chatgpt_renews_its_events_under_the_bots_old_name(self):
+        """An agent goes by its id until a restart, then by the person's WhatsApp name, which they can change. ChatGPT renews
+        its subscription with the name it first got: refused, the bot would go quiet when the subscription ends."""
+        wa, posts, T = self.wa, [], TestCloudWhatsApp()
+
+        def boot(name):
+            app, base = self.boot(name); T.base, T.wa, T.app = base, wa, app
+
+            def poster(url, secret, sid, msg_id, body, timeout=10):
+                b = json.loads(body); posts.append((url, b))
+                return 200, (json.dumps({"challenge": b["challenge"]}).encode() if b.get("type") == "verification" else b"{}")
+            app.EVENTS.post = poster; return app
+
+        def agent(id, user, name):
+            key = wa.agent(id, user=user, name=name); page = T.paste(key)[1]["page"]
+            time.sleep(0.3); wa.say(key, "hi"); self.assertEqual(wait(lambda: T.status(page) != "waiting" and T.status(page)), "connected")
+            return key, T.sign_in(key, cb="https://chatgpt.com/connector/oauth/Wa1", app_name="ChatGPT", agent="ChatGPT")
+
+        def subscribe(token, bot, path="ann"):
+            return _mcp(T.base, token, "events/subscribe", {"name": "bot.inbox", "arguments": {"bot": bot}, "cursor": None, "delivery": {
+                "mode": "webhook", "url": "https://8.8.8.8/" + path, "secret": "whsec_" + base64.b64encode(b"s" * 32).decode()}})
+
+        app = boot("cloud_app_wa_renew_1")
+        key, ann = agent(556, "user:1", "Ann"); _, bob = agent(557, "user:2", "Bob")
+        self.assertTrue(T.tool(ann, "router_setup", session_id="dot").startswith("RUNNING wa556"))
+        sid = subscribe(ann, "wa556")["result"]["id"]
+        for t in app.BOTS.values(): t.stop()
+        time.sleep(1)
+
+        app = boot("cloud_app_wa_renew_2"); t = wait(lambda: app.BOTS.get("wa556"))
+        self.assertTrue(wait(lambda: t.handle() == "@Ann"), t.handle())
+        self.assertEqual(subscribe(ann, "wa556").get("result", {}).get("id"), sid)   # the same subscription, renewed
+        wa.say(key, "still there? PEAR-4")
+        ev = wait(lambda: next((b["data"] for _, b in posts if "PEAR-4" in str(b.get("data"))), None))
+        self.assertTrue(ev, posts)
+        self.assertTrue(T.tool(ann, "send", bot=ev["bot"], chat="556", text="yes, PEAR-4", batch=ev["batch"]).startswith("sent"))
+        self.assertTrue(T.said(key, "yes, PEAR-4"))
+
+        by_name = subscribe(ann, "@Ann", "ann2")["result"]["id"]
+        t.username = "Annie"   # what the next restart finds after she changes her name on WhatsApp
+        self.assertEqual(subscribe(ann, "@Ann", "ann2").get("result", {}).get("id"), by_name)
+        self.assertIn("of yours", subscribe(ann, "@Ann", "new")["error"]["message"])   # not a renewal: nobody has that name now
+
+        # only for a bot of this sign-in, by id too, and even for the person whose subscription it is
+        self.assertIn("of yours", subscribe(bob, "wa556")["error"]["message"])
+        grant = next(g for g in app.AUTH._load()["grants"].values() if "wa556" in g["bots"])
+        with self.assertRaises(Exception) as e: app.EVENTS.subscribe(dict(grant, id="g_other", bots=[]), {
+            "name": "bot.inbox", "arguments": {"bot": "wa556"}, "delivery": {"mode": "webhook", "url": "https://8.8.8.8/ann", "secret": "whsec_" + "A" * 44}})
+        self.assertIn("of yours", str(e.exception))
+
+        # the bot moves to another chat: the old chat can't renew, by any of its names
+        t.t_router_setup("chatgpt:other", agent="dot", take_over=True)
+        for bot, path in (("wa556", "ann"), ("@Ann", "ann2"), ("@Annie", "ann")):
+            self.assertIn("error", subscribe(ann, bot, path), bot)
+        self.assertFalse(t.events_on())

@@ -69,6 +69,19 @@ class TestSnapshots(unittest.TestCase):
         self.assertFalse(os.path.exists(outside))
         self.assertTrue(os.path.exists(os.path.join(d, "routes.json"))); self.assertTrue(os.path.exists(os.path.join(d, "direct/1.secret")))
 
+    def test_only_a_changed_dir_is_sealed_and_saved(self):
+        dirs = [self.dir(f"d{i}", {"access.json": b"{}"}) for i in range(5)]
+        for i, d in enumerate(dirs): self.assertTrue(self.P.restore(d, f"bot:{i}"))
+        self.assertEqual(self.P.save_all(force=True), 5)
+        sealed, seal = [], self.P.keybox.seal_bytes
+        self.P.keybox.seal_bytes = lambda *a, **k: sealed.append(1) or seal(*a, **k)
+        try:
+            self.db.writes.clear()
+            self.assertEqual((self.P.save_all(force=True), sealed, self.db.writes), (0, [], []))   # nothing changed
+            open(os.path.join(dirs[3], "access.json"), "w").write('{"owner": "42"}')
+            self.assertEqual((self.P.save_all(force=True), sealed, self.db.writes), (1, [1], ["bot:3"]))
+        finally: self.P.keybox.seal_bytes = seal
+
     def test_without_a_secret_snapshots_stay_unsealed(self):
         del os.environ["CLOUD_KEY_SECRET"]
         self.assertTrue(self.P.restore(self.dir("a", {"access.json": b"{}"}), "bot:1")); self.P.save("bot:1", force=True)

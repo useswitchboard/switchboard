@@ -1,0 +1,441 @@
+{
+ "to anyone": {
+  "GET /.well-known/oauth-authorization-server": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "body": {
+    "issuer": "https://cloud.test",
+    "authorization_endpoint": "https://cloud.test/authorize",
+    "token_endpoint": "https://cloud.test/token",
+    "registration_endpoint": "https://cloud.test/register",
+    "response_types_supported": [
+     "code"
+    ],
+    "grant_types_supported": [
+     "authorization_code",
+     "refresh_token"
+    ],
+    "code_challenge_methods_supported": [
+     "S256"
+    ],
+    "token_endpoint_auth_methods_supported": [
+     "none"
+    ],
+    "scopes_supported": [
+     "switchboard"
+    ]
+   }
+  },
+  "GET /.well-known/oauth-protected-resource": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "body": {
+    "resource": "https://cloud.test/mcp",
+    "authorization_servers": [
+     "https://cloud.test"
+    ],
+    "bearer_methods_supported": [
+     "header"
+    ],
+    "resource_name": "Switchboard"
+   }
+  },
+  "GET /authorize": {
+   "status": 400,
+   "Content-Type": "text/html; charset=utf-8",
+   "Cache-Control": "no-store",
+   "page": [
+    "Can&#x27;t sign in · Switchboard",
+    "This sign-in isn&#x27;t plugged in"
+   ]
+  },
+  "POST /authorize/event": {
+   "status": 400,
+   "Content-Type": "application/json"
+  },
+  "GET /authorize/poll": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "Cache-Control": "no-store",
+   "body": {
+    "status": "expired"
+   }
+  },
+  "POST /register": {
+   "status": 400,
+   "Content-Type": "application/json",
+   "body": {
+    "error": "invalid_redirect_uri"
+   }
+  },
+  "POST /token": {
+   "status": 400,
+   "Content-Type": "application/json",
+   "Cache-Control": "no-store",
+   "body": {
+    "error": "unsupported_grant_type"
+   }
+  },
+  "GET /.well-known/oauth-protected-resource/mcp": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "body": {
+    "resource": "https://cloud.test/mcp",
+    "authorization_servers": [
+     "https://cloud.test"
+    ],
+    "bearer_methods_supported": [
+     "header"
+    ],
+    "resource_name": "Switchboard"
+   }
+  },
+  "GET /.well-known/oauth-protected-resource/muse": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "body": {
+    "resource": "https://cloud.test/muse",
+    "authorization_servers": [
+     "https://cloud.test"
+    ],
+    "bearer_methods_supported": [
+     "header"
+    ],
+    "resource_name": "Switchboard"
+   }
+  },
+  "GET /.well-known/oauth-authorization-server/mcp": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "body": {
+    "issuer": "https://cloud.test",
+    "authorization_endpoint": "https://cloud.test/authorize",
+    "token_endpoint": "https://cloud.test/token",
+    "registration_endpoint": "https://cloud.test/register",
+    "response_types_supported": [
+     "code"
+    ],
+    "grant_types_supported": [
+     "authorization_code",
+     "refresh_token"
+    ],
+    "code_challenge_methods_supported": [
+     "S256"
+    ],
+    "token_endpoint_auth_methods_supported": [
+     "none"
+    ],
+    "scopes_supported": [
+     "switchboard"
+    ]
+   }
+  }
+ },
+ "/mcp without a token": {
+  "status": 401,
+  "Content-Type": "application/json",
+  "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource\"",
+  "body": {
+   "error": "invalid_token"
+  }
+ },
+ "/mcp with a wrong token": {
+  "status": 401,
+  "Content-Type": "application/json",
+  "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource\"",
+  "body": {
+   "error": "invalid_token"
+  }
+ },
+ "/muse/take without a token": {
+  "status": 401,
+  "Content-Type": "application/json",
+  "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource\"",
+  "body": {
+   "error": "NEEDS_LOGIN"
+  }
+ },
+ "/muse/take with a wrong token": {
+  "status": 401,
+  "Content-Type": "application/json",
+  "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource\"",
+  "body": {
+   "error": "NEEDS_LOGIN"
+  }
+ },
+ "registers: an app": {
+  "status": 201,
+  "body": {
+   "client_id": "<client>",
+   "client_id_issued_at": "<now>",
+   "redirect_uris": [
+    "https://claude.ai/api/mcp/auth_callback"
+   ],
+   "token_endpoint_auth_method": "none",
+   "grant_types": [
+    "authorization_code",
+    "refresh_token"
+   ],
+   "response_types": [
+    "code"
+   ],
+   "client_name": "Made up"
+  }
+ },
+ "registers: an app with no https address": {
+  "status": 400,
+  "body": {
+   "error": "invalid_redirect_uri"
+  }
+ },
+ "registers: not an app": {
+  "status": 400,
+  "body": {
+   "error": "invalid_client_metadata"
+  }
+ },
+ "page for claude": {
+  "status": 200,
+  "location": null,
+  "page": [
+   "Sign in · Switchboard",
+   "Where do you want to chat?"
+  ],
+  "agent": [
+   "Claude"
+  ],
+  "telegram": [
+   "https://t.me/bot1000?start=login_<nonce>"
+  ],
+  "whatsapp": true
+ },
+ "page for chatgpt": {
+  "status": 200,
+  "location": null,
+  "page": [
+   "Sign in · Switchboard",
+   "Where do you want to chat?"
+  ],
+  "agent": [
+   "ChatGPT"
+  ],
+  "telegram": [
+   "https://t.me/bot1000?start=login_<nonce>"
+  ],
+  "whatsapp": true
+ },
+ "page for grokbot": {
+  "status": 200,
+  "location": null,
+  "page": [
+   "Sign in · Switchboard",
+   "Where do you want to chat?"
+  ],
+  "agent": [
+   "Grok Bot"
+  ],
+  "telegram": [
+   "https://t.me/bot1000?start=login_<nonce>"
+  ],
+  "whatsapp": true
+ },
+ "page for muse": {
+  "status": 200,
+  "location": null,
+  "page": [
+   "Log in with Telegram · Switchboard",
+   "Log in with Telegram"
+  ],
+  "agent": [
+   "Muse"
+  ],
+  "telegram": [
+   "https://t.me/bot1000?start=login_<nonce>"
+  ],
+  "whatsapp": false
+ },
+ "page for an app nobody registered": {
+  "status": 400,
+  "location": null,
+  "page": [
+   "Can&#x27;t sign in · Switchboard",
+   "This sign-in isn&#x27;t plugged in"
+  ],
+  "agent": [],
+  "telegram": [],
+  "whatsapp": false
+ },
+ "page with another return address": {
+  "status": 400,
+  "location": null,
+  "page": [
+   "Can&#x27;t sign in · Switchboard",
+   "This sign-in isn&#x27;t plugged in"
+  ],
+  "agent": [],
+  "telegram": [],
+  "whatsapp": false
+ },
+ "page without PKCE": {
+  "status": 302,
+  "location": "https://claude.ai/api/mcp/auth_callback?error=invalid_request&state=made-up",
+  "page": [],
+  "agent": [],
+  "telegram": [],
+  "whatsapp": false
+ },
+ "page with plain PKCE": {
+  "status": 302,
+  "location": "https://claude.ai/api/mcp/auth_callback?error=invalid_request&state=made-up",
+  "page": [],
+  "agent": [],
+  "telegram": [],
+  "whatsapp": false
+ },
+ "page for an app we can't tell": {
+  "status": 200,
+  "location": null,
+  "page": [
+   "Sign in · Switchboard",
+   "Which AI are you connecting?"
+  ],
+  "agent": [],
+  "telegram": [],
+  "whatsapp": false
+ },
+ "the same, once the person says it's Claude": {
+  "status": 200,
+  "location": null,
+  "page": [
+   "Sign in · Switchboard",
+   "Where do you want to chat?"
+  ],
+  "agent": [
+   "Claude"
+  ],
+  "telegram": [
+   "https://t.me/bot1000?start=login_<nonce>"
+  ],
+  "whatsapp": true
+ },
+ "the page asks, before": {
+  "status": "new"
+ },
+ "the page asks, with another page's secret": {
+  "status": "expired"
+ },
+ "the page asks, once approved": {
+  "status": "approved",
+  "go": "https://claude.ai/api/mcp/auth_callback?code=<code>&state=made-up"
+ },
+ "the page asks again": {
+  "status": "expired"
+ },
+ "token for the code": {
+  "status": 200,
+  "body": {
+   "access_token": "<access_token>",
+   "token_type": "Bearer",
+   "expires_in": 86400,
+   "refresh_token": "<refresh_token>",
+   "scope": "switchboard"
+  }
+ },
+ "token for the same code again": {
+  "status": 400,
+  "body": {
+   "error": "invalid_grant"
+  }
+ },
+ "token with another verifier": {
+  "status": 400,
+  "body": {
+   "error": "invalid_grant"
+  }
+ },
+ "token of an unknown kind": {
+  "status": 400,
+  "body": {
+   "error": "unsupported_grant_type"
+  }
+ },
+ "refresh by another app": {
+  "status": 401,
+  "body": {
+   "error": "invalid_client"
+  }
+ },
+ "refresh": {
+  "status": 200,
+  "body": {
+   "access_token": "<access_token>",
+   "token_type": "Bearer",
+   "expires_in": 86400,
+   "refresh_token": "<refresh_token>",
+   "scope": "switchboard"
+  }
+ },
+ "refresh with the old token": {
+  "status": 400,
+  "body": {
+   "error": "invalid_grant"
+  }
+ },
+ "/mcp with the new token": {
+  "status": 200,
+  "Content-Type": "application/json",
+  "body": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "result": {}
+  }
+ },
+ "/mcp with the first token, after a refresh": {
+  "status": 200,
+  "Content-Type": "application/json",
+  "body": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "result": {}
+  }
+ },
+ "/mcp with a refresh token": {
+  "status": 401,
+  "Content-Type": "application/json",
+  "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource\"",
+  "body": {
+   "error": "invalid_token"
+  }
+ },
+ "/muse/bots with Claude's token": {
+  "status": 401,
+  "Content-Type": "application/json",
+  "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource\"",
+  "body": {
+   "error": "NEEDS_LOGIN"
+  }
+ },
+ "token for Muse": {
+  "status": 200,
+  "body": {
+   "access_token": "<access_token>",
+   "token_type": "Bearer",
+   "expires_in": 86400,
+   "refresh_token": "<refresh_token>",
+   "scope": "switchboard"
+  }
+ },
+ "/mcp with Muse's token": {
+  "status": 403,
+  "Content-Type": "application/json",
+  "body": {
+   "error": "a Muse sign-in works on /muse, not MCP"
+  }
+ },
+ "/muse/bots with Muse's token": {
+  "status": 200,
+  "Content-Type": "application/json",
+  "Cache-Control": "no-store",
+  "body": "(its bots)"
+ }
+}

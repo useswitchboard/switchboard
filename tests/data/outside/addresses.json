@@ -1,0 +1,312 @@
+{
+ "addresses": {
+  "GET /add": {
+   "status": 200,
+   "Content-Type": "text/html; charset=utf-8",
+   "Cache-Control": "no-store",
+   "page": [
+    "Add a bot · Switchboard",
+    "This link came unplugged"
+   ]
+  },
+  "POST /add/code": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "Cache-Control": "no-store",
+   "body": {
+    "status": "expired"
+   }
+  },
+  "GET /add/poll": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "Cache-Control": "no-store",
+   "body": {
+    "status": "expired"
+   }
+  },
+  "GET /claude": {
+   "status": 200,
+   "Content-Type": "text/html; charset=utf-8",
+   "Cache-Control": "no-store",
+   "X-Robots-Tag": "noindex",
+   "page": [
+    "Add Switchboard to Claude · Switchboard",
+    "Add Switchboard to Claude"
+   ]
+  },
+  "GET /duet": {
+   "status": 200,
+   "Content-Type": "text/html; charset=utf-8",
+   "Cache-Control": "no-store",
+   "X-Robots-Tag": "noindex",
+   "page": [
+    "Add Switchboard to Claude · Switchboard",
+    "Add Switchboard to Claude"
+   ]
+  },
+  "GET /favicon.ico": {
+   "status": 200,
+   "Content-Type": "image/png",
+   "Cache-Control": "public, max-age=604800",
+   "Access-Control-Allow-Origin": "*",
+   "Cross-Origin-Resource-Policy": "cross-origin",
+   "body": "(long)"
+  },
+  "GET /grok-build": {
+   "status": 405,
+   "Content-Type": "application/json"
+  },
+  "POST /grok-build": {
+   "status": 401,
+   "Content-Type": "application/json",
+   "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource/grok-build\"",
+   "body": {
+    "error": "invalid_token"
+   }
+  },
+  "GET /grok-build/bell/": {
+   "status": 404,
+   "Content-Type": "text/plain",
+   "Cache-Control": "no-store",
+   "body": "unknown\n"
+  },
+  "GET /healthz": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "body": {
+    "ok": true
+   }
+  },
+  "GET /icon.png": {
+   "status": 200,
+   "Content-Type": "image/png",
+   "Cache-Control": "public, max-age=604800",
+   "Access-Control-Allow-Origin": "*",
+   "Cross-Origin-Resource-Policy": "cross-origin",
+   "body": "(long)"
+  },
+  "GET /mcp": {
+   "status": 405,
+   "Content-Type": "application/json"
+  },
+  "POST /mcp": {
+   "status": 401,
+   "Content-Type": "application/json",
+   "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource\"",
+   "body": {
+    "error": "invalid_token"
+   }
+  },
+  "POST /muse/": {
+   "status": 401,
+   "Content-Type": "application/json",
+   "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource\"",
+   "body": {
+    "error": "NEEDS_LOGIN"
+   }
+  },
+  "GET /muse/sb": {
+   "status": 200,
+   "Content-Type": "text/x-python; charset=utf-8",
+   "Cache-Control": "no-store",
+   "body": "(long)"
+  },
+  "POST /muse/sb": {
+   "status": 401,
+   "Content-Type": "application/json",
+   "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource\"",
+   "body": {
+    "error": "NEEDS_LOGIN"
+   }
+  },
+  "GET /setup": {
+   "status": 200,
+   "Content-Type": "text/markdown; charset=utf-8",
+   "X-Robots-Tag": "noindex",
+   "body": "(long)"
+  },
+  "GET /setup-muse.md": {
+   "status": 200,
+   "Content-Type": "text/markdown; charset=utf-8",
+   "X-Robots-Tag": "noindex",
+   "body": "(long)"
+  },
+  "GET /setup.md": {
+   "status": 200,
+   "Content-Type": "text/markdown; charset=utf-8",
+   "X-Robots-Tag": "noindex",
+   "body": "(long)"
+  },
+  "GET /whatsapp": {
+   "status": 200,
+   "Content-Type": "text/html; charset=utf-8",
+   "Cache-Control": "no-store",
+   "page": [
+    "WhatsApp · Switchboard",
+    "Switchboard on WhatsApp"
+   ]
+  },
+  "POST /whatsapp/key": {
+   "status": 400,
+   "Content-Type": "application/json",
+   "Cache-Control": "no-store",
+   "body": {
+    "error": "WhatsApp didn't accept that key. In the agent's chat: Chat info → API key, copy it, and paste it here."
+   }
+  },
+  "GET /whatsapp/poll": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "Cache-Control": "no-store",
+   "body": {
+    "status": "expired"
+   }
+  },
+  "GET /nowhere": {
+   "status": 404,
+   "Content-Type": "application/json"
+  },
+  "POST /nowhere": {
+   "status": 404,
+   "Content-Type": "application/json"
+  },
+  "GET /assets/signin.js": {
+   "status": 200,
+   "Content-Type": "text/javascript; charset=utf-8",
+   "Cache-Control": "public, max-age=604800",
+   "body": "(long)"
+  },
+  "GET /muse-bell/x/telegram": {
+   "status": 404,
+   "Content-Type": "text/plain",
+   "body": "silent\tunknown bell\t{}\n"
+  },
+  "POST /muse/take": {
+   "status": 401,
+   "Content-Type": "application/json",
+   "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource\"",
+   "body": {
+    "error": "NEEDS_LOGIN"
+   }
+  },
+  "POST /tg/4001/x": {
+   "status": 404,
+   "Content-Type": "application/json"
+  },
+  "POST /tg-manager/x": {
+   "status": 404,
+   "Content-Type": "application/json"
+  },
+  "POST /grok-avatar/4001/x": {
+   "status": 404,
+   "Content-Type": "text/plain; charset=utf-8",
+   "body": "unknown or expired link: call identity again\n"
+  },
+  "POST /dot-avatar/4001/x": {
+   "status": 404,
+   "Content-Type": "text/plain; charset=utf-8",
+   "body": "unknown or expired link: call router_setup again\n"
+  },
+  "POST /_handover": {
+   "status": 404,
+   "Content-Type": "application/json"
+  },
+  "HEAD /icon.png": {
+   "status": 200,
+   "Content-Type": "image/png",
+   "Cache-Control": "public, max-age=604800",
+   "Access-Control-Allow-Origin": "*",
+   "Cross-Origin-Resource-Policy": "cross-origin"
+  },
+  "HEAD /setup.md": {
+   "status": 405,
+   "Content-Type": "application/json",
+   "Allow": "GET"
+  },
+  "DELETE /mcp": {
+   "status": 200,
+   "Content-Type": "application/json"
+  },
+  "DELETE /nowhere": {
+   "status": 404,
+   "Content-Type": "application/json"
+  },
+  "PUT /mcp": {
+   "status": 501,
+   "Content-Type": "text/html;charset=utf-8",
+   "page": [
+    "Error response",
+    "Error response"
+   ]
+  },
+  "OPTIONS /mcp": {
+   "status": 501,
+   "Content-Type": "text/html;charset=utf-8",
+   "page": [
+    "Error response",
+    "Error response"
+   ]
+  },
+  "GET /nowhere, in a browser": {
+   "status": 404,
+   "Content-Type": "text/html; charset=utf-8",
+   "page": [
+    "Page not found · Switchboard",
+    "Nothing is plugged in here"
+   ]
+  },
+  "POST /tg/<bot>/<its secret path>, without Telegram's header": {
+   "status": 403,
+   "Content-Type": "application/json",
+   "body": {}
+  }
+ },
+ "with the reviewer demo on, what differs": {
+  "GET /review": {
+   "status": 200,
+   "Content-Type": "text/html; charset=utf-8",
+   "Cache-Control": "no-store",
+   "Referrer-Policy": "same-origin",
+   "X-Robots-Tag": "noindex",
+   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+   "page": [
+    "Switchboard · Telegram simulation",
+    "Switchboard demo"
+   ]
+  },
+  "POST /review": {
+   "status": 403,
+   "Content-Type": "application/json"
+  },
+  "GET /review/authorize": {
+   "status": 400,
+   "Content-Type": "text/html; charset=utf-8",
+   "Cache-Control": "no-store",
+   "Referrer-Policy": "same-origin",
+   "X-Robots-Tag": "noindex",
+   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+   "page": [
+    "Switchboard · Telegram simulation",
+    "Switchboard demo"
+   ]
+  },
+  "POST /review/authorize": {
+   "status": 403,
+   "Content-Type": "application/json"
+  },
+  "POST /review/logout": {
+   "status": 403,
+   "Content-Type": "application/json"
+  },
+  "GET /test-setup.md": {
+   "status": 200,
+   "Content-Type": "text/plain; charset=utf-8",
+   "Cache-Control": "no-store",
+   "Referrer-Policy": "same-origin",
+   "X-Robots-Tag": "noindex",
+   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+   "body": "(long)"
+  }
+ }
+}

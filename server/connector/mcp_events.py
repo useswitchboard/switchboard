@@ -125,10 +125,16 @@ class Events:
     # ------------------------------------------------------------ JSON-RPC
     def list(self, params): return {"events": [EVENT, OLD_EVENT]}
 
-    def _bot(self, grant, args):
+    def _bot(self, grant, args, sid):
+        """The bot a subscription is for. ChatGPT renews it with the name it first had, which may have changed since: a
+        WhatsApp agent goes by its id until a restart, then by the person's name there. So a renewal is for the bot it was
+        made for, and a new one names the bot by its name or its id."""
+        mine = {bid: t for bid, t in list(self.bots.items()) if bid in (grant.get("bots") or [])}
+        made_for = (self.subs.get(sid) or {}).get("bot")
+        if made_for in mine: return made_for
         h = str((args or {}).get("bot") or "").strip().lstrip("@").lower()
-        for bid, t in list(self.bots.items()):
-            if t.handle().lstrip("@").lower() == h and bid in (grant.get("bots") or []): return bid
+        for bid, t in mine.items():
+            if h in (t.handle().lstrip("@").lower(), bid.lower()): return bid
         raise Error(-32602, f"no bot @{h} of yours: use the @username router_setup gave you")
 
     def subscribe(self, grant, p):
@@ -139,10 +145,10 @@ class Events:
         url, secret, args = d.get("url") or "", d.get("secret"), p.get("arguments") or {}
         _key(secret)
         if not _public_https(url): raise Error(-32602, "delivery.url must be a public https URL")
-        bid = self._bot(grant, args)
+        sid = sub_id(grant["user"], url, name, args)
+        bid = self._bot(grant, args, sid)
         if url in self.revoked.get(bid, []):   # the chat this bot moved away from, refreshing its old subscription
             raise Error(-32602, f"@{self.bots[bid].handle().lstrip('@')} now runs in another chat: only that chat subscribes to it")
-        sid = sub_id(grant["user"], url, name, args)
         self._verify(grant["user"], url, secret, sid)
         ttl = p.get("ttlMs", "default")
         exp = None if ttl is None else time.time() + (TTL_S if ttl == "default" else max(60, min(MAX_TTL_S, int(ttl) // 1000)))
