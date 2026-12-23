@@ -66,7 +66,7 @@ class TestListening(setups.OneBot, unittest.TestCase):
     def test_duet_is_woken_once_per_batch_until_it_fetches_it(self):
         t, tok = self.duet(); self.call(tok, "wake_duet", project="chan_D")
         old = self.open(tok, "wake_duet", mcp_tool_timeout="${MCP_TOOL_TIMEOUT:-0}")   # not a number: short waits, and no second question
-        T._until(lambda: old.pings); wait = self.open(tok, "wake_duet", mcp_tool_timeout="2400000")
+        self.still_there(old); wait = self.open(tok, "wake_duet", mcp_tool_timeout="2400000")   # the first ping comes before it waits
         self.assertTrue(old.text().startswith("SUPERSEDED"), old.text())
         self.dm(OWNER, "hello", DUETS); self.assertTrue(wait.text().startswith("WAKE "))
         for _ in range(2):   # Duet hasn't fetched it: woken again after five minutes, each time
