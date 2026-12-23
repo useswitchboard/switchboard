@@ -2,7 +2,7 @@
 connector sign-in (server/account/oauth.py, "linked accounts"). An account that isn't linked asks: the sign-in's
 Telegram accounts get Approve and Decline, and Approve links it. After that it adds bots without asking, and the
 choose-a-bot menu goes to every Telegram account of theirs. A sign-in with no Telegram account links by an /add code."""
-import json, os, sys, time, unittest
+import json, os, sys, threading, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_cloud as T             # noqa: E402
@@ -219,7 +219,7 @@ class LinkedWhatsApp(TestLinkedAccounts):
         tok = self.tg_sign_in(A, 5100)
         grant = auth.grant(f"Bearer {tok}")
         key = wa.agent(790, user="user:555000790", name="Ed"); self.connect_wa(key)   # an agent of theirs, whose owner said hi
-        owner = h.app.BOTS["wa790"].owner()
+        owner = W.wait(h.app.BOTS["wa790"].owner)   # the page says connected before the bot has handled the hi
         self.assertTrue(owner)
         rid = self.add(tok)["request"]
         self.connect_wa(key, {"add": rid}, expect=("code",))   # on to /add, which shows the wait
@@ -235,12 +235,64 @@ class LinkedWhatsApp(TestLinkedAccounts):
         rid = self.add(tok)["request"]
         key2 = wa.agent(791, user=owner, name="Fa")
         self.connect_wa(key2, {"add": rid}, expect=("code", "connected"))
-        T._until(lambda: h.tool(tok, "add_bot", request=rid).startswith("ADDED"))
+        self.assertTrue(W.wait(lambda: self.status(rid) == {"status": "done"}))
+        self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("ADDED"))
 
         # /unlink from the number undoes it
         wa.say(key, "/unlink")
         T._until(lambda: f"wa:{owner}" not in auth.people(grant))
         self.assertTrue(W.wait(lambda: h.said(key, "Unlinked") or None))
+
+    def add_agent_when_hi_is_handled(self, when, linked):
+        """A new WhatsApp agent added through /add, with its owner's first message handled `when`: "before" the request
+        looks up the agent's owner, or while the owner is being "asked". linked: its number is already linked with the
+        sign-in. Returns (token, request, number)."""
+        import test_cloud_whatsapp as W
+        h, auth = self.h, self.h.app.AUTH
+        tok = self.tg_sign_in(A, 5100)
+        user, handled = "user:555000793", threading.Event()
+        if linked: auth.link(auth.grant(f"Bearer {tok}")["id"], f"wa:{user}")
+        known, finish, ask = auth.wa_owner_known, auth.finish_wa_add, auth._ask_link
+
+        def wa_owner_known(*a): known(*a); handled.set()
+
+        def finish_wa_add(*a):
+            if when == "before": self.assertTrue(handled.wait(10))
+            return finish(*a)
+
+        def ask_link(*a, **k):
+            got = ask(*a, **k)
+            if when == "asked": self.assertTrue(handled.wait(10))
+            return got
+        auth.wa_owner_known, auth.finish_wa_add, auth._ask_link = wa_owner_known, finish_wa_add, ask_link
+        rid = self.add(tok)["request"]
+        key = h.wa.agent(793, user=user, name="Hal")
+        self.connect_wa(key, {"add": rid}, expect=("connected",) if linked else ("code",))
+        self.assertEqual(h.app.BOTS["wa793"].owner(), user)
+        return tok, rid, user
+
+    def test_a_linked_numbers_agent_joins_when_its_hi_is_handled_before_the_request_looks(self):
+        tok, rid, _ = self.add_agent_when_hi_is_handled("before", linked=True)   # the page said connected, not expired
+        self.assertEqual(self.status(rid), {"status": "done"})
+        self.assertTrue(self.h.tool(tok, "add_bot", request=rid).startswith("ADDED"))
+        self.assertEqual(_asks(self.h, A), [])
+
+    def test_a_linked_numbers_agent_joins_when_its_hi_is_handled_while_the_owner_is_asked(self):
+        tok, rid, _ = self.add_agent_when_hi_is_handled("asked", linked=True)
+        self.assertEqual(self.status(rid), {"status": "done"})   # nothing left to approve
+        self.assertTrue(self.h.tool(tok, "add_bot", request=rid).startswith("ADDED"))
+        self.assertEqual(_edits(self.h, A), ["✅ Added: it came from one of your own linked accounts."])
+
+    def test_a_new_numbers_approve_names_it_when_its_hi_is_handled_while_the_owner_is_asked(self):
+        h, auth = self.h, self.h.app.AUTH
+        tok, rid, user = self.add_agent_when_hi_is_handled("asked", linked=False)
+        self.assertEqual(self.status(rid), {"status": "ask"})
+        named = _edits(h, A)
+        self.assertEqual(len(named), 1, named)
+        self.assertIn(f"👤 The WhatsApp number ending {user[-4:]} wants to add ", named[0])
+        _answer(self, A, _asks(h, A)[-1])
+        self.assertEqual(self.status(rid), {"status": "done"})
+        self.assertIn(f"wa:{user}", auth.people(auth.grant(f"Bearer {tok}")))   # approving it links the number
 
     def test_a_whatsapp_sign_in_with_a_linked_telegram_account_chooses_in_telegram(self):
         h, wa, auth = self.h, self.h.wa, self.h.app.AUTH
