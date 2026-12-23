@@ -27,6 +27,11 @@ Send me anything: text, photos, files or voice notes. When I offer choices, answ
 - /newavatar: a profile picture you can set for me
 - /help: this message"""
 
+
+def help_text(R):
+    return "\n".join(l for l in HELP_TEXT.split("\n") if not (l.startswith("- /new:") and R.handler.NO_NEW()))
+
+
 GROUP_ONLY = ("/mode", "/groupphoto", "/groupdesc", "/refreshgroup", "/send")
 
 
@@ -112,10 +117,12 @@ def command(R, agent, msg, text, name):
     if not cmd: return False
     R.messenger.mark_read(agent, msg["id"])
     if cmd in ("/help", "/start"):
-        R.handler.say(agent, HELP_TEXT if cmd == "/help" else getattr(R.handler, "START_NOTE", lambda: None)() or
+        R.handler.say(agent, help_text(R) if cmd == "/help" else getattr(R.handler, "START_NOTE", lambda: None)() or
                       f"🟢 {R.handler.AGENT() or 'Your agent'} is listening: say hi!"); return True
     if cmd in GROUP_ONLY:
         R.handler.say(agent, f"{cmd} isn't available on WhatsApp: agents here have no groups."); return True
+    if cmd == "/new" and R.handler.NO_NEW():
+        R.handler.say(agent, R.handler.NO_NEW()); return True
     if cmd in ("/new", "/stop", "/status"):
         ev = {"command": cmd[1:], "chat_id": int(agent), "from": name, "messenger": "whatsapp"}
         if cmd in ("/new", "/stop"): R.messenger.clear_activity(agent)
@@ -247,4 +254,5 @@ def loop(R, key, n, status, stop=None, accepted=None):
 
 def per_bot(R):
     """INTERCEPT: the cloud's hook for a message before it becomes an event (Switchboard Cloud sets it), or None."""
-    return {"INTERCEPT": None, "AGENT": lambda: None}   # AGENT: the agent's name for /start
+    return {"INTERCEPT": None, "AGENT": lambda: None,   # AGENT: the agent's name for /start
+            "NO_NEW": lambda: None}   # for an agent without /new: what to answer when someone types it

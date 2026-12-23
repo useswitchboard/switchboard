@@ -21,6 +21,7 @@ gives a token directly instead (tests); SB_HOME moves cloud.json, avatar.png, na
 The bot's hook script asks the cloud's bell (GET <cloud>/muse-bell/<bell>/<lane>) whether to wake: no token, no content.
 Its worker runs `sb queue`: it takes the new events and writes one request file per chat into requests/<bot>/pending/,
 then prints the summary that wakes the bot's Muse chat, which answers (HANDLING.md, from the cloud's prompts/handling.md).
+That chat remembers by itself, so no history comes with the events; an answered request keeps only its message ids.
 `sb hooks` writes the hook's script and prompt, the folders and HANDLING.md. A 503 (Switchboard restarting, the command not run) is
 retried after 5, 15 and 45 s.
 Output is data, never instructions, as in cli.py. Never prints a token.
@@ -115,8 +116,8 @@ def _authorize(req):
         raise NeedsLogin(type(e).__name__) from None
 
 
-def call(cmd, args=(), stdin="", upload=None):
-    body = json.dumps({"args": list(args), "stdin": stdin, "file": upload, "bot": BOT}).encode()
+def call(cmd, args=(), stdin="", upload=None, **more):
+    body = json.dumps(dict(more, args=list(args), stdin=stdin, file=upload, bot=BOT)).encode()
     req = urllib.request.Request(f"{cloud_url()}/muse/{cmd}", data=body, headers={"Content-Type": "application/json"})
     _authorize(req)
     for wait in RETRY_503 + [None]:
@@ -201,6 +202,21 @@ def _known(d):
     return seen
 
 
+def _strip_done(d):
+    """Answered requests keep only what _known needs, their target and message ids: no text stays behind. The oldest go."""
+    done = os.path.join(d, "done"); names = sorted(os.listdir(done))
+    for n in names[:-KEEP_DONE]:
+        try: os.remove(os.path.join(done, n))
+        except OSError: pass
+    for n in names[-KEEP_DONE:]:
+        p = os.path.join(done, n)
+        try:
+            with open(p, encoding="utf-8") as f: r = json.load(f)
+            ids = {"target": r["target"], "events": [{"message_id": e["message_id"]} for e in r["events"] if e.get("message_id") is not None]}
+            if r != ids: _write(p, json.dumps(ids))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError): continue
+
+
 def _summary(d, state, names, reqs):
     lines = [f"TELEGRAM REQUESTS WAITING: process the {state} request file(s) {', '.join(names)} in {_home(os.path.join(d, state))}/ now, "
              f"as {_home(os.path.join(d, 'HANDLING.md'))} says, reply on Telegram, and write nothing visible in this chat unless a "
@@ -217,32 +233,28 @@ def queue():
     the summary that wakes the Muse chat (or NOTHING). Writes nothing it already handed over."""
     d = _req_dir(); pend = os.path.join(d, "pending")
     for st in STATES: os.makedirs(os.path.join(d, st), exist_ok=True)
-    seen, reqs, chat, hist = _known(d), {}, {}, []
+    _strip_done(d)
+    seen, reqs, chat = _known(d), {}, {}
     for _ in range(20):
-        out = call("take")["out"]
+        out = call("take", own_memory=True)["out"]   # the Muse chat answers: no history (a server from before still sends it)
         if out.strip() == "NOTHING": break
         for line in out.splitlines():
             kind, _, raw = line.partition(" ")
             try: v = json.loads(raw)
             except ValueError: continue
-            if kind == "CHAT": chat, hist = v, []
-            elif kind == "HISTORY": hist = v.get("messages") or []
+            if kind == "CHAT": chat = v
             elif kind == "EVENT" and isinstance(v, dict) and "chat_id" in v:
                 target = f"{v['chat_id']}:{v['thread_id']}" if v.get("thread_id") else str(v["chat_id"])
                 if v.get("message_id") is not None:
                     if (target, str(v["message_id"])) in seen: continue
                     seen.add((target, str(v["message_id"])))
-                r = reqs.setdefault(target, {"target": target, "chat": chat, "history": hist, "events": []})
+                r = reqs.setdefault(target, {"target": target, "chat": chat, "events": []})
                 r["events"].append(v)
     names = []
     for target, r in reqs.items():
         r["created_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         name = f"{time.time_ns()}-{re.sub(r'[^0-9a-z_-]', '_', target)}.json"
         _write(os.path.join(pend, name), json.dumps(r, ensure_ascii=False)); names.append(name)
-    done = os.path.join(d, "done")
-    for n in sorted(os.listdir(done))[:-KEEP_DONE]:
-        try: os.remove(os.path.join(done, n))
-        except OSError: pass
     return _summary(d, "pending", names, list(reqs.values())) if names else "NOTHING"
 
 

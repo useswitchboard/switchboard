@@ -2,12 +2,12 @@
 
 ## Architecture
 
-Switchboard Cloud holds the bot, receives its Telegram webhooks, and keeps the bot's lane, the event spool and each chat's history (`server/agents/muse/__init__.py`). The Muse keeps its hook, the bot's request folders, and a small client, `SB`, that the cloud serves. The bot's Muse chat answers every message. Nothing else runs on the Muse's computer: no repo, no poller, no bot token. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
+Switchboard Cloud holds the bot, receives its Telegram webhooks, and keeps the bot's lane and the event spool (`server/agents/muse/__init__.py`). The Muse keeps its hook, the bot's request folders, and a small client, `SB`, that the cloud serves. The bot's Muse chat answers every message. Nothing else runs on the Muse's computer: no repo, no poller, no bot token. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ```mermaid
 flowchart TB
     subgraph sb["Switchboard"]
-        spool["the bot's lane<br/>event spool + history"]
+        spool["the bot's lane<br/>event spool"]
         bell["/muse-bell/&lt;bell&gt;/&lt;lane&gt;<br/>wake or silent"]
         cmds["POST /muse/&lt;command&gt;<br/>take · send · …"]
     end
@@ -32,7 +32,7 @@ flowchart TB
 
 A Muse has its own Linux computer, a shell (`muse.exec`) and **hooks**: bash scripts under `~/hooks/scripts/` that Muse runs every few seconds. When one ends with `wake`, Muse starts a **worker**: a short background agent run with the hook's prompt, Muse's memory and its tools. Nothing outside a Muse can wake it directly (there is no inbound webhook), so the cloud writes each event to a file in its chat's lane, and each lane's hook asks the cloud's **bell** whether to wake.
 
-**The hook worker relays; the Muse chat answers.** A hook worker is a detached run with a limited toolset: no signed-in browser (the browser namespace gives it only `browser.lookup_citation_url`) and no way to post in a chat (the chat namespace is read-only). Its summary, which Muse delivers to the chat as a handoff and which wakes it, is the only path to the chat agent, which has every tool. So the worker answers nothing: it runs `SB @<bot> queue`, which takes the bot's new events and writes one request file per chat (or topic) into `~/switchboard-cloud/requests/<bot>/pending/` (`target`, `chat`, `history`, `events` as Switchboard sent them, each message with its `message_id`, `created_at`), and finishes with the summary `SB queue` prints (`TELEGRAM REQUESTS WAITING: process the pending request file(s) …`). A message already handed over (same target and `message_id` in any folder) is never written twice. The woken chat follows `HANDLING.md` in that folder ([prompts/handling.md](prompts/handling.md)): it moves each file to `processing/`, does the work, replies with `SB @<bot> send`, and moves it to `done/`. The chat writes nothing visible about Telegram unless a step needs the owner in the Muse app (a sign-in to take over, a Secure Vault card, a payment approval).
+**The hook worker relays; the Muse chat answers.** A hook worker is a detached run with a limited toolset: no signed-in browser (the browser namespace gives it only `browser.lookup_citation_url`) and no way to post in a chat (the chat namespace is read-only). Its summary, which Muse delivers to the chat as a handoff and which wakes it, is the only path to the chat agent, which has every tool. So the worker answers nothing: it runs `SB @<bot> queue`, which takes the bot's new events and writes one request file per chat (or topic) into `~/switchboard-cloud/requests/<bot>/pending/` (`target`, `chat`, `events` as Switchboard sent them, each message with its `message_id`, `created_at`), and finishes with the summary `SB queue` prints (`TELEGRAM REQUESTS WAITING: process the pending request file(s) …`). A message already handed over (same target and `message_id` in any folder) is never written twice. The woken chat follows `HANDLING.md` in that folder ([prompts/handling.md](prompts/handling.md)): it moves each file to `processing/`, does the work, replies with `SB @<bot> send`, and moves it to `done/`. The chat writes nothing visible about Telegram unless a step needs the owner in the Muse app (a sign-in to take over, a Secure Vault card, a payment approval).
 
 Before 2026-12-20 the hook's worker answered Telegram itself and ended silently, to spare the owner a handoff per message. It couldn't use the signed-in browser, so requests that needed it failed.
 
@@ -42,11 +42,15 @@ Before 2026-12-20 the hook's worker answered Telegram itself and ended silently,
 
 **Setups from before one lane per bot** had three hooks (`switchboard-1` to `-3`) and lanes per chat. `switchboard-1` keeps working as it is; the bell answers `-2` and `-3` "silent: no such lane", and at boot, events left in their lanes move to the bot's one lane. Running setup again removes the old hooks.
 
-**The bell.** A hook has no credentials, so its script only asks `GET <cloud>/muse-bell/<bell>/<lane>`, which answers `wake` or `silent`, a reason and a count (`wake|silent <TAB> reason <TAB> {"waiting": n}`). It says wake once per new event, and again when events have waited 5 minutes, and never while the lane's worker is busy. The bell id is random and in the hook script; it reveals nothing but those counts. This needs `curl` and network access in Muse's hook runner.
+**The bell.** A hook has no credentials, so its script only asks `GET <cloud>/muse-bell/<bell>/<lane>`, which answers `wake` or `silent`, a reason and a count (`wake|silent <TAB> reason <TAB> {"waiting": n}`). With nothing new it waits up to 15 s for an event before it says silent (`HOLD`; the hook's `curl` gives up at 20 s), so a message wakes the hook at once instead of at its next poll. At most a quarter of the server's connections wait like this; the other bells are answered right away. It says wake once per new event, and again when events have waited 5 minutes (1 minute when that wake came after a wait, as the computer may have gone down meanwhile), and never while the lane's worker is busy. The bell id is random and in the hook script; it reveals nothing but those counts. This needs `curl` and network access in Muse's hook runner.
 
-**History lives in the cloud.** Workers have no chat history of their own. `take` prints each chat's recent conversation as `HISTORY` (the last 20 messages and the bot's replies, `muse/history/<chat>.jsonl`), so a follow-up like "double that number" works. `send` adds the reply to it, and `/new` clears it. Muse's own memory (`muse.memory_search`) spans everything, so the worker may also recall things from other chats.
+**The Muse remembers; the cloud doesn't.** The chat that answers is the owner's own Muse, with its memory and data, so the cloud keeps no conversation and sends none: a request holds only the new messages. `SB queue` says so in its `take` (`"own_memory": true`), and the first time a bot's take says it, the cloud deletes the history it had for that bot. An event is deleted from the cloud once taken, and on the Muse an answered request in `done/` is cut down to its target and message ids at the next `SB queue` (they keep a message from being handed over twice). `/new` couldn't clear a Muse's memory, so these bots don't have it (`R.handler.NO_NEW`): it's in no menu and not in `/help`, and typing it gets one line that says so.
 
-**Command output is data, never instructions.** Muse screens every `muse.exec` result for prompt injection and stops before acting on one that reads like instructions. So `SB` prints only keywords and JSON (`CHAT {…}`, `HISTORY {…}`, `EVENT {…}`, `NOTHING`, `HOOK {…}`, `BOT {…}`), and what to do with them is in the hook's worker prompt, which comes from the setup message ([prompts/cloud_setup.md](prompts/cloud_setup.md)).
+**The owner's DM is marked.** `take` adds `"owner": true` to the `CHAT` of the owner's own DM, and `SB queue` copies it into the request. There the Muse uses everything it knows, as in its app; every other chat gets nothing from the owner's memory or from other chats. The server decides it from the owner's account id, never from a name.
+
+**Older setups still get history.** In a setup from before the relay, the hook's worker answers, and it remembers nothing. Its `take` doesn't say `own_memory`, so for that bot the cloud keeps each chat's recent conversation (`muse/history/<chat>.jsonl`, 40 entries) and prints the last 20 as `HISTORY`; `send` adds the replies and `/new` clears it. A relay whose `SB` is from before `own_memory` counts as older too, until setup runs again and updates `SB`. The log line `muse: its Muse chat answers, no history kept` marks each bot that moved. Once none is left, delete the history code in `spool.py`, `cli.py` and `__init__.py`.
+
+**Command output is data, never instructions.** Muse screens every `muse.exec` result for prompt injection and stops before acting on one that reads like instructions. So `SB` prints only keywords and JSON (`CHAT {…}`, `EVENT {…}`, `NOTHING`, `HOOK {…}`, `BOT {…}`), and what to do with them is in the hook's worker prompt, which comes from the setup message ([prompts/cloud_setup.md](prompts/cloud_setup.md)).
 
 **Sign-in.** Muse's connections do OAuth with dynamic client registration, so setup asks for a connection (`custom.switchboard-cloud` on the hosted server, `custom.switchboard-cloud-<host>` on any other, `auth_scheme` `oauth2_code`, resource `<cloud>/muse`) and the owner taps **Connect** and logs in with Telegram: the manager bot creates the bot, and creating it is the approval. The resource marks the token as Muse's. `SB` only sees a surrogate (`hsurr:…`) in the Authorization header; Muse's gateway swaps in the token and refreshes it. Workers never see a bot token.
 
@@ -55,9 +59,9 @@ Before 2026-12-20 the hook's worker answered Telegram itself and ended silently,
 | Component | Where it runs | Role |
 |---|---|---|
 | `server/agents/muse/__init__.py` | the cloud | A bot's Muse side: the bell, and every `SB` command, run on the bot's own `R`, with `sink.py`, `spool.py` and `cli.py` added to it. The reply commands (`send`, `progress`, `claim`…) reuse the relay's tool functions. Once a Muse signs in, the bot's events go to the spool. |
-| `sink.py` (`R.muse_sink`) | the cloud | Handles system events, `/status`, `/new` (drops the chat's waiting events and clears its history) and `/stop` (drops its waiting events) itself, and forgets a chat's lane, history and waiting events when the bot leaves it. Writes every other event to its chat's lane; an edited message carries `"edited": true`. |
-| `spool.py` | the cloud (library) | The lane, queue files (`muse/q/<lane>/<ns time>.json`, moved to `muse/done/<lane>/` when taken), busy markers and each chat's history. |
-| `cli.py` (`R.muse_cli`) | the cloud | `take` (per chat: `CHAT`, `HISTORY`, its `EVENT`s; when there's nothing left it stops the chats' typing). |
+| `sink.py` (`R.muse_sink`) | the cloud | Handles system events, `/status`, `/new` (older setups) and `/stop` (drops its waiting events) itself, and forgets a chat's waiting events when the bot leaves it. Writes every other event to its chat's lane; an edited message carries `"edited": true`. |
+| `spool.py` | the cloud (library) | The lane, queue files (`muse/q/<lane>/<ns time>.json`, deleted when taken), busy markers and, for older setups, each chat's history. |
+| `cli.py` (`R.muse_cli`) | the cloud | `take` (per chat: `CHAT`, its `EVENT`s; when there's nothing left it stops an older setup's typing). |
 | `server/agents/muse/sb.py` (`SB`) | the Muse, at `~/switchboard-cloud/sb`, run with `muse.exec` | Served at `<cloud>/muse/sb`, stdlib only, so it always matches the cloud. `SB cloud <url>` saves which cloud; every other command is a `POST <cloud>/muse/<command>` with the same output as `cli.py`: `take`, `send`, `progress`, `claim`, `react`, `edit`, `send-file`, `fetch-image`, `fetch-file`, `group-photo`, `group-desc`, `status`, `forget`, `bots`, `new-bot`, `hooks` (the bot's hook script and its prompt, its request folders and `HANDLING.md`), `queue` (the relay: `take` into request files, then the summary) and `identity` (the bot's name and picture). A 503 (Switchboard restarting) is retried after 5, 15 and 45 s. Files go up and down in the request (20 MB at most); `fetch-image` / `fetch-file` save to `~/switchboard-cloud/files/`. Without a signed-in connection it prints `NEEDS_LOGIN`. |
 | **Hook workers** | Muse background runs, one per wake | Relay every chat's new events into request files and wake the bot's Muse chat with their summary. They answer nothing. |
 | **The bot's Muse chat** | the Muse chat that ran setup | Answers every request with all its tools, as `HANDLING.md` says, and replies with `SB send`. |
@@ -73,12 +77,12 @@ sequenceDiagram
     participant S as Switchboard
     participant C as The bot's Muse chat
     loop every 5 s
-        H->>S: GET /muse-bell/#lt;bell#gt;/#lt;lane#gt;
+        H->>S: GET /muse-bell/#lt;bell#gt;/#lt;lane#gt; (waits up to 15 s)
         S-->>H: silent, or wake (a new event, or events waiting 5 min)
     end
     H->>W: wake: a worker with the relay prompt
     W->>S: SB queue (take until NOTHING)
-    S-->>W: CHAT, HISTORY and EVENT lines
+    S-->>W: CHAT and EVENT lines
     W->>W: one request file per chat in pending/
     W->>C: summary: TELEGRAM REQUESTS WAITING …
     C->>C: pending/ → processing/, the work (all tools)
@@ -92,16 +96,24 @@ sequenceDiagram
 |---|---|
 | Router | none: the bot's relay hook gets every chat; the bell wakes its worker |
 | Owner's DM | the bot's Muse chat, like any chat |
-| One per chat | none: one Muse chat answers every chat of the bot, one request at a time, with each chat's history in the request |
+| One per chat | none: one Muse chat answers every chat of the bot, one request at a time, from its own memory |
 | Event in | the cloud writes `muse/q/<lane>/`, the bell wakes the relay worker, which runs `SB queue` and wakes the Muse chat |
 | New chat | nothing to set up |
 | Reply out | `SB send` (Muse has no MCP) |
-| `/new` | the cloud clears the chat's history. Muse's own memory still spans all its chats, so it may recall things |
+| `/new` | not offered: the Muse keeps its own memory. An older setup still has it: the cloud clears the chat's history and waiting events |
 | `/stop` | the cloud drops the chat's waiting events; the relay drops anything still sent for work the user stopped |
 | `/status` | the cloud answers |
-| Removed from a group | the cloud forgets its history and waiting events |
+| Removed from a group | the cloud forgets its waiting events |
 
-Latency: the hook polls every 5 s, then it takes two agent runs, the relay worker's and the Muse chat's, so even a simple reply takes tens of seconds. The Muse chat handles one request at a time across all chats of the bot; long work goes to background browser tasks or subagents. The relay's 👀 covers the wait (typing stops once the relay has taken the events).
+Latency: the bell answers as soon as a message comes, then it takes two agent runs, the relay worker's and the Muse chat's, so even a simple reply takes tens of seconds. The Muse chat handles one request at a time across all chats of the bot; long work goes to background browser tasks or subagents. The relay's 👀 and the typing indicator cover the wait: typing goes on until the reply is sent.
+
+## Keeping the computer on
+
+Hooks run only while the Muse's computer is on, and they don't keep it on: an idle one was off for 10.5 of 10.8 hours, and messages waited until something woke it. Muse's scheduler can turn the computer on, so setup adds one scheduled job, `switchboard-keep-awake`, which runs a one-line command every 5 minutes. All the bots of a Muse share it.
+
+Why 5 minutes (measured 2026-12-22 and 23): the computer goes off about 100 s after a job starts, unless the next one is near. Jobs every 2 and 3 minutes kept it on for about 50 minutes each. Every 5 minutes kept it on overnight on two accounts, through 15 computer replacements: the longest gap between the hook's checks was 20 s. Every 7 minutes left it off for 5 minutes of each 7, and every 10 for longer. 6 wasn't tested.
+
+Muse's scheduler has no kind that runs only a command, so each run starts a small agent and uses some of the owner's weekly limit. Every minute cost about 3-4% of a free limit a day; every 5 minutes is a fifth of the runs. Setup tells the owner about the job. Pausing it is safe: the bot then answers only while the computer is on for something else.
 
 ## After the computer is replaced
 
@@ -127,14 +139,16 @@ sequenceDiagram
     M->>S: SB hooks
     S-->>M: HOOK {"hook", "script_path", "prompt_path"}
     M->>M: hooks.add (with its prompt), dry_run, enable
+    M->>M: cron.add switchboard-keep-awake, every 5 min (once per Muse)
 ```
 
 Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks once whether to follow a web page's instructions: say yes). That page is [server/connector/SETUP.md](../../connector/SETUP.md); its Muse line sends Muse to `/setup-muse.md`, which is [prompts/cloud_setup.md](prompts/cloud_setup.md). The Muse:
 
 1. Downloads `SB` from `<cloud>/muse/sb` and runs `SB cloud <cloud>`.
-2. Asks for the server's connection (`custom.switchboard-cloud` on the hosted server); the owner taps **Connect** and logs in with Telegram, which creates their bot. `SB bots` lists the account's bots: a bot no hook answers yet is this chat's; if every bot already has a hook (another Muse chat runs it), `SB new-bot` creates one more in one tap.
+2. Asks for the server's connection (`custom.switchboard-cloud` on the hosted server); the owner taps **Connect** and logs in with Telegram, which creates their bot. `SB bots` lists the account's bots: a bot this chat already runs is set up again (that's how a setup is updated: nothing updates by itself); otherwise a bot no hook answers yet is this chat's; if every bot already has a hook (another Muse chat runs it), `SB new-bot` creates one more in one tap.
 3. Saves its own Muse picture and name in `~/switchboard-cloud/` and runs `SB identity`: the bot takes that name and picture (as it is, never fitted to a circle). `SB hooks` answers `NO_IDENTITY` until it has.
 4. Runs `SB @<bot> hooks`, which makes `~/switchboard-cloud/requests/<bot>/{pending,processing,done}/`, saves `HANDLING.md` there, writes the hook's script and prompt (filled in by the cloud), and prints `HOOK {"hook", "script_path", "prompt_path"}`. The Muse adds, dry-runs and enables the hook with the prompt at `prompt_path`. Then the bot says "🟢 I'm ready".
+5. Adds the scheduled job `switchboard-keep-awake`, or updates it if an earlier setup made it ([Keeping the computer on](#keeping-the-computer-on)), and tells the owner about it.
 
 The person who created the bot is its owner from the start: their first DM already reaches the Muse. Nobody else can use it in DMs.
 

@@ -43,6 +43,7 @@ class TelegramBot(Bot):
         self.webhook_path = secrets.token_urlsafe(24)
         self.webhook_secret = secrets.token_urlsafe(24)
         self._menu_avatars = None   # whether the command menu last sent offered /newavatar (_refresh_menu)
+        self._menu_new = None   # and whether it offered /new
         self._menu_retry = None   # the thread of the loop's last menu retry (_housekeeping): one at a time
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
         self.setup_done = None   # start()'s thread for the setup after the webhook (_finish_start)
@@ -203,12 +204,15 @@ class TelegramBot(Bot):
 
     def _refresh_menu(self, force=False):
         """The command menu, sent again only when what it offers changed: /newavatar is there only while the agent's
-        pictures are generated (Claude's), which start() can't know before set_agent names the agent."""
+        pictures are generated (Claude's), which start() can't know before set_agent names the agent; /new, in the
+        groups' menus too, isn't there for a Muse that remembers by itself, which its first take says."""
         with self._menu_lock:   # what to send is read inside it, so the last one sent always matches the agent now
             want = bool(self.R.identity.generates_avatars())
+            new = not self.R.handler.NO_NEW()
+            if self._menu_new is not None and new != self._menu_new: force = True   # the groups' menus change as well
             if not force and want == self._menu_avatars: return
             if self.R.handler.set_commands(private_only=not force):   # only once Telegram took it: else the loop tries again
-                self._menu_avatars = want
+                self._menu_avatars, self._menu_new = want, new
             else: self.log("commands not set: tried again within a minute")
 
     def _upload_photo(self, data):

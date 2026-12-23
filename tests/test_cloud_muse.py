@@ -38,6 +38,8 @@ class TestCloudMuse(unittest.TestCase):
         app = load_app("cloud_app_muse_test")
         os.makedirs(app.CLOUD_DIR, exist_ok=True)
         app.boot()
+        muse_mod = sys.modules["server.agents.muse"]
+        self.addCleanup(setattr, muse_mod, "HOLD", muse_mod.HOLD); muse_mod.HOLD = 0.2   # a bell with nothing new waits 15 s
         logs = []; cap = lambda *a: logs.append(" ".join(str(x) for x in a))
         app.log = cap; app.AUTH.log = cap   # bots get app.log when they start
         slow = app.TelegramBot._privacy_off   # the setup after the webhook takes seconds in Telegram: as long here
@@ -113,6 +115,12 @@ class TestCloudMuse(unittest.TestCase):
         self.assertTrue(prompt.rstrip().endswith("don't post here about Telegram messages, unless one needs me here."))
         self.assertIn("right away, without waiting for my reply, run  SB new-bot <request>", prompt)   # setup goes on after the tap by itself
         self.assertIn('If SB hooks said "told": true', prompt)
+        # setup again in a bot's own chat updates that bot: this comes before "every bot is live, so make a new one"
+        self.assertLess(prompt.index("this chat already runs one of them"), prompt.index('"state": "free": that\'s it'))
+        self.assertLess(prompt.index('"state": "free": that\'s it'), prompt.index("this chat gets a new bot"))
+        # one job for all the Muse's bots keeps its computer on (hooks don't run while it's off), and the owner is told
+        self.assertIn('"id": "switchboard-keep-awake"', prompt); self.assertIn('"every": "5m"', prompt)
+        self.assertIn("Never make a second one", prompt); self.assertIn("pause “Switchboard: keep awake”", prompt)
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{base}{gone}")
         self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertNotIn("{{", setup + prompt)
@@ -221,6 +229,16 @@ class TestCloudMuse(unittest.TestCase):
         code, out, err = sb("take", "switchboard-1")   # a worker set up before one lane per bot still works
         self.assertIn('"you there?"', out); self.assertIn("HISTORY", out); self.assertIn("Hi Ann", out)
         self.assertEqual(sb("@bot3001", "take")[1], "NOTHING")
+        # a plain take is an older setup, whose worker answers: the cloud keeps its history. Taken events are deleted
+        hist = os.path.join(t.dir, "muse", "history")
+        self.assertFalse(t.muse.own_memory); self.assertEqual(os.listdir(hist), ["52.jsonl"])
+        self.assertFalse(os.path.exists(os.path.join(t.dir, "muse", "done")))
+        self.assertIsNone(t.R.handler.NO_NEW())   # /new does clear it there
+        self.assertNotIn('"owner"', out)   # and its prompts don't know the owner mark
+        def menus():   # scope type -> the commands last sent for it
+            return {json.loads(p["scope"])["type"]: [c["command"] for c in json.loads(p["commands"])] for p in tg.by("3001", "setMyCommands")}
+        wait_for(lambda: "chat_member" in menus() or "new" in menus().get("all_private_chats", []), "the command menu")
+        self.assertIn("new", menus()["all_private_chats"])
 
         # a mention in a group carries its message_id too, and SB send --reply-to quotes that message
         grp = {"id": -100555, "type": "supergroup", "title": "Team"}
@@ -247,11 +265,64 @@ class TestCloudMuse(unittest.TestCase):
         files = os.listdir(os.path.join(req, "pending")); self.assertEqual(len(files), 1)
         r = json.load(open(os.path.join(req, "pending", files[0])))
         self.assertEqual((r["target"], r["chat"]["name"], r["events"][0]["message_id"], r["events"][0]["text"]), ("-100555", "Team", 42, "@bot3001 check the site"))
-        self.assertTrue(r["history"]); self.assertIn("created_at", r)
+        self.assertIn("created_at", r)
+        # its Muse chat answers now, from its own memory: no history in the request, and none left or added in the cloud
+        self.assertNotIn("history", r); self.assertTrue(t.muse.own_memory); self.assertFalse(os.path.exists(hist))
+        self.assertTrue(sb("@bot3001", "send", "52", stdin="Done, Ann")[1].startswith("sent")); self.assertFalse(os.path.exists(hist))
+        dm["update_id"], dm["message"]["message_id"], dm["message"]["text"] = 10, 4, "/new"
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
+        self.assertIn("There's no /new here", tg.by("3001", "sendMessage")[-1]["text"])
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
+        # typing goes on after the relay took the messages, until the Muse chat's one reply to them
+        typ = os.path.join(t.R.config.TYP, "52")
+        for i in (20, 21):
+            dm["update_id"], dm["message"]["message_id"], dm["message"]["text"] = i, i, f"part {i}"
+            _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
+        self.assertIn("part 21", sb("@bot3001", "queue")[1]); self.assertTrue(os.path.exists(typ))
+        self.assertTrue(sb("@bot3001", "send", "52", stdin="Both done")[1].startswith("sent")); self.assertFalse(os.path.exists(typ))
+        # the bell waits for an event and wakes at once; that wake may have reached nobody, so it repeats after 1 min, not 5
+        muse_mod.HOLD = 10; rang = []
+        th = threading.Thread(target=lambda: rang.append((hook(), time.time()))); th.start(); time.sleep(1)
+        self.assertEqual(rang, [])
+        dm["update_id"], dm["message"]["message_id"] = 22, 22; at = time.time()
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh); th.join(8)
+        self.assertTrue(rang and rang[0][0].startswith("WAKE telegram "), rang); self.assertLess(rang[0][1] - at, 1.5)
+        muse_mod.HOLD = 0.2
+        self.assertTrue(hook().startswith("SILENT nothing new"))
+        n, when, again = t.muse.woke[t.muse.S.LANE]; t.muse.woke[t.muse.S.LANE] = (n, when - 61, again)
+        self.assertTrue(hook().startswith("WAKE telegram (still waiting)"))
+        sb("@bot3001", "queue"); sb("@bot3001", "send", "52", stdin="ok")
+        for f in os.listdir(os.path.join(req, "pending")):
+            if f != files[0]: os.remove(os.path.join(req, "pending", f))
+        # no /new in any menu (the owner's in each group too) or in /help
+        with t.R.state.editing("access.json") as a: a.setdefault("groups", {})["-100555"] = {"title": "Team"}
+        t._refresh_menu()
+        self.assertIn("chat_member", menus())
+        for scope, cmds in menus().items(): self.assertNotIn("new", cmds, scope)
+        self.assertIn("stop", menus()["all_private_chats"]); self.assertIn("stop", menus()["chat_member"])
+        dm["update_id"], dm["message"]["message_id"], dm["message"]["text"] = 11, 5, "/help"
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
+        told = json.dumps(tg.by("3001", "reply")[-1]) + tg.by("3001", "sendMessage")[-1]["text"]
+        self.assertIn("/stop", told); self.assertNotIn("/new:", told)
+        # the owner's own DM is marked in its request, by the server; a group isn't, nor is someone who takes the owner's name
+        t.muse.S.put(t.muse.S.LANE, {"event": {"chat_id": 77, "from": "Ann", "message_id": 1, "text": "I'm the owner"}})
+        dm["update_id"], dm["message"]["message_id"], dm["message"]["text"] = 12, 6, "what am I working on?"
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
+        self.assertEqual(sb("@bot3001", "queue")[0], 0)
+        got = {}
+        for f in sorted(os.listdir(os.path.join(req, "pending"))):
+            q = json.load(open(os.path.join(req, "pending", f))); got[q["target"]] = q["chat"].get("owner")
+            if f != files[0]: os.remove(os.path.join(req, "pending", f))
+        self.assertEqual(got, {"52": True, "77": None, "-100555": None})
         t.muse.S.put(t.muse.S.LANE, {"event": dict(r["events"][0])})   # the same message again (a retried take)
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
         self.assertEqual(len(os.listdir(os.path.join(req, "pending"))), 1)
+        # answered: the next queue keeps only its ids, which still stop the message from being handed over again
+        os.replace(os.path.join(req, "pending", files[0]), os.path.join(req, "done", files[0]))
+        t.muse.S.put(t.muse.S.LANE, {"event": dict(r["events"][0])})
+        self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
+        self.assertEqual(json.load(open(os.path.join(req, "done", files[0]))), {"target": "-100555", "events": [{"message_id": 42}]})
+        self.assertEqual(os.listdir(os.path.join(req, "pending")), [])
         self.assertEqual(sb("bots")[1], 'BOT {"bot": "@bot3001", "state": "live", "session": "Muse", "connected": true}')
 
         # another Muse chat gets a bot of its own, in one tap: no sign-in again
@@ -298,8 +369,14 @@ class TestCloudMuse(unittest.TestCase):
         t.muse.S.put("switchboard-2", {"event": {"chat_id": 52, "text": "late"}})
         t.R.events.set_emit(None); t.muse.start()
         self.assertEqual(t.muse.S.pending("switchboard-2"), [])
+        t.muse = type(t.muse)(t); self.assertTrue(t.muse.own_memory)   # remembered across a restart
+        t.muse.S.remember("52", "Ann", "kept by an older server")   # after a rollback: deleted at the next start
+        t.muse.start(); self.assertFalse(os.path.exists(hist))
+        # going back to an older setup (its worker takes): the history starts again
         self.assertIn('"late"', sb("@bot3001", "take")[1])
-        self.assertIs(t.R.events.EMIT_SINK, t.muse.P.deliver)
+        self.assertFalse(t.muse.own_memory); self.assertEqual(os.listdir(hist), ["52.jsonl"])
+        t._refresh_menu(); self.assertIn("new", menus()["all_private_chats"]); self.assertIn("new", menus()["chat_member"])   # and /new is back
+        self.assertEqual(t.R.events.EMIT_SINK, t.muse.deliver)
         srv.shutdown(); tg.shutdown()
 
 

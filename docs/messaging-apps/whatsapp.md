@@ -43,7 +43,7 @@ WhatsApp agents can't do everything a [Telegram bot](telegram.md) can, so Switch
 | Groups, topics, smart mode | Yes | No: an agent is a one-to-one chat |
 | Bot name and picture | Set by Switchboard | You set them in WhatsApp. `/newavatar` sends you a generated picture to use |
 
-Commands are the same, typed as messages: `/new`, `/stop`, `/status`, `/help`, `/newavatar`.
+Commands are the same, typed as messages: `/new` (not for a Muse, which keeps its own memory), `/stop`, `/status`, `/help`, `/newavatar`.
 
 One connector sign-in can have several WhatsApp numbers and Telegram accounts: the first agent you add from another number waits for your Approve in Telegram once (or, with no Telegram account, a code), and that links the number ([Telegram: more than one account](telegram.md#more-than-one-account)). Send `/unlink` to an agent of a linked number to undo it.
 
