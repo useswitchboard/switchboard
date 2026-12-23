@@ -71,7 +71,8 @@ class TestCloudAntigravity(unittest.TestCase):
 
     def test_the_script_signs_in_and_calls_the_tools(self):
         """What the setup page says, with the script as the server serves it: no connector, and no code to paste."""
-        page = urllib.request.urlopen(self.base + "/setup.md").read().decode()
+        self.assertIn("https://cloud.test/setup-antigravity.md", urllib.request.urlopen(self.base + "/setup.md").read().decode())
+        page = urllib.request.urlopen(self.base + "/setup-antigravity.md").read().decode()
         self.assertIn("mkdir -p ~/.switchboard-cloud/cloud.test && curl -fsS https://cloud.test/antigravity/sb", page)
         home = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, home); path = os.path.join(home, "sb")
         with open(path, "wb") as f: f.write(urllib.request.urlopen(self.base + "/antigravity/sb").read())

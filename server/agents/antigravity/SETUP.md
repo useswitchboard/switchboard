@@ -1,4 +1,5 @@
 <!-- Antigravity: its part of the short /setup.md (assembled by server/connector/setup_page.py). A chat can't add the
-     connector by itself, so it gets a script instead (server/agents/antigravity/sb.py). -->
+     connector by itself, so it gets a script. Those steps, prompts/cloud_start.md, are a page of their own,
+     /setup-antigravity.md (server/app.py), so other agents never take the download for a step of theirs. -->
 ## Which agent
-- **Antigravity** (Google's agent): no connector needed. Skip the rest of this page, and do this with `run_command`: (1) `mkdir -p {{ANTIGRAVITY_DIR}} && curl -fsS {{PUBLIC}}/antigravity/sb -o {{ANTIGRAVITY_DIR}}/sb && chmod 700 {{ANTIGRAVITY_DIR}} {{ANTIGRAVITY_DIR}}/sb` (2) `{{ANTIGRAVITY_DIR}}/sb login`. LINK <url>: write the person "[Sign in to Switchboard](<url>)", and in this same turn run `{{ANTIGRAVITY_DIR}}/sb login wait` until it prints SIGNED_IN (WAITING: run it again; EXPIRED: start this step over). If it goes to the background, end your turn: you're woken when it ends. Never ask the person for a code or to say when they're done. (3) `{{ANTIGRAVITY_DIR}}/sb prompt`, and follow what it prints.
+- **Antigravity** (Google's agent): no connector needed. Fetch {{PUBLIC}}/setup-antigravity.md and follow it.

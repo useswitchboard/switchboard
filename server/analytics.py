@@ -226,8 +226,8 @@ def signin_picker(client_id, client, step, platform=None):
 
 
 def setup_fetched(headers, query="", page="short"):
-    """Someone, or their agent, read /setup.md ("short") or Muse's /setup-muse.md ("muse", since 2026-12-19). Older events also have
-    "full", the long page before 2026-12-18. No person: a fresh id each time."""
+    """Someone, or their agent, read /setup.md ("short"), Muse's /setup-muse.md ("muse", since 2026-12-19) or
+    Antigravity's /setup-antigravity.md ("antigravity"). Older events also have "full", the long page before 2026-12-18. No person: a fresh id each time."""
     ua, ref = headers.get("User-Agent"), headers.get("Referer")
     p = {"page": page}
     if ua: p["$raw_user_agent"] = _clip(ua)  # PostHog classifies the fetcher from it at query time

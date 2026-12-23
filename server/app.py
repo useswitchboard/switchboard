@@ -877,13 +877,17 @@ class H(BaseHTTPRequestHandler):
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             add = f"{PUBLIC}/claude"
             text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
-                "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC).replace("{{GROKBUILD_INSTALL}}", grokbuild.install_link(PUBLIC)).replace("{{ANTIGRAVITY_DIR}}", antigravity.folder(PUBLIC))
+                "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC).replace("{{GROKBUILD_INSTALL}}", grokbuild.install_link(PUBLIC))
             analytics.setup_fetched(self.headers, query, "short")
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other
             # agents reading /setup.md never take Muse's script and hooks for steps of their own)
             text = "# Switchboard setup for Muse (Meta's agent)\n\n" + muse_prompt()
             analytics.setup_fetched(self.headers, query, "muse")
+            return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
+        if path == "/setup-antigravity.md":   # Antigravity's steps, linked from /setup.md's Antigravity line
+            text = "# Switchboard setup for Antigravity (Google's agent)\n\n" + prompts.render("antigravity/cloud_start", CLOUD=PUBLIC, DIR=antigravity.folder(PUBLIC))
+            analytics.setup_fetched(self.headers, query, "antigravity")
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/muse/sb": return self._send(200, MUSE_SB, "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         parts = path.split("/")
