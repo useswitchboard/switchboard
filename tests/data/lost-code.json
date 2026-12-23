@@ -22,7 +22,8 @@
   "self.wfile.flush()": "harmless: what's written isn't held back",
   "self.wfile.flush() #2": "harmless: what's written isn't held back",
   "persist.save_now(\"cloud\") #10": "harmless: on_connected() saves it right after",
-  "persist.save_now(\"cloud\") #11": "harmless: on_connected() saves it right after"
+  "persist.save_now(\"cloud\") #11": "harmless: on_connected() saves it right after",
+  "os.makedirs(CLOUD_DIR, exist_ok=True)": "harmless: restoring the saved state makes the folder"
  },
  "server/account/bots.py": {},
  "server/account/demo.py": {

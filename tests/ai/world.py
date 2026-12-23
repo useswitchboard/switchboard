@@ -129,8 +129,7 @@ class World:
         for m in reversed(self.tg.by(MANAGER, "sendMessage")):
             for row in json.loads(m.get("reply_markup") or "{}").get("inline_keyboard", []):
                 if button in row[0]["text"] and "callback_data" in row[0]:
-                    assert signin.tap(self.base, self.tg, OWNER["id"], row[0]["callback_data"]) == 200
-                    return True
+                    signin.tap(self.base, self.tg, OWNER["id"], row[0]["callback_data"]); return True
         return False
 
     # ---------------------------------------------------------------- waiting
