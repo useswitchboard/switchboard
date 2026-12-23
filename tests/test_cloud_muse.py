@@ -2,7 +2,7 @@
 <cloud>/muse) and creating its bot through the manager bot, then the real `SB` (server/agents/muse/cli.py) in cloud
 mode: hooks that ask the bell, take, send, files, status.
 Uses the fake Telegram API from test_cloud.py; never a real token."""
-import base64, hashlib, json, os, secrets, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, json, os, secrets, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 import unittest.mock
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
@@ -291,6 +291,15 @@ class TestCloudMuse(unittest.TestCase):
         self.assertTrue(hook().startswith("SILENT nothing new"))
         n, when, again = t.muse.woke[t.muse.S.LANE]; t.muse.woke[t.muse.S.LANE] = (n, when - 61, again)
         self.assertTrue(hook().startswith("WAKE telegram (still waiting)"))
+        # a hook that hangs up while it waits spends no wake: the next one hears of the message at once
+        muse_mod.HOLD = 10; errors = []; srv.handle_error = lambda *a: errors.append(sys.exc_info()[1])
+        gone = socket.create_connection(srv.server_address)
+        gone.sendall(f"GET /muse-bell/{t.muse.bell}/{t.muse.S.LANE}?dry=0 HTTP/1.1\r\nHost: x\r\n\r\n".encode()); time.sleep(0.3); gone.close()
+        dm["update_id"], dm["message"]["message_id"] = 23, 23
+        _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
+        wait_for(lambda: any("muse: a hook hung up after 0s" in l for l in logs) or errors, "the hang-up to be noticed")
+        muse_mod.HOLD = 0.2; self.assertTrue(hook().startswith('WAKE telegram {'))
+        self.assertEqual(errors, []); self.assertNotIn(t.muse.bell, "\n".join(logs))
         sb("@bot3001", "queue"); sb("@bot3001", "send", "52", stdin="ok")
         for f in os.listdir(os.path.join(req, "pending")):
             if f != files[0]: os.remove(os.path.join(req, "pending", f))

@@ -661,6 +661,7 @@ class OAuth:
                     if c[0] != str(tenant): continue
                     ask = self.asks.get(code[4:]) if code.startswith("ask:") else None
                     if not self.same_person(a["grant"], who):
+                        if c[3] == who: continue   # known already: nothing new to show
                         a["cands"][code] = (c[0], c[1], c[2], who)
                         if ask and ask["status"] == "waiting": ask["who"] = who; self._ask_show(ask)   # it names the number now
                         continue
@@ -684,6 +685,10 @@ class OAuth:
         t = self.bots_fn().get(str(tenant))
         who = self.ident("whatsapp", t.owner() if t else None)   # None until its owner said hi: then no link, only the bot
         st = self._add_ready(a, str(tenant), str(tenant), who=who)
+        if st in ("ask", "code") and not who and t and t.owner():
+            # its first message was handled while the sign-in's owner was being asked: wa_owner_known found nothing waiting
+            self.wa_owner_known(str(tenant), t.owner())
+            if a["status"] == "done" and a["bot"] == str(tenant): return "done"
         if st == "done" and self.on_connected: self.on_connected(str(tenant), a["agent"])   # a linked number: no code
         return "code" if st == "ask" else st if st in ("code", "done") else None   # "code": on to /add, which shows the wait
 

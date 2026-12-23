@@ -25,7 +25,7 @@
 The router's rules travel as the server instructions, so no repo, prompt paste or hook is needed.
 Stdlib only. Never prints a bot token.
 """
-import hashlib, hmac, html, json, os, re, secrets, shutil, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+import hashlib, hmac, html, json, os, re, secrets, shutil, socket, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -33,7 +33,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 if os.environ.get("RENDER_EXTERNAL_URL"): os.environ.setdefault("CLOUD_PUBLIC_URL", os.environ["RENDER_EXTERNAL_URL"])
 from server import analytics, bot as bot_mod, plugins  # noqa: E402
-from server.bot import Bot  # noqa: E402
+from server.bot import Bot, connect_steps, paste_places  # noqa: E402
 from server.account import bots  # noqa: E402
 from server.account.oauth import ASSET_V, OAuth  # noqa: E402
 from server.agents import grokbot, grokbuild  # noqa: E402
@@ -390,8 +390,8 @@ def whatsapp_page(add=None, agent=None, host=None):
     warn = (f"This connects your WhatsApp agent to the {a} app at <b>{html.escape(host or '')}</b>, with full control of it. "
             f"Only if you just asked {a} for this yourself.") if add else ""
     done = ("You’re connected",
-            f"Your agent answered you in WhatsApp with the next step: paste <b>{html.escape(PUBLIC)}/setup.md</b> into a Claude Code "
-            f"cloud session (claude.ai/code) or Grok Bot, and pick WhatsApp when it asks you to sign in. One agent is one AI "
+            f"Your agent answered you in WhatsApp with the next step: paste <b>Set up {html.escape(PUBLIC)}/setup.md</b> into "
+            f"{paste_places('whatsapp')}, and pick WhatsApp when it asks you to sign in. One agent is one AI "
             f"session: for another, <a href=\"/whatsapp\">connect another agent</a>.")
     body = f"""
 <h1>{"Add a WhatsApp agent for " + a if add else "Switchboard on WhatsApp"}</h1>
@@ -462,7 +462,7 @@ def wa_attach(key, agent, since, login=None):
     persist.save_now(f"bot:{tid}")
     try: persist.save("cloud", force=True)
     except Exception as e: log("cloud save failed:", type(e).__name__)
-    if login and login.get("add"): return tid, ("code" if got == "code" else "expired")
+    if adding: return tid, ("code" if got == "code" else "connected" if got == "done" else "expired")
     return tid, "connected"
 
 
@@ -511,12 +511,8 @@ def onboard(bot_id, user_id, username):
     if not agent and AUTH.add_waiting(bot_id): pass   # an /add request's: it joins once the page gets the code
     elif not agent:   # from an agent's sign-in, Telegram opens the new bot, which says what's next when they start it
         AUTH.tell(user_id, (
-            f"🤖 @{name} is created. Now connect it to Claude or to Grok Bot: paste this link into "
-            f"a Claude Code cloud session (claude.ai/code) or into Grok Bot:\n{PUBLIC}/setup.md\n\n"
-            "It adds the Switchboard connector (log in with Telegram when it asks) and sets everything up.\n"
-            f"I'll tell you here when @{name} is ready to talk.\n\nUsing Muse instead? Paste the same link into a new Muse chat.\n\n"
-            f"ChatGPT (Codex or Dots)? In ChatGPT's Plugins, add a custom MCP server with {PUBLIC}/mcp, log in with Telegram, "
-            "then tell a Work chat or Dots: Start Switchboard"),
+            f"🤖 @{name} is created. Now connect it to your agent.\n\n{connect_steps(PUBLIC, 'telegram')}\n\n"
+            f"I'll tell you here when @{name} is ready to talk."),
             what="next steps")
     log(f"[{bot_id}] new bot onboarded")
     analytics.capture("sb_bot_onboarded", analytics.person(user_id), {"bot_id": str(bot_id), "platform": analytics.platform_of(agent)})
@@ -831,14 +827,24 @@ class H(BaseHTTPRequestHandler):
 
     def log_message(self, *a): pass
 
+    def _hung_up(self):
+        """Whether the other side closed this connection (looks without reading what it sent)."""
+        c = self.connection; timeout = c.gettimeout()
+        try: c.settimeout(0); return not c.recv(1, socket.MSG_PEEK)
+        except BlockingIOError: return False   # still open
+        except OSError: return True
+        finally: c.settimeout(timeout)
+
     def _send(self, code, body=b"", ctype="application/json", extra=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         # a header value never carries a line break, so no request can add headers or split the response
         for k, v in (extra or {}).items(): self.send_header(k, str(v).replace("\r", "").replace("\n", ""))
-        self.end_headers()
-        self.wfile.write(body)
+        try: self.end_headers(); self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):   # one line, not a traceback; only the path's start: the rest can be a secret
+            self.close_connection = True
+            log(f"{self.command} /{re.split('[/?]', self.path.lstrip('/'))[0][:30]}: client went away before the answer")
 
     def _json(self, obj, extra=None):
         self._send(200, json.dumps(obj).encode(), extra=extra)
@@ -892,8 +898,10 @@ class H(BaseHTTPRequestHandler):
             if not t: return self._send(404, b"silent\tunknown bell\t{}\n", "text/plain")
             dry = "dry=1" in query.split("&")
             if not dry and BELL_WAITS.acquire(blocking=False):
-                try: verb, why, data = t.muse.wait_ring(parts[3])
+                try: r = t.muse.wait_ring(parts[3], self._hung_up)
                 finally: BELL_WAITS.release()
+                if r is None: self.close_connection = True; return   # the hook hung up: nobody to answer
+                verb, why, data = r
             else: verb, why, data = t.muse.ring(parts[3], dry=dry)
             return self._send(200, f"{verb}\t{why}\t{json.dumps(data)}\n".encode(), "text/plain", {"Cache-Control": "no-store"})
         if path.startswith("/assets/") and path[8:] in STATIC:   # the sign-in page's script, styles, fonts and logos

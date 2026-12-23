@@ -29,6 +29,19 @@ DOT_AVATAR = os.path.join(ROOT, "server", "static", "dot-avatar.png")   # Dots' 
 DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com").split(",") if h}   # where Dots' profile pictures live
 
 
+def paste_places(app):
+    """The agents a person can paste the setup link into, as our messages name them (WhatsApp has its own Muse built in)."""
+    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build"]
+    if app == "telegram": places.append("a new Muse chat")
+    return ", ".join(places[:-1]) + " or " + places[-1]
+
+
+def connect_steps(public, app):
+    """What to do next with a bot that has no agent yet: the manager bot's and a WhatsApp agent's messages."""
+    return (f"Paste this into {paste_places(app)}:\n\nSet up {public}/setup.md\n\n"
+            f"When it asks you to sign in, pick {'Telegram' if app == 'telegram' else 'WhatsApp'}.")
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k): return None
 # A ChatGPT sign-in is "ChatGPT"; the chat that sets the bot up is a Codex client (a ChatGPT Work chat, or a Codex
@@ -53,15 +66,26 @@ SESSION_AGENTS = ("Claude", "Claude Duet", "Grok Build") + CHATGPT_AGENTS   # a 
 WAIT_SHORT = int(os.environ.get("CLOUD_WAIT_SHORT", "50"))
 RECHECK_S = int(os.environ.get("CLOUD_TIMEOUT_RECHECK", "600"))
 TIMEOUT_FILE = "client_timeout.json"
+WAKER_CARD = ("SWITCHBOARD WAKER. Bot: <bot>. Claude Duet session: <your current session id>. Load this connector's wake_duet "
+              "tool (ToolSearch \"Switchboard wake_duet\") and follow its description.")   # the waker session's first message
 # what Duet does next, in router_setup's result: a Duet set up before the waker read an older description, and still
 # loops on next_events. The result is what every Duet reads.
 DUET_NEXT = ("\nDuet mode is on. Duet doesn't loop on next_events: the waker wakes you when messages arrive. Next, as this tool's "
-             "description says: offer the waker's Start card (its first message: SWITCHBOARD WAKER. Bot: <bot>. Claude Duet "
-             "session: <your current session id>. Load this connector's wake_duet tool (ToolSearch \"Switchboard wake_duet\") "
-             "and follow its description.). If this chat has a routine from an earlier setup that resumes a next_events loop, "
-             "the waker replaces it: delete it, and tell the person in one line. Then, when woken, answer until next_events returns NO ACTIONS, and end your turn.")
+             "description says: offer the waker's Start card (its first message: " + WAKER_CARD + "). If this chat has a "
+             "routine from an earlier setup that resumes a next_events loop, the waker replaces it: delete it, and tell the person in one line. Then, when woken, answer until next_events returns NO ACTIONS, and end your turn.")
 DUET_WAKER_NOTE = ("⏳ Almost there: go back to your Claude Duet chat and tap Start on the waker card it shows. That "
-                   "Claude Code session wakes Duet when a message comes. I'll message you here when I'm ready.")
+                   "Claude Code session wakes Duet when a message comes. No card there? Tell Claude Duet: restart Switchboard\n\n"
+                   "I'll message you here when I'm ready.")
+DUET_STOPPED_NOTE = ("⚠️ Claude Duet's waker stopped, so Duet doesn't see new messages by itself. To start it again, tell Claude "
+                     "Duet: restart Switchboard. Then tap Start on the waker card it shows.\n\nYour messages here are kept until then.")
+# next_events' last word to a Duet that no waker wakes: the person may never have seen or tapped the card. A new waker
+# messages Duet before its first wake_duet call, so that moment is named too.
+DUET_NO_WAKER = ("\nNO_WAKER: nothing wakes you when messages to <bot> arrive, because its waker isn't running: they wait until the person "
+                 "writes to you here. Before you end your turn, offer the waker's Start card again (a Claude Code session whose first "
+                 "message is exactly: " + WAKER_CARD + ") and tell the person in one line that tapping Start lets you answer "
+                 "messages by yourself. Don't offer it if you just did, if the person declined it in this chat, or if a waker just "
+                 "messaged you that it's running.")
+AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it
@@ -136,6 +160,7 @@ class Bot:
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
+        self.away_told = {}        # chat -> when it was last told that no waker runs (away_due)
         self.noted = set()         # chats the bot told "setting up" on its own (setting_up_note): not told again
         self.public = ""           # this server's public URL (start)
         self.muse = Muse(self)
@@ -174,6 +199,42 @@ class Bot:
         """Claude Duet is set up, and its waker hasn't called yet: nothing would wake Duet, so the bot isn't ready to
         say so. Messages are still taken: the waker hands them over once it starts."""
         return self.duet() and bool(self.R.state.read_json(READY_FILE, {}).get("waker_pending"))
+
+    def uses_waker(self):
+        """Claude Duet, set up with a waker (one set up before it existed loops on next_events itself)."""
+        return self.duet() and (self.waiting_for_waker() or bool(self.R.state.read_json(LEGACY_FILE, {}).get("waker_setup")))
+
+    def no_waker(self):
+        """Claude Duet needs a waker and none is running: it never started, or it hasn't called for WAKER_LIVE_S (counted
+        from this server's start too, so a deploy gives it time to call again). Messages are taken, but Duet reads them
+        only when the person writes to it."""
+        if self.waiting_for_waker(): return True
+        return self.uses_waker() and time.time() - max(self.waker_poll, self.watch["since"]) >= WAKER_LIVE_S
+
+    def away_note(self):
+        """What to tell someone who writes while no waker runs, or None. While there is one, nothing shows "typing"."""
+        if not self.no_waker(): return None
+        return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
+
+    def away_due(self, chat):
+        """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent."""
+        with self.gen_lock:
+            if time.time() - self.away_told.get(str(chat), 0) < AWAY_EVERY: return False
+            self.away_told[str(chat)] = time.time(); return True
+
+    def all_handed(self, key):
+        """Whether the agent was handed every message of this chat or topic. Its guide has it answer them in one reply and
+        handle a batch before it asks for the next, so after a reply nothing is open and typing stops. False when that
+        can't be told: a message is coming in right now, a held batch was read back after a restart, or the agent gets its
+        messages another way (Grok Bot: a run for each one; Muse: server/agents/muse/cli.py replied)."""
+        if self.agent in ("Grok Bot", "Muse") or self.update_lock.locked(): return False
+        W = self.W
+        try:
+            with self.inbox_lock:
+                if self._read_held() and (not self.held[1] or key in self.held[1]): return False
+                new = W.items_for(W._lines()[W._int_file(W.DONE):])
+        except OSError: return False
+        return not any("chat_id" in d and not d.get("maybe_for_you") and self.R.router.key_of(d) == key for _, d in new)
 
     def owner_chats(self):
         """[(session key, title)] of the owner's own chats with the bot."""
@@ -256,6 +317,7 @@ class Bot:
         name = DUET if self.duet() else self.agent
         if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return f"{name} connected, setting up…"
+        if self.no_waker(): return f"{name} connected, ⚠️ its waker isn't running"
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
         return f"{name} connected, ⚠️ not listening" if down else f"{name} listening 🟢"
 
@@ -375,9 +437,10 @@ class Bot:
                     'next_events with {"mcp_tool_timeout": "<the number>"}.')
         wait_s = min(int(wait_s or WAIT_MAX), self.wait_limit())
         t0 = time.time()
-        try: return self._next_events(ping, wait_s)
+        try: out = self._next_events(ping, wait_s)
         except (BrokenPipeError, ConnectionResetError):
             self.call_was_cut(time.time() - t0); raise
+        return out + DUET_NO_WAKER.replace("<bot>", self.handle()) if out == "NO ACTIONS" and self.no_waker() else out
 
     def _next_events(self, ping, wait_s, ping_every=PING):
         W = self.W
@@ -545,8 +608,10 @@ class Bot:
         supersedes an older one."""
         st, W = self.R.state, self.W
         if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
+        self.waker_poll = time.time()   # any call of the waker's shows it's running, CHECK_TIMEOUT's too
         if self.waiting_for_waker():   # the waker's first call: now Duet hears messages, so the bot is ready
             with st.editing(READY_FILE) as r: r.pop("waker_pending", None)
+            with st.editing(st.ROUTER) as r: r.pop("down_alerted", None); r.pop("back_pending", None)   # "I'm ready" says it's back
             self.log("duet: the waker started")
             self.became_ready()
         with st.editing(WAKER_FILE) as w:
@@ -1000,12 +1065,19 @@ class Bot:
             self.log(f"watchdog: {who} missed a wake, owner alerted")
             return
         if bots.on_computer(sid): return self._computer_tick(sid, r, down)
+        never = self.waiting_for_waker()
+        # Duet reading its messages because the person wrote to it isn't listening: with a waker, only the waker is
+        back = bool(self.waker_poll) and not self.no_waker() if self.uses_waker() else bool(self.seen())
         if down and r.get("down_alerted") != sid:
             self._clear_activity()   # nothing is working on them now: no typing, and no "Still working…" over the alert
             try:
-                if self.duet():
+                if never:   # it never listened by itself, so it didn't stop
+                    self._owner_alert("⚠️ Claude Duet's waker hasn't started, so messages to this bot are answered only when you write to Claude Duet.\n\n"
+                                      "To start it, tell Claude Duet: restart Switchboard. Then tap Start on the waker card it shows.")
+                elif self.duet():
                     self._owner_alert("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      "To restart it, tell Claude Duet: restart Switchboard")
+                                      "To restart it, tell Claude Duet: restart Switchboard" +
+                                      (". Then tap Start on the waker card it shows." if self.uses_waker() else ""))
                 elif str(sid).startswith(bots.CHATGPT_SESSION):
                     who, where = ((self.chatgpt_name(), f"open {self.chatgpt_where()} in ChatGPT") if self.chatgpt_kind() else
                                   ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
@@ -1020,11 +1092,12 @@ class Bot:
                                       f"To restart it, open https://claude.ai/code/{sid} and send: resume")
             except Exception as e:   # e.g. a revoked WhatsApp key: marked as sent anyway, or it's retried every 30 s
                 self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
-            with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = True
-            persist.save_now(f"bot:{self.id}"); self.log("watchdog: router down, owner alerted (once)")
-        elif not down and r.get("back_pending") and self.seen():   # a real poll, not just a fresh start after a deploy
-            back = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(bots.GROKBUILD_SESSION) else (self.chatgpt_name() if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
-            try: self._owner_alert(f"✅ {back} is back and listening again.")
+            with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = not never   # "I'm ready" follows a first start
+            persist.save_now(f"bot:{self.id}")
+            self.log("watchdog: Duet's waker never started, owner told (once)" if never else "watchdog: router down, owner alerted (once)")
+        elif not down and r.get("back_pending") and back:   # a real poll, not just a fresh start after a deploy
+            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(bots.GROKBUILD_SESSION) else (self.chatgpt_name() if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
+            try: self._owner_alert(f"✅ {who} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
