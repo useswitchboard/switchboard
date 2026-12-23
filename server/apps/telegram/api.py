@@ -652,11 +652,11 @@ def mark_typing(R, chat, thread=None):
     if not thread: R.messenger.start_thinking(chat)
 
 def answered(R, key):
-    """An agent reply was sent: one request fewer. If more are pending, a fresh Thinking… appears under
-    the reply (the old placeholder became the reply); otherwise the indicators stop."""
+    """An agent reply was sent. It answers every message the agent was handed (ALL_HANDED), else one request. If more are
+    pending, a fresh Thinking… appears under the reply (the old placeholder became the reply); otherwise the indicators stop."""
     key = str(key); chat, th = (key.split(":", 1) + [None])[:2]
     n = R.replies._pending(key) - 1
-    if n <= 0: R.messenger.clear_activity(key); return
+    if n <= 0 or R.handler.ALL_HANDED(key): R.messenger.clear_activity(key); return
     open(f"{R.config.TYP}/{key}", "w").write(str(n))
     if not th:
         text = R.messenger._draft_text(chat)   # the remaining request's progress carries over to the new placeholder

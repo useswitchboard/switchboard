@@ -307,6 +307,48 @@ class TestDuet(unittest.TestCase):
         self.assertIn("one more", self.call(tok, "next_events", {"wait_s": 5}))
         self.assertEqual(self.call(tok, "next_events", {"wait_s": 1}), "NO ACTIONS")
 
+    def test_one_reply_to_several_messages_ends_typing(self):
+        """Duet and every other agent answer a chat's messages in one reply. It counted as an answer to only one of them, so
+        "Still working…" stayed under the reply for up to 15 minutes, with nothing left to do."""
+        tok, t = self.set_up(); M = t.R.messenger
+        tick = lambda: (self.tg.calls.clear(), M._REFRESHED.clear(), M.activity_tick(str(U)))
+        idle = lambda: not os.path.exists(f"{t.R.config.TYP}/{U}") and M.thinking_id(U) is None
+        nxt = lambda: self.call(tok, "next_events", {"wait_s": 5}); send = lambda x: self.call(tok, "send", {"chat": str(U), "text": x})
+        self.dm(t, 1, "hello"); self.dm(t, 2, "anyone there?")   # before the waker runs
+        self.waker_calls(tok, t); self.call(tok, "next_events", {})   # CHECK_TIMEOUT
+        self.assertIn("anyone there?", self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 5}))
+        self.assertFalse(idle()); tick(); self.assertGreater(self.typing(), 0)   # Duet has them now
+        self.assertTrue(send("Hi! Yes, I'm here.").startswith("sent")); self.assertTrue(idle())
+        # a message that comes while Duet is answering is still open after that reply, and typing goes on for it
+        self.dm(t, 3, "one"); self.dm(t, 4, "two"); self.assertIn('"two"', nxt())
+        t.handed["at"] -= 60; self.dm(t, 5, "three"); self.assertTrue(send("one and two").startswith("sent"))
+        self.assertFalse(idle()); tick(); self.assertGreater(self.typing(), 0)
+        self.assertIn('"three"', nxt()); self.assertTrue(send("three").startswith("sent")); self.assertTrue(idle())
+        # so it does while a batch waits for Duet to wake
+        self.dm(t, 6, "four"); self.dm(t, 7, "five"); self.assertIn('"five"', nxt()); t.handed["at"] -= 60; self.dm(t, 8, "six")
+        self.assertTrue(self.call(tok, "wake_duet", {"mcp_tool_timeout": "2400000"}).startswith("WAKE "))
+        self.assertTrue(send("four and five").startswith("sent")); self.assertFalse(idle())
+        # and while one is just coming in (its photo is downloading): it isn't in the inbox yet
+        self.assertIn('"six"', nxt()); self.assertTrue(t.all_handed(str(U)))
+        with t.update_lock: self.assertFalse(t.all_handed(str(U)))
+        self.assertTrue(send("six").startswith("sent")); self.assertTrue(idle())
+        # an agent with a run for each message: a reply answers one of them
+        t.agent = "Grok Bot"; self.assertFalse(t.all_handed(str(U)))
+
+    def test_after_one_reply_to_two_group_messages_the_next_quotes_its_own(self):
+        tok, t = self.set_up(); self.waker_calls(tok, t); self.call(tok, "next_events", {})   # CHECK_TIMEOUT
+        def says(n, text):
+            T._post(f"{self.base}/tg/4001/{t.webhook_path}", json.dumps({"update_id": 500 + n, "message": {"message_id": n, "date": int(time.time()),
+                    "chat": {"id": -57, "type": "group", "title": "Fam"}, "from": {"id": U, "first_name": "Ann"}, "text": f"@bot4001 {text}"}}).encode(),
+                    {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})
+        def reply(text):
+            self.assertTrue(self.call(tok, "send", {"chat": "-57", "text": text}).startswith("sent"))
+            m = [m for m in self.tg.by("4001", "sendMessage") if m["text"] == text][-1]
+            return json.loads(m.get("reply_parameters") or "{}").get("message_id")
+        says(1, "tea?"); says(2, "or coffee?")
+        self.assertIn("or coffee?", self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 5})); self.assertEqual(reply("Tea"), 1)
+        says(3, "sugar?"); self.assertIn("sugar?", self.call(tok, "next_events", {"wait_s": 5})); self.assertEqual(reply("No sugar"), 3)
+
     def test_a_waker_that_stopped_is_said_so_too(self):
         tok, t = self.set_up(); self.waker_calls(tok, t)
         self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 1})
