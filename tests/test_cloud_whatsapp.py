@@ -310,7 +310,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
         self.assertIn("are you still there?", T.tool(token, "next_events", wait_s=10))
         T.tool(token, "send", chat="555", text="yes")
         self.assertTrue(wait(lambda: T.texts(key)[-1] == "yes"))
-        wa.say(key, "/start"); self.assertTrue(T.said(key, "🟢 Claude is listening: say hi!"))
+        wa.say(key, "/newavatar"); self.assertTrue(wait(lambda: any(m["type"] == "image" for m in wa.sent(key))))   # Claude's own picture
 
     def test_chatgpt_renews_its_events_under_the_bots_old_name(self):
         """An agent goes by its id until a restart, then by the person's WhatsApp name, which they can change. ChatGPT renews

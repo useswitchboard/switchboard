@@ -140,7 +140,7 @@ class TestBots(unittest.TestCase):
         self.tap(U, cb)
         self.assertEqual(self.call(tok, "add_bot", {"request": req["request"]}), "ADDED @bot5003")
         self.assertTrue(self.tg.by("1000", "editMessageText")[-1]["text"].startswith("✅ Claude is connected to @bot5003"))
-        self.assertEqual(signin.agent_of(self.app, "5003"), "Claude")
+        with open(os.path.join(self.app.CLOUD_DIR, "oauth.json")) as f: self.assertEqual(json.load(f)["agents"]["5003"], "Claude")   # for when the sign-in is over
 
         # a refreshed token keeps every bot of its grant
         self.assertEqual(signin.refresh(self.base, t)[0], 200)

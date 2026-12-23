@@ -1,0 +1,90 @@
+{
+ "server/app.py": {
+  "t.muse.activate()": "harmless: a Muse's bot takes nothing before its hooks are set up, and the sign-in turns it on right after",
+  "os.makedirs(d, exist_ok=True)": "harmless: restoring the bot's state made the folder",
+  "t.on_ready = on_ready #2": "harmless: a new WhatsApp agent has no creator on record to tell",
+  "t.muse.activate() #2": "harmless: a Muse signs in with Telegram only",
+  "t.muse.activate() #3": "harmless: a Muse signs in with Telegram only",
+  "_wa_note(agent, t.id)": "harmless: the agent was noted when its key was pasted",
+  "persist.save_now(\"cloud\") #4": "harmless: on_connected() saves it right after",
+  "t.muse.activate() #4": "harmless: starting the bot turned it on already",
+  "persist.save_now(f\"bot:{bot_id}\")": "harmless: the token isn't part of what's saved for a bot",
+  "r.read()": "harmless: the answer says nothing more, and it's closed either way",
+  "self.shutdown_request(request)": "harmless: Python closes a socket that nothing holds",
+  "self.close_connection = True #4": "harmless: the client closed its side already",
+  "persist.save_now(\"cloud\") #8": "harmless: on_connected() saves it right after",
+  "args.pop(\"name\", None)": "harmless: only Dots' setup reads a name",
+  "args.pop(\"bot\", None)": "harmless: Picker drops it itself",
+  "args.pop(\"take_over\", None)": "harmless: a bot that no session runs right now isn't taken over",
+  "SESSIONS.clear()": "not worth it: it takes 20,000 sessions in one run of the server, and only forgets a hint",
+  "t.agent_seen = time.time()": "harmless: nothing reads it",
+  "self.close_connection = True #5": "harmless: the Connection header does it",
+  "self.wfile.flush()": "harmless: what's written isn't held back",
+  "self.wfile.flush() #2": "harmless: what's written isn't held back",
+  "persist.save_now(\"cloud\") #10": "harmless: on_connected() saves it right after",
+  "persist.save_now(\"cloud\") #11": "harmless: on_connected() saves it right after"
+ },
+ "server/account/bots.py": {},
+ "server/account/demo.py": {
+  "upstream.close()": "harmless: it closes once nothing uses it",
+  "h.close_connection = True": "harmless: the Connection header does it",
+  "h.wfile.flush()": "harmless: what's written isn't held back",
+  "upstream.close() #2": "harmless: it closes once nothing uses it"
+ },
+ "server/account/oauth.py": {
+  "self.owner_tell = None": "harmless: app.py sets it right after",
+  "self.bot_label = None": "harmless: app.py sets it right after",
+  "t.pop(\"bot\", None)": "harmless: nothing reads the old field any more",
+  "self.adds.pop(rid, None)": "harmless: nobody was sent a button for it, and it expires",
+  "self.owner_tell(grant_id, note)": "harmless: a second try at the same message, to the same account",
+  "a[\"cands\"].pop(code)": "harmless: the request is over either way",
+  "a[\"status\"] = \"expired\" #5": "harmless: the next try ends the same way, and it expires",
+  "ask[\"status\"] = status": "harmless: its buttons are gone, and a tap that was on its way finds it answered",
+  "a[\"status\"] = \"expired\" #6": "harmless: it's dropped right after",
+  "a[\"menus\"] = {}": "harmless: a choice is settled once",
+  "a[\"status\"] = \"expired\" #7": "harmless: the next tap ends the same way, and it expires",
+  "self.forget_bot(bid)": "harmless: only without the hosted server around it",
+  "self._save(d) #7": "harmless: what it drops is dropped again at the next registration",
+  "self._prune()": "harmless: only frees memory: whoever reads these checks their time",
+  "self.wa_tries[bot_id] = tries": "harmless: only frees memory: old tries are left out when they're counted",
+  "self.wa_tries[bot_id] = tries #2": "harmless: only frees memory: old tries are left out when they're counted",
+  "self.wa_tries[bot_id] = tries + [now] #2": "harmless: only a code that check_code() just found gets here",
+  "self._prune() #4": "harmless: only frees memory: whoever reads these checks their time",
+  "self._migrate() #2": "harmless: the records are migrated when they're loaded at boot",
+  "self._migrate() #3": "harmless: the records are migrated when they're loaded at boot",
+  "people.pop(theirs)": "harmless: an account alone in a group is linked to nobody",
+  "people.pop(k)": "harmless: an account alone in a group is linked to nobody",
+  "self.refused = {key: v for key, v in self.refused.items() if now - v[0] < REFUSED_GONE_LOG_S}": "not worth it: it takes 1,000 different apps that fail within a day, and only frees memory",
+  "self.done = {k: v for k, v in self.done.items() if v[\"exp\"] > now}": "harmless: only frees memory: whoever reads these checks their time",
+  "self.used = {k: v for k, v in self.used.items() if v[\"exp\"] > now}": "harmless: only frees memory: whoever reads these checks their time",
+  "self.pages = {k: v for k, v in self.pages.items() if v[\"exp\"] > now}": "harmless: only frees memory: whoever reads these checks their time"
+ },
+ "server/analytics.py": {},
+ "server/bot.py": {
+  "os.makedirs(state_dir, exist_ok=True)": "harmless: restoring the bot's state made the folder",
+  "self.agent = None": "harmless: set as the bot starts",
+  "self.on_ready = None": "harmless: set as the bot starts",
+  "self.agent_seen = 0": "harmless: nothing reads it",
+  "self.public = \"\"": "harmless: set as the bot starts",
+  "self.creator_fn = lambda: None": "harmless: a WhatsApp agent knows its owner before its first message",
+  "self.grok.P.WEBHOOK = None": "harmless: nothing is sent to Grok Bot any more once the events go elsewhere (the next line but one)",
+  "w[\"down_alerted\"] = sid": "harmless: the old router isn't watched until the new one is set up",
+  "x.update(t)": "harmless: it's worked out again the same way",
+  "self.held = (None, None)": "harmless: only read together with the file, which is gone",
+  "self.batches.pop(next(iter(self.batches)))": "harmless: only frees memory",
+  "self.held = (None, None) #2": "harmless: only read together with the file, which is gone",
+  "self.agent_seen = time.time()": "harmless: nothing reads it"
+ },
+ "server/connector/mcp_events.py": {
+  "self.load()": "harmless: app.py loads them at boot, once the saved state is there"
+ },
+ "server/plugins.py": {
+  "_inbound.clear()": "harmless: the server loads its plugins once",
+  "_outbound.clear()": "harmless: the server loads its plugins once",
+  "_event.clear()": "harmless: the server loads its plugins once",
+  "_routes.clear()": "harmless: the server loads its plugins once"
+ },
+ "server/storage/persist.py": {
+  "_table[0] = True": "harmless: only saves asking for the table again"
+ }
+}
