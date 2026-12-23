@@ -26,6 +26,28 @@ python tests/run.py
 
 CI runs the same tests on Python 3.10 to 3.13 on each pull request.
 
+### When a test says that what the outside gets changed
+
+`tests/data/outside/` records what connected agents and apps get from the server: each agent's tools and instructions, the setup pages, how every address answers, and the sign-in. A test fails when the server no longer matches it. If you meant the change, rewrite the record and commit it, so the pull request shows exactly what changes for people:
+
+```sh
+python3 tests/outside.py --update
+```
+
+The long guides inside the tools' descriptions have a record of their own, `tests/data/guides/`. After a change to one, update that first: `python3 -I tests/test_guide_layers.py --update` (`duet.txt` and `waker.txt` are edited by hand).
+
+### Updates and rollbacks
+
+`tests/test_saved_state.py` starts the server on state that an older version saved (`tests/data/made-up-saved-state.json`: made-up people, bots and sign-ins), and checks that everyone goes on as before and that the older version could still read what's saved now. When it fails, change the code so that it still reads the old state, and still writes what the old version needs.
+
+Before a deploy, do the update and the rollback for real, with the code of the commit that is live (it needs that commit in your clone, and takes about 15 seconds):
+
+```sh
+python3 tests/test_saved_state.py --with <the live commit>
+```
+
+After a deploy, `--make <the live commit>` writes the made-up state again with that version. Do it only when nobody would roll back to an older one.
+
 ## Pull requests
 
 - Keep each PR focused on one change. PRs are squash-merged, so the PR title becomes the commit message.

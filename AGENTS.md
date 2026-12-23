@@ -24,6 +24,11 @@ env -u TELEGRAM_BOT_TOKEN python tests/run.py
 
 `tests/run.py` runs the test files in parallel; pass file names to run only those. CI runs the same tests on Python 3.10 to 3.13.
 
+Two kinds of tests fail on a change every user would feel, so it has to be meant:
+
+- **What the outside gets** (`test_outside.py`, and `test_outside_sign_in.py` for the sign-in): each agent's tools and instructions, the setup pages, and how every address answers, compared with the record in `tests/data/outside/`. If the change is meant, rewrite the record with `python3 tests/outside.py --update` and commit it with the change.
+- **Saved state** (`test_saved_state.py`): people set up with an older server go on with this one, and could go back. If it fails, fix the change: don't rewrite the made-up state to make it pass. Before a deploy, run the update and the rollback with the live server's own code: `python3 tests/test_saved_state.py --with <the live commit>`.
+
 ## Rules
 
 - Keep the server dependency-free: Python standard library only.

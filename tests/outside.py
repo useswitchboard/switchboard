@@ -33,7 +33,8 @@ CALLBACKS = {"claude": CB, "chatgpt": "https://chatgpt.com/connector/oauth/made-
 CODEX = "openai-mcp/1.0.0 (Codex)"   # the MCP client of a ChatGPT Work chat
 
 CHILD = r'''
-import itertools, os, runpy, secrets, socket, socketserver, sys, time, urllib.request
+import itertools, os, runpy, secrets, socket, socketserver, sys, threading, time, urllib.request
+threading.Thread(target=lambda: os.read(0, 1) or os._exit(1), daemon=True).start()   # the test is gone: so is its server
 root, net, at = sys.argv[1], sys.argv[2], float(sys.argv[3])
 made_up = os.environ.pop("MADE_UP", "")
 if made_up:   # state to commit: its tokens and ids say what they are, numbered from here
@@ -62,11 +63,17 @@ runpy.run_path(app, run_name="__main__")
 
 
 def http(url, data=None, headers=None, method=None, timeout=30):
-    """(status, headers, body) of one request; redirects are answers, not followed."""
+    """(status, headers, body) of one request; redirects are answers, not followed. A tool that waits keeps its call
+    alive, so the whole answer has timeout seconds, too."""
     if isinstance(data, (dict, list)): data, headers = json.dumps(data).encode(), {"Content-Type": "application/json", **(headers or {})}
     req = urllib.request.Request(url, data, headers or {}, method=method)
     try:
-        with _OPEN.open(req, timeout=timeout) as r: return r.status, r.headers, r.read()
+        with _OPEN.open(req, timeout=timeout) as r:
+            got, end = [], time.time() + timeout
+            while not got or got[-1]:
+                if time.time() > end: raise AssertionError(f"no answer from {url} in {timeout} s")
+                got.append(r.read1(65536))
+            return r.status, r.headers, b"".join(got)
     except urllib.error.HTTPError as e:
         with e: return e.code, e.headers, e.read()
 
@@ -121,10 +128,11 @@ class Server:
                      CLOUD_EVENTS_ALLOW_PRIVATE="1", CLOUD_WEBHOOK_HOSTS="grok.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
                      RELAY_TIME_SCALE="0.05", PYTHONDONTWRITEBYTECODE="1", **env)
         self.p = subprocess.Popen([sys.executable, "-u", "-c", CHILD, root, f"http://127.0.0.1:{world.net.server_address[1]}", str(at or 0)],
-                                  env=clean, cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                  env=clean, cwd=self.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.ahead, port = (at - time.time() if at else 0), queue.Queue()
         self.reader = threading.Thread(target=self._read, args=(port,), daemon=True); self.reader.start()
-        got = port.get(timeout=60)
+        try: got = port.get(timeout=60)
+        except queue.Empty: self.p.kill(); got = None
         if not got: raise AssertionError("the server didn't start:\n" + "".join(self.log[-30:]))
         self.base = f"http://127.0.0.1:{got}"
 
@@ -141,7 +149,7 @@ class Server:
         if self.p.poll() is None: self.p.send_signal(signal.SIGTERM)
         try: code = self.p.wait(30)
         except subprocess.TimeoutExpired: self.p.kill(); code = self.p.wait()
-        self.reader.join(5); self.p.stdout.close(); shutil.rmtree(self.dir, ignore_errors=True)
+        self.reader.join(5); self.p.stdin.close(); self.p.stdout.close(); shutil.rmtree(self.dir, ignore_errors=True)
         if self.world.up is self: self.world.up = None
         reached = {ln.split()[1] for ln in self.log if ln.startswith("OUTSIDE ")} - {"demo.test"}   # the demo's own connection
         if code or reached: raise AssertionError(f"the server ended with {code}, and tried to reach {sorted(reached)}:\n" + "".join(self.log[-30:]))
@@ -276,7 +284,7 @@ class World:
     def mcp(self, token, method, **params):
         """One MCP request -> its JSON-RPC message."""
         code, _, body = http(self.up.base + "/mcp", {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
-                             {"Authorization": f"Bearer {token}", "User-Agent": CODEX}, timeout=60)
+                             {"Authorization": f"Bearer {token}", "User-Agent": CODEX})
         text = body.decode()
         if code != 200: raise AssertionError(f"/mcp answered {code} to {method}: {text}")
         return json.loads(text if text.startswith("{") else [ln for ln in text.splitlines() if ln.startswith("data: ")][-1][6:])

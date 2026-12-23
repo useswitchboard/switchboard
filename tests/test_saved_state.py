@@ -7,7 +7,7 @@ and ChatGPT on WhatsApp. tests/data/made-up-saved-state.json is what the server 
 Every run starts this checkout's server on it (the update). For a rollback, CI doesn't have the old server's code, so
 the test reads what this server saved as the old one would: opens it the same way, and wants everything it had written.
 
-Before a deploy, the real thing with the live server's code from git, old -> new -> old -> new:
+Before a deploy, the real thing with the live server's code from git, old -> new -> old -> new, and new people -> old:
 
     python3 tests/test_saved_state.py --with <the live commit>
 
@@ -116,18 +116,19 @@ def talk(w, name, me, text, reply, wrote=False):
     if name == "muse": said(w.muse(me, "send", chat_of(me), stdin=reply)["out"], "sent")
     else: said(w.call(me, "send", chat=chat_of(me), text=reply, **({"batch": batch} if batch else {})), "sent")
     until(lambda: any(reply in t for t in told(w, me)), f"{name}'s answer in the chat")
+    me["last"] = reply
     return got
 
 
-def check(w, who):
+def check(w, who, answer="7!"):
     """The server was replaced: everyone goes on as before."""
     for name, me in who.items():
-        n = me.pop("told", 0)
+        n, last = me.pop("told", 0), me["last"]
         if w.bots(me) != me["bots"]: raise AssertionError(f"{name}: the bot is no longer the same: {w.bots(me)} was {me['bots']}")
-        replies = ["7!"]
+        replies = [answer]
         if name not in ("chatgpt", "grokbot"): talk(w, name, me, WAITING, "here", wrote=True); replies.insert(0, "here")
-        got = talk(w, name, me, "what number?", "7!")
-        if name != "muse" and "7, noted" not in got: raise AssertionError(f"{name}: what was said before is gone: {got}")   # Muse has its own memory
+        got = talk(w, name, me, "what number?", answer)
+        if name != "muse" and last not in got: raise AssertionError(f"{name}: what was said before is gone: {got}")   # Muse has its own memory
         if told(w, me)[n:] != replies: raise AssertionError(f"{name}'s owner was told something else too: {told(w, me)[n:]}")
         st, t = w.refresh(me)
         if st != 200 or w.bots(me) != me["bots"]: raise AssertionError(f"{name}: the sign-in's refresh answered {st} {t}")
@@ -222,8 +223,8 @@ class TestSavedState(unittest.TestCase):
             restored(w, d, rows)
             w.start(at=d["saved_at"] + 60).stop()   # it only started: everything saved is still there
             now = saved(w)
-            self.assertEqual([x for k in rows for x in lost(parsed(rows[k]), parsed(now.get(k, {})), k)], [],
-                             f"{old} saved this, and wouldn't find it if it came back after this server's start")
+            wrong = [x for k in rows for x in lost(parsed(rows[k]), parsed(now.get(k, {})), k)]
+            if wrong: self.fail("\n".join([f"{old} saved this, and wouldn't find it if it came back after this server's start:"] + wrong[:20]))
             s = w.start(at=d["saved_at"] + 120)
             try: check(w, d["people"])
             except AssertionError as e: self.fail(f"on the state {old} saved: {e}")
@@ -231,12 +232,23 @@ class TestSavedState(unittest.TestCase):
             now = saved(w)
             now = {k: parsed(files) for k, files in now.items()}
             wrong = [x for k in rows for f, was in parsed(rows[k]).items() if f in now[k] for x in unlike([was], now[k][f], f"{k} {f}")]
-            self.assertEqual(wrong, [], f"{old} couldn't read what this server saved for the same people")
+            if wrong: self.fail("\n".join([f"{old} couldn't read what this server saved for the same people:"] + wrong[:20]))
             for name, me in d["people"].items():   # what's new since then is where that server looks for it
                 oauth = now["cloud"]["oauth.json"]; t = oauth["tokens"].get(hashlib.sha256(me["access"].encode()).hexdigest()) or {}
                 self.assertIn(me["bot"], oauth["grants"].get(t.get("grant"), {}).get("bots", []), f"{name}: {old} wouldn't know the refreshed sign-in")
                 if name != "muse":
-                    self.assertEqual(now["bot:" + me["bot"]][f"history/{chat_of(me)}.jsonl"][-1]["text"], "7!", f"{name}: {old} wouldn't know the last answer")
+                    self.assertEqual(now["bot:" + me["bot"]][f"history/{chat_of(me)}.jsonl"][-1]["text"], me["last"], f"{name}: {old} wouldn't know the last answer")
+
+    def test_people_who_start_on_this_server_could_go_back(self):
+        """The same people set up on this server: it saves the files the old one did, with the same fields."""
+        rows, d = load(); at_any_time = lambda files: {re.sub(r"\d{10,}", "<time>", f): v for f, v in parsed(files).items()}
+        with World() as w:
+            leave_waiting(w, make_people(w, ROOT)); w.up.stop(); now = saved(w)
+        wrong = []
+        for k in rows:
+            was, new = at_any_time(rows[k]), at_any_time(now.get(k, {}))
+            wrong += [x for f in was for x in (unlike([was[f]], new[f], f"{k} {f}") if f in new else [f"{k} {f}: gone"])]
+        if wrong: self.fail("\n".join([f"the server of {d['commit'][:7]} couldn't read what this server saves for new people:"] + wrong[:20]))
 
 
 # ---------------------------------------------------------------- with the old server's own code
@@ -267,12 +279,16 @@ def make(root, commit):
 def both_ways(root, commit):
     with World() as w:
         who = make_people(w, root); print(f"{commit[:7]}: {len(who)} people set their bots up")
-        for to, what in ((ROOT, "updated to this checkout"), (root, f"rolled back to {commit[:7]}"), (ROOT, "updated again")):
+        for n, (to, what) in enumerate(((ROOT, "updated to this checkout"), (root, f"rolled back to {commit[:7]}"), (ROOT, "updated again"))):
             leave_waiting(w, who)
             for me in who.values(): me["told"] = len(told(w, me))
-            s = w.start(to); check(w, who)
+            s = w.start(to); check(w, who, f"7, answer {n}")
             if not any("handover: the previous server saved its state" in ln for ln in s.log): raise AssertionError("no handover: " + "".join(s.log[:20]))
             print(f"{what}: everyone goes on as before")
+    with World() as w:
+        who = make_people(w, ROOT); leave_waiting(w, who); del who["muse"]["as_owner"]
+        for me in who.values(): me["told"] = len(told(w, me))
+        w.start(root); check(w, who); print(f"people who set up on this checkout, rolled back to {commit[:7]}: everyone goes on as before")
 
 
 if __name__ == "__main__":
