@@ -89,6 +89,7 @@ The tests never use a real token. They run against a fake Telegram HTTP server (
 - `test_avatar.py` covers the avatar loader and every platform's generator.
 - `test_codified.py` covers what used to be prompt instructions and is now code: the reply formatter, the prompt templates (each renders; scripts and tools they name exist), the Claude router's planner and `wait.py`, the state files, the docs' env-var and command tables against the code, and that every state path the code uses is git-ignored and listed in the docs.
 - `test_cloud*.py` cover Switchboard Cloud, with each bot's relay inside it.
+- `test_outside*.py` and `test_saved_state.py` run the server as its own process and use it over HTTP only (`outside.py`): what agents and apps get from it is what `tests/data/outside/` records, and people set up with an older version go on with this one, and back ([CONTRIBUTING.md](../CONTRIBUTING.md#when-a-safety-test-fails)).
 
 # Reference
 

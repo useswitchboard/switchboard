@@ -1,6 +1,6 @@
 """A bot whose start meets a network failure (a deploy's boot, a blip on the way to Telegram) is started again until it's
 up. Each start gives it a new webhook address, so one left half started would get no messages until the next deploy."""
-import os, tempfile, time, unittest, urllib.error
+import os, tempfile, threading, time, unittest, urllib.error
 
 from test_cloud import MGR, FakeTG, load_app
 
@@ -27,7 +27,12 @@ class TestStartRetry(unittest.TestCase):
 
     def tearDown(self):
         self.app.HANDED_OVER.set()   # ends any retry still waiting
-        for t in list(self.app.BOTS.values()): t.stop()
+        bots = list(self.app.BOTS.values())
+        # A start goes on in the background (the bot's setup, the manager bot's profile). Cut off by the fake Telegram's
+        # end, it logs that while Python exits, and Python then aborts the process although every test passed.
+        for th in [t.setup_done for t in bots if t.setup_done] + [th for th in threading.enumerate() if th.name.endswith("(_profile)")]:
+            th.join(10); self.assertFalse(th.is_alive(), f"{th.name} still runs")
+        for t in bots: t.stop()
         self.tg.shutdown(); self.tg.server_close()
         os.environ.clear(); os.environ.update(self.saved)
 

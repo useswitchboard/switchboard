@@ -41,6 +41,30 @@ They need the `claude` command line and use your own plan or API key (about $1.4
 - Keep the relay dependency-free.
 - **Never** put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots.
 
+## When a safety test fails
+
+### What the outside gets changed
+
+`tests/data/outside/` records what connected agents and apps get from the server: each agent's tools and instructions, the setup pages, how every address answers, and the sign-in. A test fails when the server no longer matches it. If you meant the change, rewrite the record and commit it, so the pull request shows exactly what changes for people:
+
+```sh
+python3 tests/outside.py --update
+```
+
+The long guides inside the tools' descriptions have a record of their own, `tests/data/guides/`. After a change to one, update that first: `python3 -I tests/test_guide_layers.py --update` (`duet.txt` and `waker.txt` are edited by hand).
+
+### Updates and rollbacks
+
+`tests/test_saved_state.py` starts the server on state that an older version saved (`tests/data/made-up-saved-state.json`: made-up people, bots and sign-ins), and checks that everyone goes on as before and that the older version could still read what's saved now. When it fails, change the code so that it still reads the old state, and still writes what the old version needs.
+
+Before a deploy, do the update and the rollback for real, with the code of the commit that is live (it needs that commit in your clone, `1b54493` or later, and takes about 15 seconds):
+
+```sh
+python3 tests/test_saved_state.py --with <the live commit>
+```
+
+After a deploy, `--make <the live commit>` writes the made-up state again with that version. Do it only when nobody would roll back to an older one.
+
 ## Licence
 
 By contributing, you agree that your contributions are licensed under the [GNU Affero General Public License v3.0](LICENSE), and you sign the [Contributor License Agreement](CLA.md) once: a bot asks on your first pull request. The Switchboard name and logo are covered by the [trademark policy](TRADEMARK.md), and [NOTICE](NOTICE) lists the copyright holder and the third-party files.
