@@ -146,7 +146,7 @@ def owner_command(R, m, text):
         R.events.emit(ev, {}); R.handler.send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
     if cmd in ("/help", "/start"):
         R.handler.send(m["chat"]["id"], help_text(R) if cmd == "/help" else
-                       (getattr(R.handler, "START_NOTE", lambda: None)() or start_text(R.handler.AGENT()))); return True
+                       (R.handler.AWAY_NOTE() or start_text(R.handler.AGENT()))); return True
     if cmd == "/settings":
         a = R.access.load()
         R.handler.send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
@@ -311,7 +311,9 @@ def _welcome(R, chat, title, wname, owner, u, admin=False):
         try: sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=hi)["result"]["message_id"]))
         except Exception: pass
     if owner:
-        try: sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”. I'm ready there.")["result"]["message_id"]))
+        away = R.handler.AWAY_NOTE()
+        ready = "\n\n" + away if away else " I'm ready there."
+        try: sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”.{ready}")["result"]["message_id"]))
         except Exception: pass
         if hidden:
             try: sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=R.handler.privacy_notice_owner(title))["result"]["message_id"]))
@@ -660,6 +662,8 @@ def per_bot(R):
         "WELCOMED": {},   # chat id -> [(chat, message_id)] of the join notices sent this run (removed if the join was a migration)
         "CLAIMER": lambda: None,
         "AGENT": lambda: None,   # the agent's name for /start ("Codex", "Claude Duet"…): Switchboard Cloud sets it   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
+        "AWAY_NOTE": lambda: None,   # what to say while nothing hands the agent its messages (Claude Duet without its waker), else None
+        "ALL_HANDED": lambda key: False,   # whether the agent was handed all of a chat's messages, so one reply answers them all; False: one reply, one message
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
         "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration
         "COMMANDS_WAIT": [0.0],   # until when Telegram asked us not to send command menus (a 429's retry_after)

@@ -235,6 +235,158 @@ class TestDuet(unittest.TestCase):
         ask(60, "old question"); self.dm(t, 61, "/new"); out = reply("old answer")
         self.assertTrue(out.startswith("NOT_SENT: "), out); self.assertIn(f"NEW {U}:", out); self.assertNotIn("old question", out)
 
+    # ------------------------------------------------------------ set up, and no waker runs
+    def set_up(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        T._until(lambda: self.said("⏳ Almost there: go back to your Claude Duet chat"))
+        return tok, t
+
+    def said(self, start):
+        return [m["text"] for m in self.tg.by("4001", "sendMessage") if m["text"].startswith(start)]
+
+    def typing(self):
+        return len(self.tg.by("4001", "sendChatAction") + self.tg.by("4001", "sendMessageDraft"))
+
+    def waker_calls(self, tok, t):
+        """The waker's first call: Duet is woken from now on."""
+        self.assertTrue(self.call(tok, "wake_duet", {"project": "chan_D"}).startswith("CHECK_TIMEOUT"))
+
+    def waker_stopped(self, t, ago=600):
+        t.waker_poll = min(t.waker_poll, time.time() - ago); t.watch = {"since": time.time() - ago}
+
+    def test_without_a_waker_a_dm_is_told_so_and_nothing_shows_typing(self):
+        tok, t = self.set_up(); note = "⏳ Almost there: go back to your Claude Duet chat"
+        self.assertIn("No card there? Tell Claude Duet: restart Switchboard", self.said(note)[0])
+        n = len(self.said(note)); self.dm(t, 1, "hello")
+        self.assertEqual(len(self.said(note)), n)   # the setup note came just now
+        t.away_told.clear(); self.dm(t, 2, "did it work?"); self.dm(t, 3, "hm")
+        self.assertEqual(len(self.said(note)), n + 1)   # told again, once for messages in a row
+        t.away_told.clear(); self.dm(t, 4, "still there?"); self.assertEqual(len(self.said(note)), n + 2)
+        tick = lambda: (t.R.messenger._REFRESHED.clear(), t.R.messenger.activity_tick(str(U)))   # due now, whenever the last one was
+        tick(); self.assertEqual(self.typing(), 0)
+        self.assertEqual(t.status(), "Claude Duet connected, ⚠️ its waker isn't running")
+        # someone the owner didn't let in gets no note
+        self.tg.calls.clear(); t.away_told.clear()
+        T._post(f"{self.base}/tg/4001/{t.webhook_path}", json.dumps({"update_id": 300, "message": {"message_id": 9, "date": int(time.time()),
+                "chat": {"id": 77, "type": "private"}, "from": {"id": 77, "first_name": "Eve"}, "text": "hey"}}).encode(),
+                {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})
+        self.assertEqual(self.said(note), [])
+        # nothing was lost, and Duet, reading because the person wrote to it, is asked to offer the card again
+        self.call(tok, "next_events", {})   # CHECK_TIMEOUT
+        out = self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 5})
+        for text in ("hello", "did it work?", "hm", "still there?"): self.assertIn(text, out)
+        self.assertNotIn("NO_WAKER", out)   # said once, when there is nothing left to answer
+        self.assertTrue(self.call(tok, "send", {"chat": str(U), "text": "It did"}).startswith("sent"))
+        out = self.call(tok, "next_events", {"wait_s": 1})
+        self.assertTrue(out.startswith("NO ACTIONS\nNO_WAKER: "), out)
+        self.assertIn("SWITCHBOARD WAKER. Bot: @bot4001. Claude Duet session: <your current session id>.", out)
+        # the waker runs: typing is back, also for a message that came before it, and nobody is told anything is missing
+        self.dm(t, 5, "one more"); tick(); self.assertEqual(self.typing(), 0)   # nor a fresh Thinking… under the reply
+        self.waker_calls(tok, t); T._until(lambda: self.said("🟢 I'm ready"))
+        tick(); self.assertGreater(self.typing(), 0)
+        t.away_told.clear(); self.tg.calls.clear(); self.dm(t, 6, "and this")
+        self.assertGreater(self.typing(), 0); self.assertEqual(self.said("⏳"), []); self.assertIn("listening", t.status())
+        self.assertIn("one more", self.call(tok, "next_events", {"wait_s": 5}))
+        self.assertEqual(self.call(tok, "next_events", {"wait_s": 1}), "NO ACTIONS")
+
+    def test_one_reply_to_several_messages_ends_typing(self):
+        """Duet and every other agent answer a chat's messages in one reply. It counted as an answer to only one of them, so
+        "Still working…" stayed under the reply for up to 15 minutes, with nothing left to do."""
+        tok, t = self.set_up(); M = t.R.messenger
+        tick = lambda: (self.tg.calls.clear(), M._REFRESHED.clear(), M.activity_tick(str(U)))
+        idle = lambda: not os.path.exists(f"{t.R.config.TYP}/{U}") and M.thinking_id(U) is None
+        nxt = lambda: self.call(tok, "next_events", {"wait_s": 5}); send = lambda x: self.call(tok, "send", {"chat": str(U), "text": x})
+        self.dm(t, 1, "hello"); self.dm(t, 2, "anyone there?")   # before the waker runs
+        self.waker_calls(tok, t); self.call(tok, "next_events", {})   # CHECK_TIMEOUT
+        self.assertIn("anyone there?", self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 5}))
+        self.assertFalse(idle()); tick(); self.assertGreater(self.typing(), 0)   # Duet has them now
+        self.assertTrue(send("Hi! Yes, I'm here.").startswith("sent")); self.assertTrue(idle())
+        # a message that comes while Duet is answering is still open after that reply, and typing goes on for it
+        self.dm(t, 3, "one"); self.dm(t, 4, "two"); self.assertIn('"two"', nxt())
+        t.handed["at"] -= 60; self.dm(t, 5, "three"); self.assertTrue(send("one and two").startswith("sent"))
+        self.assertFalse(idle()); tick(); self.assertGreater(self.typing(), 0)
+        self.assertIn('"three"', nxt()); self.assertTrue(send("three").startswith("sent")); self.assertTrue(idle())
+        # so it does while a batch waits for Duet to wake
+        self.dm(t, 6, "four"); self.dm(t, 7, "five"); self.assertIn('"five"', nxt()); t.handed["at"] -= 60; self.dm(t, 8, "six")
+        self.assertTrue(self.call(tok, "wake_duet", {"mcp_tool_timeout": "2400000"}).startswith("WAKE "))
+        self.assertTrue(send("four and five").startswith("sent")); self.assertFalse(idle())
+        # and while one is just coming in (its photo is downloading): it isn't in the inbox yet
+        self.assertIn('"six"', nxt()); self.assertTrue(t.all_handed(str(U)))
+        with t.update_lock: self.assertFalse(t.all_handed(str(U)))
+        self.assertTrue(send("six").startswith("sent")); self.assertTrue(idle())
+        # an agent with a run for each message: a reply answers one of them
+        t.agent = "Grok Bot"; self.assertFalse(t.all_handed(str(U)))
+
+    def test_after_one_reply_to_two_group_messages_the_next_quotes_its_own(self):
+        tok, t = self.set_up(); self.waker_calls(tok, t); self.call(tok, "next_events", {})   # CHECK_TIMEOUT
+        def says(n, text):
+            T._post(f"{self.base}/tg/4001/{t.webhook_path}", json.dumps({"update_id": 500 + n, "message": {"message_id": n, "date": int(time.time()),
+                    "chat": {"id": -57, "type": "group", "title": "Fam"}, "from": {"id": U, "first_name": "Ann"}, "text": f"@bot4001 {text}"}}).encode(),
+                    {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})
+        def reply(text):
+            self.assertTrue(self.call(tok, "send", {"chat": "-57", "text": text}).startswith("sent"))
+            m = [m for m in self.tg.by("4001", "sendMessage") if m["text"] == text][-1]
+            return json.loads(m.get("reply_parameters") or "{}").get("message_id")
+        says(1, "tea?"); says(2, "or coffee?")
+        self.assertIn("or coffee?", self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 5})); self.assertEqual(reply("Tea"), 1)
+        says(3, "sugar?"); self.assertIn("sugar?", self.call(tok, "next_events", {"wait_s": 5})); self.assertEqual(reply("No sugar"), 3)
+
+    def test_a_waker_that_stopped_is_said_so_too(self):
+        tok, t = self.set_up(); self.waker_calls(tok, t)
+        self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 1})
+        self.waker_stopped(t); self.tg.calls.clear(); t.away_told.clear()
+        self.dm(t, 1, "hello"); self.assertEqual(len(self.said("⚠️ Claude Duet's waker stopped")), 1); self.assertEqual(self.typing(), 0)
+        self.dm(t, 2, "/start"); self.assertIn("Claude Duet's waker stopped", reply_text(self.tg.by("4001", "reply")[-1]))
+        self.assertIn("hello", self.call(tok, "next_events", {"wait_s": 5}))
+        self.assertIn("NO_WAKER", self.call(tok, "next_events", {"wait_s": 1}))
+        t.watch = {"since": time.time()}; t.waker_poll = 0.0; t.away_told.clear()   # a deploy: the waker gets time to call again
+        n = len(self.said("⚠️")); self.dm(t, 3, "hi"); self.assertEqual(len(self.said("⚠️")), n)
+        self.assertIn("hi", self.call(tok, "next_events", {"wait_s": 5})); self.assertEqual(self.call(tok, "next_events", {"wait_s": 1}), "NO ACTIONS")
+
+    def test_the_owner_hears_that_the_waker_never_started_once_and_no_false_back(self):
+        tok, t = self.set_up(); alerts = lambda: [x[:32] for x in self.said(("⚠️", "✅", "🟢"))]
+        never, stopped, back = "⚠️ Claude Duet's waker hasn't started"[:32], "⚠️ Claude Duet stopped listening"[:32], "✅ Claude Duet is back and listening again."[:32]
+        silent = lambda: (setattr(t, "last_poll", 0.0), self.waker_stopped(t, 9000), t._watchdog_tick())
+        silent(); silent(); self.assertEqual(alerts(), [never])
+        self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 1}); t._watchdog_tick()   # Duet reads, as the person wrote to it
+        silent(); self.assertEqual(alerts(), [never])   # it isn't listening: no "back", and no second alert
+        self.waker_calls(tok, t); T._until(lambda: self.said("🟢 I'm ready")); t._watchdog_tick()
+        self.assertEqual(alerts()[1:], [self.said("🟢")[0][:32]])   # "I'm ready", and no "back" with it
+        silent(); silent(); self.assertEqual(alerts()[2:], [stopped])   # it did run: its outage is told as one
+        self.assertIn("Then tap Start on the waker card", self.said("⚠️ Claude Duet stopped")[0])
+        self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 1}); t._watchdog_tick(); self.assertEqual(alerts()[2:], [stopped])
+        self.waker_calls(tok, t); t._watchdog_tick(); self.assertEqual(alerts()[2:], [stopped, back])
+
+    def test_a_bot_already_told_stopped_by_the_older_server_hears_no_false_back(self):
+        tok, t = self.set_up()
+        with t.R.state.editing(t.R.state.ROUTER) as r: r.update(down_alerted="duet", back_pending=True)   # as that server left it
+        self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 1}); t._watchdog_tick()
+        self.assertEqual(self.said("✅"), [])
+        self.waker_calls(tok, t); T._until(lambda: self.said("🟢 I'm ready")); t._watchdog_tick(); self.assertEqual(self.said("✅"), [])
+
+    def test_a_duet_from_before_the_waker_is_left_as_it_was(self):
+        tok, t = self.set_up()   # it loops on next_events itself: its own calls are listening
+        with t.R.state.editing("cloud_ready.json") as r: r.pop("waker_pending", None)
+        os.remove(t.R.state.path("legacy_update.json")); self.waker_stopped(t, 9000); self.tg.calls.clear()
+        self.assertFalse(t.no_waker()); t.last_poll = time.time() - 9000; t._watchdog_tick()
+        self.assertTrue(self.said("⚠️ Claude Duet stopped listening")[0].endswith("tell Claude Duet: restart Switchboard"))
+        self.assertEqual(self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 1}), "NO ACTIONS")
+        t._watchdog_tick(); self.assertEqual(self.said("✅"), ["✅ Claude Duet is back and listening again."])
+        self.dm(t, 1, "hello"); self.assertGreater(self.typing(), 0)
+
+    def test_joining_a_group_without_a_waker_doesnt_claim_to_be_ready(self):
+        tok, t = self.set_up()
+        def join(gid):
+            T._post(f"{self.base}/tg/4001/{t.webhook_path}", json.dumps({"update_id": 400 - gid, "my_chat_member": {"date": int(time.time()),
+                    "chat": {"id": gid, "type": "group", "title": "Fam"}, "from": {"id": U, "first_name": "Ann"},
+                    "old_chat_member": {"status": "left", "user": {"id": 4001}}, "new_chat_member": {"status": "member", "user": {"id": 4001}}}}).encode(),
+                    {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})
+            T._until(lambda: len(self.said("✅ You added me")) == (1 if gid == -55 else 2))
+            return self.said("✅ You added me")[-1]
+        out = join(-55); self.assertIn("tap Start on the waker card", out); self.assertNotIn("ready there", out)
+        self.waker_calls(tok, t); self.assertEqual(join(-56), "✅ You added me to “Fam”. I'm ready there.")
+
     def test_what_arrives_before_duet_fetches_joins_the_batch(self):
         tok = self.login(); t = self.app.BOTS["4001"]
         self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
