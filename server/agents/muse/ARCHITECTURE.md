@@ -111,7 +111,7 @@ Latency: the bell answers as soon as a message comes, then it takes two agent ru
 
 Hooks run only while the Muse's computer is on, and they don't keep it on: an idle one was off for 10.5 of 10.8 hours, and messages waited until something woke it. Muse's scheduler can turn the computer on, so setup adds one scheduled job, `switchboard-keep-awake`, which runs a one-line command every 5 minutes. All the bots of a Muse share it.
 
-Why 5 minutes (measured 2026-12-22): the computer goes off about 100 s after a job starts, unless the next one is near. Jobs every 2, 3 and 5 minutes kept the hook asking with no gap over 12 s, also while Muse replaced the computer. Every 7 minutes left it off for 5 minutes of each 7, and every 10 for longer. 6 wasn't tested.
+Why 5 minutes (measured 2026-12-22 and 23): the computer goes off about 100 s after a job starts, unless the next one is near. Jobs every 2 and 3 minutes kept it on for about 50 minutes each. Every 5 minutes kept it on overnight on two accounts, through 15 computer replacements: the longest gap between the hook's checks was 20 s. Every 7 minutes left it off for 5 minutes of each 7, and every 10 for longer. 6 wasn't tested.
 
 Muse's scheduler has no kind that runs only a command, so each run starts a small agent and uses some of the owner's weekly limit. Every minute cost about 3-4% of a free limit a day; every 5 minutes is a fifth of the runs. Setup tells the owner about the job. Pausing it is safe: the bot then answers only while the computer is on for something else.
 
