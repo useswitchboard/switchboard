@@ -138,10 +138,10 @@ def check(root, wanted, jobs, kept_in, say=print):
     kept = Kept(kept_in, set(hashes.values())); work = tempfile.mkdtemp(prefix="lost-code-"); folders, began = threading.local(), time.time()
 
     def runs(name):
-        """Which statements of these files the test file runs, and how long it takes."""
+        """Which statements the test file runs, of these files and the record's (so the next time knows), and how long it takes."""
         got = kept.get(hashes[name])
         if got and set(got["files"]) >= {w[0] for w in wanted}: return got
-        folder, new, ids, of = os.path.join(work, name), dict(files), [], sorted({w[0] for w in wanted} | set(got["files"] if got else ()))
+        folder, new, ids, of = os.path.join(work, name), dict(files), [], sorted({w[0] for w in wanted} | set(record) | set(got["files"] if got else ()))
         for file in of:
             if file not in files: continue   # only in the record
             numbered = list(enumerate(statements(file, files[file]), len(ids))); ids += [f"{file} {s.text}" for _, s in numbered]
@@ -189,7 +189,7 @@ def check(root, wanted, jobs, kept_in, say=print):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("-j", "--jobs", type=int, default=4, help="test files running at once (4)")
+    ap.add_argument("-j", "--jobs", type=int, default=3, help="test files running at once (3)")
     ap.add_argument("files", nargs="*", help="server files, or some lines of one: server/app.py:430-480 (default: every file in the record)")
     a = ap.parse_args(); wanted = []
     if not a.files:
