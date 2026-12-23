@@ -25,18 +25,23 @@ RAN = '''def ran(n, seen=set()):
 
 # ---------------------------------------------------------------- the code
 def statements(file, src):
-    """The statements of a file (its bytes) to delete. text names one: a file's second one with the same text ends in "#2"."""
+    """The statements of a file (its bytes) to delete. text names one by the function it's in, so what's around it can change
+    ("Kept.put: self.known[h, s] = got"); a function's second one with the same text ends in "#2"."""
     at, found, seen = [0], [], collections.Counter()
+    def walk(node, where=""):
+        for n in ast.iter_child_nodes(node):
+            yield n, where
+            yield from walk(n, f"{where}.{n.name}".strip(".") if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else where)
     for ln in src.splitlines(True): at.append(at[-1] + len(ln))
-    for n in ast.walk(ast.parse(src)):
+    for n, where in walk(ast.parse(src)):
         to = n.targets[0] if isinstance(n, ast.Assign) else n.target if isinstance(n, ast.AugAssign) else None
         call = isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)
         if call or isinstance(n, ast.Delete) or all(isinstance(t, (ast.Attribute, ast.Subscript)) for t in (to.elts if isinstance(to, ast.Tuple) else [to])):
             start, end = at[n.lineno - 1] + n.col_offset, at[n.end_lineno - 1] + n.end_col_offset
-            found.append((start, end, n.lineno, " ".join(src[start:end].decode().split())[:160]))
+            text = " ".join(src[start:end].decode().split())[:160]
+            if not LOGGING.match(text): found.append((start, end, n.lineno, f"{where}: {text}" if where else text))
     out = []
     for start, end, line, text in sorted(found):
-        if LOGGING.match(text): continue
         seen[text] += 1
         out.append(Statement(file, line, text + (f" #{seen[text]}" if seen[text] > 1 else ""), start, end))
     return out

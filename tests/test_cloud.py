@@ -365,6 +365,7 @@ def _run_entry():
     assert "## 1. Which agent are you?" in md and "## 2. The connector" in md and "Grok Bot" in md and "update_environment" not in md
 
     # 3. with a bot, opening the manager bot again shows it and the connector URL
+    _until(lambda: "3001" in app.BOTS and app.BOTS["3001"].username)
     signin.say(base, tg, 50, "hi")
     assert "@bot3001" in sent()[-1]["text"] and "https://cloud.test/mcp" in sent()[-1]["text"]
 
@@ -411,12 +412,13 @@ def _run_entry():
     # the manager says nothing more: Telegram opens the new bot, and the bot itself says what's next
     assert not any("is created" in t or "To finish setting up" in t for t in msgs), msgs
 
-    # 5. a bot created from Telegram alone: the ready message explains both Claude and Grok Bot
+    # 5. a bot created from Telegram alone: the next steps name every agent
     signin.create_bot(base, tg, 70, "3003")
     _until(lambda: any(m["chat_id"] == "70" for m in sent()))
     ready = [m["text"] for m in sent() if m["chat_id"] == "70"][-1]
-    assert ready.startswith("🤖 @bot3003 is created. Now connect it to Claude or to Grok Bot") and "ready to talk" in ready
-    assert "https://cloud.test/setup.md" in ready
+    assert ready.startswith("🤖 @bot3003 is created. Now connect it to your agent.") and "ready to talk" in ready
+    for agent in ("Claude Code", "Claude Duet", "ChatGPT", "Codex", "Dots", "Grok Bot", "Muse"): assert agent in ready, agent
+    assert "\nSet up https://cloud.test/setup.md\n" in ready
     srv.shutdown()
 
 

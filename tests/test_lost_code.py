@@ -36,7 +36,7 @@ class TestLostCode(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.root); self.left = os.path.join(self.root, "left")
         lost_code.write(self.root, {"server/app.py": SERVER.encode(), "tests/test_app.py": (TEST % self.left).encode(), lost_code.RECORD: json.dumps({
-            "server/app.py": {"told.clear()": "harmless: made up"}, "server/old.py": {"told.append(k) #2": "harmless: made up"}}).encode()})
+            "server/app.py": {"forget: told.clear()": "harmless: made up"}, "server/old.py": {"save: told.append(k) #2": "harmless: made up"}}).encode()})
 
     def check(self, *wanted):
         lost, gone, moved = lost_code.check(self.root, wanted, 2, os.path.join(self.root, "kept"), lambda x: None)
@@ -44,8 +44,8 @@ class TestLostCode(unittest.TestCase):
 
     def test_what_no_test_notices(self):
         """One of two that do the same, and one that no test runs. Not what's in the record, nor what's only logged."""
-        every, second = (("server/app.py", 1, 99), ("server/old.py", 1, 99)), "told.append(k) #2"
-        found = [(7, "told.append(k)", 1), (7, second, 1), (12, "del kept[k]", 0)], [("server/old.py", second)], {second}
+        every, second = (("server/app.py", 1, 99), ("server/old.py", 1, 99)), "save: told.append(k) #2"
+        found = [(7, "save: told.append(k)", 1), (7, second, 1), (12, "forget: del kept[k]", 0)], [("server/old.py", second)], {second}
         self.assertEqual(self.check(*every), found)
         with open(self.left) as f: pids = f.read().split()
         self.assertEqual(len(pids), 5)   # as it is, twice without what's noticed, once without each of the others that it runs

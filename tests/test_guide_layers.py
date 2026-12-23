@@ -119,6 +119,7 @@ class TestLayered(unittest.TestCase):
         for needle in ("maybe_for_you", "/mybots", "set_group_photo", "render natively"): self.assertIn(needle, tg)
         for needle in ("delete this agent in WhatsApp", "numbered list", "`FILE:` block"): self.assertIn(needle, wa)
         self.assertNotIn("WhatsApp", tg); self.assertNotIn("/mybots", wa)
+        self.assertIn("then tap 🔌 Disconnect. ", tg)   # every agent reads this line, and the button names the bot's own
         for line in (tg + "\n" + wa).splitlines()[1:]:
             if not line.startswith("APP "): self.assertTrue(line.startswith("- "), line)
 

@@ -226,6 +226,7 @@ class _Steps:
         n = len(_asks(h, A))
         t.say_mgr(B, f"/start add_{rid}")
         t.new_bot(B, bot)
+        T._until(lambda: str(bot) in h.app.BOTS and h.app.BOTS[str(bot)].username)   # Telegram said its name, which answers show
         T._until(lambda: len(_asks(h, A)) > n)
         ask = _asks(h, A)[-1]
         t.assertIn(f"👤 Person{B} (@user{B}) wants to add the Telegram bot @bot{bot} to Claude (", ask["text"])
