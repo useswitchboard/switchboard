@@ -84,11 +84,12 @@ class _RoutineH(BaseHTTPRequestHandler):
 
 class FakeDB:
     """The snapshots table, as server/storage/persist.py queries it."""
-    def __init__(self): self.rows = {}; self.writes = []
+    def __init__(self): self.rows = {}; self.writes = []; self.table = False
 
     def sql(self, query, params=()):
         q = " ".join(query.split())
-        if q.startswith("CREATE TABLE"): return {}
+        if q.startswith("CREATE TABLE IF NOT EXISTS snapshots"): self.table = True; return {}
+        if not self.table: raise OSError(f"no snapshots table yet: {q}")   # as a new database answers
         if q.startswith("SELECT id FROM snapshots"): return {"rows": [{"id": k} for k in self.rows if k.startswith(params[0][:-1])]}
         if q.startswith("SELECT data FROM snapshots"): return {"rows": [{"data": self.rows[params[0]]}] if params[0] in self.rows else []}
         if q.startswith("INSERT INTO snapshots"): self.rows[params[0]] = params[1]; self.writes.append(params[0]); return {}
@@ -96,7 +97,13 @@ class FakeDB:
         raise AssertionError(f"unexpected query {q}")
 
     def files(self, key, persist=None):
-        return json.loads(zlib.decompress(base64.b64decode(self.rows[key])))
+        """What's saved for key, {file: base64}. persist: opens a sealed row."""
+        row = self.rows[key]
+        return json.loads(zlib.decompress(persist.keybox.open_bytes(row, persist.PURPOSE) if row.startswith("v1.") else base64.b64decode(row)))
+
+    def has_all(self, app, *keys):
+        """Whether the database has every file of these ("cloud", "bot:<id>") as it is now: a crash would lose nothing."""
+        return all(k in self.rows and self.files(k, app.persist) == app.persist._files(app.CLOUD_DIR if k == "cloud" else app._bot_dir(k[4:])) for k in keys)
 
 
 # ---------------------------------------------------------------- the server, and calling it
@@ -109,6 +116,17 @@ def load_app(name):
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "server", "app.py"))
     app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
     return app
+
+
+def by_hand(module, seconds):
+    """A loop of module's that sleeps this long between its turns takes a turn only when what this returns is called."""
+    turn, real = threading.Semaphore(0), module.time
+
+    class Clock:
+        def __getattr__(self, name): return getattr(real, name)
+        def sleep(self, s): turn.acquire() if s == seconds else real.sleep(s)
+    module.time = Clock()
+    return turn.release
 
 
 def _post(url, data=b"", headers=None, method="POST"):

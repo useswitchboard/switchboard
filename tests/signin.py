@@ -100,9 +100,14 @@ def say(base, tg, user, text):
 
 
 def tap(base, tg, user, data, message_id=9):
-    """The person taps a button of the manager bot's."""
-    return to_manager(base, tg, callback_query={"id": f"c{next(_ids)}", "data": data, "from": {"id": user, "first_name": "Ann"},
-                                                "message": {"chat": {"id": user}, "message_id": message_id}})
+    """The person taps a button of the manager bot's. Returns what pops up ("": nothing). Every tap is answered, once: until
+    then Telegram shows the button as working."""
+    q = f"c{next(_ids)}"
+    to_manager(base, tg, callback_query={"id": q, "data": data, "from": {"id": user, "first_name": "Ann"},
+                                         "message": {"chat": {"id": user}, "message_id": message_id}})
+    said = [p.get("text", "") for p in tg.by(MGR.split(":")[0], "answerCallbackQuery") if p["callback_query_id"] == q]
+    assert len(said) == 1, f"the tap on {data} got {len(said)} answers"
+    return said[0]
 
 
 def create_bot(base, tg, user, bot):
