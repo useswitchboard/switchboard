@@ -26,6 +26,19 @@ DOT_AVATAR = os.path.join(ROOT, "server", "static", "dot-avatar.png")   # Dots' 
 DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com").split(",") if h}   # where Dots' profile pictures live
 
 
+def paste_places(app):
+    """The agents a person can paste the setup link into, as our messages name them (WhatsApp has its own Muse built in)."""
+    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot"]
+    if app == "telegram": places.append("a new Muse chat")
+    return ", ".join(places[:-1]) + " or " + places[-1]
+
+
+def connect_steps(public, app):
+    """What to do next with a bot that has no agent yet: the manager bot's and a WhatsApp agent's messages."""
+    return (f"Paste this into {paste_places(app)}:\n\nSet up {public}/setup.md\n\n"
+            f"When it asks you to sign in, pick {'Telegram' if app == 'telegram' else 'WhatsApp'}.")
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k): return None
 # A ChatGPT sign-in is "ChatGPT"; the chat that sets the bot up is a Codex client (a ChatGPT Work chat, or a Codex

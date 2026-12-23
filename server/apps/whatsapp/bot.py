@@ -16,7 +16,7 @@ Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new ke
 import json, os, re, threading, time, traceback
 
 from server.storage import keybox, persist
-from server.bot import DUET_WAKER_NOTE, READY_FILE, Bot, load_relay
+from server.bot import DUET_WAKER_NOTE, READY_FILE, Bot, connect_steps, load_relay
 
 KEYS_FILE = "wa_keys.sealed.json"
 CODE = re.compile(r"\d{4} ?\d{4}")
@@ -219,9 +219,8 @@ class WhatsAppBot(Bot):
             return "⏳ Connecting Grok Bot to me. I'll message you here when I'm ready."
         if self.agent:
             return f"⏳ Connecting {self.agent} to me. Go back to {self.agent} to follow the setup. I'll message you here when I'm ready."
-        return ("✅ This agent is connected to Switchboard.\n\nNext, connect Claude or Grok Bot: paste this link into a "
-                f"Claude Code cloud session (claude.ai/code) or into Grok Bot:\n{self.public}/setup.md\n\n"
-                "When it asks you to sign in, pick WhatsApp. I'll message you here when I'm ready.")
+        return ("✅ This agent is connected to Switchboard. Now connect it to your AI.\n\n"
+                f"{connect_steps(self.public, 'whatsapp')}\n\nI'll message you here when I'm ready.")
 
     def owner_chats(self):
         """Each agent is one of the owner's chats."""

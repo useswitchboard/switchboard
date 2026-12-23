@@ -33,7 +33,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 if os.environ.get("RENDER_EXTERNAL_URL"): os.environ.setdefault("CLOUD_PUBLIC_URL", os.environ["RENDER_EXTERNAL_URL"])
 from server import analytics, bot as bot_mod, plugins  # noqa: E402
-from server.bot import Bot  # noqa: E402
+from server.bot import Bot, connect_steps, paste_places  # noqa: E402
 from server.account import bots  # noqa: E402
 from server.account.oauth import ASSET_V, OAuth  # noqa: E402
 from server.agents import grokbot  # noqa: E402
@@ -382,8 +382,8 @@ def whatsapp_page(add=None, agent=None, host=None):
     warn = (f"This connects your WhatsApp agent to the {a} app at <b>{html.escape(host or '')}</b>, with full control of it. "
             f"Only if you just asked {a} for this yourself.") if add else ""
     done = ("You’re connected",
-            f"Your agent answered you in WhatsApp with the next step: paste <b>{html.escape(PUBLIC)}/setup.md</b> into a Claude Code "
-            f"cloud session (claude.ai/code) or Grok Bot, and pick WhatsApp when it asks you to sign in. One agent is one AI "
+            f"Your agent answered you in WhatsApp with the next step: paste <b>Set up {html.escape(PUBLIC)}/setup.md</b> into "
+            f"{paste_places('whatsapp')}, and pick WhatsApp when it asks you to sign in. One agent is one AI "
             f"session: for another, <a href=\"/whatsapp\">connect another agent</a>.")
     body = f"""
 <h1>{"Add a WhatsApp agent for " + a if add else "Switchboard on WhatsApp"}</h1>
@@ -503,12 +503,8 @@ def onboard(bot_id, user_id, username):
     if not agent and AUTH.add_waiting(bot_id): pass   # an /add request's: it joins once the page gets the code
     elif not agent:   # from an agent's sign-in, Telegram opens the new bot, which says what's next when they start it
         AUTH.tell(user_id, (
-            f"🤖 @{name} is created. Now connect it to Claude or to Grok Bot: paste this link into "
-            f"a Claude Code cloud session (claude.ai/code) or into Grok Bot:\n{PUBLIC}/setup.md\n\n"
-            "It adds the Switchboard connector (log in with Telegram when it asks) and sets everything up.\n"
-            f"I'll tell you here when @{name} is ready to talk.\n\nUsing Muse instead? Paste the same link into a new Muse chat.\n\n"
-            f"ChatGPT (Codex or Dots)? In ChatGPT's Plugins, add a custom MCP server with {PUBLIC}/mcp, log in with Telegram, "
-            "then tell a Work chat or Dots: Start Switchboard"),
+            f"🤖 @{name} is created. Now connect it to your agent.\n\n{connect_steps(PUBLIC, 'telegram')}\n\n"
+            f"I'll tell you here when @{name} is ready to talk."),
             what="next steps")
     log(f"[{bot_id}] new bot onboarded")
     analytics.capture("sb_bot_onboarded", analytics.person(user_id), {"bot_id": str(bot_id), "platform": analytics.platform_of(agent)})
