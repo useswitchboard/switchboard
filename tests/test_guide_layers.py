@@ -221,7 +221,7 @@ class TestLayeredConnector(unittest.TestCase):
         order = [page.index(setup_page.parts(a)["AGENTS"]) for a in setup_page.AGENTS]
         self.assertEqual(order, sorted(order))
         hosts = [a for a in setup_page.AGENTS if "CONNECTORS" in setup_page.parts(a)]
-        self.assertEqual(hosts, ["claude", "duet", "chatgpt", "grokbot"])   # the agents with their own connector line
+        self.assertEqual(hosts, ["claude", "duet", "chatgpt", "grokbot", "grokbuild"])   # the agents with their own connector line
         self.assertNotIn("{{AGENTS}}", page); self.assertNotIn("{{CONNECTORS}}", page); self.assertNotIn("{{PAGES}}", page)
         self.assertNotIn("Muse:", page.split("## Rules", 1)[1])   # Muse's steps are /setup-muse.md, not this page
 
@@ -567,7 +567,7 @@ class TestNoDefaults(unittest.TestCase):
                                     "code_challenge_method": "S256", "code_challenge": "x" * 43, "state": "s"})
         code, kind, page = A.authorize(q); page = page.decode() if isinstance(page, bytes) else page
         self.assertIn("Which AI are you connecting?", page); self.assertIn("agent=chatgpt", page)
-        for name in ("Claude Duet", "Codex", "Dots", "Grok Bot", "Muse"): self.assertIn(f'<span class="name">{name}</span>', page)   # every AI it runs
+        for name in ("Claude Duet", "Codex", "Dots", "Grok Bot", "Grok Build", "Muse"): self.assertIn(f'<span class="name">{name}</span>', page)   # every AI it runs
         code, kind, page = A.authorize(q + "&agent=chatgpt")
         self.assertEqual(next(v for v in A.logins.values() if v["client_id"] == cid)["agent"], "ChatGPT")
 

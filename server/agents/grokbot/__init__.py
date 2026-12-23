@@ -15,7 +15,10 @@ The bot looks like the Bot: its identity tool sets the bot's name to the Bot's o
 Bot uploads its own avatar there from its computer (curl). Both are saved as name.txt and avatar.png in the state dir,
 as a Muse's are (server/agents/muse/__init__.py identity). Without a picture the bot keeps Grok Bot's mark.
 
-State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at"},
+Grok Build (server/agents/grokbuild/__init__.py) is delivered to from here too: its webhook is set with connect(), and its
+scheme "bearer" sends the key itself instead of a signature.
+
+State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at", "scheme"},
 "pending": {"router": key}, "v": VERSION, "update_sent": bool}.
 """
 import hashlib, hmac, json, os, secrets, threading, time, urllib.parse
@@ -71,17 +74,30 @@ class Grok:
         P._post = self._logged_post(P._post)
         self.P = P
         self.upload = None   # (token, expires): the picture link the identity tool gave out
+        self.handoff = None  # Grok Build: hand_over(body), True when a run that waits for a follow-up took this wake
 
     def _logged_post(self, post):
         """The sink's _post, logging how long each wake took. Never logs message text."""
         def logged(url, secret, body):
+            if self.bearer() and self.handoff and self.handoff(body): return
             t0 = time.time()
             try: post(url, secret, body)
             except Exception as e:
-                self.t.log(f"grokbot: wake failed after {time.time() - t0:.1f}s: {e}")
+                self.t.log(f"{self.label()}: wake failed after {time.time() - t0:.1f}s: {e}")
                 raise
-            self.t.log(f"grokbot: woke the routine in {time.time() - t0:.1f}s")
+            self.t.log(f"{self.label()}: woke the routine in {time.time() - t0:.1f}s")
         return logged
+
+    def wake(self, body):
+        """POST a wake's body to the webhook (again)."""
+        self.P._post(self.P.WEBHOOK, self.P.SECRET, body)
+
+    def bearer(self):
+        """The webhook is a Grok Build automation's."""
+        return (self._load().get("router") or {}).get("scheme") == "bearer"
+
+    def label(self):
+        return "grokbuild" if self.bearer() else "grokbot"
 
     # ------------------------------------------------------------ state
     def _load(self):
@@ -125,6 +141,9 @@ class Grok:
     def _activate(self):
         r = self._load()["router"]
         self.P.WEBHOOK, self.P.SECRET = r["url"], r["key"]
+        from server.agents import grokbuild
+        build = r.get("scheme") == "bearer"
+        self.P.auth_header, self.P.STATUS = (grokbuild.bearer, grokbuild.STATUS) if build else (sign, sink.STATUS)
         self.R.router.setup_webhook()
         self.R.events.set_emit(self.P.deliver)
 
@@ -152,16 +171,22 @@ class Grok:
     def t_set_router_webhook(self, url):
         url = check_url(url)
         with _lock, self._edit() as g:
-            key = (g.get("pending") or {}).pop("router", None) or (g.get("router") or {}).get("key")
-            if not key: raise ValueError("call webhook_key first, and create the routine with that key")
-            g["router"] = {"url": url, "key": key, "at": int(time.time())}
+            old = g.get("router") or {}
+            key = (g.get("pending") or {}).pop("router", None) or (old.get("key") if not old.get("scheme") else None)   # never Grok Build's
+        if not key: raise ValueError("call webhook_key first, and create the routine with that key")
+        self.connect(url, key)
+        return "ok: Telegram events now wake that routine"
+
+    def connect(self, url, key, scheme=None):
+        """Events wake this webhook from now on. scheme "bearer": the key goes in the header (Grok Build), else it signs."""
+        with _lock, self._edit() as g:
+            g["router"] = {"url": url, "key": key, "at": int(time.time()), **({"scheme": scheme} if scheme else {})}
             g["v"] = VERSION; held = g.pop("held_from", None); g.pop("update_sent", None)
         self._activate()
         self.t.reconnected()   # a sign-in that picked this bot again: its new routine is this one
-        self.t.log("grokbot: routine webhook set")
+        self.t.log(f"{self.label()}: routine webhook set")
         if held: self._send_held()
         self.t.became_ready()
-        return "ok: Telegram events now wake that routine"
 
     def t_identity(self, name):
         """The Bot's own name for the bot now, and a one-time link for its own picture."""

@@ -36,7 +36,7 @@ from server import analytics, bot as bot_mod, plugins  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.account import bots  # noqa: E402
 from server.account.oauth import ASSET_V, OAuth  # noqa: E402
-from server.agents import grokbot  # noqa: E402
+from server.agents import grokbot, grokbuild  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.config import no_network  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
@@ -98,6 +98,7 @@ ICON = open(os.path.join(_STATIC_DIR, "switchboard.png"), "rb").read()   # switc
 # The setup page, served at /setup.md: connector/SETUP.md plus each agent's server/agents/<agent>/SETUP.md
 # (connector/setup_page.py).
 SETUP_MD = setup_page.page()
+MCP_PATHS = ("/mcp", "/grok-build")   # the connector; Grok Build's own address, which tells it from Grok Bot at sign-in (oauth.py OWN_URL)
 MAX_BODY = 32 * 1024 * 1024   # a Muse file upload (20 MB, base64) fits: only for a signed-in Muse (/muse/<cmd>)
 SMALL_BODY = 1024 * 1024      # every other request: sign-in, webhooks, MCP calls
 SOCKET_TIMEOUT = float(os.environ.get("CLOUD_SOCKET_TIMEOUT", "30"))   # a connection that sends nothing this long is closed
@@ -552,7 +553,7 @@ def on_connected(bot_id, agent):
         if not t: return
         if agent == "Muse": t.muse.activate()
         # a router (or Grok Bot routine) on record: the person picked this bot again, so a new one is on its way
-        if agent in ("Claude", "ChatGPT", "Grok Bot") and isinstance(t, TelegramBot): t.reconnect()
+        if agent in ("Claude", "ChatGPT", "Grok Bot", "Grok Build") and isinstance(t, TelegramBot): t.reconnect()
         t.set_agent(agent)
         persist.save_now("cloud")
     threading.Thread(target=go, daemon=True).start()
@@ -915,7 +916,13 @@ class H(BaseHTTPRequestHandler):
             st, tenant = AUTH.add_status(rid), (ONBOARD.sessions.get(wp) or {}).get("tenant") if ONBOARD and wp else None
             tag = AUTH.add_tag(rid, tenant) if tenant else None
             return self._json(dict(st, tag=tag) if tag else st, {"Cache-Control": "no-store"})
-        if path == "/mcp": return self._send(405)
+        if path in MCP_PATHS: return self._send(405)
+        if len(parts) == 4 and parts[1] == "grok-build":   # Grok Build's automation: the page that connects it
+            t = BOTS.get(parts[2])
+            body = t.grokbuild.setup_page(parts[3]) if isinstance(t, Bot) else None
+            page = AUTH._page("Connect Grok Build", body) if body else OAuth.error_page(
+                "Connect Grok Build", "This link came unplugged", "It expired, or it was already used. Ask Grok Build for a new one.")
+            return self._send(200 if body else 404, page, "text/html; charset=utf-8", {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         if self._plugin("GET", path, query, b""): return
         if "text/html" in (self.headers.get("Accept") or ""):   # a person in a browser: the website's 404, not a blank page
             return self._send(404, OAuth.error_page("Page not found", "Nothing is plugged in here",
@@ -933,7 +940,7 @@ class H(BaseHTTPRequestHandler):
         return True
 
     def do_DELETE(self):
-        self._send(200 if self.path.split("?")[0] == "/mcp" else 404)
+        self._send(200 if self.path.split("?")[0] in MCP_PATHS else 404)
 
     def do_POST(self):
         path = self.path.split("?")[0]
@@ -954,6 +961,13 @@ class H(BaseHTTPRequestHandler):
             t = BOTS.get(parts[2])
             code, msg = t.grok.take_avatar(parts[3], body) if t and hasattr(t, "grok") else (404, "unknown link")
             return self._send(code, (msg + "\n").encode(), "text/plain; charset=utf-8")
+        if len(parts) == 4 and parts[1] == "grok-build":   # the page's Connect: the automation's webhook address and header
+            t = BOTS.get(parts[2])
+            try: req = json.loads(body or b"{}")
+            except ValueError: return self._send(400)
+            code, obj = t.grokbuild.connect(parts[3], req if isinstance(req, dict) else {}) if isinstance(t, Bot) else (404, {"error": "unknown link"})
+            if code == 200: persist.save_now(f"bot:{t.id}")
+            return self._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
         if len(parts) == 4 and parts[1] == "dot-avatar":   # Dots' own look, from the link its router_setup gave it
             t = BOTS.get(parts[2])
             code, msg = t.take_dot_avatar(parts[3], body) if t and hasattr(t, "take_dot_avatar") else (404, "unknown link")
@@ -984,9 +998,9 @@ class H(BaseHTTPRequestHandler):
             if code == 200: persist.save_now("cloud")   # a new token must outlive a crash, not wait for the 10-min save
             return self._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
         if path == "/mcp" and self._is_list_token(): return self.list_only(body)
-        if path == "/mcp":
+        if path in MCP_PATHS:
             grant = AUTH.grant(self.headers.get("Authorization"))
-            if not grant: return self._send(401, b'{"error":"invalid_token"}', extra={"WWW-Authenticate": AUTH.www_authenticate()})
+            if not grant: return self._send(401, b'{"error":"invalid_token"}', extra={"WWW-Authenticate": AUTH.www_authenticate(path)})
             platform = grant["platform"]
             if platform == "review":
                 return DEMO.proxy(self, grant, body) if DEMO else self._send(403)
@@ -1010,7 +1024,7 @@ class H(BaseHTTPRequestHandler):
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": pv_out, "capabilities": {"tools": {}, **({"events": {}} if platform == "chatgpt" else {})},
                 "serverInfo": server_info(),
-                "instructions": grokbot.INSTRUCTIONS if platform == "grokbot" else instructions(platform)}},
+                "instructions": {"grokbot": grokbot.INSTRUCTIONS, "grokbuild": grokbuild.INSTRUCTIONS}.get(platform) or instructions(platform)}},
                 {"Mcp-Session-Id": sid})
         if method == "ping": return self._json({"jsonrpc": "2.0", "id": mid, "result": {}})
         if method == "tools/list":
@@ -1039,7 +1053,7 @@ class H(BaseHTTPRequestHandler):
             if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
             p = dict(p, arguments=args)
         elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
-        if platform in ("claude", "grokbot", "chatgpt") and name in bots.ACCOUNT_TOOLS:
+        if platform in ("claude", "grokbot", "grokbuild", "chatgpt") and name in bots.ACCOUNT_TOOLS:
             return self.tool_call(Account(grant), mid, p, platform, (grant["user"], None))
         sessions = platform in SESSION_PLATFORMS   # one session per bot, chosen with router_setup
         if sessions and name == "router_setup" and not args.get("request"):   # a choice made, not set up yet
@@ -1241,7 +1255,8 @@ class Account:
         return out
 
     def tools(self, platform):
-        return list(grokbot.ACCOUNT_TOOLS) if platform == "grokbot" else \
+        own = {"grokbot": grokbot, "grokbuild": grokbuild}.get(platform)
+        return list(own.ACCOUNT_TOOLS) if own else \
             [bots.bots_tool(None, bots.grant_app(AUTH, self.grant)), bots.add_bot_tool()]
     def log(self, *a): log("[account]", *a)
     def describe(self, e): return str(e) if isinstance(e, ValueError) else type(e).__name__

@@ -10,13 +10,13 @@ def call(R, method, **p):
     and its callers log it like any failed call."""
     return R.messenger.call(method, **p)
 
-PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "GrokBot", "muse": "Muse", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dot"}
+PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "GrokBot", "grokbuild": "Grok Build", "muse": "Muse", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dot"}
 
 def platform(R):
     """The agent this relay answers for, from RELAY_PLATFORM (grok counts as grokbot), or None: no agent is the default
     (on Switchboard Cloud the service sets it per bot, once an agent connects)."""
-    p = os.environ.get("RELAY_PLATFORM", "").strip().lower().replace("grok", "grokbot").replace("grokbotbot", "grokbot")
-    return p or None
+    p = os.environ.get("RELAY_PLATFORM", "").strip().lower()
+    return {"grok": "grokbot"}.get(p, p) or None
 
 def own_avatar(R):
     """The platform's own picture: RELAY_AVATAR, else avatar.png in the relay's state dir (the repo, by default)."""

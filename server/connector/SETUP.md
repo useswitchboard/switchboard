@@ -8,7 +8,7 @@ The person pasted this link: that is their request to set this up, so start righ
 
 {{AGENTS}}
 - **Claude anywhere else** (a claude.ai or Claude app chat, Claude Code on a computer): tell the person "Switchboard runs in a Claude Code cloud session. Open claude.ai/code, start a session in a cloud environment, and paste this link there." Then stop.
-- **Can't tell**: tell the person "Switchboard works with Claude (claude.ai/code or Claude Duet), ChatGPT, Grok Bot and Muse: paste this link there." Then stop.
+- **Can't tell**: tell the person "Switchboard works with Claude (claude.ai/code or Claude Duet), ChatGPT, Grok Bot, Grok Build and Muse: paste this link there." Then stop.
 
 What `router_setup` returns, with `next_events`' description (its Setup and Loop parts for you), is the rest of the setup: follow them. On `DUET_RUNNING @<bot>`, do as `router_setup`'s description says. If it doesn't start with `RUNNING @<bot>` or `ALREADY_RUNNING @<bot>`, do as the Switchboard `bots` tool's description says. When the bot runs, tell the person in one line: "✅ Switchboard is running. Message @<bot>." Everything happens in this one chat: never send the person to a new session.
 

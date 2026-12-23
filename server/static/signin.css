@@ -433,3 +433,18 @@ main:has(> .cmd) > h1, main:has(> .cmd) > .lede { text-align: center; text-wrap:
 .cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: 13px var(--mono); color: var(--ink); }
 .cmd .btn { min-height: 38px; padding: 0 16px; border: 0; cursor: pointer; font-size: 14px; }
 .scene.solo > g:first-of-type { display: none; }   /* the picker: no AI patched in yet */
+
+/* Grok Build's setup page: create the automation, then paste its webhook's address and header (server/agents/grokbuild/) */
+.gbuild { list-style: none; counter-reset: gb; margin: 0 0 18px; padding: 0; }
+.gbuild li { counter-increment: gb; position: relative; padding: 0 0 20px 40px; }
+.gbuild li::before { content: counter(gb); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line);
+  display: grid; place-items: center; font: 600 13px var(--sans); color: var(--ink-2); }
+.gbuild p { margin: 2px 0 10px; font-size: 14px; line-height: 1.55; color: var(--ink-2); }
+.gbuild p b { color: var(--ink); }
+.gbuild input { width: 100%; box-sizing: border-box; padding: 0 14px; min-height: 46px; font: 14px var(--mono); border-radius: 12px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); }
+.gbuild input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 22%, transparent); }
+.gbuild-go { width: 100%; border: 0; cursor: pointer; }
+.gbuild-go:disabled { opacity: .6; cursor: default; }
+.gbuild-note { margin: 12px 0 0; font-size: 14px; text-align: center; color: var(--ink-2); }
+.gbuild-note.bad { color: color-mix(in srgb, var(--red) 85%, var(--ink)); }
