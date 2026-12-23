@@ -2,7 +2,9 @@
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
-import json, os, sys, time, unittest, urllib.parse, urllib.request
+import json, os, sys, threading, time, unittest, urllib.parse, urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import inside as T   # noqa: E402
@@ -44,6 +46,20 @@ class TestStepKeys(unittest.TestCase):
             self.assertEqual((a.get("$geoip_disable"), a.get("$ip")), (True, None))
             self.assertEqual((b.get("$geoip_disable"), b.get("$ip")), (None, "8.8.4.4"))
         finally: analytics.TOKEN, analytics.sent = saved, None
+
+    def test_events_reach_posthog_by_themselves(self):
+        got = []
+        class PostHog(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                got.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers()
+        srv = HTTPServer(("127.0.0.1", 0), PostHog); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(srv.shutdown); analytics.flush()
+        env = {k: v for k, v in os.environ.items() if k != "SB_ANALYTICS_DRY_RUN"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.multiple(analytics, TOKEN="phc_test", HOST=f"http://127.0.0.1:{srv.server_address[1]}"):
+            analytics.capture("a", "tg:1"); T.wait_for(lambda: got, "PostHog to get it")
+        self.assertEqual([(path, b["api_key"], [e["event"] for e in b["batch"]]) for path, b in got], [("/batch/", "phc_test", ["a"])])
 
     def test_site_visitor_is_only_the_websites_anonymous_id(self):
         """The website's posthog-js cookie for this project, its distinct_id only when it's posthog-js's anonymous UUID."""
@@ -93,7 +109,10 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
 
     def test_onboarding_messages_and_tool_calls(self):
         t, tok = self.set_up()
-        T._mcp(self.base, tok, "initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "claude-ai", "version": "1.0"}})
+        client = {"Authorization": f"Bearer {tok}", "User-Agent": "Claude-User", "X-Anthropic-Client": "ClaudeAI", "MCP-Protocol-Version": "2025-06-18"}
+        for method, params in (("initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "claude-ai", "version": "1.0"}}),
+                               ("tools/call", {"name": "react", "arguments": {"chat": str(OWNER), "message_id": 1, "emoji": "👍"}})):
+            T.http(f"{self.base}/mcp", {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, client)
         self.dm(OWNER, SECRET)
         T._mcp(self.base, tok, "tools/call", {"name": "next_events", "arguments": {}})   # takes the message: not reported
         self.group_msg(555, "chairs delivered, payment " + SECRET)   # not addressed to the bot: skipped
@@ -103,6 +122,7 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         for s in ("bot_created", "signin_opened", "picked_existing_bot", "agent_connected", "agent_signed_in"):
             self.assertIn(s, steps)
         self.assertTrue(all(e["distinct_id"] == f"tg:{OWNER}" for e in self.events("sb_onboard_step")))
+        self.assertEqual({e["properties"].get("bot_id") for e in self.events("sb_onboard_step") if e["properties"]["step"] in ("bot_created", "agent_connected")}, {BOT})
         self.assertTrue(self.events("sb_bot_onboarded"))
         owner_new = self.events("sb_owner_new")   # created, then picked and confirmed at sign-in: one first bot, nothing else
         self.assertEqual([(e["distinct_id"], e["properties"]["bot_id"]) for e in owner_new], [(f"tg:{OWNER}", BOT)])
@@ -112,6 +132,7 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         self.assertEqual(msgs["delivered"]["chat_type"], "private"); self.assertTrue(msgs["delivered"]["from_owner"])
         self.assertEqual(msgs["skipped"]["chat_type"], "group"); self.assertFalse(msgs["skipped"]["from_owner"])
         self.assertEqual(msgs["skipped"]["reason"], "not_addressed")
+        self.assertEqual((msgs["delivered"]["platform"], msgs["delivered"].get("smart_mode")), ("claude", None))
         connected = [e["properties"] for e in self.events("sb_onboard_step") if e["properties"]["step"] == "agent_connected"]
         self.assertTrue(connected and all(c["$set_once"] == {"first_platform": c["platform"]} for c in connected))
 
@@ -123,9 +144,12 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         self.assertEqual([(k["outcome"], k["chat_type"], k["from_bot"]) for k in kept_out], [("skipped", "group", False)])
 
         init = self.events("$mcp_initialize")[0]["properties"]
-        self.assertEqual((init["$mcp_client_name"], init["$mcp_server_name"]), ("claude-ai", "switchboard"))
+        self.assertEqual((init["$mcp_client_name"], init["$mcp_client_version"], init["$mcp_server_name"]), ("claude-ai", "1.0", "switchboard"))
         calls = self.events("$mcp_tool_call")
-        self.assertTrue(calls)
+        react = next(e["properties"] for e in calls if e["properties"]["$mcp_tool_name"] == "react")
+        self.assertEqual([react.get(k) for k in ("$mcp_client_user_agent", "$mcp_vendor_client", "$mcp_protocol_version", "bot_id")],
+                         ["Claude-User", "ClaudeAI", "2025-06-18", BOT])
+        self.assertIn("emoji", react["$mcp_tool_description"])
         for e in calls:
             p = e["properties"]
             self.assertEqual(p["$mcp_source"], "posthog_mcp_analytics")
@@ -174,6 +198,8 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
                          {"$raw_user_agent": "Claude-User (claude-code/2.1; +https://support.anthropic.com/)", "referrer_host": "claude.ai", "utm_source": "llms.txt"})
         self.assertFalse(e["properties"]["$process_person_profile"])
         self.assertTrue(e["distinct_id"].startswith("setup_"))
+        T.http(f"{self.base}/setup-muse.md"); T._until(lambda: len(self.events("sb_setup_fetched")) == 2)
+        self.assertEqual([e["properties"]["page"] for e in self.events("sb_setup_fetched")], ["short", "muse"])
 
     def replay(self, page):
         """What a page's session replay starts with."""
@@ -248,6 +274,41 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         everything = json.dumps(self.events())
         for leak in (nonce, pg, code, "the-apps-state", lg["verifier"], lg["client"]):
             self.assertNotIn(leak, everything)
+
+    def test_where_a_sign_in_stopped_is_reported(self):
+        self.managed_bot(OWNER); T._until(lambda: BOT in self.app.BOTS and self.app.BOTS[BOT].username)
+        clock = signin.clock(self.app); self.events(); self.an.sent.clear()
+
+        def approve():
+            lg = signin.open_page(self.base); signin.say(self.base, self.tg, OWNER, f"/start login_{lg['nonce']}")
+            for verb in ("ok", "go"): signin.tap(self.base, self.tg, OWNER, f"{verb}:{lg['nonce']}:{BOT}")
+            return lg
+
+        def reported():
+            """What was reported of each step since the last look."""
+            keep = ("reason", "stopped_at", "page_asked", "silent_s", "status", "after_approval_s", "after_handed_s")
+            got = [(e["properties"]["step"], {k: v for k, v in e["properties"].items() if k in keep}) for e in self.events("sb_signin")]
+            self.an.sent.clear(); return got
+
+        lg = signin.open_page(self.base); signin.poll(self.base, lg); clock.ahead += 60; signin.poll(self.base, lg)   # its page was away
+        self.assertEqual(reported()[1:], [("page_asking", {"status": "new"}), ("page_asking_again", {"status": "new", "silent_s": 60})])
+        clock.ahead += 601; signin.poll(self.base, lg)   # nobody went to Telegram
+        self.assertEqual(reported(), [("expired", {"stopped_at": "before_manager_bot", "page_asked": True})])
+        lg = approve(); clock.ahead += 5; code = signin.approved(self.base, lg)[1]; clock.ahead += 3; reported()   # the app sends a wrong verifier, then tries again
+        for _ in range(2): self.assertEqual(signin.trade(self.base, lg, code, code_verifier="wrong")[0], 400)
+        self.assertEqual(reported(), [("code_refused", {"reason": "verifier", "after_handed_s": 3}), ("code_refused", {"reason": "already_traded"})])
+        lg = approve(); clock.ahead += 5; signin.approved(self.base, lg)   # the app never trades the code
+        self.assertEqual(reported()[-1], ("code_handed", {"after_approval_s": 5}))
+        clock.ahead += 121; signin.poll(self.base, lg); signin.poll(self.base, lg)
+        self.assertEqual(reported(), [("code_never_traded", {})])   # said once
+
+    def test_the_page_is_the_persons_from_the_moment_telegram_names_them(self):
+        self.managed_bot(OWNER); lg = signin.open_page(self.base)
+        self.page_event(lg["nonce"], lg["page"], "telegram_opened"); signin.say(self.base, self.tg, OWNER, f"/start login_{lg['nonce']}")
+        self.page_event(lg["nonce"], lg["page"], "left", persisted=True)
+        first, left = self.events("sb_signin_page")
+        self.assertTrue(first["distinct_id"].startswith("signin_")); self.assertEqual(left["distinct_id"], f"tg:{OWNER}")
+        self.assertEqual((first["properties"].get("persisted"), left["properties"]["persisted"]), (None, True))
 
     def test_every_page_has_session_replay_only_with_posthog_on(self):
         page = signin.open_page(self.base)["html"]

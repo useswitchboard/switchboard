@@ -1,7 +1,8 @@
 """The server inside the test's own process: load_app imports server/app.py afresh, and a test looks into it and reaches
 it over HTTP. Around it are the fakes it talks to (Telegram, a Grok Bot routine, the database). For a test that only
 needs what users see, outside.py runs the server as a process of its own; to sign someone in, use signin.py."""
-import base64, importlib.util, json, os, sys, threading, time, urllib.error, urllib.request, zlib
+import base64, importlib.util, json, os, socket, struct, sys, threading, time, urllib.error, urllib.request, zlib
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
@@ -165,6 +166,29 @@ def call(base, tok, tool, **args):
     return r["content"][0]["text"], r.get("isError", False)
 
 
+class OpenCall:
+    """A tool call that waits, as its app has it: the open answer. pings: how often the server said it's still there; answer:
+    the call's text, once it came; text() waits for it."""
+    def __init__(self, base, token, tool, **args):
+        c = HTTPConnection(base.split("//")[1], timeout=60)
+        c.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}),
+                  {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        self.pings, self.answer, self._sock, self._got = 0, None, c.sock, c.getresponse(); self.headers = self._got.headers
+        self._reader = threading.Thread(target=self._read, daemon=True); self._reader.start()
+
+    def _read(self):
+        for line in self._got:
+            if line == b": ping\n": self.pings += 1
+            elif line.startswith(b"data: "): self.answer = json.loads(line[6:])["result"]["content"][0]["text"]
+
+    def text(self): return wait_for(lambda: self.answer, "the call's answer")
+
+    def cut(self):
+        """The app goes away, without a goodbye."""
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        self._sock.shutdown(socket.SHUT_RDWR); self._reader.join(5); self._got.close(); self._sock.close()
+
+
 def http(url, data=None, headers=None, method=None, timeout=30):
     """(status, headers, body) of one request; redirects are answers, not followed. A tool that waits keeps its call
     alive, so the whole answer has timeout seconds, too."""
@@ -199,6 +223,12 @@ def wait_for(cond, what="it", timeout=10):
 
 
 _until = wait_for
+
+
+def busy(seconds=0.4):
+    """How much of a processor core this process uses over the next moment. A loop that forgot to wait uses all of it."""
+    t, cpu = time.perf_counter(), time.process_time(); time.sleep(seconds)
+    return (time.process_time() - cpu) / (time.perf_counter() - t)
 
 
 def wait(cond, timeout=15, step=0.05):

@@ -71,9 +71,9 @@ class OneBot:
     def call(self, tok, name, **a):
         return _mcp(self.base, tok, "tools/call", {"name": name, "arguments": a})["result"]["content"][0]["text"]
 
-    def dm(self, uid, text):
-        t = self.app.BOTS[BOT]; self.n += 1
-        _post(f"{self.base}/tg/{BOT}/{t.webhook_path}", json.dumps({"update_id": self.n, "message": {
+    def dm(self, uid, text, bot=BOT):
+        t = self.app.BOTS[bot]; self.n += 1
+        _post(f"{self.base}/tg/{bot}/{t.webhook_path}", json.dumps({"update_id": self.n, "message": {
             "message_id": self.n, "date": int(time.time()), "chat": {"id": uid, "type": "private"},
             "from": {"id": uid, "first_name": "U"}, "text": text}}).encode(),
             {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})

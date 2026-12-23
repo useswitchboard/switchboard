@@ -192,11 +192,16 @@ def log_to(app, log):
     app.log = app.AUTH.log = log
 
 
+def module(app):
+    """The sign-in's module as this server loaded it, for its limits (MAX_LOGINS, ...)."""
+    return sys.modules[type(app.AUTH).__module__]
+
+
 def clock(app):
     """The sign-in's clock: put it `ahead` and what expires has expired."""
-    return Clock(sys.modules[type(app.AUTH).__module__])
+    return Clock(module(app))
 
 
 def wait_for_taps(app, seconds):
-    """How long a tool call waits for a tap in Telegram."""
-    app.bots.WAIT = seconds
+    """How long a tool call waits for a tap in Telegram. Returns those calls' clock."""
+    app.bots.WAIT = seconds; return Clock(app.bots)
