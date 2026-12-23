@@ -26,7 +26,16 @@ python tests/run.py
 
 CI runs the same tests on Python 3.10 to 3.13 on each pull request.
 
-### When a test says that what the outside gets changed
+## Pull requests
+
+- Keep each PR focused on one change. PRs are squash-merged, so the PR title becomes the commit message.
+- Update the docs when behaviour or setup changes: the README, [docs/messaging-apps/](docs/messaging-apps) and [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the platform's `ARCHITECTURE.md`.
+- Keep the relay dependency-free.
+- **Never** put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots.
+
+## When a safety test fails
+
+### What the outside gets changed
 
 `tests/data/outside/` records what connected agents and apps get from the server: each agent's tools and instructions, the setup pages, how every address answers, and the sign-in. A test fails when the server no longer matches it. If you meant the change, rewrite the record and commit it, so the pull request shows exactly what changes for people:
 
@@ -47,13 +56,6 @@ python3 tests/test_saved_state.py --with <the live commit>
 ```
 
 After a deploy, `--make <the live commit>` writes the made-up state again with that version. Do it only when nobody would roll back to an older one.
-
-## Pull requests
-
-- Keep each PR focused on one change. PRs are squash-merged, so the PR title becomes the commit message.
-- Update the docs when behaviour or setup changes: the README, [docs/messaging-apps/](docs/messaging-apps) and [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the platform's `ARCHITECTURE.md`.
-- Keep the relay dependency-free.
-- **Never** put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots.
 
 ## Licence
 
