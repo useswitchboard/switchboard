@@ -1,11 +1,11 @@
 """Switchboard Cloud end to end, offline: two bots created through the manager bot, two owners, Telegram sign-in,
 and MCP calls that must reach only the caller's own bot. Uses a fake Telegram API that accepts any token."""
-import base64, hashlib, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
+import json, os, sys, tempfile, threading, time, unittest, urllib.request
 from http.server import ThreadingHTTPServer
-from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from inside import CB, GROK_CB, MGR, FakeTG, _mcp, _post, _until, load_app  # noqa: E402
+import signin  # noqa: E402
+from inside import MGR, FakeTG, _mcp, _post, _until, load_app  # noqa: E402
 
 
 class TestCloud(unittest.TestCase):   # a TestCase, so `unittest discover` (CI) runs it
@@ -43,12 +43,9 @@ def _run():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     assert app.BOTS == {}
-    mhook_hdr = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
 
     # two people create bots through the manager bot
-    for bot, user in (("2001", 42), ("2002", 43)):
-        upd = {"update_id": 1, "managed_bot": {"user": {"id": user, "first_name": "U"}, "bot": {"id": int(bot), "username": f"bot{bot}"}}}
-        assert _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(upd).encode(), mhook_hdr)[0] == 200
+    for bot, user in (("2001", 42), ("2002", 43)): assert signin.create_bot(base, tg, user, bot) == 200
     for _ in range(100):
         if len(app.BOTS) == 2 and all(t.username for t in app.BOTS.values()) and len(tg.by("1000", "sendMessage")) >= 2: break
         time.sleep(0.1)
@@ -80,47 +77,33 @@ def _run():
 
     # sign in as each owner through the manager bot; each token is bound to that owner's bot
     def sign_in(uid):
-        code, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [CB]}).encode(), {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]
-        v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": CB, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s"})
-        page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        start = {"update_id": 9, "message": {"chat": {"id": uid, "type": "private"}, "from": {"id": uid}, "text": f"/start login_{nonce}"}}
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(start).encode(), mhook_hdr)
+        lg = signin.open_page(base); start = f"/start login_{lg['nonce']}"
+        signin.say(base, tg, uid, start)
         ask = tg.by("1000", "sendMessage")[-1]
         kb = json.loads(ask["reply_markup"])["inline_keyboard"]
         assert "Switch to A version" not in ask["text"]
         # their unconnected bot first (people who made a bot shouldn't end up with a second); a new bot as the alternative
         assert kb[0][0]["text"].startswith("✅ Use @bot") and kb[1][0]["url"].startswith("https://t.me/newbot/")
-        cq = {"update_id": 10, "callback_query": {"id": "c", "data": kb[0][0]["callback_data"], "from": {"id": uid},
-                                                  "message": {"chat": {"id": uid}, "message_id": 3}}}
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(cq).encode(), mhook_hdr)
-        assert json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["status"] == "waiting_bot"
+        signin.tap(base, tg, uid, kb[0][0]["callback_data"])
+        assert signin.poll(base, lg)["status"] == "waiting_bot"
         confirm = tg.by("1000", "editMessageText")[-1]   # picking a bot first names the app it goes to, and asks again
         assert confirm["text"].startswith("Connect @bot") and "the app at claude.ai" in confirm["text"], confirm
-        cq["callback_query"]["data"] = json.loads(confirm["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(cq).encode(), mhook_hdr)
-        go = json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
+        signin.tap(base, tg, uid, json.loads(confirm["reply_markup"])["inline_keyboard"][0][0]["callback_data"])
+        _, code = signin.approved(base, lg)
         # the same link tapped again: it went through, so it says so (not "expired"); to anyone else it's expired
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(start).encode(), mhook_hdr)
+        signin.say(base, tg, uid, start)
         again = tg.by("1000", "sendMessage")[-1]["text"]
         assert again.startswith("✅ Already done: Claude is connected to @bot") and "Go back to Claude" in again, again
-        other = json.loads(json.dumps(start)); other["message"]["from"]["id"] = other["message"]["chat"]["id"] = uid + 500
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(other).encode(), mhook_hdr)
+        signin.say(base, tg, uid + 500, start)
         assert tg.by("1000", "sendMessage")[-1]["text"].startswith("This sign-in link has expired")
-        code = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
-        st, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,
-                                                                  "redirect_uri": CB, "code_verifier": v}).encode(),
-                           {"Content-Type": "application/x-www-form-urlencoded"})
+        st, tok = signin.trade(base, lg, code)
         assert st == 200, tok
-        return json.loads(tok)["access_token"], ask
+        return tok["access_token"], ask
 
     tok42, ask42 = sign_in(42)
     tok43, ask43 = sign_in(43)
     assert "@bot2001" in ask42["reply_markup"] and "@bot2002" in ask43["reply_markup"] and "@bot2002" not in ask42["reply_markup"]
-    assert app.AUTH.check(f"Bearer {tok42}") == ("42", "2001") and app.AUTH.check(f"Bearer {tok43}") == ("43", "2002")
+    assert signin.holder_of(app, tok42) == ("42", "2001") and signin.holder_of(app, tok43) == ("43", "2002")
     # the menu made at start knew no agent: once Claude is named, its DMs offer /newavatar (Claude's pictures are generated)
     dm_menu = lambda: [json.loads(p["commands"]) for p in tg.by("2001", "setMyCommands") if "all_private_chats" in p.get("scope", "")]
     _until(lambda: any(c["command"] == "newavatar" for c in dm_menu()[-1]))
@@ -156,12 +139,7 @@ def _run():
     assert tg.by("2001", "setMyName")[-1]["name"] == "Claude" and t1.agent == "Claude"
 
     # a stranger with no bot is asked to create one, and offered no one else's
-    code, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [CB]}).encode(), {"Content-Type": "application/json"})
-    q = urllib.parse.urlencode({"response_type": "code", "client_id": json.loads(reg)["client_id"], "redirect_uri": CB,
-                                "code_challenge": "x" * 43, "code_challenge_method": "S256"})
-    nonce = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode().split("start=login_")[1].split('"')[0]
-    _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 11, "message": {"chat": {"id": 77, "type": "private"},
-          "from": {"id": 77}, "text": f"/start login_{nonce}"}}).encode(), mhook_hdr)
+    signin.say(base, tg, 77, f"/start login_{signin.open_page(base)['nonce']}")
     last = tg.by("1000", "sendMessage")[-1]
     assert last["text"].startswith("Let's create a new Telegram bot for Claude") and len(json.loads(last["reply_markup"])["inline_keyboard"]) == 1
 
@@ -281,13 +259,13 @@ def _run():
     t1.last_poll = saved_poll
 
     # the owner of bot 2002 deletes it in BotFather: the server forgets it, its token stops working, 2001 is untouched
-    assert not app.AUTH.bot_deleted("2002")
+    assert not signin.is_deleted(app, "2002")
     tg.deleted.add("2002")
-    assert app.AUTH.bot_deleted("2002")
+    assert signin.is_deleted(app, "2002")
     app.forget_bot("2002")
     assert set(app.BOTS) == {"2001"} and "2002" not in app._registry() and t2.stopped
-    assert app.AUTH.check(f"Bearer {tok43}") is None and app.AUTH.check(f"Bearer {tok42}") == ("42", "2001")
-    assert app.AUTH.creator("2002") is None and not os.path.exists(t2.dir)
+    assert signin.holder_of(app, tok43) is None and signin.holder_of(app, tok42) == ("42", "2001")
+    assert signin.creator_of(app, "2002") is None and not os.path.exists(t2.dir)
     assert _post(f"{base}/tg/2002/{t2.webhook_path}", b"{}")[0] == 404
     # an id that names a path outside bots/ never reaches the disk
     for bad in ("..", "../_cloud", "a/b", "", "wa/../.."):
@@ -310,32 +288,23 @@ def _run_entry():
     os.makedirs(app.CLOUD_DIR, exist_ok=True); app.boot()
     srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
-    hdr = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
-    mgr = lambda u: _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(u).encode(), hdr)
     sent = lambda: tg.by("1000", "sendMessage")
 
     # 1. someone opens the manager bot on its own: a Create button that opens Telegram's create dialog
-    mgr({"update_id": 1, "message": {"chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "text": "/start"}})
+    signin.say(base, tg, 50, "/start")
     btn = json.loads(sent()[-1]["reply_markup"])["inline_keyboard"][0][0]
     assert btn["url"].startswith("https://t.me/newbot/bot1000/switchboard_") and btn["url"].endswith("_bot?name=Switchboard")
     assert "Switch to A version" in sent()[-1]["text"]   # Telegram Web K can't open the button's link
     n = len(sent())
-    mgr({"update_id": 2, "message": {"chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "managed_bot_created": {}}})
+    signin.to_manager(base, tg, message={"chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "managed_bot_created": {}})
     assert len(sent()) == n   # service messages get no reply
 
     # 2. connector first, no bot yet: the sign-in waits while they create one; creating it connects it, no Approve step
-    code, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [CB]}).encode(), {"Content-Type": "application/json"})
-    cid = json.loads(reg)["client_id"]
-    v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-    q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": CB, "code_challenge": ch,
-                                "code_challenge_method": "S256", "state": "s"})
-    page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-    nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-    assert f'href="https://t.me/bot1000?start=login_{nonce}"' in page
-    poll = lambda: json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())
-    mgr({"update_id": 3, "message": {"chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "text": f"/start login_{nonce}"}})
-    assert sent()[-1]["text"].startswith("Let's create a new Telegram bot for Claude") and poll()["status"] == "waiting_bot"
-    mgr({"update_id": 4, "managed_bot": {"user": {"id": 50}, "bot": {"id": 3001, "username": "bot3001"}}})
+    lg = signin.open_page(base)
+    assert f'href="https://t.me/bot1000?start=login_{lg["nonce"]}"' in lg["html"]
+    signin.say(base, tg, 50, f"/start login_{lg['nonce']}")
+    assert sent()[-1]["text"].startswith("Let's create a new Telegram bot for Claude") and signin.poll(base, lg)["status"] == "waiting_bot"
+    signin.create_bot(base, tg, 50, "3001")
     _until(lambda: "3001" in app.BOTS)
     time.sleep(0.3)
     assert not [m["text"] for m in sent()[n:] if m["chat_id"] == "50" and not m["text"].startswith("Let's create")]   # the manager stays quiet
@@ -350,12 +319,7 @@ def _run_entry():
     assert hi == "⏳ Almost there: go back to Claude and say: done. I'll message you here when I'm ready.", hi
     # the bot said so on its own as soon as it was created (a /start sent before its webhook never reaches it): once
     assert [m["text"] for m in tg.by("3001", "sendMessage")].count(hi) == 1
-    go = poll()["go"]
-    c = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
-    st, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": c, "client_id": cid,
-                                                              "redirect_uri": CB, "code_verifier": v}).encode(),
-                       {"Content-Type": "application/x-www-form-urlencoded"})
-    assert st == 200 and app.AUTH.check("Bearer " + json.loads(tok)["access_token"]) == ("50", "3001")
+    assert signin.holder_of(app, signin.finish(base, lg)["access"]) == ("50", "3001")
 
     assert not any("MCP_TOOL_TIMEOUT" in m["text"] or "To finish setting up" in m["text"] for m in sent())   # the bot said it, once
 
@@ -385,54 +349,45 @@ def _run_entry():
     assert "## 1. Which agent are you?" in md and "## 2. The connector" in md and "Grok Bot" in md and "update_environment" not in md
 
     # 3. with a bot, opening the manager bot again shows it and the connector URL
-    mgr({"update_id": 6, "message": {"chat": {"id": 50, "type": "private"}, "from": {"id": 50}, "text": "hi"}})
+    signin.say(base, tg, 50, "hi")
     assert "@bot3001" in sent()[-1]["text"] and "https://cloud.test/mcp" in sent()[-1]["text"]
 
     # 3b. user 50 now has a Claude bot. Signing in from Grok Bot creates another bot: the Claude one isn't offered,
     #     and can't be taken with a forged tap. Signing in from Claude again offers it for reconnecting.
-    def login(cb, uid, upd):
-        _, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [cb]}).encode(), {"Content-Type": "application/json"})
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": json.loads(reg)["client_id"], "redirect_uri": cb,
-                                    "code_challenge": ch, "code_challenge_method": "S256", "state": "s"})
-        page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        mgr({"update_id": upd, "message": {"chat": {"id": uid, "type": "private"}, "from": {"id": uid}, "text": f"/start login_{nonce}"}})
-        return nonce, pg, sent()[-1]
-    nonce, pg, msg = login(GROK_CB, 50, 20)
+    def login(platform, uid):
+        lg = signin.open_page(base, platform); signin.say(base, tg, uid, f"/start login_{lg['nonce']}")
+        return lg, sent()[-1]
+    lg, msg = login("grokbot", 50)
     assert msg["text"].startswith("Let's create a new Telegram bot for Grok Bot") and "bot3001" not in msg["reply_markup"]
-    mgr({"update_id": 21, "callback_query": {"id": "c", "data": f"ok:{nonce}:3001", "from": {"id": 50}, "message": {"chat": {"id": 50}, "message_id": 9}}})
-    assert json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["status"] == "waiting_bot"
-    nonce, pg, msg = login(CB, 50, 22)
+    signin.tap(base, tg, 50, f"ok:{lg['nonce']}:3001")
+    assert signin.poll(base, lg)["status"] == "waiting_bot"
+    lg, msg = login("claude", 50)
     assert msg["text"].startswith("Connect Claude to your bot") and json.loads(msg["reply_markup"])["inline_keyboard"][0][0]["text"] == "✅ Use @bot3001"
     assert "This sign-in is for the app at claude.ai. Do this only if you just started it from Claude yourself" in msg["text"]
-    mgr({"update_id": 23, "callback_query": {"id": "c", "data": f"ok:{nonce}:3001", "from": {"id": 50}, "message": {"chat": {"id": 50}, "message_id": 9}}})
-    assert json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["status"] == "waiting_bot"
+    signin.tap(base, tg, 50, f"ok:{lg['nonce']}:3001")
+    assert signin.poll(base, lg)["status"] == "waiting_bot"
     assert tg.by("1000", "editMessageText")[-1]["text"].startswith("Connect @bot3001 to the app at claude.ai?")
-    mgr({"update_id": 24, "callback_query": {"id": "c", "data": f"go:{nonce}:3001", "from": {"id": 50}, "message": {"chat": {"id": 50}, "message_id": 9}}})
-    assert json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["status"] == "approved"   # the second tap was the approval
+    signin.tap(base, tg, 50, f"go:{lg['nonce']}:3001")
+    assert signin.poll(base, lg)["status"] == "approved"   # the second tap was the approval
     assert tg.by("1000", "editMessageText")[-1]["text"] == ("✅ Claude is connected to @bot3001.\n\nGo back to Claude "
         "to finish (if it's waiting, say: done). @bot3001 will message you when it's ready.")   # what's next
 
     # 4. the same from Grok Bot: its sign-in names Grok Bot, and there's no extra step to take
-    code, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [GROK_CB]}).encode(), {"Content-Type": "application/json"})
-    q = urllib.parse.urlencode({"response_type": "code", "client_id": json.loads(reg)["client_id"], "redirect_uri": GROK_CB,
-                                "code_challenge": ch, "code_challenge_method": "S256", "state": "s"})
-    page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
+    lg = signin.open_page(base, "grokbot"); page, nonce = lg["html"], lg["nonce"]
     assert "Plug the cord into <b>Telegram</b> to connect Grok Bot." in page
     # no button: Telegram in the scene is the link (plug the cord into it, or tap it)
     assert '<a id="tg-link" data-plug href="https://t.me/bot1000?start=login_' in page and 'class="btn"' not in page
-    nonce = page.split("start=login_")[1].split('"')[0]
     # Telegram Desktop launched from closed opened without the bot's chat, no app, or t.me's "Open in Web" picked Web K
     # (it can't create bots): a hidden hint with the same link again first, then the sign-in in Telegram Web A
     web = "https://web.telegram.org/a/#?tgaddr=tg%3A%2F%2Fresolve%3Fdomain%3Dbot1000%26start%3Dlogin_" + nonce
     assert ("data-tg-web hidden><span data-tg-q>Didn't work?</span> <span data-tg-again>"
             f'<a href="https://t.me/bot1000?start=login_{nonce}" data-tg-app target="_blank" rel="noopener">Open again</a>'
             f' · </span><a href="{web}" data-tg-webl target="_blank" rel="noopener">Telegram Web</a></p>') in page
-    mgr({"update_id": 7, "message": {"chat": {"id": 60, "type": "private"}, "from": {"id": 60}, "text": f"/start login_{nonce}"}})
+    signin.say(base, tg, 60, f"/start login_{nonce}")
     assert sent()[-1]["text"].startswith("Let's create a new Telegram bot for Grok Bot")
     btn = json.loads(sent()[-1]["reply_markup"])["inline_keyboard"][0][0]
     assert btn["url"].startswith("https://t.me/newbot/bot1000/grokbot_") and btn["url"].endswith("_bot?name=GrokBot")
-    mgr({"update_id": 8, "managed_bot": {"user": {"id": 60}, "bot": {"id": 3002, "username": "bot3002"}}})
+    signin.create_bot(base, tg, 60, "3002")
     _until(lambda: "3002" in app.BOTS)
     time.sleep(0.3)
     msgs = [m["text"] for m in sent() if m["chat_id"] == "60"]
@@ -441,7 +396,7 @@ def _run_entry():
     assert not any("is created" in t or "To finish setting up" in t for t in msgs), msgs
 
     # 5. a bot created from Telegram alone: the ready message explains both Claude and Grok Bot
-    mgr({"update_id": 9, "managed_bot": {"user": {"id": 70}, "bot": {"id": 3003, "username": "bot3003"}}})
+    signin.create_bot(base, tg, 70, "3003")
     _until(lambda: any(m["chat_id"] == "70" for m in sent()))
     ready = [m["text"] for m in sent() if m["chat_id"] == "70"][-1]
     assert ready.startswith("🤖 @bot3003 is created. Now connect it to Claude or to Grok Bot") and "ready to talk" in ready
@@ -462,16 +417,17 @@ def _run_forget():
     for bid in ("3001", "3002", "wa77"):
         app._register(bid); os.makedirs(os.path.join(app.BASE, "bots", bid))
     app._wa_note("77", "wa77"); app._wa_note("78", "wa78")
-    with open(app.AUTH.file, "w") as f:
+    saved = os.path.join(app.CLOUD_DIR, "oauth.json")
+    with open(saved, "w") as f:
         json.dump({"creators": {"3001": "5", "3002": "6"}, "agents": {"3001": "Claude", "wa77": "Claude"},
                    "tokens": {"h1": {"bot": "3001"}, "h2": {"bot": "3002"}, "h3": {"bot": "wa77"}}}, f)
     app.boot()
     try:
         assert set(app.BOTS) == {"3002"} and set(app._registry()) == {"3002"}
         assert app._wa_agents() == {"78": "wa78"}
-        assert app.AUTH.creator("3001") is None and app.AUTH.creator("3002") == "6"
+        assert signin.creator_of(app, "3001") is None and signin.creator_of(app, "3002") == "6"
         # tokens from before grants were migrated: each now has a grant holding its bot, and only 3002's is left
-        d_ = app.AUTH._load()
+        with open(saved) as f: d_ = json.load(f)
         assert {b for t in d_["tokens"].values() for b in d_["grants"][t["grant"]]["bots"]} == {"3002"}
         assert not os.path.exists(os.path.join(app.BASE, "bots", "3001")) and not os.path.exists(os.path.join(app.BASE, "bots", "wa77"))
     finally:
@@ -494,14 +450,12 @@ def _run_parallel_boot():
     tg.deleted = {ids[-1]}   # its owner deleted it: forgotten, the rest started
     lock, now, most, calls = threading.Lock(), [0], {"token": 0}, []
 
-    def slow(kind, fn):
-        def call(bid):
-            with lock: now[0] += 1; most[kind] = max(most[kind], now[0]); calls.append(bid)
-            try: time.sleep(0.2); return fn(bid)
-            finally:
-                with lock: now[0] -= 1
-        return call
-    app.AUTH.managed_token = slow("token", app.AUTH.managed_token)
+    def slow(bid, ask):
+        with lock: now[0] += 1; most["token"] = max(most["token"], now[0]); calls.append(bid)
+        try: time.sleep(0.2); return ask(bid)
+        finally:
+            with lock: now[0] -= 1
+    signin.on_bot_token(app, slow)
     menus = threading.Event()   # held: a bot's menus come after its webhook, and boot doesn't wait for them
     real_menu = app.TelegramBot._refresh_menu
     app.TelegramBot._refresh_menu = lambda self, force=False: (menus.wait(10), real_menu(self, force))
