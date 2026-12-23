@@ -10,7 +10,7 @@ Everything runs from `server/` (`python3 -u server/app.py`):
 - `server/apps/`: the messaging core every agent shares, with one folder per messaging app (`telegram/`, `whatsapp/`) and the shared parts (access control, loop guards, replies, identity). Stdlib only. [server/README.md](server/README.md) lists each module.
 - `server/connector/`: the MCP connector at `/mcp`: the tools, the `ANSWER` block (`router.py`), the guides in tool descriptions (`guides.py`) and the setup page agents read ([server/connector/SETUP.md](server/connector/SETUP.md)).
 - `server/account/`: OAuth sign-in, the manager bot's onboarding, and the account's bots.
-- `server/agents/<id>/`: one folder per agent (Claude, Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Muse), each with its `ARCHITECTURE.md` and its lines for the setup page. [server/agents/README.md](server/agents/README.md) shows how to add one.
+- `server/agents/<id>/`: one folder per agent (Claude, Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Grok Build, Muse), each with its `ARCHITECTURE.md` and its lines for the setup page. [server/agents/README.md](server/agents/README.md) shows how to add one.
 - `server/storage/`: state files and the optional database copy.
 - `docs/`: the guides for each messaging app ([docs/messaging-apps/](docs/messaging-apps)) and the manual end-to-end tests ([docs/e2e/](docs/e2e)).
 - `tests/`: tests against a fake Telegram API and a fake WhatsApp, so they never need a real bot. A guide change also updates `tests/data/guides/` (`python3 tests/test_guide_layers.py --update`).

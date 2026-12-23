@@ -27,14 +27,14 @@ def config_(R):
 
 
 def agent_id(R):
-    """Who answers this bot: the session id, or "webhook" when Grok Bot's routine does (server/agents/grokbot/sink.py).
+    """Who answers this bot: the session id, or "webhook" when Grok Bot's routine or Grok Build's automation does (server/agents/grokbot/sink.py).
     None until it's set up."""
     c = R.router.config_()
     return c.get("session_id") or ("webhook" if c.get("webhook") else None)
 
 
 def setup_webhook(R):
-    """Grok Bot's routine answers this bot: next_events isn't used, but the ANSWER block and the chats' history are."""
+    """A webhook (Grok Bot's, Grok Build's) answers this bot: next_events isn't used, but the ANSWER block and the chats' history are."""
     with R.state.editing(state.ROUTER) as r: r["webhook"] = True
 
 
@@ -175,7 +175,7 @@ def render(R, chats):
 
 
 def remember_reply(R, target, text):
-    """A reply joins its chat's history (Claude, Duet, ChatGPT and Grok Bot; Muse keeps its own)."""
+    """A reply joins its chat's history (Claude, Duet, ChatGPT, Grok Bot and Grok Build; Muse keeps its own)."""
     if not R.router.agent_id(): return
     try: R.history.remember(R.state.resolve(str(target)), "you", text)
     except (ValueError, OSError): pass
