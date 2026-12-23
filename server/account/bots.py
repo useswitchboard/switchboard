@@ -22,7 +22,8 @@ from server.connector import guides
 
 CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dots), as the server stores it
 GROKBUILD_SESSION = "grokbuild:"   # a Grok Build chat's
-AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/account/oauth.py AGENTS); no default
+ANTIGRAVITY_SESSION = "antigravity:"   # an Antigravity chat's
+AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "antigravity": "Antigravity", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/account/oauth.py AGENTS); no default
 
 
 def agent_of_grant(grant):
@@ -35,6 +36,7 @@ def session_where(session_id, duet=False):
     if duet: return "Claude Duet"
     sid = str(session_id or "")
     if sid.startswith(CHATGPT_SESSION): return f"a ChatGPT chat ({sid[len(CHATGPT_SESSION):]})"
+    if sid.startswith(ANTIGRAVITY_SESSION): return "an Antigravity chat"
     if sid.startswith(GROKBUILD_SESSION): return grokbuild_chat(sid) or "a Grok Build chat"
     return f"https://claude.ai/code/{sid}"
 

@@ -25,6 +25,12 @@
     "status": "expired"
    }
   },
+  "GET /antigravity/bell/": {
+   "status": 404,
+   "Content-Type": "text/plain",
+   "Cache-Control": "no-store",
+   "body": "unknown\n"
+  },
   "GET /claude": {
    "status": 200,
    "Content-Type": "text/html; charset=utf-8",

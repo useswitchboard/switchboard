@@ -85,6 +85,9 @@ def status_text(R):
         who = ("Codex thread" if R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if R.router.config_().get("chatgpt") == "codex" else "ChatGPT chat"
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
                 "If it doesn't answer, open that chat in ChatGPT and send: continue")
+    if str(sid).startswith("antigravity:"):
+        return ("**Sessions**\n\nOne Antigravity chat answers every chat with this bot.\n\n"
+                "If it doesn't answer, open it and send: continue")
     if str(sid).startswith("grokbuild:"):
         chat = str(sid)[10:]
         link = f": [open it](https://cursor.com/agents/{chat})" if chat.startswith("bc-") else "."
@@ -180,7 +183,7 @@ def render(R, chats):
 
 
 def remember_reply(R, target, text):
-    """A reply joins its chat's history (Claude, Duet, ChatGPT, Grok Bot and Grok Build; Muse keeps its own)."""
+    """A reply joins its chat's history (Claude, Duet, ChatGPT, Grok Bot, Grok Build and Antigravity; Muse keeps its own)."""
     if not R.router.agent_id(): return
     try: R.history.remember(R.state.resolve(str(target)), "you", text)
     except (ValueError, OSError): pass

@@ -31,7 +31,7 @@ token or an API key: outbound params are the request's fields, never its URL or 
 import importlib, os, queue, sys, threading, time, traceback
 
 QUEUE_MAX = int(os.environ.get("CLOUD_PLUGINS_QUEUE", "10000"))
-RESERVED = ("/tg", "/tg-manager", "/mcp", "/grok-build", "/muse", "/muse-bell", "/authorize", "/token", "/register", "/.well-known",
+RESERVED = ("/tg", "/tg-manager", "/mcp", "/grok-build", "/antigravity", "/muse", "/muse-bell", "/authorize", "/token", "/register", "/.well-known",
             "/setup", "/claude", "/duet", "/whatsapp", "/add", "/healthz", "/assets", "/_handover", "/grok-avatar", "/dot-avatar",
             "/icon.png", "/favicon.ico")
 

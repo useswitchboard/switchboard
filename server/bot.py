@@ -13,15 +13,17 @@ from server.account import bots
 from server.connector import guides
 from server.storage import persist
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
+from server.agents.antigravity import Antigravity
 from server.agents.grokbuild import GrokBuild
 from server.agents.muse import Muse
 from server.agents.claude import wait
-from server.agents import grokbuild
+from server.agents import antigravity, grokbuild
 from server.relay import Relay
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GROK_AVATAR = os.path.join(ROOT, "server", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
 GROKBUILD_AVATAR = os.path.join(ROOT, "server", "static", "grokbuild-avatar.png")   # Grok Build's mark, black on white
+ANTIGRAVITY_AVATAR = os.path.join(ROOT, "server", "static", "antigravity-avatar.png")   # the Antigravity mark (LobeHub Icons, MIT) on white
 DUET_AVATAR = os.path.join(ROOT, "server", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
 CODEX_AVATAR = os.path.join(ROOT, "server", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
 CHATGPT_AVATAR = os.path.join(ROOT, "server", "static", "chatgpt-avatar.png")   # the OpenAI mark (LobeHub Icons, MIT) on white
@@ -35,17 +37,17 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 # thread) or Dots: server/app.py tells those two apart by User-Agent. A Codex client's bot is named ChatGPT, or Codex when
 # the chat says it's a Codex thread (router_setup's app: the two look alike to the server). Like Duet does for Claude.
 CHATGPT_KINDS = {"codex": "ChatGPT", "dot": "Dots"}
-AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Grok Build": "grokbuild", "Muse": "muse",
+AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Grok Build": "grokbuild", "Antigravity": "antigravity", "Muse": "muse",
                   "ChatGPT": "chatgpt",
                   "Codex": "codex", "Dots": "dot"}   # Muse: no generated picture (its own comes with SB identity)
-GROK_PLATFORMS = ("grokbot", "grokbuild")   # the reply tools, and their own setup tools
+GROK_PLATFORMS = ("grokbot", "grokbuild", "antigravity")   # the reply tools, and their own setup tools
 READY_FILE = "cloud_ready.json"
 WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connector proxy ends calls at ~300 s
 # ChatGPT (Codex and Dots) ends a connector call at ~120 s, pings or not ("MCP request timed out", tested 2026-12-14),
 # and has no MCP_TOOL_TIMEOUT to report: its next_events waits this long, with no CHECK_TIMEOUT.
 CHATGPT_WAIT = int(os.environ.get("CLOUD_CHATGPT_WAIT", "90"))
 CHATGPT_AGENTS = ("ChatGPT", "Codex", "Dots")
-SESSION_AGENTS = ("Claude", "Claude Duet", "Grok Build") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
+SESSION_AGENTS = ("Claude", "Claude Duet", "Grok Build", "Antigravity") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
 # Claude Code cuts a connector call at 60 s unless the session's MCP_TOOL_TIMEOUT says otherwise, and a session sees a
 # changed environment variable only once Claude Code gives it a new machine. So next_events waits WAIT_SHORT until the
 # router reports MCP_TOOL_TIMEOUT (CHECK_TIMEOUT), asks again every RECHECK_S while it's short, and drops back to short
@@ -130,8 +132,9 @@ class Bot:
         self.grok = Grok(self)
         self.grok_funcs = self.grok.funcs()
         self.grokbuild = GrokBuild(self)
+        self.antigravity = Antigravity(self)
         self.on_agent = lambda t, agent: t.set_agent(agent)   # app.py also saves it: Grok Bot's and Grok Build's bots can change hands
-        self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
+        self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build", "Antigravity" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
@@ -237,7 +240,7 @@ class Bot:
         """Forget the connected agent: its router and routes, Grok Bot routines, Muse hooks. Under update_lock."""
         from server.agents.grokbot import GROK_FILE
         from server.agents.muse import MUSE_FILE
-        self.grokbuild.stand_down()
+        self.grokbuild.stand_down(); self.antigravity.stand_down()
         R, st = self.R, self.R.state
         for f in (st.ROUTER, st.ROUTES, READY_FILE, TIMEOUT_FILE, LEGACY_FILE, GROK_FILE, MUSE_FILE):
             if os.path.exists(st.path(f)): os.remove(st.path(f))
@@ -291,7 +294,7 @@ class Bot:
 
     # ------------------------------------------------------------ ready = the agent finished setting up
     def ready(self):
-        """Claude and ChatGPT: router_setup was called. Grok Build: listen was. Grok Bot: its webhook is set. Muse: its hooks are set."""
+        """Claude and ChatGPT: router_setup was called. Grok Build and Antigravity: listen was. Grok Bot: its webhook is set. Muse: its hooks are set."""
         return bool(self.R.router.config_().get("session_id")) or self.grok.active() or self.muse.ready()
 
     def reconnect(self):
@@ -830,6 +833,7 @@ class Bot:
 
     def _call_tool(self, name, args, ping, platform):
         if platform in GROK_PLATFORMS:   # the reply tools, and the setup tools of server/agents/grokbot/ or grokbuild/
+            if platform == "antigravity" and name in antigravity.NAMES: return self.antigravity.call(name, args, ping)
             if platform == "grokbuild" and name in grokbuild.NAMES: return self.grokbuild.call(name, args, ping)
             if platform == "grokbot" and name in grokbuild.SHARED_NAMES: return self.grokbuild.call(name, args, ping)
             if platform == "grokbot" and name in self.grok_funcs: return self.grok_funcs[name](**args)
@@ -920,8 +924,8 @@ class Bot:
         also gets the account's bots and add_bot (server/account/bots.py). The guides are for this agent only (None:
         every agent), with no messaging app's rules (each bot's router_setup gives its own); the bots guide is for the
         sign-in's app (app); wake_duet only for Claude Duet's side."""
-        if platform == "grokbuild":
-            return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + grokbuild.TOOLS] + grokbuild.ACCOUNT_TOOLS
+        own = {"grokbuild": grokbuild, "antigravity": antigravity}.get(platform)
+        if own: return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + own.TOOLS] + own.ACCOUNT_TOOLS
         if platform == "grokbot":
             from server.agents.grokbot import ACCOUNT_TOOLS as GROK_ACCOUNT
             return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS + grokbuild.SHARED] + GROK_ACCOUNT
@@ -997,6 +1001,9 @@ class Bot:
                                   ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
                     self._owner_alert(f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, {where} and send: continue")
+                elif str(sid).startswith(bots.ANTIGRAVITY_SESSION):
+                    self._owner_alert("⚠️ Antigravity stopped listening, so messages to this bot aren't answered right now.\n\n"
+                                      "To restart it, open the Antigravity chat that runs it and send: continue")
                 elif str(sid).startswith(bots.GROKBUILD_SESSION):
                     where = bots.grokbuild_chat(sid)
                     self._owner_alert("⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now.\n\n"
@@ -1009,7 +1016,7 @@ class Bot:
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = True
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router down, owner alerted (once)")
         elif not down and r.get("back_pending") and self.seen():   # a real poll, not just a fresh start after a deploy
-            back = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(bots.GROKBUILD_SESSION) else (self.chatgpt_name() if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
+            back = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(bots.GROKBUILD_SESSION) else "Antigravity" if str(sid).startswith(bots.ANTIGRAVITY_SESSION) else (self.chatgpt_name() if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
             try: self._owner_alert(f"✅ {back} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too

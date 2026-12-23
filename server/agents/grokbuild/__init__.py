@@ -44,30 +44,37 @@ NOT_CLOUD = ("NOT_CLOUD: nothing was changed. listen needs this chat's own id (b
 
 
 class GrokBuild:
-    """One tenant's Grok Build side."""
+    """One tenant's Grok Build side. Antigravity's (server/agents/antigravity/) is this too, with its own values here."""
+    AGENT, SESSION, FILE = "Grok Build", bots.GROKBUILD_SESSION, BUILD_FILE
+    BELL, PROMPTS = "/grok-build/bell/", "grokbuild"   # its bell's address, and its prompts' folder
 
     def __init__(self, tenant):
         self.t = tenant
-        self.bell = tenant.R.state.read_json(BUILD_FILE, {}).get("bell")   # read on every bell request: kept here
+        self.bell = tenant.R.state.read_json(self.FILE, {}).get("bell")   # read on every bell request: kept here
         self.gen = 0   # the newest bell request: an older one that is still open ends
         self.told = None   # the chat that was asked to tell its person it's about to listen (t_listen)
         self.lock = threading.Lock()
 
     def _session(self):
         sid = str(self.t.R.router.config_().get("session_id") or "")
-        return sid if sid.startswith(bots.GROKBUILD_SESSION) else None
+        return sid if sid.startswith(self.SESSION) else None
 
     # ------------------------------------------------------------ tools
     def t_prompt(self, name="setup", agent=None):
         if name != "setup": raise ValueError("the only prompt is setup")
-        return prompts.render("grokbuild/cloud_setup", self.t.R.config.MESSENGER)
+        return prompts.render(self.PROMPTS + "/cloud_setup", self.t.R.config.MESSENGER)
+
+    def refuse(self, chat):
+        """Why this chat can't run the bot, or None."""
+        return None if chat.startswith("bc-") else NOT_CLOUD
 
     def t_listen(self, chat_id=None, take_over=False):
         """This chat runs the bot from now on: LISTENING, the command that waits, and how to answer."""
         t = self.t
         chat = re.sub(r"[^\w-]", "", str(chat_id or ""))[:80]
-        if not chat.startswith("bc-"): return NOT_CLOUD
-        sid = bots.GROKBUILD_SESSION + chat
+        no = self.refuse(chat)
+        if no: return no
+        sid = self.SESSION + chat
         state, where = t.router_state(sid)
         if state == "live" and not take_over:   # something else answers this bot right now: the person decides
             return "LIVE_ELSEWHERE " + json.dumps({"bot": t.handle(), "session": where})
@@ -79,16 +86,16 @@ class GrokBuild:
                     "for anything else.\" Then, in this same turn, call listen again with the same arguments: until you do, "
                     "nobody answers the bot.")
         t.grok.stand_down()
-        t.grok.answers_for("Grok Build")
-        with t.R.state.editing(BUILD_FILE) as b:
+        t.grok.answers_for(self.AGENT)
+        with t.R.state.editing(self.FILE) as b:
             if not same or not b.get("bell"): b["bell"] = secrets.token_urlsafe(24)
             self.bell = b["bell"]
         with t.R.state.editing(t.R.state.ROUTER) as r: r.pop("down_alerted", None)   # it listens again: its next outage is told
         t.last_poll = time.time()
         t.t_router_setup(sid, take_over=True)
         t.last_poll = time.time()   # t_router_setup starts a new router's clock at 0
-        text = prompts.render("grokbuild/cloud_listen", t.R.config.MESSENGER, BOT=t.handle(), SETUP=guides.SETUP_LINK,
-                              COMMAND=command(f"{t.public}/grok-build/bell/{self.bell}"), AWAIT_MS=str(AWAIT_MS), CHECK_S=str(CHECK_S))
+        text = prompts.render(self.PROMPTS + "/cloud_listen", t.R.config.MESSENGER, BOT=t.handle(), SETUP=guides.SETUP_LINK,
+                              COMMAND=command(f"{t.public}{self.BELL}{self.bell}"), AWAIT_MS=str(AWAIT_MS), CHECK_S=str(CHECK_S))
         return f"LISTENING {t.handle()}\n" + guides.for_app(text, t.app())
 
     def t_messages(self, ping):
@@ -119,15 +126,15 @@ class GrokBuild:
     def stand_down(self):
         """Another agent runs this bot now: the chat's bell says stop."""
         self.bell = None
-        with self.t.R.state.editing(BUILD_FILE) as b: b.pop("bell", None)
+        with self.t.R.state.editing(self.FILE) as b: b.pop("bell", None)
         if self._session():
             with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r.pop("session_id", None)
 
 
-def bell_bot(tenants, bell):
-    """The bot this bell is for, or None."""
+def bell_bot(tenants, bell, side="grokbuild"):
+    """The bot this bell is for, or None. side: the tenant's attribute that holds it ("grokbuild" or "antigravity")."""
     for t in tenants:
-        b = getattr(getattr(t, "grokbuild", None), "bell", None)
+        b = getattr(getattr(t, side, None), "bell", None)
         if b and secrets.compare_digest(b, bell): return t
     return None
 

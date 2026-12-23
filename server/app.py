@@ -36,7 +36,7 @@ from server import analytics, bot as bot_mod, plugins  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.account import bots  # noqa: E402
 from server.account.oauth import ASSET_V, OAuth  # noqa: E402
-from server.agents import grokbot, grokbuild  # noqa: E402
+from server.agents import antigravity, grokbot, grokbuild  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.config import no_network  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
@@ -561,7 +561,7 @@ def on_connected(bot_id, agent):
         if not t: return
         if agent == "Muse": t.muse.activate()
         # a router (or Grok Bot routine) on record: the person picked this bot again, so a new one is on its way
-        if agent in ("Claude", "ChatGPT", "Grok Bot", "Grok Build") and isinstance(t, TelegramBot): t.reconnect()
+        if agent in ("Claude", "ChatGPT", "Grok Bot", "Grok Build", "Antigravity") and isinstance(t, TelegramBot): t.reconnect()
         t.set_agent(agent)
         persist.save_now("cloud")
     threading.Thread(target=go, daemon=True).start()
@@ -928,9 +928,8 @@ class H(BaseHTTPRequestHandler):
             tag = AUTH.add_tag(rid, tenant) if tenant else None
             return self._json(dict(st, tag=tag) if tag else st, {"Cache-Control": "no-store"})
         if path in MCP_PATHS: return self._send(405)
-        if len(parts) == 4 and parts[1:3] == ["grok-build", "bell"]:   # a Grok Build chat's wait: wake, wait or stop (no content)
-            t = grokbuild.bell_bot(list(BOTS.values()), parts[3])
-            return self._send(200 if t else 404, ((t.grokbuild.ring() if t else "unknown") + "\n").encode(), "text/plain", {"Cache-Control": "no-store"})
+        if len(parts) == 4 and parts[1:3] == ["grok-build", "bell"]: return self._bell("grokbuild", parts[3])
+        if len(parts) == 4 and parts[1:3] == ["antigravity", "bell"]: return self._bell("antigravity", parts[3])
         if self._plugin("GET", path, query, b""): return
         if "text/html" in (self.headers.get("Accept") or ""):   # a person in a browser: the website's 404, not a blank page
             return self._send(404, OAuth.error_page("Page not found", "Nothing is plugged in here",
@@ -946,6 +945,11 @@ class H(BaseHTTPRequestHandler):
         ctype = hdrs.pop("Content-Type", "application/octet-stream")
         self._send(code, out, ctype, hdrs)
         return True
+
+    def _bell(self, side, bell):
+        """A listening chat's wait: wake, wait or stop (no content)."""
+        t = grokbuild.bell_bot(list(BOTS.values()), bell, side)
+        self._send(200 if t else 404, ((getattr(t, side).ring() if t else "unknown") + "\n").encode(), "text/plain", {"Cache-Control": "no-store"})
 
     def do_DELETE(self):
         self._send(200 if self.path.split("?")[0] in MCP_PATHS else 404)
@@ -1025,7 +1029,7 @@ class H(BaseHTTPRequestHandler):
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": pv_out, "capabilities": {"tools": {}, **({"events": {}} if platform == "chatgpt" else {})},
                 "serverInfo": server_info(),
-                "instructions": {"grokbot": grokbot.INSTRUCTIONS, "grokbuild": grokbuild.INSTRUCTIONS}.get(platform) or instructions(platform)}},
+                "instructions": {"grokbot": grokbot.INSTRUCTIONS, "grokbuild": grokbuild.INSTRUCTIONS, "antigravity": antigravity.INSTRUCTIONS}.get(platform) or instructions(platform)}},
                 {"Mcp-Session-Id": sid})
         if method == "ping": return self._json({"jsonrpc": "2.0", "id": mid, "result": {}})
         if method == "tools/list":
@@ -1054,7 +1058,7 @@ class H(BaseHTTPRequestHandler):
             if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
             p = dict(p, arguments=args)
         elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
-        if platform in ("claude", "grokbot", "grokbuild", "chatgpt") and name in bots.ACCOUNT_TOOLS:
+        if platform in ("claude", "grokbot", "grokbuild", "antigravity", "chatgpt") and name in bots.ACCOUNT_TOOLS:
             return self.tool_call(Account(grant), mid, p, platform, (grant["user"], None))
         sessions = platform in SESSION_PLATFORMS   # one session per bot, chosen with router_setup
         if sessions and name == "router_setup" and not args.get("request"):   # a choice made, not set up yet
@@ -1064,7 +1068,7 @@ class H(BaseHTTPRequestHandler):
         if sessions and name == "router_setup" and args.get("request"):   # waiting for the person's tap
             return self.tool_call(Picker(grant, key), mid, dict(p, arguments=args), platform, (grant["user"], None))
         bid, early = bots.resolve(grant, args, SESSIONS.get(key), BOTS, name)
-        if not bid and not early and platform in ("grokbot", "grokbuild") and name == "prompt" and args.get("name") == "setup":
+        if not bid and not early and platform in ("grokbot", "grokbuild", "antigravity") and name == "prompt" and args.get("name") == "setup":
             bid = grant["bots"][-1]   # the setup steps pick the bot themselves: any bot's copy will do
         if sessions and name == "router_setup" and early in (None, "NO_BOT"):
             # The person chooses the bot in Telegram when there's a choice to make: several bots, none, or one that runs
@@ -1258,7 +1262,7 @@ class Account:
         return out
 
     def tools(self, platform):
-        own = {"grokbot": grokbot, "grokbuild": grokbuild}.get(platform)
+        own = {"grokbot": grokbot, "grokbuild": grokbuild, "antigravity": antigravity}.get(platform)
         return list(own.ACCOUNT_TOOLS) if own else \
             [bots.bots_tool(None, bots.grant_app(AUTH, self.grant)), bots.add_bot_tool()]
     def log(self, *a): log("[account]", *a)
