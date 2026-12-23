@@ -690,6 +690,14 @@ class OAuth:
         if a["status"] == "waiting" and a["exp"] < time.time(): a["status"] = "expired"
         return {"status": a["status"], "bot": a.get("bot")}
 
+    def unshown_link(self, rid, grant_id):
+        """Once per request of Grok Build's: the link its person may not have seen yet, else None. Its chat tends to wait
+        for the bot before it writes the link, so the person saw it only after the first wait (50 s)."""
+        a = self._any(rid)
+        if not a or a["grant"] != grant_id or a["agent"] != "Grok Build" or a.get("shown"): return None
+        a["shown"] = True
+        return f"{self.public}/add?r={rid}"
+
     def use_pick(self, rid):
         """The choice's bot is set up in its session: it doesn't move the bot again."""
         a = self.adds.get(rid or "")

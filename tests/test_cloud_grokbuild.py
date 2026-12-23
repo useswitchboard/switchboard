@@ -142,6 +142,14 @@ class TestCloudGrokBuild(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as e: get(url[:-3] + "xyz")
         self.assertEqual(e.exception.code, 404)
 
+    def test_the_link_is_shown_before_the_wait(self):
+        """The first wait for a new bot returns at once with the link to write; the next one waits."""
+        self.tok = self.sign_in()
+        ask = json.loads(self.call("add_bot", agent="grok-build")[0][4:])
+        out = self.call("add_bot", request=ask["request"])[0]
+        self.assertTrue(out.startswith("SHOW_LINK")); self.assertIn(ask["link"], out)
+        self.assertTrue(self.call("add_bot", request=ask["request"])[0].startswith("WAITING"))
+
     def test_only_a_cloud_chat_listens(self):
         """A chat on the person's computer has no bc- id: it's turned away, and the bot stays with the chat that has it."""
         self.tok = self.sign_in(); _, first = self.listen()

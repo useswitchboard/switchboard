@@ -139,6 +139,11 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
     """A bot for this session, without signing in again: ADD, a page where the person picks the messaging app, then
     that app's own flow (oauth.py start_add_any). With bot: one of the person's own Telegram bots (CONFIRM)."""
     if request:
+        link = auth.unshown_link(request, grant["id"])
+        if link:
+            return ("SHOW_LINK: not waiting yet. The person can't see tool results. Write them a message now, outside any tool "
+                    f"call: \"[Create your bot]({link}), then come back here.\" Then call this again to wait: "
+                    + json.dumps({"request": request}))
         end, last = time.time() + WAIT, time.time()
         while True:
             st = auth.add_state(request, grant["id"])
