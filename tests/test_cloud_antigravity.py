@@ -76,12 +76,12 @@ class TestCloudAntigravity(unittest.TestCase):
         self.assertIn("mkdir -p ~/.switchboard-cloud/cloud.test && curl -fsS https://cloud.test/antigravity/sb", page)
         home = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, home); path = os.path.join(home, "sb")
         with open(path, "wb") as f: f.write(urllib.request.urlopen(self.base + "/antigravity/sb").read())
-        def sb(*args, stdin=""):
+        def sb(*args, stdin="", at="/home/antigravity"):
             # the server says it's https://cloud.test: the script reaches it at its real address, and signs in as if there
             code = "import sys, runpy, urllib.request as u; o = u.urlopen; b = sys.argv[1]\n" \
                    "def f(r, **k): r.full_url = r.full_url.replace('https://cloud.test', b); return o(r, **k)\n" \
                    "u.urlopen = f; sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
-            return subprocess.run([sys.executable, "-c", code, self.base, path, *args], input=stdin, capture_output=True, text=True, timeout=60)
+            return subprocess.run([sys.executable, "-c", code, self.base, path, *args], input=stdin, capture_output=True, text=True, timeout=60, env={**os.environ, "HOME": at})
         self.assertEqual(sb("bots").stdout, "NEEDS_LOGIN: run sb login\n")
         sb("login"); pending = os.path.join(home, "pending.json")   # a link nobody used is given up, so the chat doesn't wait forever
         with open(pending) as f: p = json.load(f)
@@ -101,6 +101,7 @@ class TestCloudAntigravity(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(home)), ["lock", "login.json", "sb"])
         self.assertIn("@bot3001", sb("bots").stdout); self.assertIn("listen:", sb("tools").stdout)
         self.assertIn("~/.switchboard-cloud/cloud.test/sb", sb("prompt").stdout)
+        self.assertTrue(sb("listen", '{"chat_id": "otter7"}', at=home).stdout.startswith("ON_COMPUTER"))   # its person is asked first
         sb("listen", '{"chat_id": "otter7"}'); self.assertIn("LISTENING @bot3001", sb("listen", '{"chat_id": "otter7"}').stdout)
         self.message("hello"); self.assertIn("hello", sb("messages").stdout)
         out = sb("send", "-", stdin=json.dumps({"bot": "@bot3001", "chat": "52", "text": "It's $5, `Ann`"}))

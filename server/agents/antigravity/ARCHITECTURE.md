@@ -25,6 +25,7 @@ sequenceDiagram
 
 - **A script instead of a connector.** A cloud chat can only use connectors from Antigravity's marketplace. A chat on the computer can add one, but its sign-in ends with a code the person must copy, and a new chat is needed. So the setup page (`/setup-antigravity.md`) has the chat save [sb.py](sb.py), which signs in and calls the connector's tools at `/mcp`. A chat that does have the connector uses it the same way.
 - **The sign-in.** The script has no address to come back to, so the browser returns to `/antigravity/signed-in`, and the script fetches the code by its `state` (`OAuth.hold_code`, `held_code`: once, within two minutes). The code is worth nothing without the script's PKCE verifier, which never leaves the chat's computer. The tokens are in `~/.switchboard-cloud/<host>/login.json`, readable only by that user.
+- **On the person's computer**, the setup asks first, and the script refuses `listen` until the person said yes (`ON_COMPUTER`).
 - **Short waits, one after another.** The command ends by itself after about 9 minutes at most (`WAIT_S`), and its end wakes the chat, which starts it again. So a quiet bot costs one short model turn each time.
 
 ## How a chat can be woken (tested in a cloud chat, 2026-12-23, everything closed)

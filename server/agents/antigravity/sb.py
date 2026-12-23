@@ -19,6 +19,11 @@ LOGIN, PENDING = os.path.join(ROOT, "login.json"), os.path.join(ROOT, "pending.j
 WAIT, GIVE_UP = 500, 1500   # one `login wait` (Antigravity stops a command at 10 minutes), and when a link nobody used is given up
 RETRY_503 = (5, 15, 45)   # Switchboard is restarting, and didn't run the call
 
+CLOUD_HOME = "/home/antigravity"   # the home folder of a cloud chat's computer (2026-12-23)
+ON_COMPUTER = ("ON_COMPUTER: nothing was changed. This chat runs on the person's computer. Unless they already chose that, ask them: "
+               "\"This chat runs on your computer, so your bot will answer only while the computer is on and awake. Should I set it up here anyway? "
+               "To have it answer all the time, start a new remote chat, and paste the setup link there.\" On yes, call listen again with \"on_computer\": true.")
+
 
 class NeedsLogin(Exception): pass
 
@@ -144,6 +149,7 @@ def main(argv):
         raw = sys.stdin.read() if argv[1:] == ["-"] else argv[1] if argv[1:] else "{}"
         try: args = json.loads(raw)
         except ValueError as e: print(f"error: the arguments aren't JSON ({e})"); return 2
+        if argv[0] == "listen" and os.path.expanduser("~") != CLOUD_HOME and not args.get("on_computer"): print(ON_COMPUTER); return 0
         out, code = call(argv[0], args); print(out); return code
     except NeedsLogin: print("NEEDS_LOGIN: run sb login"); return 3
     except (OSError, ValueError) as e: print(f"error: {str(e)[:300]}"); return 1
