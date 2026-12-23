@@ -77,6 +77,7 @@ class TestCloudGrokBuild(unittest.TestCase):
     def listen(self, **args):
         """The chat listens -> (the result, the command it waits with, pointed at this test's server)."""
         out = self.call("listen", **{"chat_id": "bc-1234", **args})[0]
+        if out.startswith("TELL_FIRST"): out = self.call("listen", **{"chat_id": "bc-1234", **args})[0]
         return out, re.search(r"`(bash -c '.*?')`", out).group(1).replace("https://cloud.test", self.base)
 
     def wait(self, cmd):
@@ -149,6 +150,14 @@ class TestCloudGrokBuild(unittest.TestCase):
         out = self.call("add_bot", request=ask["request"])[0]
         self.assertTrue(out.startswith("SHOW_LINK")); self.assertIn(ask["link"], out)
         self.assertTrue(self.call("add_bot", request=ask["request"])[0].startswith("WAITING"))
+
+    def test_the_person_is_told_before_the_chat_listens(self):
+        """A chat's first listen changes nothing and gives the message to write; the next one listens, and it isn't asked again."""
+        self.tok = self.sign_in()
+        out = self.call("listen", chat_id="bc-1234")[0]
+        self.assertTrue(out.startswith("TELL_FIRST")); self.assertIn(self.t.handle(), out)
+        self.assertIsNone(self.t.grokbuild._session())
+        for _ in range(2): self.assertTrue(self.call("listen", chat_id="bc-1234")[0].startswith("LISTENING"))
 
     def test_only_a_cloud_chat_listens(self):
         """A chat on the person's computer has no bc- id: it's turned away, and the bot stays with the chat that has it."""

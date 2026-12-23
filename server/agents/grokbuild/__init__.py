@@ -50,6 +50,7 @@ class GrokBuild:
         self.t = tenant
         self.bell = tenant.R.state.read_json(BUILD_FILE, {}).get("bell")   # read on every bell request: kept here
         self.gen = 0   # the newest bell request: an older one that is still open ends
+        self.told = None   # the chat that was asked to tell its person it's about to listen (t_listen)
         self.lock = threading.Lock()
 
     def _session(self):
@@ -71,6 +72,12 @@ class GrokBuild:
         if state == "live" and not take_over:   # something else answers this bot right now: the person decides
             return "LIVE_ELSEWHERE " + json.dumps({"bot": t.handle(), "session": where})
         same = self._session() == sid
+        if not same and self.told != sid:   # once it listens it writes nothing there, so its person is told before that
+            self.told = sid
+            return (f"TELL_FIRST: not listening yet. Write the person this message now, outside any tool call: \"{t.handle()} is "
+                    "ready, and this chat answers it from now on. What you write here waits while it listens, so use a new chat "
+                    "for anything else.\" Then, in this same turn, call listen again with the same arguments: until you do, "
+                    "nobody answers the bot.")
         t.grok.stand_down()
         t.grok.answers_for("Grok Build")
         with t.R.state.editing(BUILD_FILE) as b:
