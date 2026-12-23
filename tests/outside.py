@@ -15,7 +15,7 @@ the server. After a change that's meant, this rewrites it, and the pull request 
 
     python3 tests/outside.py --update
 
-The child process gets three changes, all to Python's own library: .test addresses
+The child process gets a few changes, all to Python's own library: .test addresses
 go to the test, any other host is refused, and the clock can start at another time (saved state is of its day)."""
 import ast, base64, difflib, glob, hashlib, importlib, json, os, queue, re, secrets, shutil, signal, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request
@@ -33,8 +33,12 @@ CALLBACKS = {"claude": CB, "chatgpt": "https://chatgpt.com/connector/oauth/made-
 CODEX = "openai-mcp/1.0.0 (Codex)"   # the MCP client of a ChatGPT Work chat
 
 CHILD = r'''
-import os, runpy, socket, socketserver, sys, time, urllib.request
+import itertools, os, runpy, secrets, socket, socketserver, sys, time, urllib.request
 root, net, at = sys.argv[1], sys.argv[2], float(sys.argv[3])
+made_up = os.environ.pop("MADE_UP", "")
+if made_up:   # state to commit: its tokens and ids say what they are, numbered from here
+    count = itertools.count(int(made_up))
+    secrets.token_urlsafe = lambda n=32: f"made-up-{next(count):03d}-".ljust(n * 4 // 3 + 1, "x")
 if at:
     real, ahead = time.time, at - time.time()
     time.time = lambda: real() + ahead
@@ -102,7 +106,7 @@ class _NetH(BaseHTTPRequestHandler):
             else: code = 502
         else:
             if json.loads(body).get("type") == "verification": out = body   # ChatGPT's callback echoes the challenge
-            else: w.posts.append((host, dict(self.headers.items()), body))
+            else: w.posts.append((host, self.headers, body))
         self.send_response(code); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
 
 

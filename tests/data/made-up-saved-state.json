@@ -1,0 +1,939 @@
+{
+ "about": "Made up. Nobody's bots, chats or sign-ins: a test server saved this for the people in tests/test_saved_state.py, who talk to fake Telegram and WhatsApp servers. Written by: python3 tests/test_saved_state.py --make 78fc610",
+ "commit": "78fc61023c624d344ede2d3792cf48a78097d4a8",
+ "saved_at": 1798049535,
+ "people": {
+  "claude": {
+   "platform": "claude",
+   "client": "c_made-up-003-xxxxxxxxxx",
+   "access": "made-up-007-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "refresh": "made-up-008-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "user": 60,
+   "bot": "4001",
+   "as_owner": true,
+   "bots": "BOT {\"bot\": \"@bot4001\", \"state\": \"live\", \"session\": \"https://claude.ai/code/cse_made_up_1\", \"connected\": true}"
+  },
+  "duet": {
+   "platform": "claude",
+   "client": "c_made-up-012-xxxxxxxxxx",
+   "access": "made-up-016-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "refresh": "made-up-017-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "user": 61,
+   "bot": "4002",
+   "as_owner": true,
+   "bots": "BOT {\"bot\": \"@bot4002\", \"state\": \"live\", \"session\": \"Claude Duet\", \"connected\": true}"
+  },
+  "chatgpt": {
+   "platform": "chatgpt",
+   "client": "c_made-up-021-xxxxxxxxxx",
+   "access": "made-up-025-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "refresh": "made-up-026-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "user": 62,
+   "bot": "4003",
+   "as_owner": true,
+   "bots": "BOT {\"bot\": \"@bot4003\", \"state\": \"live\", \"session\": \"a ChatGPT chat (madeup)\", \"connected\": true}"
+  },
+  "grokbot": {
+   "platform": "grokbot",
+   "client": "c_made-up-030-xxxxxxxxxx",
+   "access": "made-up-034-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "refresh": "made-up-035-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "user": 63,
+   "bot": "4004",
+   "key": "sbk_made-up-114-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "as_owner": true,
+   "bots": "BOT {\"bot\": \"@bot4004\", \"state\": \"live\", \"session\": \"Grok Bot\", \"connected\": true}"
+  },
+  "muse": {
+   "platform": "muse",
+   "client": "c_made-up-039-xxxxxxxxxx",
+   "access": "made-up-043-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "refresh": "made-up-044-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "user": 64,
+   "bot": "4005",
+   "bell": "made-up-048-xxxxxxxxxxxxxxxxxxxxx",
+   "lane": "switchboard-1",
+   "as_owner": true,
+   "bots": "BOT {\"bot\": \"@bot4005\", \"state\": \"live\", \"session\": \"Muse\", \"connected\": true}"
+  },
+  "claude on WhatsApp": {
+   "platform": "claude",
+   "client": "c_made-up-050-xxxxxxxxxx",
+   "access": "made-up-054-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "refresh": "made-up-055-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "key": "made-up-whatsapp-key-0",
+   "bot": "wa777",
+   "as_owner": true,
+   "bots": "BOT {\"bot\": \"@Ann\", \"state\": \"live\", \"session\": \"https://claude.ai/code/cse_made_up_2\", \"connected\": true}"
+  },
+  "chatgpt on WhatsApp": {
+   "platform": "chatgpt",
+   "client": "c_made-up-058-xxxxxxxxxx",
+   "access": "made-up-062-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "refresh": "made-up-063-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "key": "made-up-whatsapp-key-1",
+   "bot": "wa778",
+   "as_owner": true,
+   "bots": "BOT {\"bot\": \"@Ann\", \"state\": \"live\", \"session\": \"a ChatGPT chat (madeup2)\", \"connected\": true}"
+  }
+ },
+ "names": {
+  "4001": "Claude",
+  "4002": "Claude Duet",
+  "4003": "ChatGPT",
+  "4004": "GrokBot",
+  "4005": "Muse"
+ },
+ "whatsapp": {
+  "made-up-whatsapp-key-0": {
+   "id": "777",
+   "user": "user:65",
+   "next": 1291
+  },
+  "made-up-whatsapp-key-1": {
+   "id": "778",
+   "user": "user:66",
+   "next": 5005
+  }
+ },
+ "state": {
+  "bot:4001": {
+   "access.json": [
+    "{",
+    "  \"dmPolicy\": \"allowlist\",",
+    "  \"allowFrom\": [",
+    "    \"60\"",
+    "  ],",
+    "  \"pending\": {},",
+    "  \"bot_id\": 4001,",
+    "  \"owner\": \"60\",",
+    "  \"name_set\": \"Claude\",",
+    "  \"identity_set\": true,",
+    "  \"identity_platform\": \"claude\",",
+    "  \"groups\": {",
+    "    \"-1001\": {",
+    "      \"title\": \"Made-up team\",",
+    "      \"added_by\": \"60\",",
+    "      \"mode\": \"smart\"",
+    "    }",
+    "  }",
+    "}",
+    ""
+   ],
+   "client_timeout.json": [
+    "{",
+    "  \"router_since\": 1798049528.134654,",
+    "  \"ms\": 2400000,",
+    "  \"at\": 1798049528.163687",
+    "}",
+    ""
+   ],
+   "cloud_ready.json": [
+    "{",
+    "  \"notified\": 1798049528,",
+    "  \"told_creator\": true,",
+    "  \"first_dm\": 1798049531,",
+    "  \"first_group\": 1798049531",
+    "}",
+    ""
+   ],
+   "done": "2",
+   "history/60.jsonl": [
+    "{\"t\": 1798049531, \"from\": \"Ann\", \"text\": \"remember the number 7\"}",
+    "{\"t\": 1798049531, \"from\": \"you\", \"text\": \"7, noted\"}",
+    ""
+   ],
+   "inbox.jsonl": [
+    "{\"chat_id\": 60, \"from\": \"Ann\", \"message_id\": 18, \"text\": \"remember the number 7\"}",
+    "{\"group_added\": -1001, \"group\": \"Made-up team\", \"added_by\": \"Ann\"}",
+    "{\"chat_id\": 60, \"from\": \"Ann\", \"message_id\": 31, \"text\": \"are you there?\"}",
+    ""
+   ],
+   "router.json": [
+    "{",
+    "  \"session_id\": \"cse_made_up_1\"",
+    "}",
+    ""
+   ],
+   "routes.json": [
+    "{",
+    "  \"60\": {",
+    "    \"id\": \"cse_made_up_1\",",
+    "    \"name\": \"Owner\"",
+    "  },",
+    "  \"-1001\": {",
+    "    \"id\": \"cse_made_up_1\",",
+    "    \"name\": \"Made-up team\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "settings.json": [
+    "{",
+    "  \"bots_talk\": true",
+    "}",
+    ""
+   ]
+  },
+  "bot:4002": {
+   "access.json": [
+    "{",
+    "  \"dmPolicy\": \"allowlist\",",
+    "  \"allowFrom\": [",
+    "    \"61\"",
+    "  ],",
+    "  \"pending\": {},",
+    "  \"bot_id\": 4002,",
+    "  \"owner\": \"61\",",
+    "  \"name_set\": \"Claude Duet\",",
+    "  \"identity_set\": true,",
+    "  \"identity_platform\": \"duet\"",
+    "}",
+    ""
+   ],
+   "client_timeout.json": [
+    "{",
+    "  \"router_since\": 1798049528.1424901,",
+    "  \"ms\": 2400000,",
+    "  \"at\": 1798049529.165332",
+    "}",
+    ""
+   ],
+   "cloud_ready.json": [
+    "{",
+    "  \"first_dm\": 1798049531,",
+    "  \"notified\": 1798049531,",
+    "  \"told_creator\": true",
+    "}",
+    ""
+   ],
+   "done": "2",
+   "duet_waker.json": [
+    "{",
+    "  \"project\": \"chan_made_up\",",
+    "  \"ms\": 2400000,",
+    "  \"at\": 1798049531.2173219",
+    "}",
+    ""
+   ],
+   "history/61.jsonl": [
+    "{\"t\": 1798049531, \"from\": \"Ann\", \"text\": \"hello\"}",
+    "{\"t\": 1798049531, \"from\": \"Ann\", \"text\": \"remember the number 7\"}",
+    "{\"t\": 1798049531, \"from\": \"you\", \"text\": \"7, noted\"}",
+    ""
+   ],
+   "inbox.jsonl": [
+    "{\"chat_id\": 61, \"from\": \"Ann\", \"message_id\": 16, \"text\": \"hello\"}",
+    "{\"chat_id\": 61, \"from\": \"Ann\", \"message_id\": 20, \"text\": \"remember the number 7\"}",
+    "{\"chat_id\": 61, \"from\": \"Ann\", \"message_id\": 33, \"text\": \"are you there?\"}",
+    ""
+   ],
+   "legacy_update.json": [
+    "{",
+    "  \"waker_setup\": 1798049528",
+    "}",
+    ""
+   ],
+   "router.json": [
+    "{",
+    "  \"session_id\": \"duet\",",
+    "  \"duet\": true",
+    "}",
+    ""
+   ],
+   "routes.json": [
+    "{",
+    "  \"61\": {",
+    "    \"id\": \"duet\",",
+    "    \"name\": \"Owner\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "settings.json": [
+    "{",
+    "  \"bots_talk\": true",
+    "}",
+    ""
+   ]
+  },
+  "bot:4003": {
+   "access.json": [
+    "{",
+    "  \"dmPolicy\": \"allowlist\",",
+    "  \"allowFrom\": [",
+    "    \"62\"",
+    "  ],",
+    "  \"pending\": {},",
+    "  \"bot_id\": 4003,",
+    "  \"owner\": \"62\",",
+    "  \"name_set\": \"ChatGPT\",",
+    "  \"identity_set\": true,",
+    "  \"identity_platform\": \"chatgpt\"",
+    "}",
+    ""
+   ],
+   "client_timeout.json": [
+    "{",
+    "  \"router_since\": 1798049528.147815",
+    "}",
+    ""
+   ],
+   "cloud_ready.json": [
+    "{",
+    "  \"notified\": 1798049528,",
+    "  \"told_creator\": true,",
+    "  \"first_dm\": 1798049531",
+    "}",
+    ""
+   ],
+   "done": "1",
+   "history/62.jsonl": [
+    "{\"t\": 1798049531, \"from\": \"Ann\", \"text\": \"remember the number 7\"}",
+    "{\"t\": 1798049531, \"from\": \"you\", \"text\": \"7, noted\"}",
+    ""
+   ],
+   "inbox.jsonl": [
+    "{\"chat_id\": 62, \"from\": \"Ann\", \"message_id\": 22, \"text\": \"remember the number 7\"}",
+    ""
+   ],
+   "router.json": [
+    "{",
+    "  \"session_id\": \"chatgpt:madeup\",",
+    "  \"chatgpt\": \"codex\"",
+    "}",
+    ""
+   ],
+   "routes.json": [
+    "{",
+    "  \"62\": {",
+    "    \"id\": \"chatgpt:madeup\",",
+    "    \"name\": \"Owner\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "settings.json": [
+    "{",
+    "  \"bots_talk\": true",
+    "}",
+    ""
+   ]
+  },
+  "bot:4004": {
+   "access.json": [
+    "{",
+    "  \"dmPolicy\": \"allowlist\",",
+    "  \"allowFrom\": [",
+    "    \"63\"",
+    "  ],",
+    "  \"pending\": {},",
+    "  \"bot_id\": 4004,",
+    "  \"owner\": \"63\",",
+    "  \"name_set\": \"GrokBot\",",
+    "  \"identity_set\": true,",
+    "  \"identity_platform\": \"grokbot\"",
+    "}",
+    ""
+   ],
+   "cloud_ready.json": [
+    "{",
+    "  \"notified\": 1798049531,",
+    "  \"told_creator\": true,",
+    "  \"first_dm\": 1798049531",
+    "}",
+    ""
+   ],
+   "grok.json": [
+    "{",
+    "  \"pending\": {},",
+    "  \"router\": {",
+    "    \"url\": \"https://grok.test/automations/webhook/made-up\",",
+    "    \"key\": \"sbk_made-up-114-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",",
+    "    \"at\": 1798049531",
+    "  },",
+    "  \"v\": 2",
+    "}",
+    ""
+   ],
+   "history/63.jsonl": [
+    "{\"t\": 1798049531, \"from\": \"Ann\", \"text\": \"remember the number 7\"}",
+    "{\"t\": 1798049531, \"from\": \"you\", \"text\": \"7, noted\"}",
+    ""
+   ],
+   "router.json": [
+    "{",
+    "  \"webhook\": true",
+    "}",
+    ""
+   ],
+   "routes.json": [
+    "{",
+    "  \"63\": {",
+    "    \"id\": \"webhook\",",
+    "    \"name\": \"Ann\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "settings.json": [
+    "{",
+    "  \"bots_talk\": true",
+    "}",
+    ""
+   ]
+  },
+  "bot:4005": {
+   "access.json": [
+    "{",
+    "  \"dmPolicy\": \"allowlist\",",
+    "  \"allowFrom\": [",
+    "    \"64\"",
+    "  ],",
+    "  \"pending\": {},",
+    "  \"bot_id\": 4005,",
+    "  \"owner\": \"64\",",
+    "  \"name_set\": \"Muse\",",
+    "  \"identity_set\": true,",
+    "  \"identity_platform\": \"muse\"",
+    "}",
+    ""
+   ],
+   "cloud_ready.json": [
+    "{",
+    "  \"notified\": 1798049531,",
+    "  \"told_creator\": true,",
+    "  \"first_dm\": 1798049531",
+    "}",
+    ""
+   ],
+   "muse.json": [
+    "{",
+    "  \"on\": true,",
+    "  \"bell\": \"made-up-048-xxxxxxxxxxxxxxxxxxxxx\",",
+    "  \"hooks_at\": 1798049531,",
+    "  \"own_memory\": true",
+    "}",
+    ""
+   ],
+   "muse/q/switchboard-1/1798049534298783000.json": {
+    "event": {
+     "chat_id": 64,
+     "from": "Ann",
+     "message_id": 35,
+     "text": "are you there?"
+    }
+   },
+   "settings.json": [
+    "{",
+    "  \"bots_talk\": true",
+    "}",
+    ""
+   ]
+  },
+  "bot:wa777": {
+   "access.json": [
+    "{",
+    "  \"dmPolicy\": \"allowlist\",",
+    "  \"allowFrom\": [",
+    "    \"user:65\"",
+    "  ],",
+    "  \"pending\": {},",
+    "  \"owner\": \"user:65\",",
+    "  \"owner_chat\": \"777\"",
+    "}",
+    ""
+   ],
+   "client_timeout.json": [
+    "{",
+    "  \"router_since\": 1798049528.151716,",
+    "  \"ms\": 2400000,",
+    "  \"at\": 1798049530.171401",
+    "}",
+    ""
+   ],
+   "cloud_ready.json": [
+    "{",
+    "  \"notified\": 1798049528",
+    "}",
+    ""
+   ],
+   "done": "1",
+   "history/777.jsonl": [
+    "{\"t\": 1798049531, \"from\": \"Ann\", \"text\": \"remember the number 7\"}",
+    "{\"t\": 1798049531, \"from\": \"you\", \"text\": \"7, noted\"}",
+    ""
+   ],
+   "inbox.jsonl": [
+    "{\"chat_id\": 777, \"from\": \"Ann\", \"text\": \"remember the number 7\", \"message_id\": \"wamid.JEq+/7ZrSLOKc9Uw+6YZtQ\", \"messenger\": \"whatsapp\"}",
+    "{\"chat_id\": 777, \"from\": \"Ann\", \"text\": \"are you there?\", \"message_id\": \"wamid.tPcN8zUaRh+UCg2LcbLZVw\", \"messenger\": \"whatsapp\"}",
+    ""
+   ],
+   "quote/777": [
+    "wamid.tPcN8zUaRh+UCg2LcbLZVw",
+    ""
+   ],
+   "router.json": [
+    "{",
+    "  \"session_id\": \"cse_made_up_2\"",
+    "}",
+    ""
+   ],
+   "routes.json": [
+    "{",
+    "  \"777\": {",
+    "    \"id\": \"cse_made_up_2\",",
+    "    \"name\": \"Ann\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "wa/msgs/777": {
+    "wamid.OUT59d082c09b3646f3a7e84abb7b417993": "✅ This agent is connected to Switchboard.\n\nNext, connect Claude or Grok Bot: paste this link into a Claude Code cloud session (claude.ai/code) or into Grok Bot:\nhttps://cloud.test/setup.md\n\nWhen it asks you to sign in, pick WhatsApp. I'll message you here when I'm ready.",
+    "wamid.OUT0b50937bef9649839e57ac6dcbbb476a": "This code connects Claude at claude.ai to this agent, with full control of it.\n\nReply yes to connect it, only if you just started this sign-in yourself.",
+    "wamid.OUT87ea7195f494487dabcea2ee1a615a9f": "✅ Claude is connected to this agent. Go back to Claude to finish the setup.",
+    "wamid.OUT403cf6700afc479f9e207b3d76d46598": "🟢 I'm ready. Claude is listening: say hi!",
+    "wamid.JEq+/7ZrSLOKc9Uw+6YZtQ": "remember the number 7",
+    "wamid.OUT2a3d125e25244b1a9b1bb8680a788cb5": "7, noted",
+    "wamid.tPcN8zUaRh+UCg2LcbLZVw": "are you there?"
+   },
+   "wa/progress/777": {
+    "last": 0,
+    "since": 1798049534.3027048
+   },
+   "wa/seen/777": "[\"wamid.p76EntWtR1qpMUuzTvywfw\", \"wamid.RyDCvQU0QT2FT6CazuBltQ\", \"wamid.Tj9QJBJGS8qB1Di7VdloEw\", \"wamid.JEq+/7ZrSLOKc9Uw+6YZtQ\", \"wamid.tPcN8zUaRh+UCg2LcbLZVw\"]",
+   "wa_agents.json": [
+    "{",
+    "  \"777\": {",
+    "    \"key\": \"9d3f18b4f17909e5\",",
+    "    \"to\": \"user:65\",",
+    "    \"name\": \"Ann\",",
+    "    \"last_in\": \"wamid.tPcN8zUaRh+UCg2LcbLZVw\",",
+    "    \"last_out\": \"wamid.OUT2a3d125e25244b1a9b1bb8680a788cb5\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "wa_keys.json": [
+    "{",
+    "  \"9d3f18b4f17909e5\": {",
+    "    \"since\": 1798049527,",
+    "    \"agent\": \"777\",",
+    "    \"offset\": 1291",
+    "  }",
+    "}",
+    ""
+   ],
+   "wa_keys.sealed.json": {
+    "keys": [
+     "v1.sxXDWychOsaG-z75M3jiok5ronzPXWX1sSssXAAYHrlq6-q9KqUDsNWeSdM9Ola0oftH8aQGDINRauRLl5IMgKtQZAj0sA=="
+    ]
+   }
+  },
+  "bot:wa778": {
+   "access.json": [
+    "{",
+    "  \"dmPolicy\": \"allowlist\",",
+    "  \"allowFrom\": [",
+    "    \"user:66\"",
+    "  ],",
+    "  \"pending\": {},",
+    "  \"owner\": \"user:66\",",
+    "  \"owner_chat\": \"778\"",
+    "}",
+    ""
+   ],
+   "client_timeout.json": [
+    "{",
+    "  \"router_since\": 1798049528.1597672",
+    "}",
+    ""
+   ],
+   "cloud_ready.json": [
+    "{",
+    "  \"notified\": 1798049528",
+    "}",
+    ""
+   ],
+   "done": "1",
+   "history/778.jsonl": [
+    "{\"t\": 1798049531, \"from\": \"Ann\", \"text\": \"remember the number 7\"}",
+    "{\"t\": 1798049531, \"from\": \"you\", \"text\": \"7, noted\"}",
+    ""
+   ],
+   "inbox.jsonl": [
+    "{\"chat_id\": 778, \"from\": \"Ann\", \"text\": \"remember the number 7\", \"message_id\": \"wamid.om/u+mXfTPq0UqC2mL/GNw\", \"messenger\": \"whatsapp\"}",
+    "{\"chat_id\": 778, \"from\": \"Ann\", \"text\": \"are you there?\", \"message_id\": \"wamid.cGtDL8pYTpSrGTiSNe7ovA\", \"messenger\": \"whatsapp\"}",
+    ""
+   ],
+   "quote/778": [
+    "wamid.cGtDL8pYTpSrGTiSNe7ovA",
+    ""
+   ],
+   "router.json": [
+    "{",
+    "  \"session_id\": \"chatgpt:madeup2\",",
+    "  \"chatgpt\": \"codex\"",
+    "}",
+    ""
+   ],
+   "routes.json": [
+    "{",
+    "  \"778\": {",
+    "    \"id\": \"chatgpt:madeup2\",",
+    "    \"name\": \"Ann\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "wa/msgs/778": {
+    "wamid.OUTd0fa38f271e14de98ce231461e6b13e6": "✅ This agent is connected to Switchboard.\n\nNext, connect Claude or Grok Bot: paste this link into a Claude Code cloud session (claude.ai/code) or into Grok Bot:\nhttps://cloud.test/setup.md\n\nWhen it asks you to sign in, pick WhatsApp. I'll message you here when I'm ready.",
+    "wamid.OUTb73644551b49405e90eceea54f459fb7": "This code connects ChatGPT at chatgpt.com to this agent, with full control of it.\n\nReply yes to connect it, only if you just started this sign-in yourself.",
+    "wamid.OUT1d13266421e54b1f8c5211f53b068a1d": "✅ ChatGPT is connected to this agent. Go back to ChatGPT to finish the setup.",
+    "wamid.OUT75dc5e20f4d54a7cafd49ca43cd717d7": "🟢 I'm ready. ChatGPT is listening: say hi!",
+    "wamid.om/u+mXfTPq0UqC2mL/GNw": "remember the number 7",
+    "wamid.OUTc36628acddfd4c26a3aceae882a02ceb": "7, noted",
+    "wamid.cGtDL8pYTpSrGTiSNe7ovA": "are you there?"
+   },
+   "wa/progress/778": {
+    "last": 0,
+    "since": 1798049534.30192
+   },
+   "wa/seen/778": "[\"wamid.6sqDhJD1QMidH6rlNHcwWA\", \"wamid.i8L+QYekTTW0heOUOlSHHw\", \"wamid./J4w2sb3QCGzCB4eSqSjFA\", \"wamid.om/u+mXfTPq0UqC2mL/GNw\", \"wamid.cGtDL8pYTpSrGTiSNe7ovA\"]",
+   "wa_agents.json": [
+    "{",
+    "  \"778\": {",
+    "    \"key\": \"e2d6bbec59498335\",",
+    "    \"to\": \"user:66\",",
+    "    \"name\": \"Ann\",",
+    "    \"last_in\": \"wamid.cGtDL8pYTpSrGTiSNe7ovA\",",
+    "    \"last_out\": \"wamid.OUTc36628acddfd4c26a3aceae882a02ceb\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "wa_keys.json": [
+    "{",
+    "  \"e2d6bbec59498335\": {",
+    "    \"since\": 1798049527,",
+    "    \"agent\": \"778\",",
+    "    \"offset\": 5005",
+    "  }",
+    "}",
+    ""
+   ],
+   "wa_keys.sealed.json": {
+    "keys": [
+     "v1.4F7i9X1pHdx1Y_Xvgsw0IyDp9WEkWf2ouBWg5GyoHA-cJ4gBK7Mq0LZDe3lhRZlBroCFDDq-Le9M713ZOLJws8hfNzfA3g=="
+    ]
+   }
+  },
+  "cloud": {
+   "events.json": {
+    "sub_23de99e40bb49cd9b3cb0178": {
+     "user": "62",
+     "grant": "g_made-up-027-xxxxx",
+     "bot": "4003",
+     "name": "bot.inbox",
+     "url": "https://chatgpt.test/callback",
+     "secret": "whsec_made/up/made/up/made/up/made/up/",
+     "args": {
+      "bot": "@bot4003"
+     },
+     "exp": 1798135931.233155,
+     "since": 1798049531.2331579
+    },
+    "_revoked": {}
+   },
+   "oauth.json": {
+    "clients": {
+     "c_made-up-003-xxxxxxxxxx": {
+      "redirect_uris": [
+       "https://claude.ai/api/mcp/auth_callback"
+      ],
+      "name": "claude",
+      "at": 1798049527,
+      "used": 1798049527
+     },
+     "c_made-up-012-xxxxxxxxxx": {
+      "redirect_uris": [
+       "https://claude.ai/api/mcp/auth_callback"
+      ],
+      "name": "claude",
+      "at": 1798049527,
+      "used": 1798049527
+     },
+     "c_made-up-021-xxxxxxxxxx": {
+      "redirect_uris": [
+       "https://chatgpt.com/connector/oauth/made-up"
+      ],
+      "name": "chatgpt",
+      "at": 1798049527,
+      "used": 1798049527
+     },
+     "c_made-up-030-xxxxxxxxxx": {
+      "redirect_uris": [
+       "https://www.cursor.com/agents/mcp/oauth/callback"
+      ],
+      "name": "grokbot",
+      "at": 1798049527,
+      "used": 1798049527
+     },
+     "c_made-up-039-xxxxxxxxxx": {
+      "redirect_uris": [
+       "https://muse.example/oauth/callback"
+      ],
+      "name": "muse",
+      "at": 1798049527,
+      "used": 1798049527
+     },
+     "c_made-up-050-xxxxxxxxxx": {
+      "redirect_uris": [
+       "https://claude.ai/api/mcp/auth_callback"
+      ],
+      "name": "claude",
+      "at": 1798049527,
+      "used": 1798049527
+     },
+     "c_made-up-058-xxxxxxxxxx": {
+      "redirect_uris": [
+       "https://chatgpt.com/connector/oauth/made-up"
+      ],
+      "name": "chatgpt",
+      "at": 1798049527,
+      "used": 1798049527
+     }
+    },
+    "tokens": {
+     "3f29160889608200ef6639aaa0bc72d427b13fbb256257b09d981b2525aa68ed": {
+      "kind": "access",
+      "client_id": "c_made-up-003-xxxxxxxxxx",
+      "user": "60",
+      "grant": "g_made-up-009-xxxxx",
+      "platform": "claude",
+      "exp": 1798135927.377166
+     },
+     "39c9d504bed366f36b6c64d78c7591ba98870566ded8c7e6893cfb7d0ced48e4": {
+      "kind": "refresh",
+      "client_id": "c_made-up-003-xxxxxxxxxx",
+      "user": "60",
+      "grant": "g_made-up-009-xxxxx",
+      "platform": "claude",
+      "exp": 1805825527.377166
+     },
+     "2e00c50b4bb9ce4ba0850feadd78741c594cb037ec0fe18115f4ab75968af1ba": {
+      "kind": "access",
+      "client_id": "c_made-up-012-xxxxxxxxxx",
+      "user": "61",
+      "grant": "g_made-up-018-xxxxx",
+      "platform": "claude",
+      "exp": 1798135927.4627478
+     },
+     "c401d09d493d49702da128812e4c940916247c0ec139db1cb7589550cf0b8ce6": {
+      "kind": "refresh",
+      "client_id": "c_made-up-012-xxxxxxxxxx",
+      "user": "61",
+      "grant": "g_made-up-018-xxxxx",
+      "platform": "claude",
+      "exp": 1805825527.4627478
+     },
+     "1107b26e7751fc7bc38d34cce6c78415a0713c213faffdbe4d086abec4a209b0": {
+      "kind": "access",
+      "client_id": "c_made-up-021-xxxxxxxxxx",
+      "user": "62",
+      "grant": "g_made-up-027-xxxxx",
+      "platform": "chatgpt",
+      "exp": 1798135927.527152
+     },
+     "002b7d7f6538f3d2927ff872bf84a83ab8e3bd7727b16df0561797e396a33cde": {
+      "kind": "refresh",
+      "client_id": "c_made-up-021-xxxxxxxxxx",
+      "user": "62",
+      "grant": "g_made-up-027-xxxxx",
+      "platform": "chatgpt",
+      "exp": 1805825527.527152
+     },
+     "d2dd9f70a6b22a9031dd9f89a192df7a0b5471d256e7408b4433ac7280e81575": {
+      "kind": "access",
+      "client_id": "c_made-up-030-xxxxxxxxxx",
+      "user": "63",
+      "grant": "g_made-up-036-xxxxx",
+      "platform": "grokbot",
+      "exp": 1798135927.573927
+     },
+     "4b012cb825936de0f0b1d75af860bf5c7a3bc1be2f3c59cad58d474d08cfc6a6": {
+      "kind": "refresh",
+      "client_id": "c_made-up-030-xxxxxxxxxx",
+      "user": "63",
+      "grant": "g_made-up-036-xxxxx",
+      "platform": "grokbot",
+      "exp": 1805825527.573927
+     },
+     "a951b49f5d7d926696f2b0bb12309d8043891c202d707320ef494ecec003e00a": {
+      "kind": "access",
+      "client_id": "c_made-up-039-xxxxxxxxxx",
+      "user": "64",
+      "grant": "g_made-up-045-xxxxx",
+      "platform": "muse",
+      "exp": 1798135927.6173801
+     },
+     "d075a4928b63e08feccac9c138eee46ed972417f867915b58651cc47d262851e": {
+      "kind": "refresh",
+      "client_id": "c_made-up-039-xxxxxxxxxx",
+      "user": "64",
+      "grant": "g_made-up-045-xxxxx",
+      "platform": "muse",
+      "exp": 1805825527.6173801
+     },
+     "639dc3833cb813803008d7a6814488419bbdd15920ce7f50662b4860b054be9b": {
+      "kind": "access",
+      "client_id": "c_made-up-050-xxxxxxxxxx",
+      "user": "user:65",
+      "grant": "g_made-up-056-xxxxx",
+      "platform": "claude",
+      "exp": 1798135927.767085
+     },
+     "edf0ab058cfde5ac99b0dcb3a67eb1abc5af180bf2439e55d93e9f9d38e7e23d": {
+      "kind": "refresh",
+      "client_id": "c_made-up-050-xxxxxxxxxx",
+      "user": "user:65",
+      "grant": "g_made-up-056-xxxxx",
+      "platform": "claude",
+      "exp": 1805825527.767085
+     },
+     "b7a4545771b3b1f3693093be8ac44910755ef2215c2b2b8ff19959d1fc404984": {
+      "kind": "access",
+      "client_id": "c_made-up-058-xxxxxxxxxx",
+      "user": "user:66",
+      "grant": "g_made-up-064-xxxxx",
+      "platform": "chatgpt",
+      "exp": 1798135927.874857
+     },
+     "81c8af5831f901a4c9b235261234f7b7af8d93d54d2bd5095de9510614de53e4": {
+      "kind": "refresh",
+      "client_id": "c_made-up-058-xxxxxxxxxx",
+      "user": "user:66",
+      "grant": "g_made-up-064-xxxxx",
+      "platform": "chatgpt",
+      "exp": 1805825527.874857
+     }
+    },
+    "creators": {
+     "4001": "60",
+     "4002": "61",
+     "4003": "62",
+     "4004": "63",
+     "4005": "64"
+    },
+    "grants": {
+     "g_made-up-009-xxxxx": {
+      "user": "60",
+      "client_id": "c_made-up-003-xxxxxxxxxx",
+      "platform": "claude",
+      "bots": [
+       "4001"
+      ],
+      "app": "telegram"
+     },
+     "g_made-up-018-xxxxx": {
+      "user": "61",
+      "client_id": "c_made-up-012-xxxxxxxxxx",
+      "platform": "claude",
+      "bots": [
+       "4002"
+      ],
+      "app": "telegram"
+     },
+     "g_made-up-027-xxxxx": {
+      "user": "62",
+      "client_id": "c_made-up-021-xxxxxxxxxx",
+      "platform": "chatgpt",
+      "bots": [
+       "4003"
+      ],
+      "app": "telegram"
+     },
+     "g_made-up-036-xxxxx": {
+      "user": "63",
+      "client_id": "c_made-up-030-xxxxxxxxxx",
+      "platform": "grokbot",
+      "bots": [
+       "4004"
+      ],
+      "app": "telegram"
+     },
+     "g_made-up-045-xxxxx": {
+      "user": "64",
+      "client_id": "c_made-up-039-xxxxxxxxxx",
+      "platform": "muse",
+      "bots": [
+       "4005"
+      ],
+      "app": "telegram"
+     },
+     "g_made-up-056-xxxxx": {
+      "user": "user:65",
+      "client_id": "c_made-up-050-xxxxxxxxxx",
+      "platform": "claude",
+      "bots": [
+       "wa777"
+      ],
+      "app": "whatsapp"
+     },
+     "g_made-up-064-xxxxx": {
+      "user": "user:66",
+      "client_id": "c_made-up-058-xxxxxxxxxx",
+      "platform": "chatgpt",
+      "bots": [
+       "wa778"
+      ],
+      "app": "whatsapp"
+     }
+    },
+    "owners": [
+     "60",
+     "61",
+     "62",
+     "63",
+     "64"
+    ],
+    "agents": {
+     "4001": "Claude",
+     "4002": "Claude",
+     "4003": "ChatGPT",
+     "4004": "Grok Bot",
+     "4005": "Muse",
+     "wa777": "Claude",
+     "wa778": "ChatGPT"
+    }
+   },
+   "tenants.json": {
+    "4001": {
+     "added": 1798049527
+    },
+    "4002": {
+     "added": 1798049527
+    },
+    "4003": {
+     "added": 1798049527
+    },
+    "4004": {
+     "added": 1798049527
+    },
+    "4005": {
+     "added": 1798049527
+    },
+    "wa777": {
+     "added": 1798049527
+    },
+    "wa778": {
+     "added": 1798049527
+    }
+   },
+   "wa_agents.json": {
+    "777": "wa777",
+    "778": "wa778"
+   }
+  }
+ }
+}
