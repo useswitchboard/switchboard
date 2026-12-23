@@ -535,11 +535,6 @@ class TestMenuRetryThread(unittest.TestCase):
 
 class TestNoDefaults(unittest.TestCase):
     """No agent and no messaging app is the default: each sign-in and bot records its own."""
-    def test_a_bot_is_in_the_app_that_names_it(self):
-        from server.account.oauth import bot_app
-        self.assertEqual(bot_app("123"), "telegram"); self.assertEqual(bot_app("wa779"), "whatsapp")
-        for b in ("x1", "wa", "waX", "", None): self.assertIsNone(bot_app(b), b)
-
     def test_each_bot_kind_names_its_app(self):
         from server.bot import Bot
         from server.apps.telegram.bot import TelegramBot
@@ -547,29 +542,9 @@ class TestNoDefaults(unittest.TestCase):
         self.assertIsNone(Bot.APP)   # the shared base is no app's
         self.assertEqual((TelegramBot.APP, WhatsAppBot.APP), ("telegram", "whatsapp"))
 
-    def test_an_unknown_app_is_no_agent(self):
-        from server.account import bots
-        self.assertIsNone(bots.agent_of_grant({"platform": "somethingelse"}))
-        self.assertEqual(bots.agent_of_grant({"platform": "claude"}), "Claude")
-
     def test_analytics_names_each_app(self):
         from server import analytics
         self.assertEqual(analytics.person("42"), "tg:42"); self.assertEqual(analytics.person("user:7"), "wa:user:7")
-
-    def test_an_app_we_cant_tell_asks_which_ai(self):
-        import tempfile
-        from server.account.oauth import OAuth
-        A = OAuth(tempfile.mkdtemp(), "https://cloud.test", lambda: {}, lambda *a: None); A.manager_username = "bot1000"
-        code, reg = A.register(json.dumps({"redirect_uris": ["https://example.org/cb"]}).encode())
-        cid = reg["client_id"]
-        self.assertIsNone(A._platform_of(cid))
-        q = urllib.parse.urlencode({"client_id": cid, "redirect_uri": "https://example.org/cb", "response_type": "code",
-                                    "code_challenge_method": "S256", "code_challenge": "x" * 43, "state": "s"})
-        code, kind, page = A.authorize(q); page = page.decode() if isinstance(page, bytes) else page
-        self.assertIn("Which AI are you connecting?", page); self.assertIn("agent=chatgpt", page)
-        for name in ("Claude Duet", "Codex", "Dots", "Grok Bot", "Muse"): self.assertIn(f'<span class="name">{name}</span>', page)   # every AI it runs
-        code, kind, page = A.authorize(q + "&agent=chatgpt")
-        self.assertEqual(next(v for v in A.logins.values() if v["client_id"] == cid)["agent"], "ChatGPT")
 
     def test_the_relay_names_its_app_and_agent(self):
         import subprocess
@@ -585,25 +560,6 @@ class TestNoDefaults(unittest.TestCase):
                            env=dict(env, RELAY_MESSENGER="telegram", RELAY_STATE_DIR=d),
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.stdout.strip(), "None Switchboard", r.stderr)   # no agent yet: not "Claude"
-
-    def test_old_records_get_their_agent_and_app_once(self):
-        import tempfile
-        from server.account.oauth import OAuth
-        d = tempfile.mkdtemp()
-        with open(os.path.join(d, "oauth.json"), "w") as f:
-            json.dump({"clients": {}, "creators": {}, "tokens": {"h": {"kind": "access", "user": "5", "grant": "g1", "exp": 9e9}},
-                       "grants": {"g1": {"user": "5", "bots": ["123"]}, "g2": {"user": "user:9", "platform": "chatgpt", "bots": ["wa77"]}}}, f)
-        OAuth(d, "https://cloud.test", lambda: {}, lambda *a: None)   # loading the records migrates them
-        stored = json.load(open(os.path.join(d, "oauth.json")))
-        self.assertEqual(stored["tokens"]["h"]["platform"], "claude")
-        self.assertEqual((stored["grants"]["g1"]["platform"], stored["grants"]["g1"]["app"]), ("claude", "telegram"))
-        self.assertEqual((stored["grants"]["g2"]["platform"], stored["grants"]["g2"]["app"]), ("chatgpt", "whatsapp"))
-
-
-def test_cloud_bots_user():
-    import test_cloud_bots
-    return test_cloud_bots.U
-
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--update"]:

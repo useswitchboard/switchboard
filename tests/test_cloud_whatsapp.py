@@ -1,97 +1,15 @@
 """Switchboard Cloud on WhatsApp, offline, against the fake Agent Platform API (tests/fake_whatsapp.py): a user pastes
 their agent's key, says hi, signs Claude in with a code sent to the agent, and talks to it; then a rotated key, a
 second agent, and a restart that opens the sealed keys again."""
-import base64, hashlib, json, os, re, secrets, shutil, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+import base64, json, os, tempfile, threading, time, unittest, urllib.error, urllib.request
 from http.server import ThreadingHTTPServer
 
+import setups, signin
 from fake_whatsapp import FakeWhatsApp
-from inside import CB, MGR, FakeDB, FakeTG, _mcp, _post, load_app
+from inside import MGR, FakeDB, FakeTG, _mcp, _post, load_app, wait
 
 
-def wait(cond, timeout=15, step=0.05):
-    end = time.time() + timeout
-    while time.time() < end:
-        v = cond()
-        if v: return v
-        time.sleep(step)
-    return cond()
-
-
-class TestCloudWhatsApp(unittest.TestCase):
-    def setUp(self):
-        self.saved = dict(os.environ)
-        self.tg, self.wa, self.dir = FakeTG(), FakeWhatsApp(hold=0.5, rate_limits=False), tempfile.mkdtemp()
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "WHATSAPP_"))}
-        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=self.dir,
-                   CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
-                   WHATSAPP_API_BASE=self.wa.base, CLOUD_KEY_SECRET="test-secret-" + "x" * 32, CLOUD_WA_CONFLICT_RETRY="1", RELAY_TIME_SCALE="0.05",
-                   CLOUD_PLUGINS="fake_plugin")   # every WhatsApp test runs with a plugin on: it must change nothing
-        import fake_plugin
-        for x in (fake_plugin.INBOUND, fake_plugin.OUTBOUND, fake_plugin.EVENTS): x.clear()
-        os.environ.clear(); os.environ.update(env)
-        self.app = load_app("cloud_app_whatsapp")
-        os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)
-        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
-
-    def tearDown(self):
-        for t in list(self.app.BOTS.values()): t.stop()
-        self.srv.shutdown(); self.wa.shutdown(); self.tg.shutdown()
-        os.environ.clear(); os.environ.update(self.saved)
-        shutil.rmtree(self.dir, ignore_errors=True)
-
-    # ------------------------------------------------------------ helpers
-    def paste(self, key):
-        code, _, body = _post(f"{self.base}/whatsapp/key", json.dumps({"key": key}).encode(), {"Content-Type": "application/json"})
-        return code, json.loads(body)
-
-    def status(self, page):
-        return json.loads(urllib.request.urlopen(f"{self.base}/whatsapp/poll?page={page}").read())["status"]
-
-    def texts(self, key):
-        return [m["text"]["body"] for m in self.wa.sent(key) if m.get("type") == "text"]
-
-    def said(self, key, part):
-        return wait(lambda: any(part in t for t in self.texts(key)))
-
-    def open_sign_in(self, **extra):
-        _, _, reg = _post(f"{self.base}/register", json.dumps({"redirect_uris": [CB]}).encode(), {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]
-        v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": CB, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s", **extra})
-        page = urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        return cid, v, nonce, pg, page
-
-    def sign_in(self, key, cb=CB, app_name="Claude at claude.ai", agent="Claude"):
-        """The connector's OAuth flow, approved by sending the page's code to the agent."""
-        _, _, reg = _post(f"{self.base}/register", json.dumps({"redirect_uris": [cb]}).encode(), {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]
-        v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": cb, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s"})
-        page = urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
-        code = re.search(r"Send it <b>(\d{4} \d{4})</b> in WhatsApp", page).group(1)
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        self.wa.say(key, code)
-        self.assertTrue(self.said(key, "This code connects " + app_name))   # names the app first, then waits
-        time.sleep(0.3); self.wa.say(key, "yes")
-        poll = lambda: json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())
-        self.assertTrue(self.said(key, f"✅ {agent} is connected to this agent"))
-        res = poll(); self.assertEqual(res["status"], "approved")
-        auth_code = urllib.parse.parse_qs(urllib.parse.urlsplit(res["go"]).query)["code"][0]
-        _, _, tok = _post(f"{self.base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": auth_code,
-                          "client_id": cid, "redirect_uri": cb, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        return json.loads(tok)["access_token"]
-
-    def tool(self, token, name, **args):
-        if name == "next_events": args.setdefault("mcp_tool_timeout", "2400000")   # what the router reports on CHECK_TIMEOUT
-        r = _mcp(self.base, token, "tools/call", {"name": name, "arguments": args})
-        return "".join(c.get("text", "") for c in r["result"]["content"])
-
-    # ------------------------------------------------------------ the test
+class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
     def test_onboarding_sign_in_rotation_and_a_second_agent(self):
         app, wa = self.app, self.wa
         page = urllib.request.urlopen(f"{self.base}/whatsapp").read().decode()
@@ -123,8 +41,8 @@ class TestCloudWhatsApp(unittest.TestCase):
         n = len(self.texts(key)); wa.say(key, "1234 5678"); time.sleep(1)
         self.assertFalse(any("connected to this agent" in x for x in self.texts(key)[n:]))
         token = self.sign_in(key)
-        self.assertEqual(app.AUTH.check(f"Bearer {token}")[1], "wa777")
-        self.assertEqual(app.AUTH.agent_of("wa777"), "Claude")
+        self.assertEqual(signin.holder_of(app, token)[1], "wa777")
+        self.assertEqual(signin.agent_of(app, "wa777"), "Claude")
 
         # 3. the session sets up: "ready" in the chat; a message reaches it in an ANSWER block; replies are WhatsApp-formatted
         out = self.tool(token, "router_setup", session_id="session_router")
@@ -164,12 +82,6 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.assertEqual(load_keys(t.dir), [])
 
 
-    def connect(self, key):
-        code, j = self.paste(key)
-        time.sleep(0.3); self.wa.say(key, "hi")
-        self.assertEqual(wait(lambda: self.status(j["page"]) if self.status(j["page"]) != "waiting" else None), "connected")
-        return j["page"]
-
     def test_dot_gets_events_for_a_whatsapp_agent(self):
         """MCP events aren't Telegram's: Dots subscribes to a WhatsApp agent's messages, and a message is an event."""
         app, wa = self.app, self.wa
@@ -178,7 +90,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         time.sleep(0.3); wa.say(key, "hi")
         self.assertEqual(wait(lambda: self.status(page) if self.status(page) != "waiting" else None), "connected")
         t = app.BOTS["wa778"]
-        token = self.sign_in(key, cb="https://chatgpt.com/connector/oauth/WaDot1", app_name="ChatGPT", agent="ChatGPT")
+        token = self.sign_in(key, "chatgpt")
         def rpc(method, params, ua="openai-mcp/1.0.0"):   # Dots' MCP client
             code, _, body = _post(f"{self.base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
                                   {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": ua})
@@ -236,7 +148,7 @@ class TestCloudWhatsApp(unittest.TestCase):
         self.assertFalse(os.path.exists(t.dir))
         self.assertEqual(app._wa_agents(), {})
         self.assertNotIn("wa777", app._registry())
-        self.assertIsNone(app.AUTH.agent_of("wa777"))
+        self.assertIsNone(signin.agent_of(app, "wa777"))
 
     def test_a_key_accepted_again_is_kept(self):
         """WhatsApp rejects a key once, then takes it again after a restart: it is no longer dropped after the grace period."""
@@ -255,35 +167,29 @@ class TestCloudWhatsApp(unittest.TestCase):
 
     def test_muse_signs_in_with_telegram_only(self):
         """Muse is built into WhatsApp, so its sign-in page offers Telegram alone, with no WhatsApp code."""
-        page = self.open_sign_in(resource="https://cloud.test/muse")[4]
+        page = signin.open_page(self.base, resource="https://cloud.test/muse")["html"]
         self.assertIn("Log in with Telegram", page); self.assertNotIn('id="wa-pick"', page)
 
     def test_pick_whatsapp_on_the_sign_in_page(self):
         """No agent connected yet: the sign-in page takes the key, the agent's "hi" connects it, and the sign-in is done."""
         app, wa = self.app, self.wa
-        cid, v, nonce, pg, page = self.open_sign_in()
+        lg = signin.open_page(self.base); page = lg["html"]
         self.assertIn("Telegram", page); self.assertIn('id="wa-pick"', page)
         # Telegram's view has its own "Open Telegram again" button: the hint adds Telegram Web only, no second app link
         self.assertIn('rel="noopener">Try Telegram Web</a></p>', page); self.assertNotIn("data-tg-app", page)
         key = wa.agent(901, name="Ann")
-        code, _, body = _post(f"{self.base}/whatsapp/key", json.dumps({"key": key, "login": {"nonce": nonce, "page": pg}}).encode(),
-                              {"Content-Type": "application/json"})
-        self.assertEqual((code, json.loads(body)["status"]), (200, "waiting"))
+        self.assertEqual(signin.with_key(self.base, lg, key), "waiting")
         time.sleep(0.3); wa.say(key, "hi")
-        poll = lambda: json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())
-        res = wait(lambda: (lambda r: r if r["status"] == "approved" else None)(poll()))
-        self.assertTrue(res and res["go"].startswith(CB))
+        signin.approved(self.base, lg)
         t = wait(lambda: app.BOTS.get("wa901"))
-        self.assertEqual((t.agent, app.AUTH.agent_of("wa901")), ("Claude", "Claude"))
+        self.assertEqual((t.agent, signin.agent_of(app, "wa901")), ("Claude", "Claude"))
         self.assertTrue(self.said(key, "Connecting Claude to me"))   # its first reply already knows the agent
         self.assertFalse(any("/setup.md" in x for x in self.texts(key)))
 
         # the same key on a later sign-in (say, reconnecting Claude): approved at once, no "hi" needed
-        cid, v, nonce, pg, _ = self.open_sign_in()
-        code, _, body = _post(f"{self.base}/whatsapp/key", json.dumps({"key": key, "login": {"nonce": nonce, "page": pg}}).encode(),
-                              {"Content-Type": "application/json"})
-        self.assertEqual(json.loads(body)["status"], "connected")
-        self.assertEqual(json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())["status"], "approved")
+        lg = signin.open_page(self.base)
+        self.assertEqual(signin.with_key(self.base, lg, key), "connected")
+        self.assertEqual(signin.poll(self.base, lg)["status"], "approved")
 
 
 if __name__ == "__main__":
@@ -319,17 +225,12 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
 
         # the first server: connect the agent from the sign-in page, and set the router up
         app1, base = boot("cloud_app_wa_restart_1")
-        T = TestCloudWhatsApp(); T.base, T.wa, T.app = base, wa, app1
-        cid, v, nonce, pg, _ = T.open_sign_in()
+        T = setups.WhatsApp(); T.base, T.wa, T.app = base, wa, app1
+        lg = signin.open_page(base)
         key = wa.agent(555, name="Ann")
-        _post(f"{base}/whatsapp/key", json.dumps({"key": key, "login": {"nonce": nonce, "page": pg}}).encode(), {"Content-Type": "application/json"})
+        signin.with_key(base, lg, key)
         time.sleep(0.3); wa.say(key, "hi")
-        res = wait(lambda: (lambda r: r if r["status"] == "approved" else None)(
-            json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())))
-        auth_code = urllib.parse.parse_qs(urllib.parse.urlsplit(res["go"]).query)["code"][0]
-        _, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": auth_code,
-                          "client_id": cid, "redirect_uri": CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        token = json.loads(tok)["access_token"]
+        token = signin.finish(base, lg)["access"]
         t1 = wait(lambda: app1.BOTS.get("wa555"))
         T.tool(token, "router_setup", session_id="session_router")
         self.assertTrue(wait(lambda: t1.owner()))
@@ -343,7 +244,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
         t2 = wait(lambda: app2.BOTS.get("wa555"))
         self.assertTrue(t2, "the WhatsApp tenant came back")
         self.assertEqual((t2.keys, t2.agent, t2.owner()), ([key], "Claude", wa.keys[key].user))
-        self.assertEqual(app2.AUTH.check(f"Bearer {token}")[1], "wa555")   # the connector's sign-in still works
+        self.assertEqual(signin.holder_of(app2, token)[1], "wa555")   # the connector's sign-in still works
         T.base, T.app = base2, app2
         wa.say(key, "are you still there?")
         self.assertIn("are you still there?", T.tool(token, "next_events", wait_s=10))
@@ -353,7 +254,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
     def test_chatgpt_renews_its_events_under_the_bots_old_name(self):
         """An agent goes by its id until a restart, then by the person's WhatsApp name, which they can change. ChatGPT renews
         its subscription with the name it first got: refused, the bot would go quiet when the subscription ends."""
-        wa, posts, T = self.wa, [], TestCloudWhatsApp()
+        wa, posts, T = self.wa, [], setups.WhatsApp()
 
         def boot(name):
             app, base = self.boot(name); T.base, T.wa, T.app = base, wa, app
@@ -366,7 +267,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
         def agent(id, user, name):
             key = wa.agent(id, user=user, name=name); page = T.paste(key)[1]["page"]
             time.sleep(0.3); wa.say(key, "hi"); self.assertEqual(wait(lambda: T.status(page) != "waiting" and T.status(page)), "connected")
-            return key, T.sign_in(key, cb="https://chatgpt.com/connector/oauth/Wa1", app_name="ChatGPT", agent="ChatGPT")
+            return key, T.sign_in(key, "chatgpt")
 
         def subscribe(token, bot, path="ann"):
             return _mcp(T.base, token, "events/subscribe", {"name": "bot.inbox", "arguments": {"bot": bot}, "cursor": None, "delivery": {
@@ -395,7 +296,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
 
         # only for a bot of this sign-in, by id too, and even for the person whose subscription it is
         self.assertIn("of yours", subscribe(bob, "wa556")["error"]["message"])
-        grant = next(g for g in app.AUTH._load()["grants"].values() if "wa556" in g["bots"])
+        grant = signin.grant_of(app, ann)
         with self.assertRaises(Exception) as e: app.EVENTS.subscribe(dict(grant, id="g_other", bots=[]), {
             "name": "bot.inbox", "arguments": {"bot": "wa556"}, "delivery": {"mode": "webhook", "url": "https://8.8.8.8/ann", "secret": "whsec_" + "A" * 44}})
         self.assertIn("of yours", str(e.exception))

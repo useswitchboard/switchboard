@@ -23,13 +23,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from fake_telegram import reply_text
 from fake_whatsapp import FakeWhatsApp
-from inside import CB, GROK_CB, MGR, FakeTG, http
+from inside import MGR, FakeTG, http
+from signin import CALLBACKS, PUBLIC
+import signin
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PUBLIC = "https://cloud.test"
 SECRET = "made-up-key-secret-for-tests-only"   # CLOUD_KEY_SECRET: seals the made-up saved state
-CALLBACKS = {"claude": CB, "chatgpt": "https://chatgpt.com/connector/oauth/made-up", "grokbot": GROK_CB,
-             "muse": "https://muse.example/oauth/callback"}
 CODEX = "openai-mcp/1.0.0 (Codex)"   # the MCP client of a ChatGPT Work chat
 
 CHILD = r'''
@@ -188,51 +187,13 @@ class World:
         return [reply_text(p) or p.get("text", "") for b, m, p in list(self.tg.calls)
                 if b == str(bot) and m.startswith("send") and m != "sendChatAction" and p.get("chat_id") == str(chat) and m != "sendMessageDraft"]
 
-    # ------------------------------------------------------------ an app signs in
-    def register(self, platform):
-        return json.loads(http(self.up.base + "/register", {"redirect_uris": [CALLBACKS[platform]], "client_name": platform})[2])["client_id"]
-
-    def open_sign_in(self, platform, client, **query):
-        """The app sends the person to the sign-in page. What comes with it is what the app or the page then needs."""
-        v = secrets.token_urlsafe(40)
-        q = {"response_type": "code", "client_id": client, "redirect_uri": CALLBACKS[platform], "code_challenge_method": "S256", "state": "made-up",
-             "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode(),
-             **({"resource": PUBLIC + "/muse"} if platform == "muse" else {}), **query}
-        code, head, body = http(self.up.base + "/authorize?" + urllib.parse.urlencode(q)); page = body.decode()
-        got = {"platform": platform, "client": client, "verifier": v, "answer": (code, head, page)}
-        if "start=login_" in page:
-            wa = re.search(r"Send it <b>(\d{4} \d{4})</b> in WhatsApp", page)
-            got.update(nonce=page.split("start=login_")[1].split('"')[0], page=page.split("p=")[1].split('"')[1], code=wa and wa.group(1))
-        return got
-
-    def poll(self, lg):
-        return json.loads(http(self.up.base + f"/authorize/poll?nonce={lg['nonce']}&page={lg['page']}")[2])
-
-    def token(self, **form):
-        """POST /token -> (status, answer)."""
-        code, _, body = http(self.up.base + "/token", urllib.parse.urlencode(form).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        return code, json.loads(body)
-
-    def approved(self, lg):
-        """What the page hears once the sign-in is approved, and the code in it."""
-        said = {}
-        until(lambda: said.update(self.poll(lg)) or "go" in said, "the sign-in's approval")
-        return said, urllib.parse.parse_qs(urllib.parse.urlsplit(said["go"]).query)["code"][0]
-
-    def finish_sign_in(self, lg):
-        """The page returns to the app, which trades the code for its tokens."""
-        _, code = self.approved(lg)
-        st, t = self.token(grant_type="authorization_code", code=code, client_id=lg["client"], redirect_uri=CALLBACKS[lg["platform"]],
-                           code_verifier=lg["verifier"])
-        if st != 200: raise AssertionError(f"/token answered {st} {t}")
-        return {"platform": lg["platform"], "client": lg["client"], "access": t["access_token"], "refresh": t["refresh_token"]}
-
+    # ------------------------------------------------------------ an app signs in (signin.py has the steps)
     def sign_in(self, platform, user, bot):
         """A sign-in on Telegram: the person opens the manager bot from the page and creates the bot there."""
-        lg = self.open_sign_in(platform, self.register(platform))
+        lg = signin.open_page(self.up.base, platform, signin.register(self.up.base, platform, platform))
         self.say(1000, user, f"/start login_{lg['nonce']}")
         self.update(1000, managed_bot={"user": {"id": user, "first_name": "Ann"}, "bot": {"id": bot, "username": f"bot{bot}"}})
-        me = dict(self.finish_sign_in(lg), user=user, bot=str(bot))
+        me = dict(signin.finish(self.up.base, lg), user=user, bot=str(bot))
         until(lambda: f'"@bot{bot}"' in self.bots(me), f"bot {bot} to start")   # Telegram has said its name
         return me
 
@@ -241,10 +202,10 @@ class World:
         page = json.loads(http(self.up.base + "/whatsapp/key", {"key": key})[2])["page"]
         self.write(key, "hi")
         until(lambda: json.loads(http(self.up.base + f"/whatsapp/poll?page={page}")[2])["status"] == "connected", "the WhatsApp agent")
-        lg = self.open_sign_in(platform, self.register(platform))
+        lg = signin.open_page(self.up.base, platform, signin.register(self.up.base, platform, platform))
         self.write(key, lg["code"]); until(lambda: any("This code connects" in t for t in self.wrote(key)), "the question about the code")
         self.write(key, "yes")
-        return dict(self.finish_sign_in(lg), key=key, bot="wa" + self.wa.keys[key].id)
+        return dict(signin.finish(self.up.base, lg), key=key, bot="wa" + self.wa.keys[key].id)
 
     # ------------------------------------------------------------ WhatsApp
     def write(self, key, text): self.wa.say(key, text, ts=self.up.now() + 1)   # whole seconds: never before the key was pasted
@@ -252,12 +213,6 @@ class World:
     def wrote(self, key): return [m["text"]["body"] for m in self.wa.sent(key) if m.get("type") == "text"]
 
     # ------------------------------------------------------------ the agent
-    def refresh(self, me):
-        """The app trades its refresh token, as it does every day. Returns the status and the answer."""
-        st, t = self.token(grant_type="refresh_token", refresh_token=me["refresh"], client_id=me["client"])
-        if st == 200: me.update(access=t["access_token"], refresh=t["refresh_token"])
-        return st, t
-
     def mcp(self, token, method, **params):
         """One MCP request -> its JSON-RPC message."""
         code, _, body = http(self.up.base + "/mcp", {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},

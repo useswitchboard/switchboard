@@ -16,6 +16,7 @@ After one, the file can be made again, so the next update is tested from there:
     python3 tests/test_saved_state.py --make <the live commit>"""
 import base64, hashlib, hmac, json, os, re, subprocess, sys, tempfile, time, unittest, zlib
 
+import signin
 from outside import ROOT, SECRET, World, as_json, http, lines, until
 
 FILE = os.path.join(ROOT, "tests", "data", "made-up-saved-state.json")
@@ -130,7 +131,7 @@ def check(w, who, answer="7!"):
         got = talk(w, name, me, "what number?", answer)
         if name != "muse" and last not in got: raise AssertionError(f"{name}: what was said before is gone: {got}")   # Muse has its own memory
         if told(w, me)[n:] != replies: raise AssertionError(f"{name}'s owner was told something else too: {told(w, me)[n:]}")
-        st, t = w.refresh(me)
+        st, t = signin.refresh(w.up.base, me)
         if st != 200 or w.bots(me) != me["bots"]: raise AssertionError(f"{name}: the sign-in's refresh answered {st} {t}")
     w.say(4001, 99, "let me in", name="Eve")   # not the owner: no answer, and the agent never hears of it
     w.say(4001, 67, "hello all", name="Bob", chat=GROUP, title=TEAM)

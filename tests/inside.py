@@ -9,8 +9,6 @@ from fake_telegram import is_reply
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MGR = "1000:manager-token"
-CB = "https://claude.ai/api/mcp/auth_callback"
-GROK_CB = "https://www.cursor.com/agents/mcp/oauth/callback"   # Grok Bot's connector registers Cursor's callback
 
 
 # ---------------------------------------------------------------- the fakes
@@ -158,9 +156,9 @@ _OPEN = urllib.request.build_opener(_Stay, urllib.request.ProxyHandler({}))
 
 
 # ---------------------------------------------------------------- waiting
-def wait_for(cond, what="it"):
-    """What cond returns once it's true, within 10 s."""
-    for _ in range(100):
+def wait_for(cond, what="it", timeout=10):
+    """What cond returns once it's true."""
+    for _ in range(timeout * 10):
         got = cond()
         if got: return got
         time.sleep(0.1)
@@ -168,3 +166,13 @@ def wait_for(cond, what="it"):
 
 
 _until = wait_for
+
+
+def wait(cond, timeout=15, step=0.05):
+    """What cond returns once it's true, or false when the time is up: for the test to assert."""
+    end = time.time() + timeout
+    while time.time() < end:
+        v = cond()
+        if v: return v
+        time.sleep(step)
+    return cond()

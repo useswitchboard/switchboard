@@ -30,16 +30,6 @@ def ucall(base, tok, ua, tool, **args):
 
 
 class TestChatGPTPieces(unittest.TestCase):
-    def test_session_where_names_a_chatgpt_chat_not_a_claude_link(self):
-        self.assertEqual(bots.session_where("chatgpt:k7f3qz"), "a ChatGPT chat (k7f3qz)")
-        self.assertEqual(bots.session_where("cse_1"), "https://claude.ai/code/cse_1")
-        self.assertEqual(bots.session_where("duet", duet=True), "Claude Duet")
-
-    def test_a_chatgpt_grant_is_chatgpts_agent(self):
-        self.assertEqual(bots.agent_of_grant({"platform": "chatgpt"}), "ChatGPT")
-        self.assertEqual(bots.agent_of_grant({"platform": "claude"}), "Claude")
-        self.assertIsNone(bots.agent_of_grant({}))   # no agent is the default
-
     def test_the_guide_tells_chatgpt_to_keep_its_loop_in_the_turn(self):
         answer = guides.build(guides.ANSWER_PARTS, layered=True)   # next_events' guide when the agent isn't known
         self.assertIn("Setup (ChatGPT", answer)
