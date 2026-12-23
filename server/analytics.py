@@ -11,13 +11,24 @@ What is sent, and only this:
                        as a fixed key such as "bot_created", plus the agent platform when the step names one.
 * sb_owner_new         someone created their first bot ever through the manager bot (server/account/oauth.py keeps
                        everyone who ever did in oauth.json "owners", so deleting a bot doesn't make them new again).
-                       The bot_id. PostHog alerts on it.
-* sb_bot_added         someone who already created a bot created another: the bot_id, and how many bots they now
-                       created (bots). Counted, not alerted. Exactly one of the two per bot created; picking or
-                       confirming an existing bot sends neither. Test accounts are filtered out in PostHog.
+                       The bot_id, and the agent platform the bot is for, when a sign-in or an agent's request was
+                       waiting for it (someone who came to the manager bot by themselves has none yet). PostHog
+                       alerts on it.
+* sb_bot_added         someone who already created a bot created another: the bot_id, the platform as above, and how
+                       many bots they now created (bots). Counted, not alerted. Exactly one of the two per bot
+                       created; picking or confirming an existing bot sends neither. Test accounts are filtered out
+                       in PostHog.
+* first_platform       on the person, set once and never changed: the first agent platform they created a bot for or
+                       connected ($set_once on sb_owner_new, sb_bot_added and the "agent_connected" step). Every later
+                       event of theirs can then be compared by the agent that brought them.
 * sb_bot_onboarded     a new bot started.
-* sb_message           a message reached a bot: delivered to the agent, or skipped (a group message that didn't
-                       address the bot). Chat type, whether the sender is the bot's owner, the agent platform.
+* sb_message           a message reached a bot: delivered to the agent, or skipped (a group message that never got to
+                       the agent). Chat type, whether the sender is the bot's owner, the agent platform. A skipped
+                       one says why (reason): "not_addressed" (group talk that didn't mention the bot: nothing
+                       wrong), "member_not_allowed" or "bot_not_allowed" (it addressed the bot, and the owner's
+                       settings keep that sender out), "rate_limited" (a member over their hourly limit) or
+                       "bot_loop_guard" (too many bot-to-bot messages in a row). All but the first are messages
+                       someone meant for the bot.
 * sb_ready_notice      whether the bot could tell its creator "I'm ready" (they may never have started it).
 * sb_signin           a step of one sign-in (server/account/oauth.py _track): opened, page_asking(_again),
                        at_manager_bot, approved, code_handed, code_traded, code_refused (a fixed reason), expired (how far
@@ -191,14 +202,18 @@ def onboard_step(uid, what, bot=None):
     props = {"step": key, **extra}
     if plat: props["platform"] = plat
     if bot: props["bot_id"] = str(bot)
+    if plat and key == "agent_connected": props["$set_once"] = {"first_platform": plat}
     capture("sb_onboard_step", person(uid), props)
 
 
-def bot_created(uid, bot, first, bots):
+def bot_created(uid, bot, first, bots, platform=None):
     """A bot created through the manager bot: sb_owner_new if it's their first ever, else sb_bot_added with how many
-    they created."""
-    if first: capture("sb_owner_new", person(uid), {"bot_id": str(bot)})
-    else: capture("sb_bot_added", person(uid), {"bot_id": str(bot), "bots": bots})
+    they created. platform: the agent it is for, when known (OAuth.waiting_platform); it is also kept on the person
+    as first_platform, set once."""
+    p = {"bot_id": str(bot)}
+    if platform: p.update({"platform": platform, "$set_once": {"first_platform": platform}})
+    if first: capture("sb_owner_new", person(uid), p)
+    else: capture("sb_bot_added", person(uid), dict(p, bots=bots))
 
 
 def signin_picker(client_id, client, step, platform=None):

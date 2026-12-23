@@ -121,10 +121,13 @@ class TestCloudChatGPT(unittest.TestCase):
         original = {x["name"]: x["annotations"] for x in app.BOTS["3001"].tools("claude", "claude")}
         changed = {"send", "progress", "router_setup"}
         self.assertTrue(changed <= names)
+        self.assertNotIn("batch", str([x["inputSchema"] for x in app.BOTS["3001"].tools("claude", "claude")]))   # ChatGPT's only
         for name in changed:
             self.assertIs(original[name]["destructiveHint"], False)
         for tool in listed:
             name = tool["name"]
+            self.assertEqual("batch" in tool["inputSchema"]["properties"],
+                             name in ("send", "progress", "claim", "skip", "next_events"), name)
             expected = dict(original[name])
             if name in changed:
                 expected["destructiveHint"] = True
@@ -151,8 +154,9 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertIn("\nAPP telegram: ", out)   # then the bot's app
         self.assertEqual(head, "RUNNING @bot3001")
         # a Codex chat subscribes to the bot's messages, with the prompt that fetches them: no loop holds its turn
-        self.assertTrue(listen.startswith("LISTEN: this connector has an event, bot.message."), listen)
-        self.assertIn('prompt: "Call next_events with {\\"bot\\": \\"@bot3001\\"}', listen)
+        self.assertTrue(listen.startswith("LISTEN: this connector has an event, bot.inbox."), listen)
+        self.assertIn('prompt: "New messages to @bot3001 arrived. If the event has an answer field', listen)
+        self.assertIn("older bot.message event", listen)   # a connector whose event list is older than bot.inbox
         t = app.BOTS["3001"]
         self.assertEqual(t.R.router.config_().get("session_id"), "chatgpt:k7f3qz")
         self.assertEqual(t.router_state("chatgpt:k7f3qz"), ("this", "a ChatGPT chat (k7f3qz)"))
@@ -259,7 +263,7 @@ class TestCloudChatGPT(unittest.TestCase):
         app.EVENTS.post = poster
         init = _mcp(base, tok, "initialize", {"protocolVersion": "2025-03-26"})["result"]
         self.assertIn("events", init["capabilities"])
-        self.assertEqual([e["name"] for e in _mcp(base, tok, "events/list")["result"]["events"]], ["bot.message"])
+        self.assertEqual([e["name"] for e in _mcp(base, tok, "events/list")["result"]["events"]], ["bot.inbox", "bot.message"])
         sec = "whsec_" + base64.b64encode(os.urandom(32)).decode()
         sub = {"name": "bot.message", "arguments": {"bot": "@bot3001"},
                "delivery": {"mode": "webhook", "url": "https://8.8.8.8/hook", "secret": sec}, "cursor": None}
@@ -274,8 +278,11 @@ class TestCloudChatGPT(unittest.TestCase):
         bad = _mcp(base, tok, "events/subscribe", dict(sub, delivery=dict(sub["delivery"], url="https://8.8.4.4/hook")))
         self.assertEqual((bad["error"]["code"], bad["error"]["data"]["reason"]), (-32015, "challenge_failed"))
         echo["ok"] = True
+        t0 = time.time()
         dm(2, "event me FIG-9")
         wait_for(lambda: any(x[5].get("name") == "bot.message" for x in posts), "the event")
+        self.assertLess(time.time() - t0, 0.9)   # sent as the message arrives: no batching wait, not even the 1 s tick
+        dm(3, "and the FIG-10 one")   # before Dots wakes: it joins the held batch, with no event of its own
         url, secret, sid, msg_id, body, ev = [x for x in posts if x[5].get("name") == "bot.message"][0]
         self.assertEqual((url, sid, msg_id, ev["data"]["bot"]), ("https://8.8.8.8/hook", r["id"], ev["eventId"], "@bot3001"))
         self.assertIn("FIG-9", ev["data"]["preview"]); self.assertIsNone(ev["cursor"])
@@ -290,6 +297,8 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])
         out, _ = ucall(base, tok, DOT_UA, "next_events", bot="@bot3001")
         self.assertIn("FIG-9", out); self.assertNotIn("NOT_SUBSCRIBED", out)
+        self.assertIn("FIG-10", out); self.assertEqual(out.count("\nCHAT 52 "), 1)
+        self.assertEqual(len([x for x in posts if x[5].get("name") == "bot.message"]), 1)
         t._watchdog_tick(); self.assertEqual(len(missed()), 1)   # fetched: nothing more to say
         # a batch held while Dots was still answering: its send says so, so Dots fetches it before its turn ends
         out, err = ucall(base, tok, DOT_UA, "send", bot="@bot3001", chat="52", text="on it")
@@ -308,14 +317,15 @@ class TestCloudChatGPT(unittest.TestCase):
         class Spy:   # inbox_lock: how old wake_at is each time the held batch is read or written
             def __enter__(s): ages.append(time.time() - t.wake_at); return real.__enter__()
             def __exit__(s, *a): return real.__exit__(*a)
-        with mock.patch.object(t, "_take_batch", lambda: batch.pop() if batch else None), \
+        with mock.patch.object(t, "_take_batch", lambda **k: batch.pop() if batch else None), \
                 mock.patch.object(app.EVENTS, "fire", lambda *a: None):
+            t.linger_due = 0.0   # the reply above asked for one more call: don't leave the batch to it
             t.inbox_lock = Spy()
             try: t.event_tick()
             finally: t.inbox_lock = real
         self.assertLess(ages[-1], 1)   # written: wake_at was already this wake's
         t._watchdog_tick(); self.assertEqual(len(missed()), 1)
-        t._held_answer(take=True)
+        t._take_held()
         self.assertGreater(t.seen(), time.time() - 30)   # the event tick counts as listening (the watchdog stays quiet)
         n = len(posts); time.sleep(2); self.assertEqual(len(posts), n)   # fetched: not sent again
         self.assertEqual(_mcp(base, tok, "events/unsubscribe", {k: sub[k] for k in ("name", "arguments")} |
@@ -353,6 +363,77 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertTrue(_mcp(base, tok, "events/subscribe", other)["result"]["id"].startswith("sub_"))
         self.assertTrue(t.events_on())
         self.assertTrue(json.load(open(app.EVENTS.path))["_revoked"]["3001"])   # kept across restarts
+
+        # ------------------------------------------------ bot.inbox: the event carries the messages
+        B = sys.modules["server.bot"]
+        def use(tool, **a): return ucall(base, tok, CODEX_UA, tool, bot="@bot3001", **a)[0]
+        def inbox(word):
+            """The bot.inbox events that carry word."""
+            return [x[5]["data"] for x in posts if x[5].get("name") == "bot.inbox" and word in x[5]["data"].get("answer", "")]
+        def olds(): return len([1 for x in posts if x[5].get("name") == "bot.message"])
+        def texts(): return [m.get("text") or str(m) for m in tg.by("3001", "sendMessage") + tg.by("3001", "sendRichMessage")]
+        new = dict(other, name="bot.inbox")
+        self.assertTrue(_mcp(base, tok, "events/subscribe", new)["result"]["id"].startswith("sub_"))
+        use("next_events"); n_old = olds()
+        dm(20, "full text LIME-1 " + "x" * 3000)   # longer than bot.message's preview
+        wait_for(lambda: inbox("LIME-1"), "the event with its message")
+        ev = inbox("LIME-1")[0]
+        self.assertIn("x" * 3000, ev["answer"]); self.assertIn("CHAT 52 ", ev["answer"]); self.assertIn(ev["batch"], ev["summary"])
+        self.assertEqual(olds(), n_old)   # subscribed to both: only bot.inbox, or it would answer twice
+        # a call without the batch (an earlier answer, still being written) doesn't count as having seen it
+        self.assertIn("MORE_WAITING", use("send", chat="52", text="late answer"))
+        self.assertIn("LIME-1", t._held_answer())
+        # the first call that names the batch picks it up: no next_events, and the owner hears no "didn't pick up"
+        self.assertEqual(use("progress", chat="52", text="🔍 looking", batch=ev["batch"]), "ok")
+        self.assertEqual(t._held_answer(), "")
+        out = use("send", chat="52", text="the LIME answer", batch=ev["batch"])   # the same event's next call goes through
+        self.assertTrue(out.startswith("sent"), out)
+        self.assertIn('NEXT: once every chat is answered, call next_events with {"bot": "@bot3001", "wait_s": 30}', out)
+        # that call: a quick follow-up comes back in it, with no event
+        n = len(posts); got = []
+        th = threading.Thread(target=lambda: got.append(use("next_events", wait_s=30))); th.start()
+        wait_for(lambda: t.lingering, "the open call"); time.sleep(1.2)
+        t0 = time.time(); dm(21, "follow-up LIME-2"); th.join(10)
+        self.assertIn("LIME-2", got[0]); self.assertLess(time.time() - t0, 2)
+        time.sleep(1.5); self.assertEqual(len(posts), n); self.assertEqual(t.lingering, 0)
+        with mock.patch.object(B, "LINGER_S", 3):   # nothing came: it says to end the turn, and events wake the chat again
+            t0 = time.time(); out = use("next_events", wait_s=30)
+        self.assertTrue(out.startswith("NO ACTIONS\nEnd your turn now"), out); self.assertLess(time.time() - t0, 6)
+        # a follow-up that beats the open call by a moment waits for it, instead of starting a second run
+        use("send", chat="52", text="ok"); n = len(posts); dm(26, "early LIME-7"); time.sleep(1.5)
+        self.assertEqual(len(posts), n); self.assertIn("LIME-7", use("next_events", wait_s=30)); self.assertEqual(len(posts), n)
+        use("send", chat="52", text="ok"); dm(27, "no call LIME-8")   # that call never comes: the event goes out after all
+        wait_for(lambda: inbox("LIME-8"), "the event"); use("skip", chat="52", batch=inbox("LIME-8")[0]["batch"])
+        # "fix it", then "wait, don't" while the chat is waking: the first answer isn't sent, both are answered together
+        dm(28, "fix it LIME-9"); wait_for(lambda: inbox("LIME-9"), "the event"); ev = inbox("LIME-9")[0]; n = len(posts)
+        dm(29, "wait, do not LIME-10"); out = use("send", chat="52", text="STALE", batch=ev["batch"])
+        self.assertTrue(out.startswith("NOT_SENT"), out); self.assertIn("LIME-9", out); self.assertIn("LIME-10", out)
+        self.assertNotIn("NEXT:", out)
+        self.assertTrue(use("send", chat="52", text="both", batch=ev["batch"]).startswith("sent"))
+        time.sleep(1.2); self.assertEqual(len(posts), n)   # the newer message starts no run of its own
+        self.assertFalse([x for x in texts() if "STALE" in x])
+        # next_events took the batch first (MORE_WAITING): the event's own run comes later and must not answer again
+        dm(22, "raced LIME-3"); wait_for(lambda: inbox("LIME-3"), "the event"); ev = inbox("LIME-3")[0]
+        self.assertIn("LIME-3", use("next_events"))
+        self.assertTrue(use("send", chat="52", text="once").startswith("sent"))
+        self.assertTrue(use("send", chat="52", text="TWICE", batch=ev["batch"]).startswith("ALREADY_HANDLED"))
+        # sent again because nobody picked it up: two runs for the same messages, and only the first one answers
+        dm(23, "again LIME-4"); wait_for(lambda: inbox("LIME-4"), "the event")
+        t.wake_at -= B.REWAKE_S + 1; wait_for(lambda: len(inbox("LIME-4")) == 2, "the event again")
+        a, b = (x["batch"] for x in inbox("LIME-4")); self.assertNotEqual(a, b)
+        self.assertTrue(use("send", chat="52", text="first run", batch=b).startswith("sent"))
+        self.assertTrue(use("send", chat="52", text="TWICE", batch=a).startswith("ALREADY_HANDLED"))
+        self.assertFalse([x for x in texts() if "TWICE" in x])
+        # nothing in it needs an answer: skip picks it up. After a restart the id still matches the held text
+        dm(24, "thanks LIME-5"); wait_for(lambda: inbox("LIME-5"), "the event"); ev = inbox("LIME-5")[0]
+        t.batches.clear(); t.held = (None, None)
+        self.assertTrue(use("skip", chat="52", batch=ev["batch"]).startswith("skipped")); self.assertEqual(t._held_answer(), "")
+        # too long for an event: it says to fetch instead
+        n = len(posts)
+        with mock.patch.object(E, "ANSWER_MAX", 10):
+            dm(25, "long LIME-6"); wait_for(lambda: len(posts) > n, "the event")
+        self.assertEqual(set(posts[n][5]["data"]), {"bot", "summary"}); self.assertIn("call next_events", posts[n][5]["data"]["summary"])
+        self.assertIn("LIME-6", use("next_events"))
 
 
 if __name__ == "__main__":

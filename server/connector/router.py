@@ -104,9 +104,15 @@ def group_task(ev):
 def answer(R, items, send_text=None):
     """next_events' output: the new events per chat, with each chat's recent conversation. None when the batch needs
     nothing. items: (raw_line, event_dict) pairs."""
+    return R.router.render(R.router.gather(items, send_text))
+
+
+def gather(R, items, send_text=None, chats=None):
+    """The events per chat: key -> {"title", "history", "lines"}, in order of first event. chats: an earlier batch the
+    agent hasn't seen yet; these events join it (its /new and its history count as if it were one batch)."""
     sid = R.router.agent_id()
     if not sid: raise NotSetUp("router_setup has not been called")
-    chats = {}   # key -> {"title", "history", "lines"}, in order of first event
+    chats = {k: dict(c, lines=list(c["lines"])) for k, c in (chats or {}).items()}
 
     def chat(key, title):
         if key not in chats:
@@ -152,7 +158,11 @@ def answer(R, items, send_text=None):
         c["lines"].append("EVENT " + raw)
         if not ev.get("maybe_for_you"):
             R.history.remember(key, ev.get("from") or "?", ev.get("text") or ev.get("caption") or "[" + (ev.get("file_name") or "attachment") + "]")
-    chats = {k: c for k, c in chats.items() if c["lines"]}
+    return {k: c for k, c in chats.items() if c["lines"]}
+
+
+def render(R, chats):
+    """gather's chats as the ANSWER block, or None when there are none."""
     if not chats: return None
     out = ["ANSWER"]
     owner = R.state.owner_chat()

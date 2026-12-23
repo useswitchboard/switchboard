@@ -38,6 +38,8 @@ class TestCloudMuse(unittest.TestCase):
         app = load_app("cloud_app_muse_test")
         os.makedirs(app.CLOUD_DIR, exist_ok=True)
         app.boot()
+        logs = []; cap = lambda *a: logs.append(" ".join(str(x) for x in a))
+        app.log = cap; app.AUTH.log = cap   # bots get app.log when they start
         slow = app.TelegramBot._privacy_off   # the setup after the webhook takes seconds in Telegram: as long here
         app.TelegramBot._privacy_off = lambda t: (time.sleep(1.5), slow(t))[1]
         self.addCleanup(setattr, app.TelegramBot, "_privacy_off", slow)
@@ -128,11 +130,16 @@ class TestCloudMuse(unittest.TestCase):
         self.assertEqual(sb("cloud", "https://evil.test/x")[0], 1)
         self.assertEqual(sb("cloud", base), (0, f"CLOUD {base}", ""))
         self.assertEqual(sb("status", SB_CLOUD_TOKEN="wrong")[:2], (3, "NEEDS_LOGIN"))
+        no_such = "oauth: muse status refused, NEEDS_LOGIN: no such token (wrong, already rotated, or expired a while ago)"
+        self.assertIn(no_such, logs)
         code, out, err = sb("status")
         self.assertEqual(out.splitlines()[0], 'BOT {"username": "bot3001"}', err)
 
         # the account's bots; @bot names which one a command is for
         self.assertEqual(sb("bots")[1], 'BOT {"bot": "@bot3001", "state": "free", "session": "Muse", "connected": true}')
+        self.assertIn("[3001] muse bots: 1 connected, 1 of them free; 0 not connected", logs)   # setup's first command
+        self.assertEqual(sb("@other", "status")[0], 1)
+        self.assertIn("[3001] muse status: NOT_CONNECTED, a bot this sign-in doesn't have", logs)
         self.assertEqual(sb("@bot3001", "status")[1].splitlines()[0], 'BOT {"username": "bot3001"}')
         code, out, err = sb("@nobody", "status")
         self.assertEqual(code, 1); self.assertIn('NOT_CONNECTED {"bot": "@nobody"}', err)
@@ -251,6 +258,7 @@ class TestCloudMuse(unittest.TestCase):
         code, out, err = sb("new-bot")
         self.assertTrue(out.startswith("ADD "), (out, err))
         req = json.loads(out[4:]); self.assertIn("https://cloud.test/add?r=", req["link"])
+        self.assertIn("[3001] muse new-bot: ADD", logs)
 
         # files go up in the request
         f = os.path.join(home, "note.txt"); open(f, "w").write("hi")
@@ -267,6 +275,24 @@ class TestCloudMuse(unittest.TestCase):
         # a Claude token can't drive the Muse endpoints
         st = _post(f"{base}/muse/status", b"{}", {"Authorization": "Bearer nope"})[0]
         self.assertEqual(st, 401)
+        self.assertEqual(logs.count(no_such), 1)   # the same reason again within a minute: no second line
+        # a refused command says why, and whose it was when the token still says
+        def refused(headers, path="bots"):
+            n = len(logs); self.assertEqual(_post(f"{base}/muse/{path}", b"{}", headers)[0], 401)
+            return [ln for ln in logs[n:] if "NEEDS_LOGIN" in ln]
+        self.assertEqual(refused({}), ["oauth: muse bots refused, NEEDS_LOGIN: no token sent"])
+        self.assertEqual(refused({}), [])
+        h = app.AUTH._h(key); real = app.AUTH._load
+        def changed(**kw):   # the stored token as it would be then
+            d = json.loads(json.dumps(real())); d["tokens"][h].update(kw); return d
+        whose = f"(?, app '?', client {cid[:8]}; bots 3001)"
+        for kw, why in (({"exp": 1}, "expired"), ({"platform": "claude"}, "a claude token, not Muse's")):
+            with unittest.mock.patch.object(app.AUTH, "_load", lambda kw=kw: changed(**kw)):
+                self.assertEqual(refused({"Authorization": f"Bearer {key}"}), [f"oauth: muse bots refused, NEEDS_LOGIN {whose}: {why}"])
+        app.AUTH.refused.clear()
+        self.assertEqual(refused({}, "x%0Aforged"), ["oauth: muse ? refused, NEEDS_LOGIN: no token sent"])   # never a caller's text
+        for secret in (key, toks["access_token"], toks["refresh_token"], "/add?r="):
+            self.assertFalse([ln for ln in logs if secret in ln])
 
         # after a restart the bot still spools for Muse; events left in an old lane move to the bot's one lane
         t.muse.S.put("switchboard-2", {"event": {"chat_id": 52, "text": "late"}})

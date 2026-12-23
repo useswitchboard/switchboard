@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Turns the bot's new inbox.jsonl events into the ANSWER block for its one session. Used by the cloud's next_events
 (server/bot.py), which waits for new lines and then calls collect, items_for and output:
-- collect batches a burst: after the first new line it keeps waiting while more arrive, and closes the batch after a
-  quiet gap of RELAY_BATCH_SECS (default 4), or RELAY_UNFINISHED_SECS (default 9) when the last message looks
-  unfinished, capped at RELAY_BATCH_MAX seconds (default 25);
+- collect returns the new lines at once. Only when the last message is likely one of several the app sent together (an
+  album's photos, forwarded messages, a long text it split: server/connector/tools.py more_coming) it first waits until
+  RELAY_ALBUM_SECS (default 1) passed without another, at most ALBUM_MAX seconds;
 - output hands it all to server/connector/router.py. Events that need nothing (owner_claimed, pairing_request, group_migrated,
   group_added) don't wake the session at all, and /status is answered there, without the session.
 """
-import json, os, re, time
+import json, os, time
 
-
-UNFINISHED = re.compile(r"(,|:|;|-|\.\.\.|\b(and|or|so|but|also|with|the|a|an|to|of|if|because|that|for|is|are|it|we|im|i)\s*)$", re.I)
+ALBUM_MAX = 5
 
 
 def _num(name, default):
@@ -27,22 +26,16 @@ def _lines(R):
     with open(R.wait.INBOX, encoding="utf-8") as f: return f.read().splitlines()
 
 
-def unfinished(line):
-    """The last message looks cut off (the sender is probably still typing)."""
-    try: t = (json.loads(line).get("text") or "").strip()
-    except (ValueError, AttributeError): return False
-    return bool(UNFINISHED.search(t))
-
-
-def collect(R, done):
-    """Wait out a burst, then return all lines after `done`."""
-    start = time.time()
-    while True:
-        lines = R.wait._lines()
-        gap = _num("RELAY_UNFINISHED_SECS", 9) if lines and unfinished(lines[-1]) else _num("RELAY_BATCH_SECS", 4)
-        time.sleep(gap)
-        if len(R.wait._lines()) == len(lines) or time.time() - start >= _num("RELAY_BATCH_MAX", 25):
-            return R.wait._lines()[done:]
+def collect(R, done, settle=True):
+    """All lines after `done`. settle: first wait for the rest of an album (False: whoever fetches the batch later
+    gets the rest too)."""
+    end = time.time() + ALBUM_MAX
+    while settle:
+        now = time.time()
+        left = min(R.tools.MORE_AT + _num("RELAY_ALBUM_SECS", 1), end) - now
+        if left <= 0: break
+        time.sleep(left)
+    return R.wait._lines()[done:]
 
 
 def items_for(new):
@@ -53,9 +46,14 @@ def items_for(new):
     return items
 
 
+def gather(R, items, chats=None):
+    """The batch per chat (server/connector/router.py gather), added to chats: an earlier batch the agent hasn't seen."""
+    return R.router.gather(items, send_text=lambda target, text: R.messenger.send(target, text, claim_pending=False), chats=chats)
+
+
 def output(R, items):
     """The ANSWER block for the session, or None when the batch needs nothing (keep waiting)."""
-    return R.router.answer(items, send_text=lambda target, text: R.messenger.send(target, text, claim_pending=False))
+    return R.router.render(R.wait.gather(items))
 
 
 def per_bot(R):

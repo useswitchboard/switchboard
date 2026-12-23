@@ -390,6 +390,16 @@ def _put_bots(d, acc, cid):
     b = (acc.get("groups", {}).get(cid) or {}).get("bots")
     if b: d["bots"] = ["@" + x for x in b]
 
+def _skipped(R, m, cid, uid, reason, to_bot, has_media=None):
+    """A group message that didn't get to the agent, and why: "not_addressed", "member_not_allowed", "bot_not_allowed",
+    "rate_limited" or "bot_loop_guard" (server/plugins.py "skipped"; server/analytics.py sb_message)."""
+    if has_media is None:
+        has_media = bool(m.get("photo") or (m.get("document") or {}).get("mime_type", "").startswith("image/") or file_info(m))
+    R.events.observe("skipped", {"chat_id": cid, "user_id": uid, "is_bot": bool(m["from"].get("is_bot")), "to_bot": bool(to_bot),
+                                 "reason": reason, "has_media": bool(has_media), "reply": bool(m.get("reply_to_message")),
+                                 "message_id": m.get("message_id")})
+
+
 def handle(R, u):
     smg = u.get("stopped_message_generation")
     if smg:
@@ -459,6 +469,7 @@ def handle(R, u):
             R.access.end_quiet_exchange(cid)
             if R.access.BOTRUN.get(cid, 0) >= BOT_MAX or not R.access.bot_guard(cid, uid, t):
                 print(f"bot loop guard: dropped bot msg chat={cid} from={uid} run={R.access.BOTRUN.get(cid, 0)}", file=sys.stderr, flush=True)
+                _skipped(R, m, cid, uid, "bot_loop_guard", to_bot=True)
                 R.access.remember_context(m, t); return
             R.access.BOTRUN[cid] = R.access.BOTRUN.get(cid, 0) + 1
         # /send@thisbot <text>: reaches the bot like an @mention. Telegram delivers commands addressed to a bot
@@ -475,6 +486,7 @@ def handle(R, u):
         if to_bot and human_ok and not is_admin:
             ok, mins = R.access.rate_ok(cid, uid)
             if not ok:
+                _skipped(R, m, cid, uid, "rate_limited", to_bot=True)
                 if not R.access.RATE.get(("warned", cid, uid)) or time.time() - R.access.RATE[("warned", cid, uid)] > 600:
                     R.access.RATE[("warned", cid, uid)] = time.time()
                     note = f"⏳ You've hit the limit ({os.environ.get('RELAY_MEMBER_RATE','20')}/hour). Try again in ~{mins} min."
@@ -501,8 +513,9 @@ def handle(R, u):
             R.messenger.set_thread(m); R.messenger.remember_maybe(m); R.events.emit(d, u); return
         if not (to_bot and (human_ok or bot_ok)):
             print(f"skip group msg chat={cid} from={uid} bot={bool(is_bot)} to_bot={bool(to_bot)} human_ok={bool(human_ok)} bot_ok={bool(bot_ok)}", file=sys.stderr, flush=True)
-            R.events.observe("skipped", {"chat_id": cid, "user_id": uid, "is_bot": bool(is_bot), "to_bot": bool(to_bot),
-                                "has_media": bool(has_media), "reply": bool(m.get("reply_to_message")), "message_id": m.get("message_id")})
+            # why: group talk that wasn't for the bot, or it was and the owner's settings keep this sender out
+            _skipped(R, m, cid, uid, "not_addressed" if not to_bot else "bot_not_allowed" if is_bot else "member_not_allowed",
+                     to_bot=to_bot, has_media=has_media)
             R.access.remember_context(m, t)
         if to_bot and (human_ok or bot_ok):
             R.messenger.mark_typing(m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None)
