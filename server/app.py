@@ -69,6 +69,7 @@ BOTS = {}          # bot_id -> Bot
 _HKEY = os.environ.get("MANAGER_BOT_TOKEN", "").strip() or LEGACY_TOKEN
 HANDOVER_KEY = hmac.new(_HKEY.encode(), b"switchboard-handover", hashlib.sha256).hexdigest() if _HKEY else ""
 HANDED_OVER = threading.Event()
+HANDOVER_TIMEOUT = int(os.environ.get("CLOUD_HANDOVER_TIMEOUT", "90"))   # how long a new server waits for the old one's save
 _bots_lock = threading.Lock()   # BOTS itself: held only briefly, never across a network call
 _start_locks = {}   # bot_id -> Lock: one start (or forget) of a bot at a time, while other bots start alongside it
 BOOT_THREADS = int(os.environ.get("CLOUD_BOOT_THREADS", "8"))   # bots checked and started at once at boot
@@ -623,10 +624,13 @@ def take_over():
                                                                "Content-Type": "application/json"})
     t0 = time.time()
     try:
-        with urllib.request.urlopen(req, timeout=int(os.environ.get("CLOUD_HANDOVER_TIMEOUT", "20"))) as r: r.read()
+        with urllib.request.urlopen(req, timeout=HANDOVER_TIMEOUT) as r: r.read()
         log(f"handover: the previous server saved its state ({time.time() - t0:.1f}s)")
     except urllib.error.HTTPError as e:
         log(f"handover: the previous server answered HTTP {e.code}; restoring the last saved state")
+    except TimeoutError:   # it took the request but hasn't answered (one that can't be reached is a URLError)
+        log(f"handover: the previous server is still saving after {time.time() - t0:.0f}s; not waiting longer, so a bot it "
+            "hasn't saved yet is restored from its last saved state")
     except Exception as e:
         log(f"handover: no previous server ({type(e).__name__}); restoring the last saved state")
 
