@@ -32,7 +32,13 @@ Archive the test chats, and remove the test MCP server at grok.com/dashboard/plu
 
 ## Long run
 
-Leave the bot alone for over an hour, across the end of a turn, then send a message. Pass: it answers, and the server's log shows a `listen` call between the two.
+1. Leave the bot alone for over an hour, then send a message. Pass: it answers within seconds.
+2. Do the same after a night, with the app and every tab closed.
+3. Press Stop in the listening chat, and send a message. Pass: the timer starts the chat again within about 10 minutes, the log shows a `listen` call, and the message is answered.
+
+## A chat on the computer
+
+In the desktop app, start a chat that runs on this computer and paste the setup link. Pass: it says to start a new chat with Cloud selected, and sets up nothing.
 
 ## S5
 

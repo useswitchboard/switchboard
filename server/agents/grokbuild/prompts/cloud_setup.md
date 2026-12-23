@@ -1,5 +1,7 @@
 Set up Switchboard for my {{MESSENGER}} bot. One bot is one agent: this chat runs one bot, and answers every chat of it. Switchboard Cloud already receives the bot's messages, and this chat listens for them. You only use this connector's tools ("Switchboard <tool>" below): there is no repo to clone, nothing to install and no bot token. Do the steps in order. Keep me posted with at most one short line per milestone, not a log.
 
+First, check where you run. If you have no cursor-cloud tools, this chat runs on my computer: set up nothing, tell me "Switchboard doesn't support Grok Build chats on your computer yet. Start a new chat with Cloud selected (Premium plan or above), and paste the setup link there." and stop.
+
 1. Pick the bot, called BOT below (its @username). Call Switchboard bots: it prints BOT {"bot", "state", "connected"} lines.
    - If I named one of them, that one.
    - Otherwise, a bot with "connected": true and "state": "free" (nothing answers it yet): that one.

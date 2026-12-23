@@ -30,6 +30,7 @@ sequenceDiagram
 - **The bell** (`GrokBuild.ring`) says only `wake`, `wait` or `stop`: no text, no credentials. Its id is random. The messages come through the signed-in connector (`messages`).
 - **Waiting costs no model calls**: the chat sleeps in one `AwaitShell` call while the command loops. A call asked for 119 minutes ended after about 54 (2026-12-23), and the chat then waits again in the same turn.
 - **The timer.** The chat sets one for itself with Grok Build's `subscribe_timer`. It starts the chat again if its turn ends, and the chat calls `listen` again. While the chat listens, the timer's messages, and anything the person types there, are held until the turn ends: the chat is the bot's.
+- **Cloud chats only.** A chat on the person's computer stops when the computer does. The setup turns it away, and `listen` refuses a chat id that isn't a cloud chat's (`NOT_CLOUD`). Cloud chats need the Premium plan or above.
 - **One chat at a time.** A chat that takes the bot over gets a new bell. The old chat's command prints STOP, and that chat ends. The same chat calling `listen` again keeps its bell.
 - **If it stops**, the owner is told in Telegram or WhatsApp once, with a link to the chat (`Bot._watchdog_tick`).
 
@@ -58,7 +59,14 @@ What we tried on 2026-12-23, in Switchboard's order of preference:
 
 ## Adding the connector
 
-A cloud chat can't add a connector or show a prefilled one. The prefilled install link (`cursor://anysphere.cursor-deeplink/mcp/install`) works only in the desktop app and saves the connector on that computer, where cloud chats don't see it (tried 2026-12-23). So without a connector, the person adds it on Grok Build's page, and its Sign In card then shows in the chat (`mcp_auth`).
+What matters is where the chat runs, not where it's opened: a cloud chat is the same in the browser and in the desktop app, and uses the connectors of the account.
+
+A cloud chat can't add a connector or show a prefilled one. What we tried on 2026-12-23:
+
+- **The install link** (`cursor://anysphere.cursor-deeplink/mcp/install`, or `cursor.com/install-mcp`) opens a filled-in screen, only in the desktop app, and saves the connector in `~/.cursor/mcp.json` on that computer. A new cloud chat asked for it answered "not found", and Grok Build's docs say the same: "Hosted Cloud Agents don't read `~/.cursor/mcp.json`" ([MCP](https://docs.grok.com/build/agents-window/mcp)).
+- **The dashboard's form** (`?mcp=add`) ignores a name or URL in its address. The web app's "New MCP Server" leads to the same dashboard.
+
+So without a connector, the person adds it on Grok Build's page, and its Sign In card then shows in the chat (`mcp_auth`).
 
 ## Prompts
 

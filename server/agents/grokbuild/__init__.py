@@ -37,6 +37,12 @@ def command(url):
             "*\" 404\") n=$((n+1)); [ $n -ge 8 ] && { echo STOP; exit; }; sleep 15;; *) sleep 5;; esac; done'")
 
 
+# A chat on the person's computer stops when the computer sleeps: only cloud chats, whose ids start with bc-, may listen.
+NOT_CLOUD = ("NOT_CLOUD: nothing was changed. listen needs this chat's own id (bc-…), as cursor-cloud run-info gives it: call it "
+             "again with that chat_id. If you have no cursor-cloud tools, this chat runs on the person's computer: tell them "
+             "\"Switchboard doesn't support Grok Build chats on your computer yet. Start a new chat with Cloud selected (Premium plan or above), and paste the setup link there.\" and stop.")
+
+
 class GrokBuild:
     """One tenant's Grok Build side."""
 
@@ -58,7 +64,9 @@ class GrokBuild:
     def t_listen(self, chat_id=None, take_over=False):
         """This chat runs the bot from now on: LISTENING, the command that waits, and how to answer."""
         t = self.t
-        sid = bots.GROKBUILD_SESSION + (re.sub(r"[^\w-]", "", str(chat_id or ""))[:80] or "chat")
+        chat = re.sub(r"[^\w-]", "", str(chat_id or ""))[:80]
+        if not chat.startswith("bc-"): return NOT_CLOUD
+        sid = bots.GROKBUILD_SESSION + chat
         state, where = t.router_state(sid)
         if state == "live" and not take_over:   # something else answers this bot right now: the person decides
             return "LIVE_ELSEWHERE " + json.dumps({"bot": t.handle(), "session": where})

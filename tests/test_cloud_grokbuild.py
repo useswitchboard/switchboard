@@ -142,6 +142,14 @@ class TestCloudGrokBuild(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as e: get(url[:-3] + "xyz")
         self.assertEqual(e.exception.code, 404)
 
+    def test_only_a_cloud_chat_listens(self):
+        """A chat on the person's computer has no bc- id: it's turned away, and the bot stays with the chat that has it."""
+        self.tok = self.sign_in(); _, first = self.listen()
+        for args in ({}, {"chat_id": "my-laptop"}, {"chat_id": "my-laptop", "take_over": True}):
+            self.assertTrue(self.call("listen", **args)[0].startswith("NOT_CLOUD"))
+        self.assertEqual(self.listen()[1], first)
+        self.assertIn("Cloud selected", self.call("prompt", name="setup")[0])
+
     def test_one_chat_at_a_time(self):
         self.tok = self.sign_in(); _, first = self.listen()
         out = self.call("listen", chat_id="bc-5678")[0]
