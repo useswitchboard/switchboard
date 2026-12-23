@@ -21,6 +21,7 @@ import json, time
 from server.connector import guides
 
 CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dots), as the server stores it
+GROKBUILD_SESSION = "grokbuild:"   # a Grok Build chat's
 AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/account/oauth.py AGENTS); no default
 
 
@@ -30,11 +31,18 @@ def agent_of_grant(grant):
 
 
 def session_where(session_id, duet=False):
-    """Where a session that runs a bot is, as the person sees it: "Claude Duet", a ChatGPT chat, or its claude.ai/code link."""
+    """Where a session that runs a bot is, as the person sees it: "Claude Duet", a ChatGPT chat, or its claude.ai/code or cursor.com/agents link."""
     if duet: return "Claude Duet"
     sid = str(session_id or "")
     if sid.startswith(CHATGPT_SESSION): return f"a ChatGPT chat ({sid[len(CHATGPT_SESSION):]})"
+    if sid.startswith(GROKBUILD_SESSION): return grokbuild_chat(sid) or "a Grok Build chat"
     return f"https://claude.ai/code/{sid}"
+
+
+def grokbuild_chat(session_id):
+    """The link to a Grok Build chat, or "" when it didn't give its id."""
+    chat = str(session_id)[len(GROKBUILD_SESSION):]
+    return f"https://cursor.com/agents/{chat}" if chat.startswith("bc-") else ""
 
 WAIT = 50   # an add_bot wait: under Claude Code's 60 s cut for a session without MCP_TOOL_TIMEOUT
 PING = 15

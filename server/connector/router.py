@@ -27,14 +27,14 @@ def config_(R):
 
 
 def agent_id(R):
-    """Who answers this bot: the session id, or "webhook" when Grok Bot's routine or Grok Build's automation does (server/agents/grokbot/sink.py).
+    """Who answers this bot: the session id, or "webhook" when Grok Bot's routine does (server/agents/grokbot/sink.py).
     None until it's set up."""
     c = R.router.config_()
     return c.get("session_id") or ("webhook" if c.get("webhook") else None)
 
 
 def setup_webhook(R):
-    """A webhook (Grok Bot's, Grok Build's) answers this bot: next_events isn't used, but the ANSWER block and the chats' history are."""
+    """Grok Bot's routine answers this bot: next_events isn't used, but the ANSWER block and the chats' history are."""
     with R.state.editing(state.ROUTER) as r: r["webhook"] = True
 
 
@@ -85,6 +85,11 @@ def status_text(R):
         who = ("Codex thread" if R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if R.router.config_().get("chatgpt") == "codex" else "ChatGPT chat"
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
                 "If it doesn't answer, open that chat in ChatGPT and send: continue")
+    if str(sid).startswith("grokbuild:"):
+        chat = str(sid)[10:]
+        link = f": [open it](https://cursor.com/agents/{chat})" if chat.startswith("bc-") else "."
+        return (f"**Sessions**\n\nOne Grok Build chat answers every chat with this bot{link}\n\n"
+                "If it doesn't answer, open it and send: continue")
     return (f"**Sessions**\n\nOne Claude session answers every chat with this bot: [open it](https://claude.ai/code/{sid})\n\n"
             "If it doesn't answer, open it and send: resume")
 

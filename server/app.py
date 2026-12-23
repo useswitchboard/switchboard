@@ -924,12 +924,9 @@ class H(BaseHTTPRequestHandler):
             tag = AUTH.add_tag(rid, tenant) if tenant else None
             return self._json(dict(st, tag=tag) if tag else st, {"Cache-Control": "no-store"})
         if path in MCP_PATHS: return self._send(405)
-        if len(parts) == 4 and parts[1] == "grok-build":   # Grok Build's automation: the page that connects it
-            t = BOTS.get(parts[2])
-            body = t.grokbuild.setup_page(parts[3]) if isinstance(t, Bot) else None
-            page = AUTH._page("Connect Grok Build", body) if body else OAuth.error_page(
-                "Connect Grok Build", "This link came unplugged", "It expired, or it was already used. Ask Grok Build for a new one.")
-            return self._send(200 if body else 404, page, "text/html; charset=utf-8", {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        if len(parts) == 4 and parts[1:3] == ["grok-build", "bell"]:   # a Grok Build chat's wait: wake, wait or stop (no content)
+            t = grokbuild.bell_bot(list(BOTS.values()), parts[3])
+            return self._send(200 if t else 404, ((t.grokbuild.ring() if t else "unknown") + "\n").encode(), "text/plain", {"Cache-Control": "no-store"})
         if self._plugin("GET", path, query, b""): return
         if "text/html" in (self.headers.get("Accept") or ""):   # a person in a browser: the website's 404, not a blank page
             return self._send(404, OAuth.error_page("Page not found", "Nothing is plugged in here",
@@ -968,13 +965,6 @@ class H(BaseHTTPRequestHandler):
             t = BOTS.get(parts[2])
             code, msg = t.grok.take_avatar(parts[3], body) if t and hasattr(t, "grok") else (404, "unknown link")
             return self._send(code, (msg + "\n").encode(), "text/plain; charset=utf-8")
-        if len(parts) == 4 and parts[1] == "grok-build":   # the page's Connect: the automation's webhook address and header
-            t = BOTS.get(parts[2])
-            try: req = json.loads(body or b"{}")
-            except ValueError: return self._send(400)
-            code, obj = t.grokbuild.connect(parts[3], req if isinstance(req, dict) else {}) if isinstance(t, Bot) else (404, {"error": "unknown link"})
-            if code == 200: persist.save_now(f"bot:{t.id}")
-            return self._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
         if len(parts) == 4 and parts[1] == "dot-avatar":   # Dots' own look, from the link its router_setup gave it
             t = BOTS.get(parts[2])
             code, msg = t.take_dot_avatar(parts[3], body) if t and hasattr(t, "take_dot_avatar") else (404, "unknown link")

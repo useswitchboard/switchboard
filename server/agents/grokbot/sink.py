@@ -58,7 +58,7 @@ def deliver(R, d, u):
     """The relay's event sink. True when the event was answered here (/status)."""
     if not isinstance(d, dict): return None
     if d.get("command") == "status" and "chat_id" in d:
-        try: R.messenger.send(router.key_of(d), R.grok_sink.STATUS, claim_pending=False)
+        try: R.messenger.send(router.key_of(d), STATUS, claim_pending=False)
         except Exception as e: print(f"[sink] /status failed: {R.config.describe(e)}", file=sys.stderr, flush=True)
         return True
     block = R.router.answer([(json.dumps(d, ensure_ascii=False), d)])
