@@ -25,7 +25,7 @@
 The router's rules travel as the server instructions, so no repo, prompt paste or hook is needed.
 Stdlib only. Never prints a bot token.
 """
-import hashlib, hmac, html, json, os, re, secrets, shutil, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+import hashlib, hmac, html, json, os, re, secrets, shutil, socket, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -819,14 +819,24 @@ class H(BaseHTTPRequestHandler):
 
     def log_message(self, *a): pass
 
+    def _hung_up(self):
+        """Whether the other side closed this connection (looks without reading what it sent)."""
+        c = self.connection; timeout = c.gettimeout()
+        try: c.settimeout(0); return not c.recv(1, socket.MSG_PEEK)
+        except BlockingIOError: return False   # still open
+        except OSError: return True
+        finally: c.settimeout(timeout)
+
     def _send(self, code, body=b"", ctype="application/json", extra=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         # a header value never carries a line break, so no request can add headers or split the response
         for k, v in (extra or {}).items(): self.send_header(k, str(v).replace("\r", "").replace("\n", ""))
-        self.end_headers()
-        self.wfile.write(body)
+        try: self.end_headers(); self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):   # one line, not a traceback; only the path's start: the rest can be a secret
+            self.close_connection = True
+            log(f"{self.command} /{re.split('[/?]', self.path.lstrip('/'))[0][:30]}: client went away before the answer")
 
     def _json(self, obj, extra=None):
         self._send(200, json.dumps(obj).encode(), extra=extra)
@@ -880,8 +890,10 @@ class H(BaseHTTPRequestHandler):
             if not t: return self._send(404, b"silent\tunknown bell\t{}\n", "text/plain")
             dry = "dry=1" in query.split("&")
             if not dry and BELL_WAITS.acquire(blocking=False):
-                try: verb, why, data = t.muse.wait_ring(parts[3])
+                try: r = t.muse.wait_ring(parts[3], self._hung_up)
                 finally: BELL_WAITS.release()
+                if r is None: self.close_connection = True; return   # the hook hung up: nobody to answer
+                verb, why, data = r
             else: verb, why, data = t.muse.ring(parts[3], dry=dry)
             return self._send(200, f"{verb}\t{why}\t{json.dumps(data)}\n".encode(), "text/plain", {"Cache-Control": "no-store"})
         if path.startswith("/assets/") and path[8:] in STATIC:   # the sign-in page's script, styles, fonts and logos
