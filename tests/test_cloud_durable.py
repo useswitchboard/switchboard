@@ -50,8 +50,9 @@ class TestCloudDurable(unittest.TestCase):
         self.servers.append(srv)
         return f"http://127.0.0.1:{srv.server_address[1]}"
 
-    def _boot(self, name, tg, db, public, logs):
+    def _boot(self, name, tg, db, public, logs, wait="5"):
         self._env(tg, public, tempfile.mkdtemp())
+        os.environ["CLOUD_HANDOVER_TIMEOUT"] = wait
         app = load_app(name)
         app.persist._sql = db.sql
         app.log = lambda *a: logs.append(" ".join(str(x) for x in a))
@@ -137,6 +138,48 @@ class TestCloudDurable(unittest.TestCase):
         self.assertEqual(db.writes[writes:], ["bot:3001"] * 3)
         t2.muse.command("status", [])   # a read: no write
         self.assertEqual(len(db.writes), writes + 3)
+
+    def _deploy_with_a_slow_save(self, name, save_s, wait):
+        """A deploy whose old server needs save_s seconds to save a change its throttle was holding back.
+        Returns the old server's persist log, the new server's log, and whether the new one restored that change."""
+        tg, db, logs1, logs2, saves = FakeTG(), FakeDB(), [], [], []
+        self.servers.append(tg)
+        app1 = self._boot(f"{name}_1", tg, db, "http://127.0.0.1:9", logs1)
+        base1 = self._serve(app1)
+        upd = {"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}}
+        _post(f"{base1}/tg-manager/{app1.AUTH.mhook}", json.dumps(upd).encode(),
+              {"X-Telegram-Bot-Api-Secret-Token": app1.AUTH.mhook_header, "Content-Type": "application/json"})
+        wait_for(lambda: "3001" in app1.BOTS and app1.BOTS["3001"].username, "the tenant")
+        app1.persist.save_all(force=True)
+        with open(os.path.join(app1.BOTS["3001"].dir, "unsaved-marker.json"), "w") as f: f.write("{}")
+        app1.persist.log = lambda *a: saves.append(" ".join(str(x) for x in a))
+
+        def slow(query, params=()):
+            if query.startswith("INSERT") and params[0] == "bot:3001": time.sleep(save_s)
+            return db.sql(query, params)
+        app1.persist._sql = slow
+        app2 = self._boot(f"{name}_2", tg, db, base1, logs2, wait)
+        restored = os.path.exists(os.path.join(app2.BOTS["3001"].dir, "unsaved-marker.json"))
+        wait_for(lambda: any(l.startswith("handed over") for l in saves), "the old server's save")
+        return saves, logs2, restored
+
+    def test_a_new_server_waits_for_a_slow_save(self):
+        saves, logs, restored = self._deploy_with_a_slow_save("cloud_app_slow_save", 1.5, "10")
+        self.assertTrue(any(l.startswith("handover: the previous server saved its state") for l in logs), logs)
+        self.assertTrue(restored)   # the newest state, not the last throttled save
+        done = next(l for l in saves if l.startswith("handed over"))
+        self.assertRegex(done, r"in \d+\.\ds \(saved \d+ changed snapshot\(s\) of 2\)")   # how long, and how many
+
+    def test_a_save_slower_than_the_wait_is_named(self):
+        _, logs, _ = self._deploy_with_a_slow_save("cloud_app_slower_save", 2.5, "1")
+        self.assertTrue(any(l.startswith("handover: the previous server is still saving after ") for l in logs), logs)
+        self.assertFalse(any("no previous server" in l for l in logs), logs)
+
+    def test_the_wait_is_90_seconds_unless_set(self):
+        self._env(FakeTG(), "http://127.0.0.1:9", tempfile.mkdtemp())
+        self.assertEqual(load_app("cloud_app_wait_set").HANDOVER_TIMEOUT, 5)
+        del os.environ["CLOUD_HANDOVER_TIMEOUT"]
+        self.assertEqual(load_app("cloud_app_wait_default").HANDOVER_TIMEOUT, 90)
 
 
 if __name__ == "__main__":

@@ -58,11 +58,16 @@ def _files(state):
     return out
 
 
-def _blob(state):
+def _read(state):
+    """The state dir as it goes into a snapshot, and its hash: enough to tell whether it changed."""
     raw = json.dumps(_files(state), sort_keys=True).encode()
+    return hashlib.sha256(raw).hexdigest(), raw
+
+
+def _pack(raw):
+    """raw compressed and sealed, for the database. Most of a save's CPU time, so only for a dir that changed."""
     packed = zlib.compress(raw, 9)
-    data = keybox.seal_bytes(packed, PURPOSE) if keybox.enabled() else base64.b64encode(packed).decode()
-    return hashlib.sha256(raw).hexdigest(), data
+    return keybox.seal_bytes(packed, PURPOSE) if keybox.enabled() else base64.b64encode(packed).decode()
 
 
 def _inside(state, rel):
@@ -110,21 +115,24 @@ def restore(state, key):
         with open(p, "wb") as f: f.write(base64.b64decode(b64))
         if rel.endswith(".json"): os.chmod(p, 0o600)
     resave = not sealed and keybox.enabled()   # an unsealed one from before: saved sealed at the next save
-    with _lock: _stores[key].update(hash=None if resave else _blob(state)[0], at=0.0 if resave else time.time())
+    with _lock: _stores[key].update(hash=None if resave else _read(state)[0], at=0.0 if resave else time.time())
     log(f"restored {len(files) - skipped} file(s) for {key}" + (f", skipped {skipped} with a path outside it" if skipped else ""))
     return True
 
 
 def save(key, force=False):
-    if not DB or _handed_over[0]: return
+    """Save key if it changed (and, without force, wasn't saved in the last SAVE_EVERY seconds). True when it was saved."""
+    if not DB or _handed_over[0]: return False
     with _lock:
         st = _stores.get(key)
-        if not st: return
-        h, data = _blob(st["dir"])
-        if h == st["hash"] or (not force and time.time() - st["at"] < SAVE_EVERY): return
+        if not st or (not force and time.time() - st["at"] < SAVE_EVERY): return False
+        h, raw = _read(st["dir"])
+        if h == st["hash"]: return False
+        data = _pack(raw)
         _sql("INSERT INTO snapshots (id, data) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()", [key, data])
         st.update(hash=h, at=time.time())
     log(f"saved {len(data)} bytes for {key}")
+    return True
 
 
 def save_now(key):
@@ -135,9 +143,10 @@ def save_now(key):
 
 def hand_over():
     """A newer server is taking over: save everything now, then never save again."""
-    save_all(force=True)
+    t0 = time.time()
+    saved = save_all(force=True)
     _handed_over[0] = True
-    log("handed over to the new server: saving stopped")
+    log(f"handed over to the new server in {time.time() - t0:.1f}s (saved {saved} changed snapshot(s) of {len(_stores)}): saving stopped")
 
 
 def forget(key):
@@ -148,9 +157,12 @@ def forget(key):
 
 
 def save_all(force=False):
+    """Save every key that needs it. How many were saved."""
+    saved = 0
     for key in list(_stores):
-        try: save(key, force)
+        try: saved += save(key, force)
         except Exception as e: log(f"save {key} failed:", type(e).__name__, str(e)[:200])
+    return saved
 
 
 def start():
