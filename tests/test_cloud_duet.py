@@ -167,6 +167,37 @@ class TestDuet(unittest.TestCase):
         self.move_here(tok, "session_B")
         self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))
 
+    def test_the_waker_raises_its_own_timeout_and_a_short_one_is_asked_again(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        check = self.call(tok, "wake_duet", {"project": "chan_D"})
+        # the step itself is in the result (a waker that read an older description does it too): Claude Code's own
+        # settings, never the environment card
+        self.assertTrue(check.startswith("CHECK_TIMEOUT: run Bash `python3 -c "), check)
+        self.assertIn("~/.claude/settings.json", check); self.assertIn("'MCP_TOOL_TIMEOUT']='2400000'", check)
+        self.assertIn('"bot": "@bot4001"', check)
+        self.assertNotIn("update_environment", check)
+        tools = {x["name"]: x for x in T._mcp(self.base, tok, "tools/list")["result"]["tools"]}
+        waker = tools["wake_duet"]["description"]
+        self.assertNotIn("update_environment", waker); self.assertIn("timed out", waker)
+        # a short timeout waits WAIT_SHORT, and is asked again once RECHECK_S has passed
+        with t.R.state.editing("duet_waker.json") as w: w.update(ms=60000, at=time.time())
+        box = {}
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "wake_duet", {})))
+        th.start(); time.sleep(1.5); self.assertTrue(th.is_alive()); t.waker_gen += 1; th.join(5)
+        self.assertTrue(box["out"].startswith("SUPERSEDED"), box["out"])   # short, but reported just now: it waits
+        with t.R.state.editing("duet_waker.json") as w: w["at"] = time.time() - 3600
+        self.assertTrue(self.call(tok, "wake_duet", {}).startswith("CHECK_TIMEOUT"))
+        # a waker from before this step (no "at") with a short timeout is asked at once; a long one never
+        with t.R.state.editing("duet_waker.json") as w: w.pop("at", None)
+        self.assertTrue(self.call(tok, "wake_duet", {}).startswith("CHECK_TIMEOUT"))
+        with t.R.state.editing("duet_waker.json") as w: w.update(ms=2400000); w.pop("at", None)
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, "wake_duet", {})))
+        th.start(); time.sleep(1.5); self.assertTrue(th.is_alive()); t.waker_gen += 1; th.join(5)
+        self.assertTrue(box["out"].startswith("SUPERSEDED"), box["out"])
+        # a new waker is asked, whatever the last one had: its machine may be on the 60 s default
+        self.assertTrue(self.call(tok, "wake_duet", {"project": "chan_D"}).startswith("CHECK_TIMEOUT"))
+
     def waiting(self, tok, name, args):
         """A tool call waiting for messages, on its own thread: join() returns (its result, when it came)."""
         box = {}

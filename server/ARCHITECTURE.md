@@ -101,7 +101,7 @@ A cloud session has no background process to wake it, so `next_events` is the wa
 
 - The call is held open and streams an SSE `: ping` comment every 15 s, then returns the ANSWER block `wait.py` makes, or `NO ACTIONS` when its time is up (or `MOVED`, `ROUTER_NOT_SET_UP`, `SUPERSEDED`, `CHECK_TIMEOUT`).
 - Claude Code moves a call still running at 120 s to the background and ends the turn; the call's result wakes the idle session.
-- Claude Code cuts a connector call at 60 s unless the session's `MCP_TOOL_TIMEOUT` is higher. `next_events` asks the session for that value (`CHECK_TIMEOUT`) and waits 50 s until it knows; setup asks the user to set `MCP_TOOL_TIMEOUT=2400000` on the environment.
+- Claude Code cuts a connector call at 60 s unless the session's `MCP_TOOL_TIMEOUT` is higher. `next_events` asks the session for that value (`CHECK_TIMEOUT`) and waits 50 s until it knows; setup asks the user to set `MCP_TOOL_TIMEOUT=2400000` on the environment. Claude Duet's waker raises its own instead, in Claude Code's settings file ([Claude Duet](agents/duet/ARCHITECTURE.md)).
 - The connector proxy ends any call at about 300 s, so a call returns at 270 s at the latest (`CLOUD_WAIT_MAX`).
 - A newer `next_events` call for the same bot supersedes an older one (`SUPERSEDED`), so events are never handed out twice.
 
