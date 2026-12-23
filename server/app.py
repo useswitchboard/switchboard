@@ -454,7 +454,7 @@ def wa_attach(key, agent, since, login=None):
     persist.save_now(f"bot:{tid}")
     try: persist.save("cloud", force=True)
     except Exception as e: log("cloud save failed:", type(e).__name__)
-    if login and login.get("add"): return tid, ("code" if got == "code" else "expired")
+    if adding: return tid, ("code" if got == "code" else "connected" if got == "done" else "expired")
     return tid, "connected"
 
 
