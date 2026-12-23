@@ -16,7 +16,8 @@ class FakeTG(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self):
-        super().__init__(("127.0.0.1", 0), FakeH); self.calls = []; self.mid = 1; self.lock = threading.Lock(); self.deleted = set()
+        super().__init__(("127.0.0.1", 0), FakeH); self.calls = []; self.mids = {}; self.mid = 1; self.lock = threading.Lock(); self.deleted = set()
+        self.meanwhile = {}   # method -> what happens elsewhere while Telegram handles that call: f(bot, its parameters)
         threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     def handle_error(self, *a): pass
@@ -24,6 +25,14 @@ class FakeTG(ThreadingHTTPServer):
     def by(self, bot, method):
         """Calls of method to bot; "reply" is an agent's reply, rich or plain (see fake_telegram.is_reply)."""
         return [p for b, m, p in self.calls if b == str(bot) and (m == method or method == "reply" and is_reply(m, p))]
+
+    def chat(self, bot, chat):
+        """What the person sees in their chat with a bot: {message id: its text and buttons, as last edited}."""
+        out = {}
+        for b, m, p in list(self.calls):
+            if b == str(bot) and p.get("chat_id") == str(chat) and m in ("sendMessage", "editMessageText"):
+                out[self.mids[id(p)] if m == "sendMessage" else int(p["message_id"])] = p
+        return out
 
 
 class FakeH(BaseHTTPRequestHandler):
@@ -33,7 +42,8 @@ class FakeH(BaseHTTPRequestHandler):
         tok, method = self.path.split("/")[1:3]; bot = tok[3:].split(":")[0]
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         p = {} if self.headers.get("Content-Type", "").startswith("multipart/") else {k: v[0] for k, v in parse_qs(body.decode()).items()}
-        with self.server.lock: self.server.calls.append((bot, method, p)); self.server.mid += 1; mid = self.server.mid
+        with self.server.lock: self.server.mid += 1; mid = self.server.mid; self.server.mids[id(p)] = mid; self.server.calls.append((bot, method, p))
+        self.server.meanwhile.get(method, lambda *a: None)(bot, p)
         res = True
         if method in getattr(self.server, "refuse", ()):   # a test makes Telegram turn this method down
             wait = getattr(self.server, "retry_after", None)   # with a wait: a 429 (Too Many Requests); else a 400 (refuse_why)
@@ -96,6 +106,10 @@ class FakeDB:
         if q.startswith("DELETE FROM snapshots"): self.rows.pop(params[0], None); return {}
         raise AssertionError(f"unexpected query {q}")
 
+    def attach(self, app):
+        """From now on a running server saves here."""
+        self.table, app.persist.DB, app.persist._sql = True, "postgresql://made-up@db.fake/db", self.sql; return self
+
     def files(self, key, persist=None):
         """What's saved for key, {file: base64}. persist: opens a sealed row."""
         row = self.rows[key]
@@ -118,15 +132,16 @@ def load_app(name):
     return app
 
 
-def by_hand(module, seconds):
-    """A loop of module's that sleeps this long between its turns takes a turn only when what this returns is called."""
-    turn, real = threading.Semaphore(0), module.time
+class Clock:
+    """The time, for one module of the server: later than it is (ahead, in seconds), and with a loop that waits for turn().
+    by_hand: how long that loop sleeps between its turns. Every load_app starts with the real time again."""
+    def __init__(self, module, by_hand=None):
+        self._real, self.ahead, self._by_hand, self._turns = module.time, 0, by_hand, threading.Semaphore(0); module.time = self
 
-    class Clock:
-        def __getattr__(self, name): return getattr(real, name)
-        def sleep(self, s): turn.acquire() if s == seconds else real.sleep(s)
-    module.time = Clock()
-    return turn.release
+    def __getattr__(self, name): return getattr(self._real, name)
+    def time(self): return self._real.time() + self.ahead
+    def sleep(self, s): self._turns.acquire() if s == self._by_hand else self._real.sleep(s)
+    def turn(self): self._turns.release()
 
 
 def _post(url, data=b"", headers=None, method="POST"):

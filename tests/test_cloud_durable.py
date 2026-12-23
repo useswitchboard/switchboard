@@ -8,7 +8,7 @@ from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import signin  # noqa: E402
-from inside import MGR, FakeDB, FakeTG, Routine, _post, by_hand, call, load_app, wait_for  # noqa: E402
+from inside import MGR, Clock, FakeDB, FakeTG, Routine, _post, call, load_app, wait_for  # noqa: E402
 
 
 class TestCloudDurable(unittest.TestCase):
@@ -39,7 +39,7 @@ class TestCloudDurable(unittest.TestCase):
         app = load_app(name)
         app.persist._sql = db.sql
         app.log = lambda *a: logs.append(" ".join(str(x) for x in a))
-        self.check_deleted = by_hand(app, 600)   # the look, every 10 minutes, for bots their owners deleted
+        self.clock = Clock(app, by_hand=600)   # the look, every 10 minutes, for bots their owners deleted
         os.makedirs(app.CLOUD_DIR, exist_ok=True)
         app.boot()
         return app
@@ -174,7 +174,7 @@ class TestCloudDurable(unittest.TestCase):
         for bot in ("3001", "3002"): signin.create_bot(base, tg, 52, bot)
         wait_for(lambda: {"3001", "3002"} <= set(app.BOTS), "the bots"); app.persist.save_all(force=True)
         self.assertEqual(set(db.rows), {"cloud", "bot:3001", "bot:3002"})
-        tg.deleted.add("3001"); self.check_deleted()   # its owner deleted it in Telegram
+        tg.deleted.add("3001"); self.clock.turn()   # its owner deleted it in Telegram
         wait_for(lambda: "bot:3001" not in db.rows, "its saved state to go"); wait_for(lambda: db.has_all(app, "cloud"), "the bot list")
         self.assertEqual((set(app.BOTS), set(db.rows)), ({"3002"}, {"cloud", "bot:3002"}))
         self.assertNotIn("3001", base64.b64decode(db.files("cloud")["tenants.json"]).decode())

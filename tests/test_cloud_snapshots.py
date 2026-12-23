@@ -4,7 +4,7 @@ snapshot gone for good, and what changed saved by itself."""
 import base64, json, os, shutil, sys, tempfile, types, unittest, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from inside import FakeDB, by_hand, load_app, wait_for  # noqa: E402
+from inside import Clock, FakeDB, load_app, wait_for  # noqa: E402
 
 SECRET, OTHER = "a-test-secret-of-32-characters!!", "another-secret-of-32-characters!"
 NOTE = "my bank PIN is 4321"
@@ -110,9 +110,9 @@ class TestSnapshots(unittest.TestCase):
     def test_what_changed_is_saved_by_itself(self):
         """Without a tool that saves at once, a deploy or a signal: a change is saved within half a minute."""
         self.P.restore(self.dir("a", {"access.json": b"{}"}), "bot:1")
-        turn = by_hand(self.P, 30); self.P.signal = types.SimpleNamespace(signal=lambda *a: None, SIGTERM=15)
+        clock = Clock(self.P, by_hand=30); self.P.signal = types.SimpleNamespace(signal=lambda *a: None, SIGTERM=15)
         self.P.start(); self.assertEqual(self.db.rows, {})
-        turn(); wait_for(lambda: "bot:1" in self.db.rows, "the save")
+        clock.turn(); wait_for(lambda: "bot:1" in self.db.rows, "the save")
 
     def test_without_a_secret_snapshots_stay_unsealed(self):
         del os.environ["CLOUD_KEY_SECRET"]
