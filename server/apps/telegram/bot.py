@@ -289,7 +289,7 @@ class TelegramBot(Bot):
             if m["chat"]["id"] in self.waiting: return
             self.waiting.add(m["chat"]["id"])
         self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=(
-            f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in Claude "
+            f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in {self.agent or 'your agent'} "
             "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
 
     def setting_up_note(self, tries=8, every=3):

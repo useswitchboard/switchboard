@@ -305,7 +305,7 @@ class Bot:
             # Grok Bot: the earlier routine is on record, so the bot showed as taken ("live"). Until the new routine's
             # webhook is set (grokbot t_set_router_webhook), the bots tool shows it free, so this Bot sets it up again
             with st.editing(READY_FILE) as r: r.pop("notified", None); r["reconnecting"] = int(time.time())
-            self.log("reconnecting: waiting for the new routine's setup")
+            self.log("reconnecting: waiting for the agent's setup")
             return
         self.waiting.clear()   # before the flag: a DM right after it must stay noted, or it's told twice
         with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w.pop("back_pending", None)
