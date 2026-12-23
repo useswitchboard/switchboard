@@ -83,6 +83,10 @@ class TestCloudAntigravity(unittest.TestCase):
                    "u.urlopen = f; sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
             return subprocess.run([sys.executable, "-c", code, self.base, path, *args], input=stdin, capture_output=True, text=True, timeout=60)
         self.assertEqual(sb("bots").stdout, "NEEDS_LOGIN: run sb login\n")
+        sb("login"); pending = os.path.join(home, "pending.json")   # a link nobody used is given up, so the chat doesn't wait forever
+        with open(pending) as f: p = json.load(f)
+        with open(pending, "w") as f: json.dump(dict(p, at=1), f)
+        self.assertEqual(sb("login", "wait").stdout, "EXPIRED\n"); self.assertFalse(os.path.exists(pending))
         link = sb("login").stdout.strip(); self.assertTrue(link.startswith("LINK https://cloud.test/authorize?"), link)
         page = urllib.request.urlopen(link[5:].replace("https://cloud.test", self.base)).read().decode()
         self.assertIn("to connect Antigravity", page)

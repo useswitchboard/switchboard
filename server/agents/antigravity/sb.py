@@ -16,6 +16,7 @@ import base64, fcntl, hashlib, json, os, re, secrets, sys, time, urllib.error, u
 CLOUD = os.environ.get("SB_CLOUD") or "{{PUBLIC}}"
 ROOT = os.path.dirname(os.path.abspath(__file__))
 LOGIN, PENDING = os.path.join(ROOT, "login.json"), os.path.join(ROOT, "pending.json")
+WAIT, GIVE_UP = 500, 1500   # one `login wait` (Antigravity stops a command at 10 minutes), and when a link nobody used is given up
 RETRY_503 = (5, 15, 45)   # Switchboard is restarting, and didn't run the call
 
 
@@ -87,7 +88,7 @@ def login():
     back = CLOUD + "/antigravity/signed-in"
     code, out = http("/register", json.dumps({"client_name": "Antigravity", "redirect_uris": [back]}).encode(), {"Content-Type": "application/json"})
     if code != 201: raise OSError(f"Switchboard answered {code}")
-    p = {"client_id": json.loads(out)["client_id"], "verifier": secrets.token_urlsafe(48), "state": secrets.token_urlsafe(32), "back": back}
+    p = {"client_id": json.loads(out)["client_id"], "verifier": secrets.token_urlsafe(48), "state": secrets.token_urlsafe(32), "back": back, "at": time.time()}
     save(PENDING, p)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(p["verifier"].encode()).digest()).rstrip(b"=").decode()
     return "LINK " + CLOUD + "/authorize?" + urllib.parse.urlencode({
@@ -95,10 +96,11 @@ def login():
         "code_challenge_method": "S256", "state": p["state"], "resource": CLOUD + "/mcp"})
 
 
-def login_wait(limit=240):
+def login_wait():
     p = read(PENDING)
     if not p: return login()
-    end = time.time() + limit
+    if time.time() > p["at"] + GIVE_UP: os.remove(PENDING); return "EXPIRED"
+    end = time.time() + WAIT
     while time.time() < end:
         code, out = http("/antigravity/code", json.dumps({"state": p["state"]}).encode(), {"Content-Type": "application/json"})
         got = json.loads(out) if code == 200 else {}
