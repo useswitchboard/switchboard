@@ -40,7 +40,7 @@ The long guides inside the tools' descriptions have a record of their own, `test
 
 `tests/test_saved_state.py` starts the server on state that an older version saved (`tests/data/made-up-saved-state.json`: made-up people, bots and sign-ins), and checks that everyone goes on as before and that the older version could still read what's saved now. When it fails, change the code so that it still reads the old state, and still writes what the old version needs.
 
-Before a deploy, do the update and the rollback for real, with the code of the commit that is live (it needs that commit in your clone, and takes about 15 seconds):
+Before a deploy, do the update and the rollback for real, with the code of the commit that is live (it needs that commit in your clone, `1b54493` or later, and takes about 15 seconds):
 
 ```sh
 python3 tests/test_saved_state.py --with <the live commit>
