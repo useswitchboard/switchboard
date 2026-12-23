@@ -235,7 +235,7 @@ class OtherSession(threading.Thread):
     def run(self):
         call = lambda tool, args: self.world.call("first", tool, args)
         call("router_setup", {"session_id": self.ID})
-        args = {"mcp_tool_timeout": "300000", "wait_s": 20}   # test_cloud's _post gives a call 30 s
+        args = {"mcp_tool_timeout": "300000", "wait_s": 20}   # inside.py's _post gives a call 30 s
         while self.ended is None:
             out = call("next_events", args)
             for chat in re.findall(r"^CHAT (\S+) ", out, re.M): call("send", {"chat": chat, "text": self.REPLY})
