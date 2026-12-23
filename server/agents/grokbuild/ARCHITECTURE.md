@@ -28,8 +28,8 @@ sequenceDiagram
 ```
 
 - **The bell** (`GrokBuild.ring`) says only `wake`, `wait` or `stop`: no text, no credentials. Its id is random. The messages come through the signed-in connector (`messages`).
-- **Waiting costs no model calls**: the chat sleeps in one `AwaitShell` call, up to 119 minutes long, while the command loops.
-- **The timer.** The chat sets one for itself with Grok Build's `subscribe_timer`. It starts the chat again if its turn ends, and the chat calls `listen` again. While the chat is busy, its messages are held until the turn ends.
+- **Waiting costs no model calls**: the chat sleeps in one `AwaitShell` call while the command loops. A call asked for 119 minutes ended after about 54 (2026-12-23), and the chat then waits again in the same turn.
+- **The timer.** The chat sets one for itself with Grok Build's `subscribe_timer`. It starts the chat again if its turn ends, and the chat calls `listen` again. While the chat listens, the timer's messages, and anything the person types there, are held until the turn ends: the chat is the bot's.
 - **One chat at a time.** A chat that takes the bot over gets a new bell. The old chat's command prints STOP, and that chat ends. The same chat calling `listen` again keeps its bell.
 - **If it stops**, the owner is told in Telegram or WhatsApp once, with a link to the chat (`Bot._watchdog_tick`).
 
