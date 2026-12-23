@@ -1,12 +1,12 @@
 """Switchboard Cloud, offline: one connector runs several bots, one per agent session. A sign-in's grant holds a set of
 bots; add_bot adds one without signing in again (a new bot from a t.me/newbot link, or one of the person's own once
 they confirm it in Telegram); each call names its bot, or the cloud picks it (server/account/bots.py)."""
-import base64, hashlib, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
+import json, os, sys, tempfile, threading, unittest
 from http.server import ThreadingHTTPServer
-from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import inside as T   # noqa: E402
+import signin   # noqa: E402
 
 U = 61
 
@@ -28,34 +28,18 @@ class TestBots(unittest.TestCase):
     def tearDown(self):
         self.srv.shutdown(); os.environ.clear(); os.environ.update(self.saved)
 
-    def mgr(self, u):
-        T._post(f"{self.base}/tg-manager/{self.app.AUTH.mhook}", json.dumps(u).encode(),
-                {"X-Telegram-Bot-Api-Secret-Token": self.app.AUTH.mhook_header, "Content-Type": "application/json"})
+    def tap(self, uid, data): signin.tap(self.base, self.tg, uid, data)
 
     def create(self, bot):
         """The person creates a bot through the manager bot (from a link)."""
-        self.mgr({"update_id": 3, "managed_bot": {"user": {"id": U}, "bot": {"id": int(bot), "username": f"bot{bot}"}}})
+        signin.create_bot(self.base, self.tg, U, bot)
         T._until(lambda: bot in self.app.BOTS and self.app.BOTS[bot].username)
 
     def login(self):
-        """A sign-in from claude.ai that creates bot 5001. Returns the token response."""
-        base = self.base
-        _, _, reg = T._post(f"{base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]; v = secrets.token_urlsafe(40)
-        ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": T.CB, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s"})
-        page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        self.mgr({"update_id": 1, "message": {"chat": {"id": U, "type": "private"}, "from": {"id": U}, "text": f"/start login_{nonce}"}})
-        self.create("5001")
-        poll = lambda: json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())
-        got = {}
-        T._until(lambda: got.update(poll()) or got.get("go"))
-        c = parse_qs(urllib.parse.urlsplit(got["go"]).query)["code"][0]
-        _, _, tok = T._post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": c, "client_id": cid,
-                            "redirect_uri": T.CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        return dict(json.loads(tok), client_id=cid)
+        """A sign-in from claude.ai that creates bot 5001. Returns the app's tokens."""
+        t = signin.sign_in(self.base, self.tg, U, "5001")
+        T._until(lambda: "5001" in self.app.BOTS and self.app.BOTS["5001"].username)
+        return t
 
     def call(self, tok, name, args, sid=None):
         h = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
@@ -71,14 +55,14 @@ class TestBots(unittest.TestCase):
         return {json.loads(l[4:])["bot"]: json.loads(l[4:]) for l in out.splitlines() if l.startswith("BOT ")}
 
     def test_claude_duets_new_bot_is_named_for_it(self):
-        tok = self.login()["access_token"]
+        tok = self.login()["access"]
         out = self.call(tok, "add_bot", {"agent": "duet"})
         self.assertTrue(out.startswith("ADD "), out)
         self.assertEqual(self.app.AUTH.adds[json.loads(out[4:])["request"]]["bot_name"], "Claude Duet")
 
     def test_one_connector_runs_a_bot_per_session(self):
         app, t = self, self.login()
-        tok = t["access_token"]
+        tok = t["access"]
         tools = {x["name"]: x for x in T._mcp(self.base, tok, "tools/list")["result"]["tools"]}
         self.assertIn("bots", tools); self.assertIn("add_bot", tools)
         self.assertIn("Bots: one bot is one agent", tools["bots"]["description"])   # the guide travels in the description
@@ -105,7 +89,7 @@ class TestBots(unittest.TestCase):
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]}),
                          "WAITING " + json.dumps({"request": req["request"]}))
         # someone else's tap does nothing
-        self.mgr({"update_id": 5, "callback_query": {"id": "z", "data": rows[0]["callback_data"], "from": {"id": U + 1}, "message": {"chat": {"id": U + 1}, "message_id": 1}}})
+        self.tap(U + 1, rows[0]["callback_data"])
         self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_B", "request": req["request"]}).startswith("WAITING"))
         # the person creates a new bot from the menu: B runs it, A keeps its own
         self.create("5002")
@@ -126,7 +110,7 @@ class TestBots(unittest.TestCase):
         req = json.loads(out[7:])
         rows = [r[0] for r in json.loads(self.tg.by("1000", "sendMessage")[-1]["reply_markup"])["inline_keyboard"]]
         self.assertEqual([r["text"] for r in rows], ["↪️ Move @bot5001 here", "↪️ Move @bot5002 here", "🤖 Create a new bot"])
-        self.mgr({"update_id": 6, "callback_query": {"id": "w", "data": rows[0]["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 3}}})
+        self.tap(U, rows[0]["callback_data"])
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_C", "request": req["request"]}).splitlines()[0], "RUNNING @bot5001")
         self.assertTrue(self.tg.by("1000", "editMessageText")[-1]["text"].startswith("✅ @bot5001 now runs in that Claude session."))
         self.assertEqual(self.app.BOTS["5001"].R.router.config_()["session_id"], "session_C")
@@ -149,16 +133,15 @@ class TestBots(unittest.TestCase):
         self.assertTrue(ask["text"].startswith("Connect @bot5003 to the Claude app at claude.ai?"), ask["text"])
         cb = json.loads(ask["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
         # someone else's tap does nothing
-        self.mgr({"update_id": 7, "callback_query": {"id": "x", "data": cb, "from": {"id": U + 1}, "message": {"chat": {"id": U + 1}, "message_id": 1}}})
+        self.tap(U + 1, cb)
         self.assertTrue(self.call(tok, "add_bot", {"request": req["request"]}).startswith("WAITING"))
-        self.mgr({"update_id": 8, "callback_query": {"id": "y", "data": cb, "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 2}}})
+        self.tap(U, cb)
         self.assertEqual(self.call(tok, "add_bot", {"request": req["request"]}), "ADDED @bot5003")
         self.assertTrue(self.tg.by("1000", "editMessageText")[-1]["text"].startswith("✅ Claude is connected to @bot5003"))
 
         # a refreshed token keeps every bot of its grant
-        _, _, r = T._post(f"{self.base}/token", urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": t["refresh_token"],
-                          "client_id": t["client_id"]}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        tok2 = json.loads(r)["access_token"]
+        self.assertEqual(signin.refresh(self.base, t)[0], 200)
+        tok2 = t["access"]
         self.assertEqual(self.app.AUTH.grant(f"Bearer {tok2}")["bots"], ["5001", "5002", "5003"])
 
         # deleting one bot's data takes it out of the grant; the token keeps working for the others
@@ -167,10 +150,10 @@ class TestBots(unittest.TestCase):
         self.assertTrue(self.call(tok2, "next_events", {"bot": "@bot5001", "wait_s": 1}))
 
     def test_a_new_bot_needs_no_sign_in_and_only_its_creator_counts(self):
-        tok = self.login()["access_token"]
+        tok = self.login()["access"]
         req = json.loads(self.call(tok, "add_bot", {})[4:])   # ADD {"link", "request"}
         # another person creating a bot at the same time doesn't land in this connector
-        self.mgr({"update_id": 4, "managed_bot": {"user": {"id": U + 5}, "bot": {"id": 5009, "username": "bot5009"}}})
+        signin.create_bot(self.base, self.tg, U + 5, "5009")
         T._until(lambda: "5009" in self.app.BOTS)
         self.assertTrue(self.call(tok, "add_bot", {"request": req["request"]}).startswith("WAITING"))
         self.assertNotIn("5009", self.app.AUTH.grant(f"Bearer {tok}")["bots"])
