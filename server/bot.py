@@ -63,6 +63,12 @@ WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: i
 EVENTS = None   # server/connector/mcp_events.py Events, set by app.py: ChatGPT subscribes to a bot's messages (MCP events)
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
 PING = 15
+LINGER_S = int(os.environ.get("CLOUD_LINGER_S", "30"))   # a chat that events wake keeps one call open this long after a reply
+LINGER_DUE_S = 5   # how long new messages wait for that call to open before they go out as an event after all
+NOT_SENT = ("NOT_SENT: newer messages came before this answer, so nothing was sent. Here is everything again, with "
+            "the new ones: answer it all together now.\n")
+TOGETHER_S = 5   # a message this soon after a batch was handed over belongs with it (sent_together)
+LINGER_PING = 2   # often: a chat that went away must not be handed a message
 DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots hasn't fetched this long after = missed
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
@@ -105,6 +111,12 @@ class Bot:
         self.dot_upload = None   # (token, expires): the link router_setup gave Dots for its own picture
         self.dot_missed = 0.0   # the wake_at the owner was last told Dots missed
         self.inbox_lock = threading.Lock()   # next_events and wake_duet both read the inbox: one batch at a time
+        self.lingering = 0   # open next_events calls after a reply (NEXT): new messages go to them, not to an event
+        self.linger_due = 0.0   # until then, the call a reply just asked for (NEXT) is on its way
+        self.batches = {}   # batches picked up lately: batch id -> the event that carried it, None for next_events (take_event)
+        self.handed = None   # the batch next_events just handed over, until its answer (sent_together)
+        self.batch = self.held = (None, None)   # the last batch taken, and the held one: (its text, its chats), see _take_held
+        self.rs.ON_ARRIVAL = self._on_arrival
         self.watch = {"since": time.time()}
         self.stopped = False
         self.funcs = {k: v for k, v in self.rs.FUNCS.items() if k not in HIDDEN}
@@ -336,7 +348,13 @@ class Bot:
         """Block until events need the session, then return its ANSWER block. A newer call supersedes an older one.
         ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
         if chatgpt and self.events_on():   # an event woke the chat: it fetches what woke it, at once
-            return self._next_events(ping, 2)
+            if not wait_s or int(wait_s) <= 2: self.linger_due = 0.0; return self._next_events(ping, 2)
+            # after a reply (NEXT): a quick follow-up reaches the chat here, without the ~15 s ChatGPT takes to start a run
+            with self.gen_lock: self.lingering += 1; self.linger_due = 0.0   # event_tick leaves new messages to this call
+            try: out = self._next_events(ping, min(int(wait_s), LINGER_S), LINGER_PING)
+            finally:
+                with self.gen_lock: self.lingering -= 1
+            return out + "\nEnd your turn now: an event wakes you when messages arrive." if out == "NO ACTIONS" else out
         if chatgpt and self.chatgpt_kind() == "dot":   # Dots never waits in its own chat: events wake it
             return self._next_events(ping, 2) + ("\nNOT_SUBSCRIBED: nothing wakes you when messages to " + self.handle() +
                 " arrive. Subscribe to this connector's " + events_name() + " event with {\"bot\": \"" + self.handle() + "\"} now.")
@@ -352,7 +370,7 @@ class Bot:
         except (BrokenPipeError, ConnectionResetError):
             self.call_was_cut(time.time() - t0); raise
 
-    def _next_events(self, ping, wait_s):
+    def _next_events(self, ping, wait_s, ping_every=PING):
         W = self.W
         with self.gen_lock:
             self.gen += 1; me = self.gen
@@ -362,49 +380,142 @@ class Bot:
         end = t_start + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
         last_ping = time.time()
         while time.time() < end:
-            self.last_poll = time.time()
+            self.last_poll = time.time(); seen = self.rs.ARRIVALS
             if self.gen != me:
                 at, where = getattr(self, "moved", (0, None))
                 if at > t_start:   # the person moved this bot to another session while this call waited
                     return ("MOVED " + json.dumps({"bot": self.handle(), "session": where}) +
                             "\nThe person moved this bot to another session. Stop the loop.")
                 return "SUPERSEDED: a newer next_events call is open. End your turn."
-            ready = self._held_answer(take=True)
-            if ready: return ready
+            ready = self._take_held()
+            if ready: return self._hand(ready)
             try: text = self._take_batch()
             except self.R.router.NotSetUp: return "ROUTER_NOT_SET_UP"   # events stay unread
-            if text: return text
+            if text: return self._hand(text)
             if text is not None: continue   # a batch that needed nothing: look again at once
-            if time.time() - last_ping >= PING:
+            if time.time() - last_ping >= ping_every:
                 ping(); last_ping = time.time()
-            time.sleep(1)
+            self.rs.wait_new(seen, 1)
         return "NO ACTIONS"
 
-    def _take_batch(self):
-        """The inbox's new events as the router's text: None when there are none, "" when they need nothing (a bot
-        added to a group, a group message not for the bot, /status …)."""
+    def _on_arrival(self):
+        """A message is in the inbox: a bot ChatGPT subscribed to sends its event now, not at the next tick."""
+        if EVENTS and EVENTS.has(self.id): EVENTS.arrived.set()
+        h = self.handed
+        if h and time.time() - h["at"] <= TOGETHER_S: h["more"] = True
+
+    def _hand(self, text):
+        """next_events returns this batch. One chat's batch is remembered until its answer, for sent_together; with
+        several chats some may be answered already, so nothing is taken back."""
+        chats = self.batch[1] if self.batch[0] == text else None
+        self.handed = {"at": time.time(), "text": text, "chats": chats, "more": False} if chats and len(chats) == 1 else None
+        if self.handed and len(self.W._lines()) > self.W._int_file(self.W.DONE): self.handed["more"] = True   # came just now
+        return text
+
+    def sent_together(self, chat):
+        """The first reply to a batch. A session that was already waiting gets a message the moment it arrives, so what
+        was sent with it (a comment, then the message it forwards; "fix it", then "wait, don't") comes after. If that
+        came within TOGETHER_S, the reply isn't sent: this returns everything, to answer together. Once per batch."""
+        h, self.handed = self.handed, None
+        if not (h and h["more"]): return None
+        key = next(iter(h["chats"]))
+        if str(chat) != str(key): return None
         W = self.W
         with self.inbox_lock:
-            done = W._int_file(W.DONE)
-            if len(W._lines()) <= done: return None
-            new = W.collect(done)
-            n = done + len(new)
-            text = W.output(W.items_for(new))   # NotSetUp: the events stay unread
-            open(W.DONE, "w").write(str(n))
-            if text: text = guides.app_reminder(self.app()) + "\n" + text
-            return text or ""
+            if not any("chat_id" in d and self.R.router.key_of(d) == key for _, d in W.items_for(W._lines()[W._int_file(W.DONE):])): return None
+            try: more = self._read_inbox(True, h["chats"])
+            except self.R.router.NotSetUp: return None
+        if not more or more == h["text"]: return None
+        self.log("a reply held back: newer messages came with the ones it answers")
+        return self._ours(NOT_SENT + more)
 
-    def _held_path(self):
-        return os.path.join(os.path.dirname(self.W.DONE), "duet_answer.txt")
+    def _take_batch(self, settle=True):
+        """The inbox's new events as the router's text: None when there are none, "" when they need nothing (a bot
+        added to a group, a group message not for the bot, /status …). settle=False: don't wait for the rest of an
+        album, as the batch is held and its rest joins it (_take_held)."""
+        with self.inbox_lock: return self._read_inbox(settle)
 
-    def _held_answer(self, take=False):
-        """The ANSWER block wake_duet prepared for Claude Duet; take=True hands it over (it's then gone)."""
+    def _read_inbox(self, settle, chats=None):
+        """_take_batch, under inbox_lock. chats: a batch the agent hasn't seen, which the new events join."""
+        W = self.W
+        done = W._int_file(W.DONE)
+        if len(W._lines()) <= done: return None
+        new = W.collect(done, settle)
+        chats = W.gather(W.items_for(new), chats)   # NotSetUp: the events stay unread
+        text = self.R.router.render(chats) or ""
+        open(W.DONE, "w").write(str(done + len(new)))
+        if text: text = guides.app_reminder(self.app()) + "\n" + text
+        self.batch = (text, chats)
+        return text
+
+    def _hold(self, text):
+        """Keep a batch for the agent that was just woken for it."""
+        with self.inbox_lock:
+            with open(self._held_path(), "w") as f: f.write(text)
+            self.held = self.batch
+
+    def _take_held(self):
+        """The held batch, with everything that arrived since it was held: the agent takes a while to wake, so a quick
+        follow-up is answered together with the message before it. "" when none is held. After a restart only the
+        text is left: it's handed over as it is, and what came since is the next batch."""
         p = self._held_path()
         with self.inbox_lock:
             try: text = open(p).read()
             except FileNotFoundError: return ""
-            if take: os.remove(p)
+            (held, chats), first = self.held, text
+            if chats and held == text:
+                try: more = self._read_inbox(True, chats)
+                except self.R.router.NotSetUp: more = None
+                if more is not None: text = more
+            os.remove(p); self.held = (None, None)
+            self._picked_up(first, None)
             return text
+
+    # A batch an event carried in full (bot.inbox) is picked up by the first call that names it, not by next_events.
+    def _new_batch(self, text):
+        """The batch id for one event: the held text's own id, then a part that's new each time it's sent."""
+        return _batch_of(text) + "-" + secrets.token_hex(2)
+
+    def _picked_up(self, text, batch):
+        """Remember who took a batch: the event `batch`, or None for next_events. Under inbox_lock."""
+        self.batches[_batch_of(text)] = batch
+        while len(self.batches) > 50: self.batches.pop(next(iter(self.batches)))
+
+    def take_event(self, batch, answering=False):
+        """A call names the batch its event carried. None: go on (the first such call picks the batch up). Else what to
+        return instead: the batch was already handled, by next_events or by an earlier event for it; or, for a call that
+        ends the answer (answering), more messages came while the chat was waking, so it answers them all together."""
+        batch = str(batch).strip(); key = batch.split("-")[0]
+        with self.inbox_lock:
+            text = self._read_held()
+            if text and _batch_of(text) == key:
+                (held, chats), more = self.held, None
+                if answering and chats and held == text:
+                    try: more = self._read_inbox(True, chats)
+                    except self.R.router.NotSetUp: pass
+                os.remove(self._held_path()); self.held = (None, None)
+                self._picked_up(text, batch)
+                self.log("events: messages picked up from the event" + (", with newer ones" if more and more != text else ""))
+                if not more or more == text: return None
+                return NOT_SENT + more
+            if self.batches.get(key, batch) == batch: return None   # this event's (or from before a restart)
+        self.log("events: a second run for the same messages, refused")
+        return ("ALREADY_HANDLED: nothing was done. These messages were already handed over in another call. If you got them from "
+                "next_events in this same turn and haven't answered yet, make this call again without \"batch\". Otherwise they're "
+                "answered: end your turn, with no message to anyone.")
+
+    def _held_path(self):
+        return os.path.join(os.path.dirname(self.W.DONE), "duet_answer.txt")
+
+    def _held_answer(self):
+        """The ANSWER block wake_duet or event_tick prepared, not fetched yet; _take_held hands it over."""
+        with self.inbox_lock: return self._read_held()
+
+    def _read_held(self):
+        """_held_answer, under inbox_lock."""
+        try:
+            with open(self._held_path()) as f: return f.read()
+        except FileNotFoundError: return ""
 
     # ------------------------------------------------------------ Claude Duet's waker
     def wake_duet(self, ping, project=None, mcp_tool_timeout=None):
@@ -437,41 +548,40 @@ class Bot:
         wake = lambda: "WAKE " + json.dumps({"bot": self.handle(), "project": cfg.get("project")})
         end, last_ping = time.time() + limit, time.time()
         while time.time() < end:
-            now = self.waker_poll = time.time()
+            now = self.waker_poll = time.time(); seen = self.rs.ARRIVALS
             if self.waker_gen != me: return "SUPERSEDED: a newer wake_duet call is open. End your turn."
             if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
             if self._held_answer():   # Duet was woken and hasn't fetched it yet: wake it again after REWAKE_S
                 if now - self.wake_at >= REWAKE_S:
                     self.wake_at = now; return wake()
             else:
-                try: text = self._take_batch()
+                try: text = self._take_batch(settle=False)
                 except self.R.router.NotSetUp: text = None
                 if text:   # wake_at first: the watchdog must never see this batch held with the last wake's time
-                    self.wake_at = now
-                    with self.inbox_lock: open(self._held_path(), "w").write(text)
+                    self.wake_at = now; self._hold(text)
                     return wake()
             if now - last_ping >= PING: ping(); last_ping = now
-            time.sleep(1)
+            self.rs.wait_new(seen, 1)
         return "NO WAKE"
 
     def event_tick(self):
-        """MCP events (Dots or a ChatGPT chat subscribed to this bot), every second: a new batch is held for the chat
-        and delivered as bot.message; one it hasn't fetched is delivered again after REWAKE_S. Also counts as the chat
+        """MCP events (Dots or a ChatGPT chat subscribed to this bot), on a new message and every second: a new batch is held for the chat
+        and delivered as an event; one it hasn't picked up is delivered again after REWAKE_S. Also counts as the chat
         listening (the watchdog)."""
         if not (EVENTS and EVENTS.has(self.id)) or not self.chatgpt_kind(): return
         now = self.waker_poll = time.time()
         held = self._held_answer()
         if held:
-            if now - self.wake_at >= REWAKE_S: self.wake_at = now; EVENTS.fire(self.id, self.handle(), held)
+            if now - self.wake_at >= REWAKE_S: self.wake_at = now; EVENTS.fire(self.id, self.handle(), held, self._new_batch(held))
             return
+        if self.lingering or now < self.linger_due: return   # the chat's open next_events call takes them
         for p in (self.W.INBOX, self.W.DONE):
             if not os.path.exists(p): open(p, "a").close()
-        try: text = self._take_batch()
+        try: text = self._take_batch(settle=False)
         except self.R.router.NotSetUp: return
         if text:   # wake_at first: the watchdog must never see this batch held with the last wake's time
-            self.wake_at = now
-            with self.inbox_lock, open(self._held_path(), "w") as f: f.write(text)
-            EVENTS.fire(self.id, self.handle(), text)
+            self.wake_at = now; self._hold(text)
+            EVENTS.fire(self.id, self.handle(), text, self._new_batch(text))
 
     def dot_picture(self, url):
         """Dots' own look from its profile picture's URL -> "set", or what went wrong. Only from OpenAI's image host,
@@ -563,7 +673,7 @@ class Bot:
         return max(self.last_poll or 0.0, self.waker_poll if self.duet() or self.chatgpt_kind() == "dot" or self.events_on() else 0.0)
 
     def events_on(self):
-        """A ChatGPT chat (Dots or Codex) subscribed to this bot's bot.message event."""
+        """A ChatGPT chat (Dots or Codex) subscribed to this bot's messages (MCP events)."""
         return bool(EVENTS and self.chatgpt_kind() and EVENTS.has(self.id))
 
     def watch_after(self):
@@ -627,12 +737,11 @@ class Bot:
         pend = (self.R.access.load().get("name_pending") or [None, 0])
         if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
             head += f"\nNAME_LATER Telegram lets the bot be renamed to {pend[0]} only in about {max(1, round((pend[1] - time.time()) / 3600))} h (bots can only be renamed a few times a day); it's renamed by itself then. Tell the person that, if they asked about the name."
-        if kind == "dot":   # Dots never waits in its own chat: the bot.message event wakes it
+        if kind == "dot":   # events wake Dots in its own chat
             token = secrets.token_urlsafe(24); self.dot_upload = (token, time.time() + UPLOAD_TTL)
             url = f"{self.public}/dot-avatar/{self.id}/{token}"
             listen = ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it with {\"bot\": \"" + self.handle() + "\"}, "
-                      "and as what to do each time it fires: call next_events with {\"bot\": \"" + self.handle() + "\"} and answer every "
-                      "message in it, as next_events' description says. That's how new messages reach you.")
+                      "and as what to do each time it fires: \"" + self.on_event() + "\" That's how new messages reach you." + ONLY_OLD_EVENT)
             picture_step = ("\nPICTURE_SET the bot has your picture now." if pic == "set" else
                      ("\nPICTURE " + (pic + " " if pic else "") + "Do this first, before you subscribe: give the bot your look. Get your saved Dots profile with its image, and call "
                       "router_setup again with \"picture\": the image's URL (a PNG on persistent.oaistatic.com), right now, "
@@ -640,19 +749,25 @@ class Bot:
                       f"instead with: curl -sS --data-binary @<file> '{url}' (works once, for 10 minutes). If you can't get your "
                       "picture, skip this: the bot keeps Dots' default look."))
             return (head + picture_step + "\nThe person asked for this: \"start listening\" (or \"Start Switchboard\") means listen for the bot's messages and give the bot your picture, so do both now, without asking them again." + listen +
-                    "\nRemember this: start every turn of yours with one next_events call with {\"bot\": \"" + self.handle() + "\"} (it returns "
-                    "at once), even when the person only talks to you: an event that came while you were busy may not have woken you."
+                    "\nRemember this: when the person talks to you here, start that turn with one next_events call with {\"bot\": \"" + self.handle() + "\"} "
+                    "(it returns at once): an event that came while you were busy may not have woken you. A turn an event started with its messages in it needs no such call."
                     "\nIf the person renames you or changes your look later, call router_setup again with your new name and picture.")
         if kind == "codex" and EVENTS:   # events wake a Codex chat: no loop that holds its turn
             head += ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it now, without asking (it's how the bot "
                      "listens, which the person asked for), with the trigger {\"bot\": \"" + self.handle() + "\"} and this prompt: "
-                     "\"Call next_events with {\\\"bot\\\": \\\"" + self.handle() + "\\\"} and handle what it returns, as its description says.\" "
+                     "\"" + self.on_event() + "\" "
                      "Each event then starts a turn in this chat: no loop is needed, and you may end your turn. "
-                     "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex)).")
+                     "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex))." + ONLY_OLD_EVENT)
         if str(sid).startswith(bots.CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
         head += "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False)
         return head + ("\n" + guides.ENV_CARD if not again else "")   # the setup page leaves it to here
+
+    def on_event(self):
+        """What the chat does each time its event fires: the prompt it subscribes with."""
+        return ("New messages to " + self.handle() + " arrived. If the event has an answer field, it's the ANSWER block: answer every chat in it "
+                "as next_events' description says, with the event's batch in every send, progress, claim and skip. If it has none, "
+                "call next_events with bot " + self.handle() + " and handle what it returns, as its description says.")
 
     def t_set_group_photo(self, chat, png_base64):
         """The group photo from a base64 PNG or JPEG: the agent's session runs elsewhere, so it can't pass a path."""
@@ -668,17 +783,29 @@ class Bot:
 
     def call_tool(self, name, args, ping, platform):
         self.agent_seen = time.time()
+        batch = args.pop("batch", None) if name in BATCH_TOOLS else None
+        if batch and platform == "chatgpt":   # the messages came inside an event (bot.inbox)
+            refused = self.take_event(batch, name in TURN_END_TOOLS)
+            if refused and name != "next_events": return refused
+        if name in TURN_END_TOOLS and not (platform == "chatgpt" and self.events_on()):   # with events: take_event, MORE_WAITING
+            refused = self.sent_together(args.get("chat")) if name == "send" else None
+            self.handed = None
+            if refused: return refused
         out = self._call_tool(name, args, ping, platform)
         if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
                 and platform != "grokbot":
             out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
         if name in SAVE_NOW: persist.save_now(f"bot:{self.id}")   # routing state: saved before the tool returns
-        if name in TURN_END_TOOLS and platform == "chatgpt" and isinstance(out, str) and self.events_on() \
-                and self._held_answer():
-            # a batch came while the chat worked: its event may not wake a chat that's busy, so say so before the turn ends
+        if name in TURN_END_TOOLS and platform == "chatgpt" and isinstance(out, str) and self.events_on():
             b = self.handle()
-            out += (f"\nMORE_WAITING: new messages to {b} arrived while you worked. Call next_events with "
-                    f'{{"bot": "{b}"}} now and answer them before you end your turn.')
+            if self._held_answer():
+                # a batch came while the chat worked: its event may not wake a chat that's busy, so say so before the turn ends
+                out += (f"\nMORE_WAITING: new messages to {b} arrived while you worked. Call next_events with "
+                        f'{{"bot": "{b}"}} now and answer them before you end your turn.')
+            elif LINGER_S:   # the conversation may go on: a follow-up in the next LINGER_S needs no event
+                self.linger_due = time.time() + LINGER_DUE_S
+                out += (f'\nNEXT: once every chat is answered, call next_events with {{"bot": "{b}", "wait_s": {LINGER_S}}} once, '
+                        "for a quick follow-up. If it says NO ACTIONS, end your turn.")
         return out
 
     def _call_tool(self, name, args, ping, platform):
@@ -784,6 +911,7 @@ class Bot:
             for tool in tools:
                 if tool["name"] in ("send", "progress", "router_setup"):
                     tool["annotations"] = dict(tool["annotations"], destructiveHint=True)
+            tools = [_with_batch(t) if t["name"] in BATCH_TOOLS else t for t in tools]
         return tools
 
     def app(self):
@@ -859,7 +987,9 @@ class Bot:
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too
             persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
 
-TURN_END_TOOLS = {"send", "skip"}   # a ChatGPT chat with events hears MORE_WAITING after these (call_tool)
+TURN_END_TOOLS = {"send", "skip"}   # a ChatGPT chat with events hears MORE_WAITING or NEXT after these (call_tool)
+BATCH_TOOLS = {"send", "progress", "claim", "skip", "next_events"}   # they name the event's batch they answer (take_event)
+ONLY_OLD_EVENT = (" If you only see this connector's older bot.message event, subscribe to that one the same way: never to both.")
 HIDDEN = {"send_file"}   # it needs files on this server
 # Tools that name a chat: the session may only use them on chats that reached it (server/connector/router.py check_target)
 CHAT_TOOLS = {"send", "edit", "react", "progress", "skip", "claim", "set_group_photo", "set_group_description"}
@@ -893,6 +1023,18 @@ SET_GROUP_PHOTO_TOOL = {
         "png_base64": {"type": "string", "description": "the image file, base64-encoded (512×512 is plenty)"}}},
     "title": "Set the group photo",
     "annotations": {"title": "Set the group photo", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True}}
+
+
+def _batch_of(text):
+    """A held batch's id: from its text, so it's the same after a restart."""
+    return hashlib.sha256(text.encode()).hexdigest()[:8]
+
+
+def _with_batch(tool):
+    """A tool ChatGPT sees, with the batch of the event it answers. A copy: other agents' tools stay as they are."""
+    schema = tool["inputSchema"]
+    return dict(tool, inputSchema=dict(schema, properties=dict(schema["properties"], batch={
+        "type": "string", "description": "the event's batch, when the messages came inside an event; leave it out otherwise"})))
 
 
 def events_name():

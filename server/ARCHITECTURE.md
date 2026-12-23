@@ -34,7 +34,7 @@ How the relay runs here:
 - It runs on the server; the agent reaches it as a remote MCP **custom connector**.
 - Telegram sends updates to the server by **webhook**, so the agent's container needs no network access.
 - The `next_events` tool is the session's waiter: it is held open, and its result wakes the session. It uses `server/agents/claude/wait.py` to turn events into `ANSWER` blocks.
-- ChatGPT (a Work chat or Dots) is woken by **MCP events** instead: it subscribes to `bot.message`, and the server POSTs a signed event to ChatGPT's webhook when messages arrive; the chat then calls `next_events`, which returns at once (`connector/mcp_events.py`, [server/agents/chatgpt/ARCHITECTURE.md](agents/chatgpt/ARCHITECTURE.md), [server/agents/dot/ARCHITECTURE.md](agents/dot/ARCHITECTURE.md)). A Codex thread can't subscribe, so it loops on `next_events` in its turn ([server/agents/codex/ARCHITECTURE.md](agents/codex/ARCHITECTURE.md)).
+- ChatGPT (a Work chat or Dots) is woken by **MCP events** instead: it subscribes to `bot.inbox`, and the server POSTs a signed event with the ANSWER block to ChatGPT's webhook when messages arrive; the chat answers it, then keeps one `next_events` call open for up to 30 s for a quick follow-up (`connector/mcp_events.py`, [server/agents/chatgpt/ARCHITECTURE.md](agents/chatgpt/ARCHITECTURE.md), [server/agents/dot/ARCHITECTURE.md](agents/dot/ARCHITECTURE.md)). A Codex thread can't subscribe, so it loops on `next_events` in its turn ([server/agents/codex/ARCHITECTURE.md](agents/codex/ARCHITECTURE.md)).
 - The session's rules are fixed text in the tools' descriptions (`server/connector/guides.py`), which survive compaction.
 - The manager bot gets each bot's token with `getManagedBotToken`; tokens are never stored.
 - State is in files on the server (the relay's own format), snapshotted to Postgres.
@@ -58,7 +58,7 @@ Paths are under `server/`.
 | `apps/whatsapp/api.py`, `apps/whatsapp/handler.py`, `apps/whatsapp/format.py` | WhatsApp's side of the relay: the Agent Platform, the long-poll loops, and Markdown into WhatsApp's. |
 | `apps/*.py` | What every app shares: access rules, where events go, replies, the bot's name and picture ([README.md](README.md)). |
 | `connector/` | What agents call over MCP: the tools, the ANSWER block, each chat's history, the tool descriptions (`guides.py`), the prompts, and the setup page an agent reads at `/setup.md` (`SETUP.md`, what every agent shares, plus each agent's `agents/<agent>/SETUP.md`, put together by `setup_page.py`). |
-| `connector/mcp_events.py` | MCP events for ChatGPT: `events/list`, `events/subscribe`, `events/unsubscribe`, signed webhook delivery of `bot.message`, subscriptions in `_cloud/events.json`; a bot that moves to another chat ends the old chat's. |
+| `connector/mcp_events.py` | MCP events for ChatGPT: `events/list`, `events/subscribe`, `events/unsubscribe`, signed webhook delivery of `bot.inbox` (and the older `bot.message`), subscriptions in `_cloud/events.json`; a bot that moves to another chat ends the old chat's. |
 | `account/demo.py` | Optional [single-account simulation](../review/README.md). The dedicated login issues a botless OAuth grant with platform `review`. The platform survives token refresh. Only that grant routes through a bounded HTTPS proxy to the separate simulator. Disabled or unavailable simulators never fall through to production bots. |
 | `account/oauth.py` | OAuth 2.1 with PKCE and dynamic client registration, "Log in with Telegram" through the manager bot, the WhatsApp sign-in code, and the manager bot's `/start` and `/mybots`. |
 | `account/bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
@@ -119,7 +119,7 @@ Telegram bot tokens are never stored. WhatsApp keys are the only credentials Swi
 
 A bot deleted in Telegram is forgotten within about 10 minutes, and one whose owner taps "Delete my data" in `/mybots` at once: its state, its snapshot and its sign-ins. While Telegram can't be reached, that check stops at the first bot and tries again 10 minutes later.
 
-**When Telegram can't be reached.** Outbound calls to `api.telegram.org` can fail on their own while Telegram's webhooks still come in (2026-12-20, 20:49–21:04 UTC, from Render's Oregon region, while the database and ChatGPT were reached). Each call then fails within 20 s, an agent's reply waits in its bot's outbox and goes out when Telegram answers again, and the outage is logged once (see [README.md](README.md), under the relay's settings).
+**When Telegram can't be reached.** Outbound calls to `api.telegram.org` can fail on their own while Telegram's webhooks still come in (2026-12-20, 20:49–21:04 UTC, from Render's Oregon region, while the database and ChatGPT were reached). Each call then fails within 20 s, an agent's reply waits in its bot's outbox and goes out when Telegram answers again, and the outage is logged once (see [README.md](README.md), under the relay's settings). A bot whose start fails this way is started again in the background (after 5, 15, 30, then every 60 s) until it's up: each start gives it a new webhook address, so until Telegram has that address the bot gets no messages.
 
 ## Running it
 
@@ -145,10 +145,11 @@ It is stdlib only. It holds connections open for minutes, so it needs a long-run
 | `CLOUD_MAX_CONNECTIONS`, `CLOUD_SOCKET_TIMEOUT`, `CLOUD_BODY_DEADLINE` | Connection limits. Defaults 200, 30 s, 120 s. |
 | `CLOUD_MAX_LOGINS`, `CLOUD_MAX_UNUSED_CLIENTS` | Sign-ins and registered OAuth clients that may wait at once. Defaults 2000 and 1000. |
 | `CLOUD_WAIT_MAX`, `CLOUD_WAIT_SHORT`, `CLOUD_WATCHDOG_S` | The long poll's longest and short waits, and when a silent session counts as down. Defaults 270, 50, 360 s. |
-| `CLOUD_REWAKE_S` | How long before waking Duet again, or re-sending a ChatGPT `bot.message` event, for an ANSWER block not yet fetched. Default 300 s. |
+| `CLOUD_REWAKE_S` | How long before waking Duet again, or re-sending a ChatGPT event, for an ANSWER block not yet picked up. Default 300 s. |
+| `CLOUD_LINGER_S` | How long a ChatGPT chat woken by events keeps one `next_events` call open after a reply, for a quick follow-up. Default 30 s; 0 turns it off. |
 | `CLOUD_TIMEOUT_RECHECK` | While a Claude session's `MCP_TOOL_TIMEOUT` is short, how often `next_events` asks again (`CHECK_TIMEOUT`). Default 600 s. |
 | `CLOUD_CHATGPT_WAIT` | How long `next_events` waits for a ChatGPT session (ChatGPT ends a connector call at ~120 s). Default 90 s. |
-| `CLOUD_DOT_MISSED_S`, `CLOUD_DOT_PICTURE_HOSTS` | Dots: a wake not fetched after this long counts as missed (default 150 s); the hosts its profile picture may come from (default `persistent.oaistatic.com`). |
+| `CLOUD_DOT_MISSED_S`, `CLOUD_DOT_PICTURE_HOSTS` | Dots: a wake not picked up after this long counts as missed (default 150 s); the hosts its profile picture may come from (default `persistent.oaistatic.com`). |
 | `CLOUD_EVENTS_TTL_S` | How long a ChatGPT MCP events subscription lasts unless ChatGPT asks for less. Default 86400 s. |
 | `CLOUD_SAVE_EVERY`, `CLOUD_HANDOVER_TIMEOUT` | How often state is snapshotted to Postgres (default 600 s), and how long a new server waits for the old one's `/_handover` save (default 20 s). |
 | `CLOUD_BOOT_THREADS` | How many bots a starting server checks, restores and starts at once (default 8). A deploy is down from the handover until they are all started. |

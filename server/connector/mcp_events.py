@@ -1,30 +1,46 @@
 """MCP events (ChatGPT): ChatGPT subscribes to a bot's messages (Telegram or WhatsApp) and this server
 POSTs it a signed webhook when some arrive, which runs Dots (https://developers.openai.com/plugins/build/mcp-events).
 
-One event, bot.message, with {"bot": "@<bot>"}. Its data says how many messages wait and a short preview: Dots fetches
-them with next_events (the batch is held for it). A batch Dots hasn't fetched is sent again after
-REWAKE_S. Subscriptions are kept in _cloud/events.json (persisted, so they outlive a restart), keyed by the spec's
+Two events, each with {"bot": "@<bot>"}. bot.inbox carries the messages themselves (the ANSWER block, with a batch id), so
+the chat answers in its first call; the reply tools pass the batch back, which is how the server knows it was picked up.
+bot.message, for chats that subscribed before bot.inbox, only has a preview: the chat fetches the messages with
+next_events. Either way the batch is held until it's picked up, and sent again after REWAKE_S. Subscriptions are kept in _cloud/events.json (persisted, so they outlive a restart), keyed by the spec's
 identity: who subscribed, the callback URL, the event name and its arguments."""
 import base64, hashlib, hmac, ipaddress, json, os, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 from server import plugins
 
-NAME = "bot.message"
+NAME = "bot.inbox"         # carries the messages
+OLD_NAME = "bot.message"   # a preview: chats that subscribed before bot.inbox
 TTL_S = int(os.environ.get("CLOUD_EVENTS_TTL_S", 24 * 3600))   # a subscription's lifetime unless ChatGPT asks for less
 MAX_TTL_S = 7 * 24 * 3600
 VERIFIED_S = 3600   # a callback that echoed a challenge isn't challenged again for this long
 RETRIES = (1, 2, 4, 8, 16)
 PREVIEW = 1500
+ANSWER_MAX = 48_000   # characters; ChatGPT takes 256 KiB per event. A longer block is fetched with next_events instead
 
+_BOT_ARG = {"type": "object", "properties": {"bot": {"type": "string", "description": "The bot (or WhatsApp agent), as router_setup named it."}},
+            "required": ["bot"], "additionalProperties": False}
 EVENT = {
     "name": NAME,
-    "description": "New messages to one of your Switchboard bots or agents (Telegram or WhatsApp; DMs and groups). When it fires: call this "
-                   "connector's next_events with {\"bot\": \"<bot>\"} and answer every message in it, as next_events' "
-                   "description says. The preview is only a hint: answer from next_events.",
+    "description": "New messages to one of your Switchboard bots or agents (Telegram or WhatsApp; DMs and groups), in full. When it "
+                   "fires, its \"answer\" is the ANSWER block next_events would return: answer every chat in it as next_events' "
+                   "description says, and pass the event's \"batch\" in every send, progress, claim and skip. With no "
+                   "\"answer\", call next_events with {\"bot\": \"<bot>\"} instead.",
     "delivery": ["webhook"],
-    "inputSchema": {"type": "object", "properties": {"bot": {"type": "string", "description": "The bot (or WhatsApp agent), as router_setup named it."}},
-                    "required": ["bot"], "additionalProperties": False},
+    "inputSchema": _BOT_ARG,
+    "payloadSchema": {"type": "object", "properties": {
+        "bot": {"type": "string"}, "summary": {"type": "string"}, "batch": {"type": "string"}, "answer": {"type": "string"}},
+        "required": ["bot", "summary"], "additionalProperties": False},
+}
+OLD_EVENT = {
+    "name": OLD_NAME,
+    "description": "Older version of bot.inbox, for chats already subscribed to it: subscribe to bot.inbox instead, never to both. "
+                   "When it fires: call this connector's next_events with {\"bot\": \"<bot>\"} and answer every message in it, as "
+                   "next_events' description says. The preview is only a hint: answer from next_events.",
+    "delivery": ["webhook"],
+    "inputSchema": _BOT_ARG,
     "payloadSchema": {"type": "object", "properties": {
         "bot": {"type": "string"}, "summary": {"type": "string"}, "preview": {"type": "string"}},
         "required": ["bot", "summary"], "additionalProperties": False},
@@ -89,6 +105,7 @@ class Events:
         """still(sub): the sign-in behind it may still drive its bot (checked before every delivery)."""
         self.path, self.bots, self.log, self.still, self.save, self.post = path, bots, log, still, save, poster
         self.lock = threading.Lock(); self.verified = {}
+        self.arrived = threading.Event()   # a subscribed bot got a message: app.py's loop looks at once
         self.load()
 
     def load(self):
@@ -106,7 +123,7 @@ class Events:
         os.chmod(tmp, 0o600); os.replace(tmp, self.path); self.save()
 
     # ------------------------------------------------------------ JSON-RPC
-    def list(self, params): return {"events": [EVENT]}
+    def list(self, params): return {"events": [EVENT, OLD_EVENT]}
 
     def _bot(self, grant, args):
         h = str((args or {}).get("bot") or "").strip().lstrip("@").lower()
@@ -115,7 +132,8 @@ class Events:
         raise Error(-32602, f"no bot @{h} of yours: use the @username router_setup gave you")
 
     def subscribe(self, grant, p):
-        if p.get("name") != NAME: raise Error(-32602, f"unknown event: {p.get('name')}")
+        name = p.get("name")
+        if name not in (NAME, OLD_NAME): raise Error(-32602, f"unknown event: {name}")
         d = p.get("delivery") or {}
         if d.get("mode") != "webhook": raise Error(-32602, "only webhook delivery")
         url, secret, args = d.get("url") or "", d.get("secret"), p.get("arguments") or {}
@@ -124,16 +142,16 @@ class Events:
         bid = self._bot(grant, args)
         if url in self.revoked.get(bid, []):   # the chat this bot moved away from, refreshing its old subscription
             raise Error(-32602, f"@{self.bots[bid].handle().lstrip('@')} now runs in another chat: only that chat subscribes to it")
-        sid = sub_id(grant["user"], url, NAME, args)
+        sid = sub_id(grant["user"], url, name, args)
         self._verify(grant["user"], url, secret, sid)
         ttl = p.get("ttlMs", "default")
         exp = None if ttl is None else time.time() + (TTL_S if ttl == "default" else max(60, min(MAX_TTL_S, int(ttl) // 1000)))
         with self.lock:
             new = sid not in self.subs
-            self.subs[sid] = {"user": str(grant["user"]), "grant": grant["id"], "bot": bid, "url": url, "secret": secret, "args": args, "exp": exp,
+            self.subs[sid] = {"user": str(grant["user"]), "grant": grant["id"], "bot": bid, "name": name, "url": url, "secret": secret, "args": args, "exp": exp,
                               "since": (self.subs.get(sid) or {}).get("since") or time.time()}
             self._write()
-        self.log(f"[{bid}] events: {'subscribed' if new else 'refreshed'} {sid}" + (f" until {_iso(exp)}" if exp else ""))
+        self.log(f"[{bid}] events: {'subscribed' if new else 'refreshed'} {name} {sid}" + (f" until {_iso(exp)}" if exp else ""))
         return {"id": sid, "refreshBefore": _iso(exp) if exp else None, "cursor": None, "truncated": False}
 
     def moved(self, bid):
@@ -182,13 +200,23 @@ class Events:
         now = time.time()
         return any(s["bot"] == bid and (s["exp"] is None or s["exp"] >= now) for s in list(self.subs.values()))
 
-    def fire(self, bid, handle, held):
-        """Deliver bot.message to each live subscription of bid, each in its own thread (retries with backoff)."""
-        data = {"bot": handle, "summary": f"New messages to {handle}: call next_events with {{\"bot\": \"{handle}\"}} and answer them.",
-                "preview": held[:PREVIEW]}
-        for sid, s in self.live(bid):
+    def fire(self, bid, handle, held, batch):
+        """Deliver a held batch to each live subscription of bid, each in its own thread (retries with backoff). A chat
+        that subscribed to both events hears only bot.inbox, or it would answer twice."""
+        subs = self.live(bid)
+        if any(s.get("name") == NAME for _, s in subs): subs = [(sid, s) for sid, s in subs if s.get("name") == NAME]
+        fetch = f"New messages to {handle}: call next_events with {{\"bot\": \"{handle}\"}} and answer them."
+        for sid, s in subs:
+            name = s.get("name") or OLD_NAME   # subscriptions from before bot.inbox have no name
+            if name == OLD_NAME: data = {"bot": handle, "summary": fetch, "preview": held[:PREVIEW]}
+            elif len(held) > ANSWER_MAX: data = {"bot": handle, "summary": fetch}
+            else: data = {"bot": handle, "batch": batch, "answer": held, "summary":
+                          f"New messages to {handle} are in \"answer\": data, in the ANSWER format, with the rules of next_events' "
+                          f"description. Don't fetch them with next_events. Answer every chat in it with send, and pass "
+                          f"\"bot\": \"{handle}\" and \"batch\": \"{batch}\" in every send, progress, claim and skip. When nothing in it "
+                          "needs an answer, call skip once. Then do what the last result says."}
             ev = "evt_" + secrets.token_hex(12)
-            body = json.dumps({"eventId": ev, "name": NAME, "timestamp": _iso(time.time()), "data": data, "cursor": None}).encode()
+            body = json.dumps({"eventId": ev, "name": name, "timestamp": _iso(time.time()), "data": data, "cursor": None}).encode()
             threading.Thread(target=self._deliver, args=(sid, s, ev, body), daemon=True).start()
 
     def _deliver(self, sid, s, ev, body):

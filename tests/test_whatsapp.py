@@ -323,7 +323,7 @@ class TestClaudeRouter(Base):
         super().setUp(); self.env.pop("RELAY_EVENTS")
 
     def wait_sh(self):
-        env = dict(self.env, RELAY_BATCH_SECS="0.2", RELAY_UNFINISHED_SECS="0.2")
+        env = dict(self.env)
         return subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "harness", "wait.py")], env=env,
                               capture_output=True, text=True, timeout=30).stdout
 

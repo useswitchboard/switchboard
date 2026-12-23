@@ -387,7 +387,7 @@ class TestWait(unittest.TestCase):
         self.tg = FakeTelegram(); self.dir = tempfile.mkdtemp()
         json.dump({"owner": str(OWNER), "allowFrom": [str(OWNER)], "identity_set": True}, open(f"{self.dir}/access.json", "w"))
         self.env = clean_env(TELEGRAM_API_BASE=self.tg.base, TELEGRAM_BOT_USERNAME="testbot", RELAY_STATE_DIR=self.dir,
-                             RELAY_BATCH_SECS="0.2", RELAY_UNFINISHED_SECS="0.2", RELAY_WAIT_POLL_SECS="0.1")
+                             RELAY_WAIT_POLL_SECS="0.1")
 
     def tearDown(self):
         self.tg.shutdown(); shutil.rmtree(self.dir, ignore_errors=True)

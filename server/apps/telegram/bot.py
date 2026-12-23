@@ -59,7 +59,8 @@ class TelegramBot(Bot):
         R = self.R
         self.public = public
         os.makedirs(R.config.TYP, exist_ok=True)
-        threading.Thread(target=R.messenger.typing_loop, daemon=True).start()
+        # Telegram can fail any call here, and the server then runs start() again (server/app.py _start_again): the loops
+        # begin only at the end, once.
         # what a webhook update needs first: who we are (group @mentions) and where Grok Bot's or Muse's events go
         if self.agent: self._use_agent(self.agent)   # a known agent first: the menu sent below is already its own
         R.handler.init_bot()
@@ -68,6 +69,7 @@ class TelegramBot(Bot):
         self.muse.start()
         self._legacy_update()
         self.username = (R.messenger.call("getMe").get("result") or {}).get("username")
+        if self.username and not R.handler.BOT: R.handler.BOT = self.username.lower()   # init_bot's getMe failed: @mentions need it
         # then the webhook, before the slow setup below: a new bot's first /start comes seconds after it's created
         r = R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
                             allowed_updates="[]")
@@ -75,6 +77,7 @@ class TelegramBot(Bot):
         # the rest on its own thread: a deploy's server listens only once every bot has started, and until then the old
         # one answers 503. The menus alone are a call per owner per group.
         self.setup_done = threading.Thread(target=self._finish_start, daemon=True); self.setup_done.start()
+        threading.Thread(target=R.messenger.typing_loop, daemon=True).start()
         threading.Thread(target=self._joins_loop, daemon=True).start()
         threading.Thread(target=self._watchdog_loop, daemon=True).start()
 
@@ -358,6 +361,7 @@ class TelegramBot(Bot):
         if self.reconnecting():
             try: self._reconnecting_note(u)
             except Exception: self.log("reconnecting note failed:", traceback.format_exc(limit=2))
+        self.rs.note_more(u)   # an album's next photo, while the one before it may still be downloading
         try:
             with self.update_lock:
                 self.R.handler.migrations_first([u])

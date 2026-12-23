@@ -11,7 +11,8 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on ch
 ## Things to know
 
 - Dots uses the account's connectors: add the Switchboard connector as in [codex.md](codex.md) S1 step 1. Several connectors to the same server work side by side, each signed in to its own Telegram account; name the one to use when you start.
-- Dots doesn't loop in its own chat. It subscribes to the connector's `bot.message` event, and each event wakes it in its own chat (check the server log: `events: subscribed`, then `events: delivered` per batch). Pass: no background task in the sidebar, each reply within 1 min. Record each message's time and the reply's, and any message that got no reply until the owner sent "continue".
+- Dots doesn't loop in its own chat. It subscribes to the connector's `bot.inbox` event, and each event wakes it in its own chat (check the server log: `events: subscribed`, then `events: delivered` per batch). Pass: no background task in the sidebar, each reply within 1 min. Record each message's time and the reply's, and any message that got no reply until the owner sent "continue".
+- The event carries the messages: Dots answers with `send` first, not `next_events` (server log: `events: messages picked up from the event`). A quick follow-up (within 30 s of a reply) is answered in the same turn, with no new event.
 - After a server change, refresh the connector's tools: Settings → Plugins → the connector → Settings → **Refresh tools**.
 
 ## Clean state
@@ -23,7 +24,7 @@ As in [codex.md](codex.md).
 1. Tell Dots only: `Set up <server>/setup.md` (after a page change, add `?v=<n>`: ChatGPT's web tool caches pages).
 2. Pass: Dots reads the page and sends the five steps to add the connector (name `Switchboard Chat` and URL inline, step 4 "Tick "I understand", tap Create as a plugin, and follow the steps there", step 5 "say: done, start listening"). Dots can't add the connector itself, and ChatGPT has no link that fills the form in.
 3. Follow them: Plugins → Add → Add custom MCP server, the name (another one if it's taken) and URL, Create as a plugin, Continue, Open Telegram, pick or create the bot. Then send Dots `done, start listening`.
-4. Pass: Dots calls `router_setup`, subscribes to `bot.message` and gives the bot its picture by URL, without asking again (no background task in the sidebar); the bot says it's ready, has Dots' look on a soft blue background, and is named as Dots' profile shows it. If Telegram is renaming too often (429), the name follows by itself once Telegram allows it, and Dots says so if asked.
+4. Pass: Dots calls `router_setup`, subscribes to `bot.inbox` and gives the bot its picture by URL, without asking again (no background task in the sidebar); the bot says it's ready, has Dots' look on a soft blue background, and is named as Dots' profile shows it. If Telegram is renaming too often (429), the name follows by itself once Telegram allows it, and Dots says so if asked.
 5. DM the bot a marker and a question. Pass: answered within 1 min, without touching ChatGPT.
 6. Ask Dots something in ChatGPT. Pass: it answers at once.
 

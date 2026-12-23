@@ -227,15 +227,52 @@ def start_telegram_bot(bot_id, token=None):
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
         t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
         with _bots_lock: BOTS[bot_id] = t
-    try:
-        # a Muse's events are spooled for its hooks from the first one: the webhook is up before the rest of start()
-        if t.agent == "Muse" and not t.muse.active(): t.muse.activate()
-        t.start(PUBLIC)
-        agent = AUTH.agent_of(bot_id)
-        if agent: t.set_agent(agent)   # also names an older bot that got the relay's default "Claude"
-    except Exception:
-        log(f"[{bot_id}] start failed:", traceback.format_exc(limit=3))
+    try: _bring_up(t)
+    except Exception as e:
+        if _passing(e): _start_again(bot_id, lambda: _bring_up_again(t), e)   # until then Telegram has no address for it
+        else: log(f"[{bot_id}] start failed:", traceback.format_exc(limit=3))
     return t
+
+
+def _bring_up(t):
+    """Everything start_telegram_bot asks of Telegram. Safe to run again after it failed part way."""
+    # a Muse's events are spooled for its hooks from the first one: the webhook is up before the rest of start()
+    if t.agent == "Muse" and not t.muse.active(): t.muse.activate()
+    if t.setup_done is None: t.start(PUBLIC)   # set once start() got through: its loops run once
+    agent = AUTH.agent_of(t.id)
+    if agent: t.set_agent(agent)   # also names an older bot that got the relay's default "Claude"
+
+
+def _bring_up_again(t):
+    with _start_lock(t.id):   # not while it's being forgotten: its webhook would be set again
+        if BOTS.get(t.id) is t and not t.stopped: _bring_up(t)
+
+
+START_RETRY_S = (5, 15, 30, 60)   # the waits before starting a bot again; then the last one, until it starts
+
+
+def _passing(e):
+    """A failure that goes away by itself: no network, a timeout, a dropped connection, or Telegram's own trouble."""
+    if isinstance(e, urllib.error.HTTPError): return e.code == 429 or e.code >= 500
+    return isinstance(e, (urllib.error.URLError, TimeoutError, ConnectionError))
+
+
+def _start_again(bot_id, step, why):
+    """A bot's start failed in passing: run step in the background until it gets through. Each start gives the bot a new
+    webhook address, so a bot whose start stopped before setWebhook gets no messages at all."""
+    log(f"[{bot_id}] start failed ({type(why).__name__}: {getattr(why, 'reason', why)}); trying again until it starts")
+
+    def go():
+        n = 0
+        while True:
+            time.sleep(START_RETRY_S[min(n, len(START_RETRY_S) - 1)]); n += 1
+            if HANDED_OVER.is_set(): return   # a newer server runs the bots: its webhooks must stay
+            try: step()
+            except Exception as e:
+                if _passing(e): continue
+                log(f"[{bot_id}] start failed:", traceback.format_exc(limit=3)); return
+            log(f"[{bot_id}] start: done after {n} more tr{'y' if n == 1 else 'ies'}"); return
+    threading.Thread(target=go, daemon=True).start()
 
 
 # ---------------------------------------------------------------- WhatsApp bots
@@ -707,24 +744,33 @@ def _boot_bot(bot_id):
     started (its webhook up; the rest of its setup runs on after, see TelegramBot.start)."""
     token = None
     if not bot_id.startswith("wa") and bot_id != LEGACY_ID:
-        token, deleted = AUTH.managed_token(bot_id)
+        try: token, deleted = AUTH.managed_token(bot_id)
+        except Exception as e:
+            if not _passing(e): raise
+            _start_again(bot_id, lambda: _boot_bot_again(bot_id), e); return False   # one bot's, never the whole boot's
         if deleted: return True
     start_telegram_bot(bot_id, token)
     return False
 
 
+def _boot_bot_again(bot_id):
+    """_boot_bot, for a bot whose token couldn't be fetched at boot. Raises while it still can't be."""
+    with _start_lock(bot_id):
+        if bot_id in BOTS or bot_id not in _registry(): return   # started by a sign-in since, or forgotten
+        token, deleted = AUTH.managed_token(bot_id)
+        if not deleted: start_telegram_bot(bot_id, token); return
+    forget_bot(bot_id)
+
+
 def _events_loop():
-    """MCP events: every second, each bot ChatGPT subscribed to turns its new messages into a delivery."""
+    """MCP events: when a message arrives, and every second, each bot ChatGPT subscribed to turns its new messages into a delivery."""
     while True:
         try:
             for bid in {s["bot"] for s in list(EVENTS.subs.values())}:
                 t = BOTS.get(bid)
                 if t and hasattr(t, "event_tick"): t.event_tick()
         except Exception as e: log("events loop:", type(e).__name__, str(e)[:200])
-        _TICK.wait(1)   # not time.sleep: a test that patches it out must not turn this into a busy loop
-
-
-_TICK = threading.Event()
+        EVENTS.arrived.wait(1); EVENTS.arrived.clear()   # not time.sleep: a test that patches it out must not turn this into a busy loop
 
 
 # ---------------------------------------------------------------- HTTP
