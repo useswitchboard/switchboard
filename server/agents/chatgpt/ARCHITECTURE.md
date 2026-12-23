@@ -13,7 +13,7 @@ How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md
 ```mermaid
 flowchart TB
     subgraph sb["Switchboard"]
-        tick["event_tick (every second)<br/>holds a new batch"]
+        tick["event_tick (on a new message)<br/>holds a new batch"]
         ne["next_events"]
         tools["reply tools"]
     end
@@ -29,7 +29,7 @@ flowchart TB
 
 **Which agent.** ChatGPT's connector registers `https://chatgpt.com/connector/oauth/<id>` as its OAuth callback (client name "ChatGPT"), so its tokens are marked `chatgpt` (`_platform_of` in `server/account/oauth.py`), and the sign-in page and the manager bot say ChatGPT. At `router_setup`, the server knows a Work chat by its MCP client, User-Agent `openai-mcp/1.0.0 (Codex)` (`chatgpt_kind` in `server/app.py`; the model can't pass it). The tool descriptions can't rely on it: ChatGPT lists the tools once, at sign-in, and every chat on the connector keeps that list. That sign-in sends a plain `openai-mcp/1.0.0` from the Plugins page and `(Codex)` from a Codex thread, and either way the list holds every ChatGPT chat's guide: Work chat or Codex, and Dots (`chatgpt` in `GROUPS`, `server/connector/guides.py`). The bot is named ChatGPT, with the OpenAI mark on white (`server/static/chatgpt-avatar.png`), never a generated picture.
 
-**MCP events** ([OpenAI: MCP Events](https://developers.openai.com/plugins/build/mcp-events)). The connector declares `events` (for ChatGPT only) and one event, `bot.message` with `{"bot": "@<bot>"}` (`server/connector/mcp_events.py`). `router_setup` tells the chat to subscribe (its LISTEN line). ChatGPT calls `events/subscribe` with a webhook URL and a `whsec_` secret; the server checks the bot is the sign-in's, verifies the callback with a challenge, and keeps the subscription in `_cloud/events.json` (persisted). Every second, a bot with a subscription checks for new messages (`event_tick`): a new batch is held for the chat and POSTed as a signed event (Standard Webhooks); the chat wakes in a new turn, calls `next_events` (which returns the held batch at once) and answers. A batch not fetched is sent again after `REWAKE_S`. While a chat is subscribed, the tick counts as listening for the watchdog.
+**MCP events** ([OpenAI: MCP Events](https://developers.openai.com/plugins/build/mcp-events)). The connector declares `events` (for ChatGPT only) and one event, `bot.message` with `{"bot": "@<bot>"}` (`server/connector/mcp_events.py`). `router_setup` tells the chat to subscribe (its LISTEN line). ChatGPT calls `events/subscribe` with a webhook URL and a `whsec_` secret; the server checks the bot is the sign-in's, verifies the callback with a challenge, and keeps the subscription in `_cloud/events.json` (persisted). When a message arrives (and every second, as a fallback), a bot with a subscription checks for new messages (`event_tick`): a new batch is held for the chat and POSTed as a signed event (Standard Webhooks); the chat wakes in a new turn, calls `next_events` (which returns the held batch at once, with whatever arrived since) and answers. A batch not fetched is sent again after `REWAKE_S`. While a chat is subscribed, the tick counts as listening for the watchdog.
 
 **The Work chat's subscription.** A Work chat has a subscribe tool for the connector's events (`mcp__codex_apps__<connector>_subscribe_to_events`: a title, a prompt, and triggers `{event: "bot.message", params: {bot}}`); each event runs that prompt as a new turn in the same chat. `router_setup` gives it a LISTEN line with the prompt ("call next_events … and handle what it returns"), and the chat may end its turn. A missed event DMs the owner ("ChatGPT didn't pick up new messages… open the bot's ChatGPT Work chat and send: continue"). A Work chat that didn't subscribe loops on `next_events` in its turn instead, in waits of up to 90 s. Tested on staging, 2026-12-15 (GPT-6.2 Sol Light): "Start Switchboard" in a new Work chat set up the bot, subscribed 5 s later and ended its turn; DMs were answered in 31-41 s, each in a new turn of that chat.
 
@@ -47,7 +47,7 @@ flowchart TB
 | `server/app.py` | the cloud | A `chatgpt` token gets the session tools (`router_setup`, `next_events`, the reply tools) and the account tools (`bots`, `add_bot`), with its `session_id` stored as `chatgpt:<id>`; `chatgpt_kind` knows a Work chat by its MCP client. |
 | `server/bot.py` | the cloud | `next_events(chatgpt=True)`: returns at once while the chat is subscribed, otherwise waits up to `CHATGPT_WAIT`; no `CHECK_TIMEOUT`. The watchdog's DM tells the owner how to restart the chat. |
 | `server/connector/mcp_events.py` | the cloud | MCP events: `events/list`, `events/subscribe` (challenge-verified webhook, `whsec_` secret), `events/unsubscribe`; signed delivery with retries; subscriptions and `_revoked` in `_cloud/events.json`; `moved` when a bot changes chat. |
-| `server/app.py` `_events_loop` | the cloud | Every second, each subscribed bot's `event_tick` (in `server/bot.py`) holds a new batch and delivers it as `bot.message`, again after `REWAKE_S` if it isn't fetched. |
+| `server/app.py` `_events_loop` | the cloud | When a message arrives, and every second, each subscribed bot's `event_tick` (in `server/bot.py`) holds a new batch and delivers it as `bot.message`, again after `REWAKE_S` if it isn't fetched. |
 | `server/connector/guides.py` | the cloud | `Setup (ChatGPT)` and `Loop (Codex)` in the ANSWER guide (`next_events`' description): the Work chat's loop part is named for its MCP client. |
 
 ## The loop
@@ -59,11 +59,11 @@ sequenceDiagram
     participant S as Switchboard
     participant G as ChatGPT
     participant C as Work chat
-    Note over S: every second, event_tick: new messages are held as one batch
+    Note over S: a message arrives, event_tick: held as a batch
     S->>G: POST bot.message (signed)
     G->>C: a new turn, with the subscription's prompt
     C->>S: next_events
-    S-->>C: the held ANSWER block, at once
+    S-->>C: the held ANSWER block, with what arrived since
     C->>S: send · progress · skip
     Note over C: ends its turn
     opt not fetched after REWAKE_S (5 min)

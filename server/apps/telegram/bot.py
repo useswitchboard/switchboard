@@ -357,6 +357,7 @@ class TelegramBot(Bot):
         if self.reconnecting():
             try: self._reconnecting_note(u)
             except Exception: self.log("reconnecting note failed:", traceback.format_exc(limit=2))
+        self.rs.note_more(u)   # an album's next photo, while the one before it may still be downloading
         try:
             with self.update_lock:
                 self.R.handler.migrations_first([u])

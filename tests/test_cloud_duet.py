@@ -18,8 +18,7 @@ class TestDuet(unittest.TestCase):
         self.tg = T.FakeTG(); d = tempfile.mkdtemp()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
         env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=T.MGR, CLOUD_STATE_DIR=d,
-                   CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
-                   RELAY_BATCH_SECS="0.2", RELAY_UNFINISHED_SECS="0.2")
+                   CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
         os.environ.clear(); os.environ.update(env)
         self.app = T.load_app("cloud_app_duet"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
         self.app.bots.WAIT = 2   # a wait for a tap in Telegram
@@ -58,9 +57,9 @@ class TestDuet(unittest.TestCase):
     def call(self, tok, name, args):
         return T._mcp(self.base, tok, "tools/call", {"name": name, "arguments": args})["result"]["content"][0]["text"]
 
-    def dm(self, t, n, text):
+    def dm(self, t, n, text, **more):
         u = {"update_id": 100 + n, "message": {"message_id": n, "date": int(time.time()), "chat": {"id": U, "type": "private"},
-                                               "from": {"id": U, "first_name": "Ann"}, "text": text}}
+                                               "from": {"id": U, "first_name": "Ann"}, "text": text, **more}}
         code, _, _ = T._post(f"{self.base}/tg/4001/{t.webhook_path}", json.dumps(u).encode(),
                              {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})
         self.assertEqual(code, 200)
@@ -167,6 +166,57 @@ class TestDuet(unittest.TestCase):
         # a Claude Code router takes the bot over: the waker is told to stop
         self.move_here(tok, "session_B")
         self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))
+
+    def waiting(self, tok, name, args):
+        """A tool call waiting for messages, on its own thread: join() returns (its result, when it came)."""
+        box = {}
+        th = threading.Thread(target=lambda: box.update(out=self.call(tok, name, args), at=time.time()))
+        th.start(); time.sleep(0.5)
+        def join():
+            th.join(15); return box["out"], box["at"]
+        return join
+
+    def test_a_polling_session_gets_a_message_at_once(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "session_A"})
+        self.call(tok, "next_events", {"mcp_tool_timeout": "2400000", "wait_s": 1})
+        for n, text in enumerate(("hello", "can you fix it", "milk, eggs and")):   # however it ends: no guess that more is coming
+            join = self.waiting(tok, "next_events", {"wait_s": 10})
+            t0 = time.time(); self.dm(t, 10 + n, text)
+            out, at = join()
+            self.assertIn(text, out); self.assertLess(at - t0, 0.9, text)
+        # an album: each photo is an update of its own, and they come together
+        join = self.waiting(tok, "next_events", {"wait_s": 10})
+        self.dm(t, 20, "photo one", media_group_id="g"); time.sleep(0.4); self.dm(t, 21, "photo two", media_group_id="g")
+        out, _ = join()
+        self.assertIn("photo one", out); self.assertIn("photo two", out)
+
+    def test_what_arrives_before_duet_fetches_joins_the_batch(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.call(tok, "wake_duet", {"project": "chan_D"})   # CHECK_TIMEOUT
+        join = self.waiting(tok, "wake_duet", {"mcp_tool_timeout": "2400000"})
+        t0 = time.time(); self.dm(t, 1, "look at this")
+        out, at = join()
+        self.assertTrue(out.startswith("WAKE "), out); self.assertLess(at - t0, 0.9)
+        self.dm(t, 2, "the red one")   # sent while Duet is still waking
+        self.call(tok, "next_events", {"wait_s": 1})   # CHECK_TIMEOUT
+        out = self.call(tok, "next_events", {"mcp_tool_timeout": "60000", "wait_s": 5})
+        self.assertLess(out.index("look at this"), out.index("the red one"))
+        self.assertEqual((out.count("ANSWER\n"), out.count(f"\nCHAT {U} "), out.count("look at this")), (1, 1, 1), out)
+        self.assertEqual(self.call(tok, "next_events", {"wait_s": 1}), "NO ACTIONS")   # nothing left, nothing twice
+        # /new while Duet is waking: what it hadn't seen yet belongs to the conversation the person dropped
+        self.dm(t, 3, "old question"); self.assertTrue(self.call(tok, "wake_duet", {}).startswith("WAKE "))
+        self.dm(t, 4, "/new"); self.dm(t, 5, "fresh question")
+        out = self.call(tok, "next_events", {"wait_s": 5})
+        self.assertNotIn("old question", out); self.assertIn(f"NEW {U}:", out); self.assertIn("fresh question", out)
+        # after a restart only the held text is left: it's handed over, and what came since is the next batch
+        self.dm(t, 6, "before restart"); self.assertTrue(self.call(tok, "wake_duet", {}).startswith("WAKE "))
+        t.batch = t.held = (None, None)
+        self.dm(t, 7, "after restart")
+        out = self.call(tok, "next_events", {"wait_s": 5})
+        self.assertIn("before restart", out); self.assertNotIn("after restart", out)
+        self.assertIn("after restart", self.call(tok, "next_events", {"wait_s": 5}))
 
     def test_a_name_its_owner_chose_stays(self):
         self.tg.names = {"4001": "Jarvis"}   # renamed in Telegram's Create Bot dialog

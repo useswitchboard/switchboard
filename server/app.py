@@ -762,17 +762,14 @@ def _boot_bot_again(bot_id):
 
 
 def _events_loop():
-    """MCP events: every second, each bot ChatGPT subscribed to turns its new messages into a delivery."""
+    """MCP events: when a message arrives, and every second, each bot ChatGPT subscribed to turns its new messages into a delivery."""
     while True:
         try:
             for bid in {s["bot"] for s in list(EVENTS.subs.values())}:
                 t = BOTS.get(bid)
                 if t and hasattr(t, "event_tick"): t.event_tick()
         except Exception as e: log("events loop:", type(e).__name__, str(e)[:200])
-        _TICK.wait(1)   # not time.sleep: a test that patches it out must not turn this into a busy loop
-
-
-_TICK = threading.Event()
+        EVENTS.arrived.wait(1); EVENTS.arrived.clear()   # not time.sleep: a test that patches it out must not turn this into a busy loop
 
 
 # ---------------------------------------------------------------- HTTP
