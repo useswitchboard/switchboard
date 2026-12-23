@@ -46,6 +46,9 @@ CLIENT_UNUSED_TTL = 3600   # an app that got no token this long after registerin
 MAX_UNUSED_CLIENTS = int(os.environ.get("CLOUD_MAX_UNUSED_CLIENTS", "1000"))   # apps waiting for their first sign-in
 REFUSED_GONE_LOG_S = 86400   # a refused refresh from an app with no sign-in left is logged once a day
 MAX_REDIRECT_URIS, MAX_URI_LEN = 5, 512
+# Grok Build and Grok Bot register the first for their cloud and website, together with the second, which is where the
+# desktop app signs in: on the person's own computer. register keeps https addresses only, so _returns_to allows it.
+CURSOR_CALLBACK, CURSOR_DESKTOP_CALLBACK = "https://www.cursor.com/agents/mcp/oauth/callback", "http://localhost:8787/callback"
 MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waiting at once (kept in memory for LOGIN_TTL)
 MAX_STATE_LEN = 1024
 PICKABLE = ("claude", "chatgpt", "grokbot", "grokbuild", "antigravity", "muse")   # the agents a person can name at sign-in (OWN_URL ones usually come by it)
@@ -424,6 +427,7 @@ class OAuth:
     def app_host(self, lg):
         """Where this sign-in's token goes: the host of its redirect address (e.g. claude.ai), as people should see it
         before they approve. Anyone can register an app, under any name, so the name alone proves nothing."""
+        if lg.get("redirect_uri") == CURSOR_DESKTOP_CALLBACK: return "localhost (your computer)"
         return (urllib.parse.urlsplit(lg.get("redirect_uri") or "").hostname or "an unknown address").lower()
 
     def waiting_platform(self, uid):
@@ -1161,11 +1165,23 @@ class OAuth:
                      "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"],
                      "response_types": ["code"], "client_name": req.get("client_name", "")}
 
+    @staticmethod
+    def _returns_to(client, uri):
+        """May this app's sign-in go back to uri? Only to an address it registered, or Grok Build's desktop one."""
+        return uri in client["redirect_uris"] or (uri == CURSOR_DESKTOP_CALLBACK and CURSOR_CALLBACK in client["redirect_uris"])
+
+    @staticmethod
+    def _origin(uri):
+        """A return address for the log: where it points, without its path or anything secret in it."""
+        try: u = urllib.parse.urlsplit(uri or ""); return f"{u.scheme}://{u.hostname}"[:80].encode("ascii", "replace").decode()
+        except ValueError: return "not an address"
+
     def authorize(self, query, user_agent=None, cookie=None, *, demo_user=None):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         client = self._load()["clients"].get(q.get("client_id", ""))
-        if not client or q.get("redirect_uri") not in client["redirect_uris"]:
-            self.log("oauth: sign-in refused: " + ("unknown app" if not client else "a return address the app didn't register"))
+        if not client or not self._returns_to(client, q.get("redirect_uri")):
+            self.log("oauth: sign-in refused: " + ("unknown app" if not client else
+                                                   f"a return address the app didn't register ({self._origin(q.get('redirect_uri'))})"))
             return 400, "text/html", self.error_page("Can't sign in", "This sign-in isn't plugged in", "The link isn't valid. Start again from the app you came from.")
         if (q.get("response_type") != "code" or q.get("code_challenge_method") != "S256" or not q.get("code_challenge")
                 or not 43 <= len(q["code_challenge"]) <= 128 or len(q.get("state") or "") > MAX_STATE_LEN):

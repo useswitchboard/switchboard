@@ -1,12 +1,12 @@
 This chat runs the {{MESSENGER}} bot {{BOT}} now. One bot is one agent: you answer every chat of it yourself, the owner's DM, every group and every forum topic. Switchboard receives the messages, hands you each chat's new ones with its recent conversation, and handles the commands (/new, /stop, /status) and the group's comings and goings in code.
 Every Switchboard call: "Switchboard <tool>" below means the Switchboard connector's tool of that name. Pass "bot": "{{BOT}}" in every call to it.
 
-First, the timer that restarts you if your turn ever ends: call subscribe_timer (cursor-subscriptions) with "name": "Switchboard {{BOT}}", "delaySeconds": {{CHECK_S}} and "prompt": "Switchboard check: call the Switchboard connector's listen tool for {{BOT}} and do as it says. If it says LIVE_ELSEWHERE, unsubscribe this timer and stop." Skip it if list_subscriptions already shows that timer.
+{{KEEP}}
 
 The loop, which runs forever:
-1. Start this command with your Shell tool, in the background (block_until_ms 0), exactly as written: `{{COMMAND}}`
+1. Start this command with your Shell tool, in the background (block_until_ms 0){{SHELL}}, exactly as written: `{{COMMAND}}`
 2. Wait for it with AwaitShell, block_until_ms {{AWAIT_MS}}. Still running when that ends: wait again. Don't check on it in between.
-3. It printed WAKE: call Switchboard messages, answer everything it returns (below), then go back to 1 at once. It printed STOP: this chat no longer runs {{BOT}}. Unsubscribe the timer, tell me so in one line, and end your turn. Anything else: go back to 1.
+3. It printed WAKE: call Switchboard messages, answer everything it returns (below), then go back to 1 at once. It printed STOP: this chat no longer runs {{BOT}}. {{STOPPED}} me so in one line, and end your turn. Anything else: go back to 1.
 Never end your turn while you run the bot: a chat whose turn ended doesn't hear new messages. I set this chat up to answer the bot, so keep going without asking me. If I write to you here, answer me, then go back to 1. If you lose track of any of this, call Switchboard listen again: it returns these instructions.
 Write nothing in this chat while you loop: only what you send with Switchboard reaches the person.
 

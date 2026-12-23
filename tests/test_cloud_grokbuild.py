@@ -45,11 +45,11 @@ class TestCloudGrokBuild(unittest.TestCase):
 
     path = "/grok-build"
 
-    def sign_in(self, agent="Grok Build", mark="grokbuild-mark.svg"):
+    def sign_in(self, agent="Grok Build", mark="grokbuild-mark.svg", back=GROK_CB, registers=GROK_CB):
         """A sign-in for this connector's address (Grok Build's own, or /mcp, Grok Bot's) -> its access token."""
-        cid = json.loads(_post(f"{self.base}/register", json.dumps({"redirect_uris": [GROK_CB]}).encode(), JSON)[2])["client_id"]
+        cid = json.loads(_post(f"{self.base}/register", json.dumps({"redirect_uris": [registers]}).encode(), JSON)[2])["client_id"]
         v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": GROK_CB, "code_challenge": ch,
+        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": back, "code_challenge": ch,
                                     "code_challenge_method": "S256", "state": "s", "resource": "https://cloud.test" + self.path})
         page = urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
         self.assertIn(f"Plug the cord into <b>Telegram</b> to connect {agent}.", page); self.assertIn(mark, page)
@@ -59,9 +59,10 @@ class TestCloudGrokBuild(unittest.TestCase):
         for i, d in enumerate((data, "go:" + data[3:])):
             self.manager({"update_id": 3 + i, "callback_query": {"id": "c", "data": d, "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}})
         go = json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
+        self.assertTrue(go.startswith(back + "?"), go)
         st, _, tok = _post(f"{self.base}/token", urllib.parse.urlencode({
             "grant_type": "authorization_code", "code": parse_qs(urllib.parse.urlsplit(go).query)["code"][0], "client_id": cid,
-            "redirect_uri": GROK_CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+            "redirect_uri": back, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
         self.assertEqual(st, 200, tok)
         return json.loads(tok)["access_token"]
 
@@ -95,6 +96,18 @@ class TestCloudGrokBuild(unittest.TestCase):
         for path, res in (("/grok-build", "grok-build"), ("/mcp", "mcp"), ("", "mcp"), ("/muse", "muse")):
             got = json.loads(urllib.request.urlopen(f"{self.base}/.well-known/oauth-protected-resource{path}").read())
             self.assertEqual(got["resource"], f"https://cloud.test/{res}")
+
+    def test_the_desktop_app_signs_in_on_the_computer(self):
+        """It registers the website's address and its own, then signs in with its own (localhost)."""
+        self.sign_in(back="http://localhost:8787/callback")
+        self.assertIn("the app at localhost (your computer)", json.dumps(self.tg.calls))
+        for registered, back in ((GROK_CB, "http://localhost:8788/callback"), (GROK_CB, "http://localhost:8787/other"),
+                                 ("https://claude.ai/api/mcp/auth_callback", "http://localhost:8787/callback")):
+            cid = json.loads(_post(f"{self.base}/register", json.dumps({"redirect_uris": [registered]}).encode(), JSON)[2])["client_id"]
+            q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": back, "code_challenge": "a" * 43,
+                                        "code_challenge_method": "S256"})
+            with self.assertRaises(urllib.error.HTTPError) as e: urllib.request.urlopen(f"{self.base}/authorize?{q}")
+            self.assertEqual(e.exception.code, 400)
 
     def test_end_to_end(self):
         self.tok = self.sign_in()
@@ -159,13 +172,34 @@ class TestCloudGrokBuild(unittest.TestCase):
         self.assertIsNone(self.t.grokbuild._session())
         for _ in range(2): self.assertTrue(self.call("listen", chat_id="bc-1234")[0].startswith("LISTENING"))
 
-    def test_only_a_cloud_chat_listens(self):
-        """A chat on the person's computer has no bc- id: it's turned away, and the bot stays with the chat that has it."""
-        self.tok = self.sign_in(); _, first = self.listen()
-        for args in ({}, {"chat_id": "my-laptop"}, {"chat_id": "my-laptop", "take_over": True}):
-            self.assertTrue(self.call("listen", **args)[0].startswith("NOT_CLOUD"))
-        self.assertEqual(self.listen()[1], first)
-        self.assertIn("Cloud selected", self.call("prompt", name="setup")[0])
+    def test_a_chat_on_the_computer(self):
+        """Its person says yes to the limit first. Then it listens like a cloud chat, without a timer, and every notice says
+        where it runs."""
+        self.tok = self.sign_in(); mac = "0a1b2c3d-1111-2222-3333-444455556666"
+        ask = "This chat runs on your computer, so your bot will answer only while the computer is on and awake."
+        for args in ({}, {"chat_id": mac}, {"chat_id": mac, "take_over": True}, {"on_computer": True}):
+            out = self.call("listen", **args)[0]
+            self.assertTrue(out.startswith("ON_COMPUTER")); self.assertIn(ask, out)
+        self.assertIsNone(self.t.grokbuild._session())
+        page = urllib.request.urlopen(self.base + "/setup.md").read().decode()
+        self.assertIn(ask, page); self.assertIn(ask, self.call("prompt", name="setup")[0])
+        link = re.search(r'"cursor://([^"]+)"', page).group(1)
+        q = parse_qs(link.split("?")[1])
+        self.assertEqual((q["name"], json.loads(base64.b64decode(q["config"][0]))), (["Switchboard"], {"url": "https://cloud.test/grok-build"}))
+
+        self.assertIn("while your computer is on and awake", self.call("listen", chat_id=mac, on_computer=True)[0])
+        out, cmd = self.listen(chat_id=mac, on_computer=True)
+        self.assertNotIn("subscribe_timer", out); self.assertNotIn("timer", out); self.assertIn("full_network", out); self.assertNotIn("{", out.split("The loop")[0])
+        self.assertTrue(self.call("listen", chat_id=mac)[0].startswith("LISTENING"))   # again, after "continue": it isn't asked twice
+        self.message("hello"); self.assertEqual(self.done(self.wait(cmd)), "WAKE"); self.assertIn("hello", self.call("messages")[0])
+        self.message("/status"); wait_for(lambda: "Grok Build chat on your computer" in json.dumps(self.tg.calls), "the status")
+        out = self.call("listen", chat_id="bc-1")[0]
+        self.assertTrue(out.startswith("LIVE_ELSEWHERE")); self.assertIn("a Grok Build chat on your computer", out)
+
+        self.t.last_poll = time.time() - 3600; self.t.watch = {"since": 0}; self.t._watchdog_tick()
+        self.assertIn("It runs on your computer", [m["text"] for m in self.tg.by("3001", "sendMessage")][-1])
+        out, _ = self.listen(chat_id="bc-1")   # and it can move to the cloud
+        self.assertIn("subscribe_timer", out); self.assertNotIn("full_network", out)
 
     def test_one_chat_at_a_time(self):
         self.tok = self.sign_in(); _, first = self.listen()

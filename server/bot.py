@@ -1003,11 +1003,13 @@ class Bot:
                                       f"To restart it, {where} and send: continue")
                 elif str(sid).startswith(bots.ANTIGRAVITY_SESSION):
                     self._owner_alert("⚠️ Antigravity stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      "To restart it, open the Antigravity chat that runs it and send: continue")
+                                      + ("It runs on your computer, and answers while the computer is on and awake. If it is, open the Antigravity chat that runs it and send: continue"
+                                         if bots.antigravity_pc(sid) else "To restart it, open the Antigravity chat that runs it and send: continue"))
                 elif str(sid).startswith(bots.GROKBUILD_SESSION):
                     where = bots.grokbuild_chat(sid)
                     self._owner_alert("⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      "To restart it, open " + (where or "the Grok Build chat that runs it") + " and send: continue")
+                                      + (f"To restart it, open {where} and send: continue" if where else
+                                         "It runs on your computer, and answers while the computer is on and awake. If it is, open the Grok Build chat that runs it and send: continue"))
                 else:
                     self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, open https://claude.ai/code/{sid} and send: resume")

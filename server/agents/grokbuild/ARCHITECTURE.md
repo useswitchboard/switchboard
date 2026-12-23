@@ -2,13 +2,13 @@
 
 ## Architecture
 
-Switchboard Cloud holds the bot and receives its messages. One Grok Build **cloud chat**, the one the person set Switchboard up in, listens for them and answers through a **Switchboard MCP server**. It runs in Grok Build's cloud, so the bot answers with the app and the browser closed. No repo, no bot token, nothing to paste. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
+Switchboard Cloud holds the bot and receives its messages. One Grok Build **chat**, the one the person set Switchboard up in, listens for them and answers through a **Switchboard MCP server**. A cloud chat answers with the app and the browser closed. A chat on the person's computer answers while the computer is on and awake. No repo, no bot token, nothing to paste. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ```mermaid
 sequenceDiagram
     actor P as Person
     participant S as Switchboard
-    participant C as The chat's cloud computer
+    participant C as The chat's computer
     participant G as The chat
     G->>S: listen
     S-->>G: the waiting command, and how to answer
@@ -29,19 +29,20 @@ sequenceDiagram
 
 - **The bell** (`GrokBuild.ring`) says only `wake`, `wait` or `stop`: no text, no credentials. Its id is random. The messages come through the signed-in connector (`messages`).
 - **Waiting costs no model calls**: the chat sleeps in one `AwaitShell` call while the command loops. A call asked for 119 minutes ended after about 54 (2026-12-23), and the chat then waits again in the same turn.
-- **The timer.** The chat sets one for itself with Grok Build's `subscribe_timer`. It starts the chat again if its turn ends, and the chat calls `listen` again. While the chat listens, the timer's messages, and anything the person types there, are held until the turn ends: the chat is the bot's.
-- **Cloud chats only.** A chat on the person's computer stops when the computer does. The setup turns it away, and `listen` refuses a chat id that isn't a cloud chat's (`NOT_CLOUD`). Cloud chats need the Premium plan or above.
+- **The timer.** A cloud chat sets one for itself with Grok Build's `subscribe_timer`. It starts the chat again if its turn ends, and the chat calls `listen` again. While the chat listens, the timer's messages, and anything the person types there, are held until the turn ends: the chat is the bot's.
+- **Cloud, or the person's computer.** A cloud chat (Premium plan or above) is the better place, since a chat on the computer stops when the computer does. So the setup asks first: here, knowing that, or in a cloud chat. `listen` refuses a chat that isn't in the cloud until its person said yes (`ON_COMPUTER`).
+- **On the computer**, the chat runs the same command, with network access asked for, since the app's sandbox blocks it. Its id is `$CURSOR_CONVERSATION_ID`. It has no `subscribe_timer`. The app tells a chat when its background command ends, so WAKE can start it again after its turn ended.
 - **One chat at a time.** A chat that takes the bot over gets a new bell. The old chat's command prints STOP, and that chat ends. The same chat calling `listen` again keeps its bell.
-- **If it stops**, the owner is told in Telegram or WhatsApp once, with a link to the chat (`Bot._watchdog_tick`).
+- **If it stops**, the owner is told in Telegram or WhatsApp once, with a link to a cloud chat, or that it runs on their computer (`Bot._watchdog_tick`).
 
 | | GrokBot | Grok Build |
 |---|---|---|
 | Connector address | `<server>/mcp` | `<server>/grok-build`, or GrokBot's |
-| Who adds the connector | the Bot | the person (a cloud chat has no tool for it) |
+| Who adds the connector | the Bot | the person (a chat on the computer opens a filled-in screen for them) |
 | What answers | a new routine run per message | the chat that listens |
 | Name and picture | the Bot's own | "Grok Build" and its mark |
 
-**Why its own address.** Both apps sign in with the same OAuth callback (`www.cursor.com`), so the callback can't tell them apart. The address can: a sign-in for `<server>/grok-build` is Grok Build's (`OWN_URL` in `server/account/oauth.py`), as Muse's `/muse` is.
+**Why its own address.** Both apps register the same OAuth callback (`www.cursor.com`), so the callback can't tell them apart. The address can: a sign-in for `<server>/grok-build` is Grok Build's (`OWN_URL` in `server/account/oauth.py`), as Muse's `/muse` is.
 
 **On GrokBot's connector.** A connector GrokBot added is in Grok Build's list too, already signed in, and calls from the two apps look the same (`User-Agent: Cursor/1.0.0`, seen 2026-12-23). So Grok Build says who it is: it passes `agent: "grok-build"` to `prompt` and `add_bot`, and gets a new bot next to GrokBot's. A bot becomes Grok Build's, name and picture included, when its chat calls `listen` (`Grok.answers_for`).
 
@@ -59,14 +60,16 @@ What we tried on 2026-12-23, in Switchboard's order of preference:
 
 ## Adding the connector
 
-What matters is where the chat runs, not where it's opened: a cloud chat is the same in the browser and in the desktop app, and uses the connectors of the account.
+What matters is where the chat runs, not where it's opened: a cloud chat uses the connectors of the account, in the browser and in the desktop app. A chat on the computer uses the app's own, and the install link below adds one there (`install_link`).
+
+**Signing in differs.** The app registers two return addresses, `https://www.cursor.com/agents/mcp/oauth/callback` and `http://localhost:8787/callback`. The website signs in with the first and the desktop app with the second, on the person's own computer. `register` keeps https addresses only, so `_returns_to` in `server/account/oauth.py` allows exactly that one, and only for an app that registered the first.
 
 A cloud chat can't add a connector or show a prefilled one. What we tried on 2026-12-23:
 
 - **The install link** (`cursor://anysphere.cursor-deeplink/mcp/install`, or `cursor.com/install-mcp`) opens a filled-in screen, only in the desktop app, and saves the connector in `~/.cursor/mcp.json` on that computer. A new cloud chat asked for it answered "not found", and Grok Build's docs say the same: "Hosted Cloud Agents don't read `~/.cursor/mcp.json`" ([MCP](https://docs.grok.com/build/agents-window/mcp)).
 - **The dashboard's form** (`?mcp=add`) ignores a name or URL in its address. The web app's "New MCP Server" leads to the same dashboard.
 
-So without a connector, the person adds it on Grok Build's page, and its Sign In card then shows in the chat (`mcp_auth`).
+So without a connector, a cloud chat's person adds it on Grok Build's page, and its Sign In card then shows in the chat (`mcp_auth`).
 
 ## Prompts
 
