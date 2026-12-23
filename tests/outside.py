@@ -224,10 +224,15 @@ class World:
         code, _, body = http(self.up.base + "/token", urllib.parse.urlencode(form).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
         return code, json.loads(body)
 
+    def approved(self, lg):
+        """What the page hears once the sign-in is approved, and the code in it."""
+        said = {}
+        until(lambda: said.update(self.poll(lg)) or "go" in said, "the sign-in's approval")
+        return said, urllib.parse.parse_qs(urllib.parse.urlsplit(said["go"]).query)["code"][0]
+
     def finish_sign_in(self, lg):
-        """The page hears it was approved and returns to the app, which trades the code for its tokens."""
-        go = until(lambda: self.poll(lg).get("go"), "the sign-in's approval")
-        code = urllib.parse.parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
+        """The page returns to the app, which trades the code for its tokens."""
+        _, code = self.approved(lg)
         st, t = self.token(grant_type="authorization_code", code=code, client_id=lg["client"], redirect_uri=CALLBACKS[lg["platform"]],
                            code_verifier=lg["verifier"])
         if st != 200: raise AssertionError(f"/token answered {st} {t}")
