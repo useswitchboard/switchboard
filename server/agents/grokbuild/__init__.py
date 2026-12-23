@@ -21,8 +21,6 @@ from server.connector import guides, prompts
 
 NEW_AUTOMATION = "https://cursor.com/automations/new"
 PAGE_TTL = 3600   # the setup page works until it's used, for an hour
-WAIT = 50         # an automation call with wait: true
-PING = 15
 MORE_S = int(os.environ.get("CLOUD_GROKBUILD_MORE_S", "45"))   # how long a run waits for a follow-up after its answer
 MORE_PING = 2     # often: a run that went away must not be handed a message
 STATUS = "**Status**\n\nOne Grok Build automation answers every chat with this bot."
@@ -64,7 +62,7 @@ class GrokBuild:
 
     def __init__(self, tenant):
         self.t = tenant
-        self.page = None     # {"token", "exp", "connector", "done"}: the setup page the automation tool gave out
+        self.page = None     # {"token", "exp", "connector"}: the setup page the automation tool gave out
         self.waiter = None   # the open wait_for_more call: {"ev", "body"}
         tenant.grok.handoff = self.hand_over
 
@@ -73,22 +71,13 @@ class GrokBuild:
         if name != "setup": raise ValueError("the only prompt is setup")
         return prompts.render("grokbuild/cloud_setup", self.t.R.config.MESSENGER)
 
-    def t_automation(self, ping, connector=None, wait=False):
-        """The setup page's link, or (wait) whether the person finished it."""
-        if wait:
-            page = self.page
-            if not page: return "EXPIRED"
-            end, last = time.time() + WAIT, time.time()
-            while time.time() < end:
-                if page["done"]: return f"CONNECTED {self.t.handle()}"
-                if page is not self.page or page["exp"] < time.time(): return "EXPIRED"
-                if time.time() - last >= PING: ping(); last = time.time()
-                time.sleep(0.5)
-            return "WAITING"
+    def t_automation(self, connector):
+        """The setup page's link."""
         name = " ".join(str(connector or "").split())[:80]
         if not name: raise ValueError("pass connector: this connector's name, as your MCP list shows it")
-        with _lock: self.page = {"token": secrets.token_urlsafe(24), "exp": time.time() + PAGE_TTL, "connector": name, "done": False}
-        return f"PAGE {self.t.public}/grok-build/{self.t.id}/{self.page['token']}"
+        self.page = {"token": secrets.token_urlsafe(24), "exp": time.time() + PAGE_TTL, "connector": name}
+        return (f"PAGE {self.t.public}/grok-build/{self.t.id}/{self.page['token']}\nThe user can't see this result: write the link in "
+                "your message, and end your turn with it.")
 
     def t_wait_for_more(self, ping):
         """Block until the bot's next message, for a run that just answered: MORE <the webhook body>, or DONE."""
@@ -121,7 +110,7 @@ class GrokBuild:
 
     def call(self, name, args, ping):
         if name == "prompt": return self.t_prompt(**args)
-        if name == "automation": return self.t_automation(ping, **args)
+        if name == "automation": return self.t_automation(**args)
         return self.t_wait_for_more(ping, **args)
 
     # ------------------------------------------------------------ the setup page
@@ -137,7 +126,7 @@ class GrokBuild:
     def setup_page(self, token):
         """The page's body, or None (unknown, used or expired link)."""
         p = self._open_page(token)
-        if not p or p["done"]: return None
+        if not p: return None
         bot = html.escape(self.t.handle())
         return f"""<h1>Connect Grok Build to {bot}</h1>
 <ol class="gbuild" id="gb">
@@ -163,7 +152,7 @@ class GrokBuild:
     go.disabled = false;
     if (r.error) return say(r.error, true);
     $("gb-h").value = ""; $("gb").remove(); go.remove();
-    document.querySelector("h1").textContent = "Connected"; say("Grok Build now answers " + r.bot + ". You can close this page.");
+    document.querySelector("h1").textContent = "Connected"; say("Grok Build now answers " + r.bot + ". Say hi to it in {self.t.R.config.MESSENGER_NAME}.");
   }};
 }})();
 </script>"""
@@ -172,7 +161,7 @@ class GrokBuild:
         """The page's Connect: check the address and header against Grok Build, then wake that automation from now on.
         -> (HTTP code, JSON)."""
         p = self._open_page(token)
-        if not p or p["done"]: return 404, {"error": "This page expired. Ask Grok Build for a new one."}
+        if not p: return 404, {"error": "This page expired. Ask Grok Build for a new one."}
         try: url, key = read_url(req.get("url")), read_header(req.get("header"))
         except ValueError as e: return 400, {"error": str(e)}
         body = json.dumps({"bot": self.t.handle(), "check": True}).encode()
@@ -188,20 +177,20 @@ class GrokBuild:
             self.t.log(f"grokbuild: the automation's webhook can't be reached: {type(e).__name__}")
             return 502, {"error": "Couldn't reach Grok Build. Try again in a minute."}
         self.t.grok.connect(url, key, "bearer")
-        p["done"] = True
+        self.page = None
         return 200, {"ok": True, "bot": self.t.handle()}
 
 
 _S = lambda **p: {"type": "object", "properties": p}
-_str, _bool = {"type": "string"}, {"type": "boolean"}
+_str = {"type": "string"}
 TOOLS = [
     {"name": "prompt", "description": "The Switchboard setup steps. Start here when the user asks to set up Switchboard.",
      "inputSchema": _S(name={"type": "string", "enum": ["setup"]}),
      "title": "Get the setup steps", "annotations": {"title": "Get the setup steps", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
-    {"name": "automation", "description": "Connects the Grok Build automation that answers the bot. With connector (this "
-     "connector's name in the user's MCP list): PAGE <link>, a one-time page where the user creates the automation and "
-     "connects its webhook. Then call it with wait: true until CONNECTED @bot (WAITING: call again; EXPIRED: get a new page).",
-     "inputSchema": _S(connector=_str, wait=_bool),
+    {"name": "automation", "description": "Connects the Grok Build automation that answers the bot. Pass connector: this "
+     "connector's name in the user's MCP list. Returns PAGE <link>, a one-time page (an hour) where the user creates the "
+     "automation and connects its webhook. Write the link in your message to the user.",
+     "inputSchema": dict(_S(connector=_str), required=["connector"]),
      "title": "Connect the automation", "annotations": {"title": "Connect the automation", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
     {"name": "wait_for_more", "description": "Only for a run of the Switchboard automation, once it has answered: waits up "
      f"to {MORE_S} seconds for the bot's next message. MORE <body>: a new webhook body to answer, or DONE: end the run.",

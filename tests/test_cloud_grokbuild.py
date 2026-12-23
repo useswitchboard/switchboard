@@ -106,7 +106,6 @@ class TestCloudGrokBuild(unittest.TestCase):
 
         # the page: the automation filled in, and one use
         self.assertTrue(self.call("automation")[1])   # no connector name
-        self.assertEqual(self.call("automation", wait=True)[0], "EXPIRED")   # no page yet
         out = self.call("automation", connector=" My  <Switchboard> ")[0]
         self.assertTrue(out.startswith("PAGE https://cloud.test/grok-build/3001/"), out)
         path = urllib.parse.urlsplit(out.split()[1]).path
@@ -135,7 +134,6 @@ class TestCloudGrokBuild(unittest.TestCase):
         self.assertEqual(post(**good), (200, {"ok": True, "bot": "@bot3001"}))
         auth, body = self.hook.posts[0]
         self.assertEqual((auth, json.loads(body)), (f"Bearer {KEY}", {"bot": "@bot3001", "check": True}))
-        self.assertEqual(self.call("automation", wait=True)[0], "CONNECTED @bot3001")
         self.assertEqual(post(**good)[0], 404)   # once
         with self.assertRaises(urllib.error.HTTPError) as e: urllib.request.urlopen(self.base + path)
         self.assertEqual(e.exception.code, 404)
