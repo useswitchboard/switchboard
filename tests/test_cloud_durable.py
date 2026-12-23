@@ -6,6 +6,7 @@ import json, os, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import signin  # noqa: E402
 from inside import MGR, FakeDB, FakeTG, Routine, _post, load_app, wait_for  # noqa: E402
 
 
@@ -49,9 +50,7 @@ class TestCloudDurable(unittest.TestCase):
         app1 = self._boot("cloud_app_durable_1", tg, db, "http://127.0.0.1:9", logs1)
         self.assertTrue(any(l.startswith("handover: no previous server") for l in logs1), logs1)
         base1 = self._serve(app1)
-        mh = {"X-Telegram-Bot-Api-Secret-Token": app1.AUTH.mhook_header, "Content-Type": "application/json"}
-        upd = {"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}}
-        _post(f"{base1}/tg-manager/{app1.AUTH.mhook}", json.dumps(upd).encode(), mh)
+        signin.create_bot(base1, tg, 52, "3001")
         wait_for(lambda: "3001" in app1.BOTS and app1.BOTS["3001"].username, "the tenant")
         t = app1.BOTS["3001"]
         tlogs = []
@@ -127,9 +126,7 @@ class TestCloudDurable(unittest.TestCase):
         self.servers.append(tg)
         app1 = self._boot(f"{name}_1", tg, db, "http://127.0.0.1:9", logs1)
         base1 = self._serve(app1)
-        upd = {"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}}
-        _post(f"{base1}/tg-manager/{app1.AUTH.mhook}", json.dumps(upd).encode(),
-              {"X-Telegram-Bot-Api-Secret-Token": app1.AUTH.mhook_header, "Content-Type": "application/json"})
+        signin.create_bot(base1, tg, 52, "3001")
         wait_for(lambda: "3001" in app1.BOTS and app1.BOTS["3001"].username, "the tenant")
         app1.persist.save_all(force=True)
         with open(os.path.join(app1.BOTS["3001"].dir, "unsaved-marker.json"), "w") as f: f.write("{}")

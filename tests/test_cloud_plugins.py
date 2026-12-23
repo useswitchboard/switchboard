@@ -5,6 +5,7 @@ import importlib, io, json, os, sys, tempfile, threading, time, unittest, urllib
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import signin  # noqa: E402
 from inside import MGR, FakeTG, _post, load_app, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -103,9 +104,7 @@ class TestCloudPlugins(unittest.TestCase):
         threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(lambda: ([t.stop() for t in list(app.BOTS.values())], srv.shutdown(), tg.shutdown()))
         base = f"http://127.0.0.1:{srv.server_address[1]}"
-        mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
-        upd = {"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}}
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(upd).encode(), mh)
+        signin.create_bot(base, tg, 52, "3001")
         wait_for(lambda: "3001" in app.BOTS and app.BOTS["3001"].username, "the bot")
         return app, tg, base
 
@@ -207,8 +206,8 @@ class TestCloudPlugins(unittest.TestCase):
         app, tg, base = self.boot("fake_plugin")   # its managed_bot update: the manager fetched the new bot's token
         u = {"update_id": 2, "message": {"message_id": 11, "date": int(time.time()), "chat": {"id": 52, "type": "private"},
                                          "from": {"id": 52, "first_name": "Ann"}, "text": "hi, I need help"}}
-        mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
-        self.assertEqual(_post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(u).encode(), mh)[0], 200)
+        hook, headers = signin.manager_hook(tg)
+        self.assertEqual(_post(base + hook, json.dumps(u).encode(), headers)[0], 200)
         self.assertTrue(until(lambda: any(b == "manager" and m == "sendMessage" for b, a, m, p, r in fake_plugin.OUTBOUND)))
         mine = [(a, u) for b, a, u in fake_plugin.INBOUND if b == "manager"]
         self.assertIn(("telegram", u), mine)
@@ -220,10 +219,10 @@ class TestCloudPlugins(unittest.TestCase):
         self.assertEqual({m for b, a, m, p, r in fake_plugin.OUTBOUND if b == "manager"} - {"sendMessage", "editMessageText",
                          "editMessageReplyMarkup", "answerCallbackQuery", "deleteMessage"}, set())
         dump = json.dumps([fake_plugin.INBOUND, fake_plugin.OUTBOUND], default=str)
-        self.assertNotIn("token-of", dump); self.assertNotIn(MGR, dump); self.assertNotIn(app.AUTH.mhook, dump)
+        self.assertNotIn("token-of", dump); self.assertNotIn(MGR, dump); self.assertNotIn(hook.split("/")[-1], dump)
         # a bad secret: not the manager's update, and not the plugin's either
         n = len(fake_plugin.INBOUND)
-        self.assertEqual(_post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(u).encode(), dict(mh, **{"X-Telegram-Bot-Api-Secret-Token": "x"}))[0], 403)
+        self.assertEqual(_post(base + hook, json.dumps(u).encode(), {**headers, "X-Telegram-Bot-Api-Secret-Token": "x"})[0], 403)
         time.sleep(0.2); self.assertEqual(len(fake_plugin.INBOUND), n)
 
     def test_a_broken_plugin_never_stops_delivery(self):
