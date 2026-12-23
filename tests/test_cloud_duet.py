@@ -191,6 +191,36 @@ class TestDuet(unittest.TestCase):
         out, _ = join()
         self.assertIn("photo one", out); self.assertIn("photo two", out)
 
+    def test_a_message_sent_together_with_the_first_is_answered_with_it(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.call(tok, "router_setup", {"session_id": "session_A"})
+        self.call(tok, "next_events", {"mcp_tool_timeout": "2400000", "wait_s": 1})
+        sent = lambda: [p.get("text") or p.get("rich_message") for b, m, p in self.tg.calls if b == "4001" and m in ("sendMessage", "sendRichMessage")]
+        def ask(n, text):
+            join = self.waiting(tok, "next_events", {"wait_s": 10}); self.dm(t, n, text); return join()[0]
+        reply = lambda text, chat=U: self.call(tok, "send", {"chat": str(chat), "text": text})
+        # a comment, then the message it forwards: the comment's answer isn't sent, and both come back together
+        self.assertIn("what language is this?", ask(30, "what language is this?"))
+        self.dm(t, 31, "Bonjour tout le monde", forward_origin={"type": "hidden_user", "sender_user_name": "Bo"})
+        before = len(sent()); out = reply("English")
+        self.assertTrue(out.startswith("NOT_SENT: "), out); self.assertEqual(len(sent()), before)
+        self.assertLess(out.index("what language is this?"), out.index("Bonjour tout le monde"))
+        self.assertEqual((out.count("ANSWER\n"), out.count(f"\nCHAT {U} ")), (1, 1), out)
+        self.assertIn("sent", reply("French")); self.assertEqual(len(sent()), before + 1)
+        self.assertEqual(self.call(tok, "next_events", {"wait_s": 1}), "NO ACTIONS")   # both were handed over, once
+        # once per batch: the person who keeps typing still gets an answer
+        ask(40, "one"); self.dm(t, 41, "two"); self.assertTrue(reply("a").startswith("NOT_SENT: "))
+        self.dm(t, 42, "three"); self.assertIn("sent", reply("a and b"))
+        self.assertIn("three", self.call(tok, "next_events", {"wait_s": 5})); reply("c")
+        # a message that came later than that is the next batch, and only a batch's first answer is held back
+        ask(50, "write a story"); t.handed["at"] -= 60; self.dm(t, 51, "how is it going?"); self.assertIn("sent", reply("Once"))
+        self.assertIn("how is it going?", self.call(tok, "next_events", {"wait_s": 5}))
+        self.assertIn("sent", reply("on it")); self.dm(t, 52, "ok"); self.assertIn("sent", reply("done"))
+        self.assertIn('"ok"', self.call(tok, "next_events", {"wait_s": 5})); self.call(tok, "skip", {"chat": str(U)})
+        # /new sent right after: the old question's answer isn't sent
+        ask(60, "old question"); self.dm(t, 61, "/new"); out = reply("old answer")
+        self.assertTrue(out.startswith("NOT_SENT: "), out); self.assertIn(f"NEW {U}:", out); self.assertNotIn("old question", out)
+
     def test_what_arrives_before_duet_fetches_joins_the_batch(self):
         tok = self.login(); t = self.app.BOTS["4001"]
         self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})

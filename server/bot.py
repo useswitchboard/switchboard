@@ -65,6 +65,9 @@ REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still 
 PING = 15
 LINGER_S = int(os.environ.get("CLOUD_LINGER_S", "30"))   # a chat that events wake keeps one call open this long after a reply
 LINGER_DUE_S = 5   # how long new messages wait for that call to open before they go out as an event after all
+NOT_SENT = ("NOT_SENT: newer messages came before this answer, so nothing was sent. Here is everything again, with "
+            "the new ones: answer it all together now.\n")
+TOGETHER_S = 5   # a message this soon after a batch was handed over belongs with it (sent_together)
 LINGER_PING = 2   # often: a chat that went away must not be handed a message
 DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots hasn't fetched this long after = missed
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
@@ -111,6 +114,7 @@ class Bot:
         self.lingering = 0   # open next_events calls after a reply (NEXT): new messages go to them, not to an event
         self.linger_due = 0.0   # until then, the call a reply just asked for (NEXT) is on its way
         self.batches = {}   # batches picked up lately: batch id -> the event that carried it, None for next_events (take_event)
+        self.handed = None   # the batch next_events just handed over, until its answer (sent_together)
         self.batch = self.held = (None, None)   # the last batch taken, and the held one: (its text, its chats), see _take_held
         self.rs.ON_ARRIVAL = self._on_arrival
         self.watch = {"since": time.time()}
@@ -384,10 +388,10 @@ class Bot:
                             "\nThe person moved this bot to another session. Stop the loop.")
                 return "SUPERSEDED: a newer next_events call is open. End your turn."
             ready = self._take_held()
-            if ready: return ready
+            if ready: return self._hand(ready)
             try: text = self._take_batch()
             except self.R.router.NotSetUp: return "ROUTER_NOT_SET_UP"   # events stay unread
-            if text: return text
+            if text: return self._hand(text)
             if text is not None: continue   # a batch that needed nothing: look again at once
             if time.time() - last_ping >= ping_every:
                 ping(); last_ping = time.time()
@@ -397,6 +401,33 @@ class Bot:
     def _on_arrival(self):
         """A message is in the inbox: a bot ChatGPT subscribed to sends its event now, not at the next tick."""
         if EVENTS and EVENTS.has(self.id): EVENTS.arrived.set()
+        h = self.handed
+        if h and time.time() - h["at"] <= TOGETHER_S: h["more"] = True
+
+    def _hand(self, text):
+        """next_events returns this batch. One chat's batch is remembered until its answer, for sent_together; with
+        several chats some may be answered already, so nothing is taken back."""
+        chats = self.batch[1] if self.batch[0] == text else None
+        self.handed = {"at": time.time(), "text": text, "chats": chats, "more": False} if chats and len(chats) == 1 else None
+        if self.handed and len(self.W._lines()) > self.W._int_file(self.W.DONE): self.handed["more"] = True   # came just now
+        return text
+
+    def sent_together(self, chat):
+        """The first reply to a batch. A session that was already waiting gets a message the moment it arrives, so what
+        was sent with it (a comment, then the message it forwards; "fix it", then "wait, don't") comes after. If that
+        came within TOGETHER_S, the reply isn't sent: this returns everything, to answer together. Once per batch."""
+        h, self.handed = self.handed, None
+        if not (h and h["more"]): return None
+        key = next(iter(h["chats"]))
+        if str(chat) != str(key): return None
+        W = self.W
+        with self.inbox_lock:
+            if not any("chat_id" in d and self.R.router.key_of(d) == key for _, d in W.items_for(W._lines()[W._int_file(W.DONE):])): return None
+            try: more = self._read_inbox(True, h["chats"])
+            except self.R.router.NotSetUp: return None
+        if not more or more == h["text"]: return None
+        self.log("a reply held back: newer messages came with the ones it answers")
+        return self._ours(NOT_SENT + more)
 
     def _take_batch(self, settle=True):
         """The inbox's new events as the router's text: None when there are none, "" when they need nothing (a bot
@@ -466,8 +497,7 @@ class Bot:
                 self._picked_up(text, batch)
                 self.log("events: messages picked up from the event" + (", with newer ones" if more and more != text else ""))
                 if not more or more == text: return None
-                return ("NOT_SENT: newer messages came before this answer, so nothing was sent. Here is everything again, with "
-                        "the new ones: answer it all together now.\n" + more)
+                return NOT_SENT + more
             if self.batches.get(key, batch) == batch: return None   # this event's (or from before a restart)
         self.log("events: a second run for the same messages, refused")
         return ("ALREADY_HANDLED: nothing was done. These messages were already handed over in another call. If you got them from "
@@ -757,6 +787,10 @@ class Bot:
         if batch and platform == "chatgpt":   # the messages came inside an event (bot.inbox)
             refused = self.take_event(batch, name in TURN_END_TOOLS)
             if refused and name != "next_events": return refused
+        if name in TURN_END_TOOLS and not (platform == "chatgpt" and self.events_on()):   # with events: take_event, MORE_WAITING
+            refused = self.sent_together(args.get("chat")) if name == "send" else None
+            self.handed = None
+            if refused: return refused
         out = self._call_tool(name, args, ping, platform)
         if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
                 and platform != "grokbot":
