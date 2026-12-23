@@ -11,7 +11,7 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser signe
 ## Things to know
 
 - One Grok Build cloud chat answers the bot: the chat Switchboard was set up in. It shows as working while it listens, and "Triggers 1" is its restart timer.
-- What matters is where the chat runs. A cloud chat is the same in the browser and in the desktop app. A chat on the computer can't run the bot.
+- What matters is where the chat runs. A cloud chat shows the same in the browser and in the desktop app, but each signs in its own way: the desktop app gets the sign-in back on the computer (`http://localhost:8787/callback`). A chat on the computer can't run the bot.
 - The MCP server's address is `<server>/grok-build`. GrokBot's connector (`/mcp`) works too. A cloud chat sees the MCP servers added on the website, and none that were added only on the computer.
 - Grok Build can remember a sign-in by address. If the Sign In card doesn't show, remove every MCP server with that address and start a new chat.
 
@@ -45,7 +45,7 @@ Run S1 and S2 in each. For the cases in the browser, start with only the connect
 | Cloud | Browser | Grok Build's | nothing to add and no sign-in. It shows the link to create the bot once, waits, and starts listening by itself |
 | Cloud | Browser | GrokBot's | the same. The new bot has Grok Build's name and picture, and GrokBot's own bot still answers as before |
 | Cloud | Browser | only one added on the computer | the chat doesn't see it, and goes on as with none |
-| Cloud | Desktop app | none, or one of the above | the same as in the browser |
+| Cloud | Desktop app | none, or one of the above | the same as in the browser. With none, click Sign In in the desktop app: once you connected, the chat there goes on by itself |
 | Computer | Desktop app | any | it says to start a new chat with Cloud selected, and sets up nothing |
 
 ### The running bot
