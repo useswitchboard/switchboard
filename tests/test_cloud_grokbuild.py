@@ -192,7 +192,16 @@ class TestCloudGrokBuild(unittest.TestCase):
         out, cmd = self.listen(chat_id=mac, on_computer=True)
         self.assertNotIn("subscribe_timer", out); self.assertNotIn("timer", out); self.assertIn("full_network", out); self.assertNotIn("{", out.split("The loop")[0])
         self.assertTrue(self.call("listen", chat_id=mac)[0].startswith("LISTENING"))   # again, after "continue": it isn't asked twice
-        self.message("hello"); self.assertEqual(self.done(self.wait(cmd)), "WAKE"); self.assertIn("hello", self.call("messages")[0])
+        # one command, approved once: it prints each batch's number once, and goes on through the next ones
+        self.assertIn('"pattern": "^(WAKE 1|STOP)$"', out)
+        p = self.wait(cmd); line = lambda: p.stdout.readline().strip()
+        self.message("hello"); self.assertEqual(line(), "WAKE 1"); time.sleep(1.5)
+        got = self.call("messages")[0]; self.assertTrue(got.startswith("NEXT WAKE 2\n")); self.assertIn("hello", got)
+        self.message("more"); self.assertEqual(line(), "WAKE 2"); self.assertIn("more", self.call("messages")[0])
+        self.assertEqual(self.call("messages")[0], "NEXT WAKE 4\nNO ACTIONS")
+        self.message("stuck"); self.assertEqual(line(), "WAKE 4"); self.assertIsNone(p.poll())
+        self.t.last_poll = 5; time.sleep(1.5); self.assertEqual(self.t.last_poll, 5)   # told and not taken: no sign of life
+        self.assertIn("stuck", self.call("messages")[0]); wait_for(lambda: self.t.last_poll > 5, "the command asking on")
         self.message("/status"); wait_for(lambda: "Grok Build chat on your computer" in json.dumps(self.tg.calls), "the status")
         out = self.call("listen", chat_id="bc-1")[0]
         self.assertTrue(out.startswith("LIVE_ELSEWHERE")); self.assertIn("a Grok Build chat on your computer", out)
@@ -200,12 +209,13 @@ class TestCloudGrokBuild(unittest.TestCase):
         # the computer sleeps: the owner hears of it only once messages wait, once, and not that it's back
         alerts = lambda: [m["text"] for m in self.tg.by("3001", "sendMessage") if "It runs on your computer" in m["text"] or "listening again" in m["text"]]
         def asleep(): self.t.last_poll = time.time() - 3600; self.t.watch = {"since": 0}; self.t._watchdog_tick()
+        p.kill(); p.communicate()
         asleep(); self.assertEqual(alerts(), [])
         self.message("anyone?"); wait_for(self.t.batch_waits, "the message"); asleep(); self.assertEqual(len(alerts()), 1)
         self.assertIn("anyone?", self.call("messages")[0]); self.t.last_poll = time.time(); self.t._watchdog_tick()
         self.message("again?"); wait_for(self.t.batch_waits, "the message"); asleep(); asleep(); self.assertEqual(len(alerts()), 1)
         out, _ = self.listen(chat_id="bc-1")   # and it can move to the cloud
-        self.assertIn("subscribe_timer", out); self.assertNotIn("full_network", out)
+        self.assertIn("subscribe_timer", out); self.assertNotIn("full_network", out); self.assertNotIn("WAKE 5", out)
 
     def test_one_chat_at_a_time(self):
         self.tok = self.sign_in(); _, first = self.listen()

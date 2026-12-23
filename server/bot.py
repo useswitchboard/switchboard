@@ -974,7 +974,7 @@ class Bot:
         with self.R.state.editing(self.R.state.ROUTER) as w: w["computer_alerted"] = time.time()
         try: self._owner_alert("⚠️ Messages to this bot are waiting, and Grok Build isn't answering.\n\n"
                                "It runs on your computer, and answers while the computer is on and awake. If it is, open the Grok Build "
-                               "chat that runs it and send: continue")
+                               "chat that runs it. If it asks to run a step, choose Always Run. Otherwise send: continue")
         except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
         persist.save_now(f"bot:{self.id}"); self.log("watchdog: the chat on the owner's computer is away, owner alerted")
 

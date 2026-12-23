@@ -930,7 +930,7 @@ class H(BaseHTTPRequestHandler):
         if path in MCP_PATHS: return self._send(405)
         if len(parts) == 4 and parts[1:3] == ["grok-build", "bell"]:   # a Grok Build chat's wait: wake, wait or stop (no content)
             t = grokbuild.bell_bot(list(BOTS.values()), parts[3])
-            return self._send(200 if t else 404, ((t.grokbuild.ring() if t else "unknown") + "\n").encode(), "text/plain", {"Cache-Control": "no-store"})
+            return self._send(200 if t else 404, ((t.grokbuild.ring(urllib.parse.parse_qs(query).get("after", [None])[0]) if t else "unknown") + "\n").encode(), "text/plain", {"Cache-Control": "no-store"})
         if self._plugin("GET", path, query, b""): return
         if "text/html" in (self.headers.get("Accept") or ""):   # a person in a browser: the website's 404, not a blank page
             return self._send(404, OAuth.error_page("Page not found", "Nothing is plugged in here",
