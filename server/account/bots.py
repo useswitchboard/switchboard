@@ -35,12 +35,12 @@ def session_where(session_id, duet=False):
     if duet: return "Claude Duet"
     sid = str(session_id or "")
     if sid.startswith(CHATGPT_SESSION): return f"a ChatGPT chat ({sid[len(CHATGPT_SESSION):]})"
-    if sid.startswith(GROKBUILD_SESSION): return grokbuild_chat(sid) or "a Grok Build chat"
+    if sid.startswith(GROKBUILD_SESSION): return grokbuild_chat(sid) or "a Grok Build chat on your computer"
     return f"https://claude.ai/code/{sid}"
 
 
 def grokbuild_chat(session_id):
-    """The link to a Grok Build chat, or "" when it didn't give its id."""
+    """The link to a Grok Build chat, or "" for one on the person's computer: it has none."""
     chat = str(session_id)[len(GROKBUILD_SESSION):]
     return f"https://cursor.com/agents/{chat}" if chat.startswith("bc-") else ""
 

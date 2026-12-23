@@ -87,8 +87,10 @@ def status_text(R):
                 "If it doesn't answer, open that chat in ChatGPT and send: continue")
     if str(sid).startswith("grokbuild:"):
         chat = str(sid)[10:]
-        link = f": [open it](https://cursor.com/agents/{chat})" if chat.startswith("bc-") else "."
-        return (f"**Sessions**\n\nOne Grok Build chat answers every chat with this bot{link}\n\n"
+        if not chat.startswith("bc-"):
+            return ("**Sessions**\n\nOne Grok Build chat on your computer answers every chat with this bot, while the computer is on and awake.\n\n"
+                    "If it doesn't answer, open that chat in Grok Build and send: continue")
+        return (f"**Sessions**\n\nOne Grok Build chat answers every chat with this bot: [open it](https://cursor.com/agents/{chat})\n\n"
                 "If it doesn't answer, open it and send: continue")
     return (f"**Sessions**\n\nOne Claude session answers every chat with this bot: [open it](https://claude.ai/code/{sid})\n\n"
             "If it doesn't answer, open it and send: resume")

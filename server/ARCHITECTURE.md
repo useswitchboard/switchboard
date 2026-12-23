@@ -63,7 +63,7 @@ Paths are under `server/`.
 | `account/oauth.py` | OAuth 2.1 with PKCE and dynamic client registration, "Log in with Telegram" through the manager bot, the WhatsApp sign-in code, and the manager bot's `/start` and `/mybots`. |
 | `account/bots.py` | The connector's account-level tools: `bots` (the person's bots and who runs each) and `add_bot` (another bot, without signing in again), and which bot a call is for. |
 | `agents/grokbot/` | Grok Bot: every event wakes the bot's one webhook routine with the ANSWER block, signed with a key the server issues. |
-| `agents/grokbuild/` | Grok Build: the cloud chat that listens for the bot, and the bell it waits on (`/grok-build/bell/<bell>`, which says only wake, wait or stop). |
+| `agents/grokbuild/` | Grok Build: the chat that listens for the bot, and the bell it waits on (`/grok-build/bell/<bell>`, which says only wake, wait or stop). |
 | `agents/muse/` | Muse: events are spooled per lane for the Muse's hooks, and its `SB` client calls `POST /muse/<command>`. |
 | `agents/claude/`, `agents/duet/`, `agents/chatgpt/`, `agents/codex/`, `agents/dot/` | How each agent is wired (`ARCHITECTURE.md`); Claude's avatar and `wait.py`, which turns new events into the ANSWER block. All agent platforms: [agents/README.md](agents/README.md). |
 | `storage/persist.py` | Snapshots each tenant's state directory into Postgres, and restores it at boot. |

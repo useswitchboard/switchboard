@@ -172,13 +172,34 @@ class TestCloudGrokBuild(unittest.TestCase):
         self.assertIsNone(self.t.grokbuild._session())
         for _ in range(2): self.assertTrue(self.call("listen", chat_id="bc-1234")[0].startswith("LISTENING"))
 
-    def test_only_a_cloud_chat_listens(self):
-        """A chat on the person's computer has no bc- id: it's turned away, and the bot stays with the chat that has it."""
-        self.tok = self.sign_in(); _, first = self.listen()
-        for args in ({}, {"chat_id": "my-laptop"}, {"chat_id": "my-laptop", "take_over": True}):
-            self.assertTrue(self.call("listen", **args)[0].startswith("NOT_CLOUD"))
-        self.assertEqual(self.listen()[1], first)
-        self.assertIn("Cloud selected", self.call("prompt", name="setup")[0])
+    def test_a_chat_on_the_computer(self):
+        """Its person says yes to the limit first. Then it listens like a cloud chat, without a timer, and every notice says
+        where it runs."""
+        self.tok = self.sign_in(); mac = "0a1b2c3d-1111-2222-3333-444455556666"
+        ask = "This chat runs on your computer, so your bot will answer only while the computer is on and awake."
+        for args in ({}, {"chat_id": mac}, {"chat_id": mac, "take_over": True}, {"on_computer": True}):
+            out = self.call("listen", **args)[0]
+            self.assertTrue(out.startswith("ON_COMPUTER")); self.assertIn(ask, out)
+        self.assertIsNone(self.t.grokbuild._session())
+        page = urllib.request.urlopen(self.base + "/setup.md").read().decode()
+        self.assertIn(ask, page); self.assertIn(ask, self.call("prompt", name="setup")[0])
+        link = re.search(r'"cursor://([^"]+)"', page).group(1)
+        q = parse_qs(link.split("?")[1])
+        self.assertEqual((q["name"], json.loads(base64.b64decode(q["config"][0]))), (["Switchboard"], {"url": "https://cloud.test/grok-build"}))
+
+        self.assertIn("while your computer is on and awake", self.call("listen", chat_id=mac, on_computer=True)[0])
+        out, cmd = self.listen(chat_id=mac, on_computer=True)
+        self.assertNotIn("subscribe_timer", out); self.assertNotIn("timer", out); self.assertIn("full_network", out); self.assertNotIn("{", out.split("The loop")[0])
+        self.assertTrue(self.call("listen", chat_id=mac)[0].startswith("LISTENING"))   # again, after "continue": it isn't asked twice
+        self.message("hello"); self.assertEqual(self.done(self.wait(cmd)), "WAKE"); self.assertIn("hello", self.call("messages")[0])
+        self.message("/status"); wait_for(lambda: "Grok Build chat on your computer" in json.dumps(self.tg.calls), "the status")
+        out = self.call("listen", chat_id="bc-1")[0]
+        self.assertTrue(out.startswith("LIVE_ELSEWHERE")); self.assertIn("a Grok Build chat on your computer", out)
+
+        self.t.last_poll = time.time() - 3600; self.t.watch = {"since": 0}; self.t._watchdog_tick()
+        self.assertIn("It runs on your computer", [m["text"] for m in self.tg.by("3001", "sendMessage")][-1])
+        out, _ = self.listen(chat_id="bc-1")   # and it can move to the cloud
+        self.assertIn("subscribe_timer", out); self.assertNotIn("full_network", out)
 
     def test_one_chat_at_a_time(self):
         self.tok = self.sign_in(); _, first = self.listen()

@@ -536,7 +536,11 @@
     "properties": {
      "chat_id": {
       "type": "string",
-      "description": "this chat's own id (bc-…), as cursor-cloud run-info gives it"
+      "description": "this chat's own id: as cursor-cloud run-info gives it (bc-…), or in a chat on the person's computer, what `echo $CURSOR_CONVERSATION_ID` prints"
+     },
+     "on_computer": {
+      "type": "boolean",
+      "description": "only after the user chose to run the bot in a chat on their computer"
      },
      "take_over": {
       "type": "boolean",
