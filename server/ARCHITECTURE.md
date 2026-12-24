@@ -126,7 +126,7 @@ A bot deleted in Telegram is forgotten within about 10 minutes, and one whose ow
 
 ## Planned: the web server and the hosted side
 
-`app.py` holds two things: the web server every Switchboard needs, and the parts only the hosted service needs. They are to come apart. `app.py` keeps the web server, and the rest moves to `server/hosted/`. This is the list the split works from, read from `app.py` as it is now. Built so far: the three new reports and the two `llm_model` steps ([below](#saving-and-reports)). The rest is a plan.
+`app.py` holds two things: the web server every Switchboard needs, and the parts only the hosted service needs. They are to come apart. `app.py` keeps the web server, and the rest moves to `server/hosted/`. This is the list the split works from, read from `app.py` as it is now. Built so far: the three new reports and the two `llm_model` steps ([below](#saving-and-reports)), and the seven questions on a request: the web server's half (`WebHandler`) asks the object `accounts`, and the class `Accounts`, still in the same file, holds the hosted answers. The rest is a plan.
 
 The same web server then has two starts:
 
@@ -137,7 +137,7 @@ The start hands the web server three things: **accounts** (who may call, and whi
 
 ### What the web server asks accounts
 
-Nine questions (their names are suggestions). With what stays inside the hosted side, below, they cover all 53 members of `AUTH` that `app.py` uses. None of them needs a sign-in to be answered.
+Nine questions, each a method of `accounts`. The first seven are built; `tests/test_accounts.py` runs the web server with answers of its own to them, and `tests/test_border.py` checks that its half of `app.py` names nothing of the hosted half's. With what stays inside the hosted side, below, they cover all 53 members of `AUTH` that `app.py` uses. None of them needs a sign-in to be answered.
 
 **On a request**
 
@@ -166,7 +166,7 @@ With question 1 comes one value: the connector's address, `/mcp` or `/mcp/<key>`
 | How its Telegram messages arrive (`TELEGRAM`) | `webhook` | `poll` when the server has no public address (`apps/telegram/poll.py`), else `webhook` |
 | Its agent | `AUTH.agent_of` | The one named at setup |
 | What to do once it's ready (`on_ready`) | `AUTH.step`, and `AUTH.tell` when the bot couldn't tell its owner itself | Nothing: the bot tells its owner itself |
-| Extra tools (`extra_tools`), and the line about them in the connector's instructions | `bots`, `add_bot` | The same two tools, answered for one bot (question 3). Their descriptions end up in the public part, and the hosted side keeps how it answers them |
+| Extra tools (`extra_tools`), and the line about them in the connector's instructions | `bots`, `add_bot` | The same two tools, answered for one bot (question 3). What they say of themselves is in `connector/bot_tools.py`, and the hosted side keeps how it answers them |
 | The `bot` argument (`extra_args`) | Yes | Yes: results, guides and ChatGPT's events tell the agent to pass it |
 | WhatsApp: codes, `/unlink`, the owner's first message | `check_code`, `approve_code`, `ident`, `linked`, `unlink`, `wa_owner_known`, `step` | None: the bot already works without them |
 
@@ -176,15 +176,15 @@ The hosted side also tells the web server things: start this bot, stop it and de
 
 ### What goes where in `app.py`
 
-- **Web server**: `log`, the state folders and `_bot_dir`, `BOTS` and its locks, `_bring_up_again`, `_passing`, `_bell_bot`, `_events_loop`, `Server`, most of `H`, `agent_of`, `chatgpt_kind`, `chatgpt_session`, `_any_bot`, `wrong_arguments`, `_result_kind`, `server_info`. And from `account/bots.py`, the descriptions of `bots` and `add_bot`.
-- **Hosted**: the bot list (`_registry` and what writes it), `forget_gone`, everything named `_wa_…` and `wa_…`, the pages (`add_page`, `whatsapp_page`), new and changed bots (`on_new_bot`, `onboard`, `bot_changed`, `on_connected`, `on_ready`, `Manage`), `take_over`, `hand_over`, `_each`, `_boot_bot`, `_boot_bot_again`, the `_plugin_…` functions, what `MUSE_PLAIN` is and which two steps `H` gets, `Account`, `Picker`, `SESSIONS`, `H._plugin`, `H.list_only`, `H._muse_log`.
-- **Both, to be cut**: `forget_bot` (stopping the bot and deleting its folder stays), `start_telegram_bot`, `_bring_up`, `_start_again`, `start_whatsapp_bot`, `boot`, `main`, `EVENTS`, `STATIC` and `ICON`, `INSTRUCTIONS`, `muse_prompt`, `muse_provider`, and `H`'s `_body`, `do_GET`, `do_POST`, `call`, `muse_call` and `tool_call`.
+- **Web server**: `log`, the state folders and `_bot_dir`, `BOTS` and its locks, `_bring_up_again`, `_passing`, `_bell_bot`, `_events_loop`, `Server`, most of `WebHandler`, `agent_of`, `chatgpt_kind`, `chatgpt_session`, `_any_bot`, `wrong_arguments`, `_result_kind`, `server_info`.
+- **Hosted**: the bot list (`_registry` and what writes it), `forget_gone`, everything named `_wa_…` and `wa_…`, the pages (`add_page`, `whatsapp_page`), new and changed bots (`on_new_bot`, `onboard`, `bot_changed`, `on_connected`, `on_ready`, `Manage`), `take_over`, `hand_over`, `_each`, `_boot_bot`, `_boot_bot_again`, the `_plugin_…` functions, what `MUSE_PLAIN` is, `H` (a `WebHandler` with the two `llm_model` steps), `Accounts`, `Account`, `Picker`, `SESSIONS`, `WebHandler.list_only`.
+- **Both, to be cut**: `forget_bot` (stopping the bot and deleting its folder stays), `start_telegram_bot`, `_bring_up`, `_start_again`, `start_whatsapp_bot`, `boot`, `main`, `EVENTS` (how it saves), `STATIC` and `ICON`, `INSTRUCTIONS`, `muse_provider`.
 
 ### Saving and reports
 
 **Saving** gets two calls: bring this folder back (it may say no), and keep this folder now. Hosted, that's `persist.restore` and `persist.save_now`. With one key the files on disk are the state, so the first makes the folder and the second does nothing. The other uses of `persist` in `app.py`, the handover and the save on SIGTERM are hosted.
 
-**Reports** has three new ones, already in use: `setup_fetched` (a setup page was read), `connected` (an app connected) and `tool_called` (a tool call ended). They hold fields of their own, never a request's headers or whole address: with one key, those hold the key. `llm_model` isn't a report: it adds an argument to each tool in the list and takes it out of each call. So the start hands in two steps, `H.list_step` and `H.call_step`. A start without them will leave the list and the calls as they are. Session replay is only on hosted pages: the web server has none of its own.
+**Reports** has three new ones, already in use: `setup_fetched` (a setup page was read), `connected` (an app connected) and `tool_called` (a tool call ended). They hold fields of their own, never a request's headers or whole address: with one key, those hold the key. `llm_model` isn't a report: it adds an argument to each tool in the list and takes it out of each call. So the start hands in two steps, `list_step` and `call_step`: the hosted one sets them on its handler (`H`). As `WebHandler` has them, they leave the list and the calls as they are. Session replay is only on hosted pages: the web server has none of its own.
 
 ### Addresses, in the order they're tried
 
@@ -196,7 +196,7 @@ The hosted side also tells the web server things: start this bot, stop it and de
 | 4 | `/claude`, `/duet`, `/assets/…`, `/.well-known/oauth-…`, `/authorize`, `/authorize/poll`, `/authorize/event`, `/register`, `/token`, `/add`, `/add/poll`, `/add/code`, `/whatsapp`, `/whatsapp/poll`, `/whatsapp/key`, `/tg-manager/<secret>`, then the plugins' | Hosted, `other_address` |
 | 5 | 404: a page in a browser (hosted), else empty | Both |
 
-Today `/claude`, `/duet` and `/assets/…` are tried among the web server's own. No address is in both lists, so the new order answers the same. HEAD (the icon) and DELETE (`/mcp`) are the web server's, and answer after a handover too. On the hosted server `/mcp/<anything>` is a 404. `tests/test_addresses.py` checks both.
+No address is in both lists. HEAD (the icon) and DELETE (`/mcp`) are the web server's, and answer after a handover too. On the hosted server `/mcp/<anything>` is a 404. `tests/test_addresses.py` checks both.
 
 ## Running it
 

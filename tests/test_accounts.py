@@ -1,0 +1,111 @@
+"""What the web server asks `accounts` (server/app.py), with answers of this file's own instead of the hosted ones: the web
+server needs nothing else to know who calls and which bot a call is for."""
+import json, threading, unittest
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+import inside, setups
+from setups import BOT
+
+KEY = {"Authorization": "Bearer the-key", "Content-Type": "application/json"}
+ASKING = {"Accept": "text/html"}   # a person in a browser
+
+
+class Answers:
+    """What answers a call instead of a bot: it says what it was asked."""
+    def call_tool(self, name, args, ping, platform): return json.dumps([name, args, platform], sort_keys=True)
+    def tools(self, platform): return []
+    def log(self, *a): pass
+    def describe(self, e): return str(e)
+    def redact(self, s): return s
+
+
+class Accounts:
+    """One caller, whoever has the key, and one bot."""
+    def __init__(self, bot_tools, running): self.resolve, self.running, self.asked = bot_tools.resolve, running, []
+
+    def caller(self, door, headers):
+        if headers.get("Authorization") != KEY["Authorization"]: return None
+        return {"id": "one", "user": "one", "bots": [BOT], "platform": "muse" if door == "/muse" else "claude"}
+    def refuse(self, h, path, body): h._send(401, f"refused {path}".encode())
+    def which_bot(self, caller, name, args, session=None):
+        if name in ("bots", "new-bot"): return None, "one bot runs here"
+        if name == "add_bot": return None, Answers()
+        self.asked.append((caller["platform"], name, session))
+        return self.resolve(caller, args, None, self.running, name)
+    def look_first(self, h, path, query, body=b""):
+        if path != "/first": return False
+        h._send(200, f"{h.command} {query} {body.decode()}".encode()); return True
+    def other_address(self, h, path, query, body=b""):
+        if path != "/other": return False
+        h._send(200, f"{h.command} {query} {body.decode()}".encode()); return True
+    def setup_words(self):
+        return {"CONNECTOR": "<the address>", "CLAUDE_ADD_LINK": "<how to add it>", "MANAGER": "<nobody>", "PROVIDER": "the-connection"}
+
+
+class TestTheWebServer(setups.OneBot, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.app.start_telegram_bot(BOT, f"{BOT}:made-up")
+        inside._until(lambda: self.app.BOTS[BOT].username)
+        self.accounts = Accounts(self.app.bot_tools, self.app.BOTS)
+        p = mock.patch.object(self.app, "accounts", self.accounts); p.start(); self.addCleanup(p.stop)
+        web = ThreadingHTTPServer(("127.0.0.1", 0), self.app.WebHandler); self.addCleanup(web.shutdown)   # not H, the hosted server's
+        threading.Thread(target=web.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.base = f"http://127.0.0.1:{web.server_address[1]}"
+
+    def ask(self, path, body=None, headers=KEY):
+        code, _, got = inside.http(self.base + path, body, headers=headers)
+        return code, got.decode()
+
+    def tool(self, name, **args):
+        code, got = self.ask("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})
+        self.assertEqual(code, 200, got)
+        return json.loads(got if got.startswith("{") else got.split("data: ")[1])["result"]["content"][0]["text"]
+
+    def test_who_calls(self):
+        for path in ("/mcp", "/muse/status"):
+            with self.subTest(path):
+                self.assertEqual(self.ask(path, {}, {}), (401, f"refused {path}"))
+                self.assertNotEqual(self.ask(path, {})[0], 401)
+        # only a Muse that may call sends a large file: anyone else is refused by its length, before it's sent
+        big = b"x" * (self.app.SMALL_BODY + 1)
+        c = HTTPConnection(self.base.split("//")[1], timeout=10); self.addCleanup(c.close)
+        c.putrequest("POST", "/muse/status"); c.putheader("Content-Length", str(len(big))); c.endheaders()
+        self.assertEqual(c.getresponse().status, 413)
+        self.assertEqual(self.ask("/muse/status", big)[0], 400)   # read, and it isn't JSON
+
+    def test_which_bot(self):
+        self.assertEqual(self.tool("bots"), "one bot runs here")
+        self.assertEqual(self.tool("react", chat="1", bot="@nope"), 'NOT_CONNECTED {"bot": "@nope"}')
+        self.assertTrue(self.tool("router_setup", session_id="session_A", bot=f"@bot{BOT}").startswith(f"RUNNING @bot{BOT}"))
+        self.assertEqual(self.accounts.asked, [("claude", "react", None), ("claude", "router_setup", None)])
+        self.assertEqual(self.ask("/muse/new-bot", {})[1], '{"out": "one bot runs here"}')
+        self.assertEqual(self.ask("/muse/status", {"bot": "@nope"})[1], json.dumps({"error": 'NOT_CONNECTED {"bot": "@nope"}'}))
+        self.assertIn(f"bot{BOT}", self.ask("/muse/status", {"bot": f"@bot{BOT}"})[1])
+
+    def test_a_start_that_sets_no_steps(self):
+        """llm_model is the hosted server's: without its two steps the tools list no such argument, and none is taken out."""
+        tools = json.loads(self.ask("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})[1])["result"]["tools"]
+        self.assertIn("bots", [t["name"] for t in tools])
+        self.assertEqual([t["name"] for t in tools if "llm_model" in t["inputSchema"]["properties"]], [])
+        self.assertEqual(self.tool("add_bot", llm_model="made-up"), '["add_bot", {"llm_model": "made-up"}, "claude"]')
+
+    def test_other_addresses(self):
+        for path, answer in {"/first": "a=1", "/other": "a=1"}.items():
+            with self.subTest(path):
+                self.assertEqual(self.ask(path + "?a=1"), (200, f"GET {answer} "))
+                self.assertEqual(self.ask(path + "?a=1", b"hi"), (200, f"POST {answer} hi"))
+        for path in ("/authorize", "/claude", "/register", "/.well-known/oauth-authorization-server"):   # the hosted server's
+            with self.subTest(path):
+                self.assertEqual((self.ask(path, headers=ASKING), self.ask(path, b"{}")), ((404, ""), (404, "")))
+
+    def test_what_the_setup_pages_say(self):
+        page = self.ask("/setup.md")[1]
+        for words in ("<the address>", "<how to add it>", "<nobody>"): self.assertIn(words, page)
+        self.assertIn("the-connection", self.ask("/setup-muse.md")[1])
+        self.assertNotIn("{{", page)
+
+
+if __name__ == "__main__": unittest.main()

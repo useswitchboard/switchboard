@@ -41,11 +41,6 @@ def app_of_bot(bid):
     return bot_app(bid)
 
 
-def grant_app(auth, grant):
-    """The messaging app a sign-in was made in, as recorded with it (oauth.py _issue), or None."""
-    return (grant or {}).get("app")
-
-
 def lines(auth, grant, running, session_id=None, agent=None):
     """BOT lines: the grant's bots first (connected), then the person's other bots this agent could run, in every
     account of theirs (the sign-in's and each linked one, oauth.py people). A grant with bots in both apps names each
