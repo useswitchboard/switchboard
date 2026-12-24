@@ -37,8 +37,10 @@ def parts(agent, own=False):
 def page(own=None):
     """The page, with its {{CONNECTOR}}-style placeholders still in (app.py fills them per request). own: the one agent of a
     self-hosted server, whose page this is then."""
-    if own: page, got = _read(os.path.join(HERE, "..", "selfhosted", "SETUP.md")), [{**parts(CONNECTOR_OF.get(own, own), True), "AGENTS": parts(own, True)["AGENTS"]}]
-    else: page, got = _read(os.path.join(HERE, "SETUP.md")), [parts(a) for a in AGENTS]
+    if own:
+        frame, got = os.path.join(HERE, "..", "selfhosted", "SETUP.md"), [{**parts(CONNECTOR_OF.get(own, own), True), "AGENTS": parts(own, True)["AGENTS"]}]
+    else: frame, got = os.path.join(HERE, "SETUP.md"), [parts(a) for a in AGENTS]
+    page = _read(frame)
     for key, sep in (("AGENTS", "\n"), ("CONNECTORS", "\n"), ("PAGES", "\n\n")):
         page = page.replace("{{%s}}" % key, sep.join(p[key] for p in got if key in p))
     return page
