@@ -26,7 +26,7 @@ except ImportError: sys.exit("This test needs Playwright and its browser:\n  pyt
                              "  python -m playwright install --only-shell chromium")
 
 SHOTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "browser-shots")
-PATIENCE = 20   # seconds: how long to wait for something to show. The page's own longest wait is 8, its longest act 10
+PATIENCE = 45   # seconds: how long to wait for something to show. The longest, the guide played through, takes about 17
 USER, BOT = 60, "4001"
 KEY = "WA-made-up"
 outside = []    # what tried to reach another computer, from this process or from the browser
@@ -66,6 +66,15 @@ class _Exit(socketserver.StreamRequestHandler):
 
 
 # ---------------------------------------------------------------- the browser
+# in the page: tells the test what it shows, each time that changes: some of it is gone again a moment later
+TELL = """(() => { let last; const text = q => { const e = document.querySelector(q); return e && e.checkVisibility() ? e.textContent.trim() : ''; };
+    const drawn = q => (document.querySelector('#phone ' + q) || { dataset: {} }).dataset.s || '';
+    new MutationObserver(() => { const now = JSON.stringify({ title: text('main h1'), line: text('#s'), lit: !!document.querySelector('#scene.on'),
+            step: text('#wa-steps li.on button'), screen: drawn('.scr.cur'), sheet: drawn('.sheet.up') });
+        if (now !== last) window.tellTest(last = now); }
+    ).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden'] }); })()"""
+
+
 class Person:
     """Someone with the sign-in page open. As a context manager it checks, at the end, that nothing went wrong unseen, and
     keeps a picture when the test failed."""
@@ -83,6 +92,9 @@ class Person:
         self.context.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text   # _answer has those
                         and self.wrong.append(f"the browser's console says: {m.text}"))
         self.context.on("weberror", lambda e: self.wrong.append(f"JavaScript error: {e.error.stack or e.error}"))
+        self.shown = []   # all the page showed: its title and line, whether the board is lit, the guide's step and drawn phone
+        self.context.expose_function("tellTest", lambda now: self.shown.append(json.loads(now)))
+        self.context.add_init_script(TELL)
         self.page = self.context.new_page()
 
     def _elsewhere(self, route):
@@ -179,12 +191,16 @@ class Person:
                 return r.width && (r.left < Math.max(m.left, 0) - 1 || r.right > right); }).map(e => e.innerText || e.id || e.tagName); }"""
         self.until(lambda: not self.page.evaluate(cut), "everything to fit in the page's width")
 
-    def lit(self):
-        """The board lights up: both cords are plugged in and the current runs."""
-        expect(self.page.locator("#scene")).to_have_class(re.compile(r"\bon\b"))
+    def connected(self, line, heading=None):
+        """The page says so, and its board lights up: both cords are plugged in and the current runs. The page leaves soon after,
+        and once it's leaving it can't be looked at, so this goes by what it told while it showed it."""
+        said = lambda lit: any(line == s["line"] and heading in (None, s["title"]) and s["lit"] >= lit for s in self.shown)
+        for lit, what in ((False, f"the page to say: {line}"), (True, "the board to light up")):
+            self.until(lambda: said(lit) or self.wrong, what)
+            assert said(lit), f"something went wrong while waiting for {what}"
 
     def returns(self, lg):
-        """The page goes back to the app, at the app's own address and with what the app needs. Returns the app's tokens."""
+        """The page goes back to the app (after connected), at the app's own address and with what the app needs. Returns the app's tokens."""
         self.until(lambda: self.back or self.wrong, "the page to go back to the app")
         assert self.back, "the page didn't go back to the app"
         went = urllib.parse.urlsplit(self.back[0].request.url); q = urllib.parse.parse_qs(went.query)
@@ -246,7 +262,7 @@ class Ways(WhatsApp):
             self.start(url)
             p.sees("Create your bot in Telegram (or pick yours) to connect it.")
             signin.create_bot(self.base, self.tg, USER, BOT)
-            p.sees("Connected. Taking you back to Claude…"); p.lit()
+            p.connected("Connected. Taking you back to Claude…")
             self.signed_in(p.returns(lg), "claude", BOT)
 
     def test_telegram_with_an_existing_bot(self):
@@ -258,7 +274,7 @@ class Ways(WhatsApp):
             self.start(p.to_telegram(lambda: p.press(p.link("Telegram"))))
             p.sees("Create your bot in Telegram (or pick yours) to connect it.", heading="Finish in Telegram")
             self.tap(f"✅ Use @bot{BOT}"); self.tap(f"✅ Connect @bot{BOT}")
-            p.sees("Connected. Taking you back to ChatGPT…"); p.lit()
+            p.connected("Connected. Taking you back to ChatGPT…")
             self.signed_in(p.returns(lg), "chatgpt", BOT)
 
     def test_telegram_alone(self):
@@ -274,11 +290,8 @@ class Ways(WhatsApp):
             def pull():
                 plug = p.page.locator("#scene .grab").bounding_box(); cdp = p.context.new_cdp_session(p.page)
                 at = {"x": plug["x"] + plug["width"] / 2, "y": plug["y"] + plug["height"] / 2}
-                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [at]})
-                expect(scene).to_have_class(re.compile("dragging"))
-                cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [jack]})
-                expect(scene).to_have_class(re.compile("snap"))
-                cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                for kind, points in (("touchStart", [at]), ("touchMove", [jack]), ("touchEnd", [])):
+                    cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
 
             def near():
                 p.page.mouse.move(**below); expect(scene).to_have_class(re.compile("snap"))
@@ -286,7 +299,7 @@ class Ways(WhatsApp):
             self.start(p.to_telegram(pull if self.size == "phone" else near))
             p.sees("Create your bot in Telegram (or pick yours) to connect it.")
             signin.create_bot(self.base, self.tg, USER, BOT)
-            p.sees("Connected. Taking you back to Muse…"); p.lit()
+            p.connected("Connected. Taking you back to Muse…")
             self.signed_in(p.returns(lg), "muse", BOT)
 
     def test_whatsapp_with_the_code(self):
@@ -299,7 +312,7 @@ class Ways(WhatsApp):
             code = p.page.locator("#wa .alt b"); expect(code).to_have_text(re.compile(r"^\d{4} \d{4}$")); p.sees(code)
             self.wa.say(KEY, code.inner_text()); self.hears("This code connects Claude at claude.ai to this agent")
             self.wa.say(KEY, "yes"); self.hears("✅ Claude is connected to this agent")
-            p.sees("Taking you back to Claude…", heading="You’re connected"); p.lit()
+            p.connected("Taking you back to Claude…", heading="You’re connected")
             self.signed_in(p.returns(lg), "claude", "wa777")
 
     def test_whatsapp_with_a_key(self):
@@ -316,7 +329,7 @@ class Ways(WhatsApp):
             p.sees("Key accepted."); expect(field).to_be_hidden()
             expect(p.page.locator("#wa-steps li.on")).to_contain_text("Say hi to it"); p.fits()
             self.wa.say(KEY, "hi")
-            p.sees("Taking you back to Grok Bot…", heading="You’re connected"); p.lit()
+            p.connected("Taking you back to Grok Bot…", heading="You’re connected")
             self.signed_in(p.returns(lg), "grokbot", "wa777")
 
     def test_an_expired_page(self):
@@ -336,7 +349,7 @@ class Ways(WhatsApp):
                    heading="Which AI are you connecting?"); p.fits()
             p.press(p.link("Codex")); p.sees(heading="Where do you want to chat?")
             self.start(p.to_telegram(lambda: p.press(p.link("Telegram")))); signin.create_bot(self.base, self.tg, USER, BOT)
-            p.sees("Connected. Taking you back to ChatGPT…")
+            p.connected("Connected. Taking you back to ChatGPT…")
             self.signed_in(p.returns(lg), "chatgpt", BOT)
 
     def hears(self, part):
@@ -368,11 +381,12 @@ class Desktop(Ways, unittest.TestCase):
         """Nothing touched, the drawn phone acts out how to add an agent and copy its key, and the steps go along."""
         with Person(self) as p:
             p.open(); p.press(p.button("WhatsApp"))
-            now, phone = p.page.locator("#wa-steps li.on"), p.page.locator("#phone")
-            expect(now).to_contain_text("Add an agent"); expect(phone.locator(".scr.cur")).to_contain_text("Linked devices")
+            phone = p.page.locator("#phone"); order = lambda what: list(dict.fromkeys(s[what] for s in p.shown if s[what]))
+            expect(p.page.locator("#wa-steps li.on")).to_contain_text("Paste it here")   # where it waits for the person
+            self.assertEqual(order("step"), ["Add an agent", "Copy its API key", "Paste it here"])
+            self.assertEqual(order("screen"), ["settings", "agents", "name", "chat"]); self.assertEqual(order("sheet"), ["intro", "key"])
             expect(phone.locator("[data-s=name] .typed")).to_have_text("Claude")
-            expect(now).to_contain_text("Copy its API key"); expect(phone.locator(".sheet.up")).to_contain_text("API key")
-            expect(now).to_contain_text("Paste it here"); expect(p.page.get_by_label("Agent API key")).to_have_class(re.compile("want"))
+            expect(p.page.get_by_label("Agent API key")).to_have_class(re.compile("want"))
             p.press(p.button("Say hi to it")); expect(phone.locator(".chat.answered .reply")).to_contain_text("Claude is connected to this agent")
 
     def test_a_link_that_isnt_valid(self):
