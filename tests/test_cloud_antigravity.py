@@ -79,6 +79,14 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
         self.assertEqual(self.done(self.wait(cmd)), "WAKE"); self.assertEqual(self.call("messages")[0], "NO ACTIONS")
         p = self.wait(cmd); time.sleep(1.5); self.assertIsNone(p.poll()); p.kill(); p.communicate()
 
+    def test_a_second_copy_of_the_command_replaces_the_first(self):
+        """A helper once started the command again at each "still running" notice: the older copy ends, and the chat goes on."""
+        self.tok = self.sign_in(); out, cmd = self.listen(chat_id="otter7")
+        self.assertIn("without NotificationTimeoutSeconds", out)
+        first = self.wait(cmd); time.sleep(.5); second = self.wait(cmd)
+        self.assertEqual(self.done(first), "REPLACED"); self.assertIsNone(second.poll())
+        self.message("hello"); self.assertEqual(self.done(second), "WAKE")
+
     def test_the_wait_ends_by_itself(self):
         from server.agents.grokbuild import command
         out = subprocess.run(command("http://127.0.0.1:1/", 1), shell=True, capture_output=True, text=True, timeout=30)

@@ -29,6 +29,7 @@ BUILD_FILE = "grokbuild.json"
 SESSION = "grokbuild:"   # a chat's session id, as the server stores it: this and the chat's own id
 HOLD = int(os.environ.get("CLOUD_GROKBUILD_HOLD_S", "50"))   # how long one bell request waits for a message
 AWAIT_MS = 7_140_000   # AwaitShell's longest wait, 119 minutes (its own description, 2026-12-23)
+LATE = int(os.environ.get("CLOUD_GROKBUILD_LATE_S", "30"))   # how long a replaced command waits before it ends
 CHECK_S = 600          # the chat's timer: how often it checks that it still listens
 
 
@@ -46,10 +47,11 @@ def chat_link(session_id):
 def command(url, limit=None):
     """The command that waits for messages: it prints WAKE or STOP, and ends. An unknown bell counts as STOP only after
     two minutes of it: a server that is starting doesn't know its bots yet. limit: it starts no request after this many
-    seconds, and prints AGAIN."""
+    seconds, and prints AGAIN. REPLACED (Antigravity): a newer copy waits. It says so late, so a chat that starts another one
+    anyway can't do it in a fast loop."""
     loop = f"while [ $SECONDS -lt {limit} ]" if limit else "while :"
     return ("bash -c 'n=0; " + loop + "; do r=$(curl -sS -m " + str(HOLD + 20) + " -w \" %{http_code}\" \"" + url + "\" 2>/dev/null); "
-            "case \"$r\" in wake*) echo WAKE; exit;; stop*) echo STOP; exit;; wait*) n=0;; "
+            "case \"$r\" in wake*) echo WAKE; exit;; stop*) echo STOP; exit;; replaced*) sleep " + str(LATE) + "; echo REPLACED; exit;; wait*) n=0;; "
             "*\" 404\") n=$((n+1)); [ $n -ge 8 ] && { echo STOP; exit; }; sleep 15;; *) sleep 5;; esac; done" +
             ("; echo AGAIN" if limit else "") + "'")
 
@@ -96,6 +98,7 @@ class GrokBuild:
     BELL, PROMPTS = "/grok-build/bell/", "grokbuild"   # its bell's address, and its prompts' folder
     LASTING = True                                     # on the computer, one command prints every wake (lasting_command)
     APPROVE = " If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you."
+    OLD = "stop"                                       # what the bell tells a request that a newer one replaced
     RENEW_S = None                                     # after this long without a message, its chat is woken anyway (Antigravity)
 
     def __init__(self, tenant):
@@ -187,14 +190,15 @@ class GrokBuild:
     # ------------------------------------------------------------ the bell
     def ring(self, after=None):
         """"wake" once messages wait for this bot's chat (at once if some do), "wait" after HOLD seconds without any,
-        or "stop": a newer request is open, or the bot is no longer this chat's.
+        "stop" once the bot is no longer this chat's, or OLD once a newer request is open.
         after (lasting_command): the last number it printed. It gets "wake <number>", once for each batch. A batch it was
         told of and the chat doesn't take is no sign of life, though the command still asks: the owner hears of it."""
         t = self.t
         with self.lock: self.gen += 1; me = self.gen
         end = time.time() + HOLD
         while True:
-            if self.gen != me or not self._session(): return "stop"
+            if not self._session(): return "stop"
+            if self.gen != me: return self.OLD
             seen, wake = t.rs.ARRIVALS, self.wake
             waits, told = t.batch_waits(), after == str(wake)
             if not (waits and told): t.last_poll = time.time()

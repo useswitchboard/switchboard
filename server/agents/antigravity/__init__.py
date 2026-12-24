@@ -46,7 +46,7 @@ class Antigravity(grokbuild.GrokBuild):
     AGENT, SESSION, FILE = "Antigravity", SESSION, "antigravity.json"
     BELL, PROMPTS = "/antigravity/bell/", "antigravity"
 
-    LASTING, APPROVE = False, ""
+    LASTING, APPROVE, OLD = False, "", "replaced"   # a helper may start the command twice: no reason for the chat to stop
 
     @property
     def RENEW_S(self):

@@ -20,7 +20,7 @@ class ListeningChat:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
         env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=tempfile.mkdtemp(),
                    CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0", RELAY_DIRECT_ALLOW_HTTP="1",
-                   CLOUD_GROKBUILD_HOLD_S="1")
+                   CLOUD_GROKBUILD_HOLD_S="1", CLOUD_GROKBUILD_LATE_S="1")
         os.environ.clear(); os.environ.update(env)
         self.app = app = load_app("cloud_app_grokbuild_test")
         os.makedirs(app.CLOUD_DIR, exist_ok=True); app.boot()
