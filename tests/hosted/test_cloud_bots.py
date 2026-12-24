@@ -5,7 +5,7 @@ import json, os, sys, tempfile, threading, unittest
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
 import signin   # noqa: E402
 

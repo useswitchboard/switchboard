@@ -3,7 +3,7 @@ then sealed, a snapshot that doesn't open never overwritten, a restored file nev
 snapshot gone for good, and what changed saved by itself."""
 import base64, json, os, shutil, sys, tempfile, types, unittest, zlib
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 from inside import Clock, FakeDB, load_app, wait_for  # noqa: E402
 
 SECRET, OTHER = "a-test-secret-of-32-characters!!", "another-secret-of-32-characters!"

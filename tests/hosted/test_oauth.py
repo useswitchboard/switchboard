@@ -2,7 +2,7 @@
 the ones after it, which agent and messaging app each record is for, and the page that asks which AI it is."""
 import json, os, sys, tempfile, time, unittest, urllib.parse
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from server.hosted.account import bots, oauth   # noqa: E402
 
 

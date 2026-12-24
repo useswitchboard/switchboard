@@ -3,8 +3,8 @@ lives touches those alone. And what test files share is in modules that aren't t
 import ast, glob, os, re, unittest
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
-OWN = {"test_oauth.py", "test_cloud_register.py", "test_cloud_links.py", "test_cloud_managed_changes.py", "test_cloud_mybots.py",
-       "test_cloud_onboarding_log.py", "test_cloud_manager_profile.py", "test_cloud_bots.py", "test_review_sandbox.py", "test_outside_sign_in.py"}
+OWN = {"hosted/test_oauth.py", "hosted/test_cloud_register.py", "hosted/test_cloud_links.py", "hosted/test_cloud_managed_changes.py", "hosted/test_cloud_mybots.py",
+       "hosted/test_cloud_onboarding_log.py", "hosted/test_cloud_manager_profile.py", "hosted/test_cloud_bots.py", "hosted/test_review_sandbox.py", "hosted/test_outside_sign_in.py"}
 INSIDE = re.compile(r"AUTH|server[./]account\b.*")   # its object in server/hosted/start.py, and its code
 # the one import of a test file from another that's left: Proc, the relay in a process of its own
 LEFT = {("test_whatsapp.py", "test_relay_mcp")}

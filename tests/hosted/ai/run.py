@@ -1,10 +1,10 @@
 """AI decision tests: a real Claude gets today's tools and guides from a local server with the tests' fake Telegram, and
 each scenario checks what it did.
 
-    python3 tests/ai/run.py                              # every scenario, 3 runs each, on Sonnet
-    python3 tests/ai/run.py group stop --runs 10         # only these, ten runs each
-    python3 tests/ai/run.py --model haiku --runs 1
-    python3 tests/ai/run.py --list
+    python3 tests/hosted/ai/run.py                              # every scenario, 3 runs each, on Sonnet
+    python3 tests/hosted/ai/run.py group stop --runs 10         # only these, ten runs each
+    python3 tests/hosted/ai/run.py --model haiku --runs 1
+    python3 tests/hosted/ai/run.py --list
 
 It runs the `claude` command line with your own login (or ANTHROPIC_API_KEY), so it uses your plan or your money: about
 $0.02 to $0.07 a run on Sonnet, and under $0.01 on Haiku. tests/run.py and CI never start it. No real bot, Telegram account or Switchboard server is involved.

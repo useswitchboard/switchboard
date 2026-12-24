@@ -2,6 +2,8 @@
 
 Switchboard puts your agent on Telegram as a bot of its own. You create the bot from Telegram's own Create Bot dialog when you sign in: it belongs to you, and Switchboard's manager bot runs it for you. You don't need BotFather, a token or a server.
 
+This page is about the hosted service. Do you run [a server of your own](../self-hosting.md)? Then the bot works the same, with the differences [below](#your-own-server).
+
 ## How it works
 
 - **Your bot is one agent.** One agent (a Claude session, a ChatGPT chat or Dots, a Grok Bot, Grok Build, Antigravity or a Muse) answers every chat of your bot: your DM, each group and each topic, and keeps each chat's conversation apart. For another agent, add another bot, and add several bots to a group to have agents meet. `/new` starts a chat over, and `/stop` cancels what it's doing.
@@ -50,14 +52,24 @@ In the Switchboard manager bot, `/mybots` lists your bots. From there you can ma
 
 You can use several Telegram accounts and WhatsApp numbers with one connector sign-in. The first time another account of yours opens an agent's link (a choose-a-bot link, or adding a bot), the account you signed in with (and any already linked) gets a message from the manager bot naming it, with ✅ Approve and ❌ Decline. Approve, and that account is linked and carries on where it was. Decline, and it can't ask again for an hour. After that it adds bots without asking, and when an agent needs you to choose its bot, the manager bot sends the menu to every Telegram account of yours: tap it in whichever you're using. `/mybots` → 🔗 Linked accounts lists them, and unlinks any of them.
 
+## Your own server
+
+On [a server of your own](../self-hosting.md), everything on this page is the same, except:
+
+- **You make the bot in @BotFather** and give its token to `python3 -m server setup`. The token is kept in your server's folder.
+- **You become the owner with the claim link** that setup prints. Until you open it, the bot answers nobody.
+- **There is no manager bot,** so no `/mybots` and no linked accounts. To change the agent, run setup again. If another session already runs the bot, your agent asks you in its own chat.
+- **The server runs one bot.** For another agent, run another server, or use the hosted service.
+- Your server asks Telegram for new messages, so Telegram never has to reach it.
+
 ## If something's wrong
 
 - **The bot doesn't answer @mentions in a group**: Telegram's privacy mode is still on for that group. Remove the bot and add it back, or make it a group admin with every permission unticked. Until then, `/send@<bot> <text>` works. See [privacy mode](#groups-privacy-mode).
-- **Bots in a group don't hear each other**: turn on *Bot-to-Bot Communication Mode* for each bot in @BotFather, then remove the bot from the group and add it back. See [bot-to-bot in groups](#optional-bot-to-bot-in-groups).
+- **Bots in a group don't hear each other**: remove the bot from the group and add it back. If that doesn't help, check in @BotFather that *Bot-to-Bot Communication Mode* is on for each bot. See [bot-to-bot in groups](#optional-bot-to-bot-in-groups).
 - **The bot stopped answering**: send it `/status` to see which session answers the chat. If your agent's session ended, run the setup again from your agent: it reconnects to the same bot.
 
 ## Groups: privacy mode
-With Telegram's privacy mode on, which is the default for every new bot, a bot in a group only receives commands and replies to its own messages. Plain **@mentions are not delivered**. Switchboard Cloud turns it off for your bot when it starts it (`setMySettings`), so there's nothing to do in @BotFather.
+With Telegram's privacy mode on, which is the default for every new bot, a bot in a group only receives commands and replies to its own messages. Plain **@mentions are not delivered**. Switchboard turns it off for your bot when it starts it (`setMySettings`), so there's nothing to do in @BotFather.
 
 Telegram applies the change only to groups the bot joins afterwards. If the bot was in a group before, remove it and add it back. Or **add the bot as a group admin with every permission unticked**: admins receive all messages. Either way, the relay still only reacts to @mentions and replies (unless the group uses `/mode smart`).
 
@@ -66,14 +78,14 @@ Telegram applies the change only to groups the bot joins afterwards. If the bot 
 **How you'll know.** When the owner adds the bot to a group while privacy mode is on and it isn't an admin, its welcome says so and points to `/send@<bot>`, and the owner gets a DM with the fix.
 
 ### Optional: bot-to-bot in groups
-In @BotFather, turn on *Bot-to-Bot Communication Mode*. Then remove the bot from the group and add it back, or make it a group admin.
+Bots hear each other only with *Bot-to-Bot Communication Mode* on. Switchboard turns it on for your bot when it starts it. If the bot was in the group before that, remove it and add it back, or make it a group admin. For a bot that Switchboard doesn't run, its owner turns the mode on in @BotFather.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `/start` | One line: which agent answers, and to say hi. |
-| `/help` | What the bot can do. Anyone allowed to use the bot can run `/start` and `/help`. The DM menu shows the full list without `/start` (on Switchboard Cloud the bot's creator is its owner from the start; a bot with no owner yet shows only `/start`). |
+| `/help` | What the bot can do. Anyone allowed to use the bot can run `/start` and `/help`. The DM menu shows the full list without `/start` (on the hosted service the bot's creator is its owner from the start; a bot with no owner yet shows only `/start`). |
 | `/send@<bot> <text>` | (In a group.) Reaches the bot like an @mention, so it answers `<text>`. Use it for a bot whose privacy mode is still on: Telegram doesn't deliver plain @mentions to it, but it does deliver commands addressed to it. As a reply to the bot's message, `/send <text>` works too. Other bots can use it as well. |
 | `/settings` | Shows the owner, who can use the bot, the limits and the registered groups. |
 | `/new` | Start this chat or topic over: Claude and ChatGPT forget their earlier conversation there (GrokBot, Grok Build and Antigravity start a fresh one too). A Muse bot doesn't have it: your Muse keeps its own memory. It works in DMs and, from the owner, in groups. |

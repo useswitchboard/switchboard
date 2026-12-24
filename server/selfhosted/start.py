@@ -1,13 +1,13 @@
-"""The self-hosted server's start: one person's one Telegram bot on the web server (server/app.py). Whoever has the key may call,
-where the hosted server has a sign-in. Messages come by polling, everything is kept in the server's folder (folder.py), and
-nobody listens to the reports.
+"""The self-hosted server's start: one person's one bot, on Telegram or WhatsApp, on the web server (server/app.py). Whoever has the
+key may call, where the hosted server has a sign-in. Messages come by polling, everything is kept in the server's folder
+(folder.py), and nobody listens to the reports.
 
-    python3 -m server [port]
+    python3 -m server               at port 8765, or $PORT
 
 * POST /mcp/<key>        the connector. Any other key, and /mcp without one, is an address this server doesn't have.
 * POST /muse/<command>   the Muse's, with the key as its Bearer token.
 * Everything else is the web server's own. There are no sign-in addresses."""
-import hashlib, hmac, json, os, re, signal, sys
+import hashlib, hmac, json, os, re, signal, sys, urllib.error
 
 from server.selfhosted import folder
 
@@ -15,16 +15,24 @@ OWN, STATE = folder.read(), os.path.join(folder.home(), "state")
 # Before the rest of server/ is imported: some of it reads these as it's imported. Without a public address, only this
 # computer reaches the server, at the port that run() listens on.
 os.environ["CLOUD_STATE_DIR"] = STATE
-os.environ["CLOUD_PUBLIC_URL"] = OWN["address"] or f"http://localhost:{sys.argv[1] if len(sys.argv) > 1 else os.environ.get('PORT', '8765')}"
+os.environ["CLOUD_PUBLIC_URL"] = folder.address(OWN)
+APP, WHATSAPP_KEY = folder.app(OWN), folder.whatsapp_key(OWN)
+if WHATSAPP_KEY: os.environ["CLOUD_KEY_SECRET"] = OWN["secret"]   # the bot keeps the key in state/ too, sealed (apps/whatsapp/bot.py)
 from server import app  # noqa: E402
-from server.app import BOTS, PUBLIC, WebHandler, hand_in, log, muse_provider, run, start_telegram_bot  # noqa: E402
+from server.app import BOTS, PUBLIC, WebHandler, hand_in, log, muse_provider, run, start_telegram_bot, start_whatsapp_bot  # noqa: E402
 from server.apps.telegram import poll  # noqa: E402
-from server.connector import bot_tools  # noqa: E402
+from server.apps.whatsapp.onboard import check_key  # noqa: E402
+from server.connector import bot_tools, setup_page  # noqa: E402
 
-BOT, PLATFORM = OWN["token"].split(":")[0], folder.AGENTS[OWN["agent"]]
-AGENT = {"claude": "Claude", "chatgpt": "ChatGPT", "grokbot": "Grok Bot", "muse": "Muse"}[PLATFORM]
+BOT, PLATFORM = OWN["bot"] if WHATSAPP_KEY else OWN["token"].split(":")[0], folder.AGENTS[OWN["agent"]]
+AGENT = {"claude": "Claude", "chatgpt": "ChatGPT", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse"}[PLATFORM]
 # The one caller. The id is made from the key, so a new key ends what the old one subscribed to (ChatGPT's events).
-OWNER = {"id": hashlib.sha256(OWN["key"].encode()).hexdigest()[:16], "user": "owner", "bots": [BOT], "platform": PLATFORM, "app": "telegram"}
+OWNER = {"id": hashlib.sha256(OWN["key"].encode()).hexdigest()[:16], "user": "owner", "bots": [BOT], "platform": PLATFORM, "app": APP}
+# The setup page's words for the bot's app (SETUP.md)
+WORDS = {"telegram": {"BOT": "Telegram bot", "MESSAGE": "Message @<bot>.", "SECRETS": "a bot token", "FIRST": ""},
+         "whatsapp": {"BOT": "WhatsApp agent", "MESSAGE": "Message your agent in WhatsApp.", "SECRETS": "the WhatsApp agent's API key",
+                      "FIRST": "\n\nOnly the person who made the WhatsApp agent can write to it, and their first message makes them its owner. They said hi to "
+                               "it when they set the server up. If it hasn't answered them in WhatsApp, tell them to say hi to it again."}}[APP]
 
 
 def is_key(text):
@@ -59,17 +67,35 @@ class Accounts:
 
     def setup_words(self):
         """The pages are open to everyone, so they say where the key goes and never what it is."""
-        return {"CONNECTOR": f"{PUBLIC}/mcp/<key>", "CLAUDE_ADD_LINK": "https://claude.ai/settings/connectors", "MANAGER": "@BotFather",
-                "PROVIDER": muse_provider(PUBLIC, "")}
+        return {"CONNECTOR": f"{PUBLIC}/mcp/<key>", "PROVIDER": muse_provider(PUBLIC, ""), "AGENT": folder.NAMES[OWN["agent"]], "APP": folder.APPS[APP], **WORDS}
 
-    def start_bots(self): start_telegram_bot(BOT, OWN["token"])
+    def start_bots(self):
+        if WHATSAPP_KEY: start_whatsapp_bot(BOT, [WHATSAPP_KEY], int(OWN["since"]))
+        else: start_telegram_bot(BOT, OWN["token"])
 
     def fit_out(self, t):
-        t.poller.claim()   # raises Taken here, where nothing catches it: without its one bot this server has nothing to do (main)
-        before = folder.AGENTS.get(t.R.access.load().get("identity_platform"))
+        """What it raises, nothing catches: without its one bot this server has nothing to do (main)."""
+        (self.fit_whatsapp if WHATSAPP_KEY else self.fit_telegram)(t)
+        a = t.R.access.load(); before = folder.AGENTS.get(a.get("identity_platform"))
         if before not in (None, PLATFORM): t.disconnect()   # setup named another agent since: the last one is let go
-        t.agent_fn, t.creator_fn, t.claim_code = lambda: AGENT, t.owner, OWN["claim"]
+        if WHATSAPP_KEY and before != PLATFORM: a["identity_platform"] = PLATFORM; t.R.access.save(a)   # a Telegram bot notes it itself
+        t.agent_fn = lambda: AGENT
+        t.connect_note = (f"⏳ Almost there: now connect {folder.NAMES[OWN['agent']]} to me, as the last step in your terminal says. "
+                          "I'll message you here when I'm ready.")
+
+    def fit_telegram(self, t):
+        t.poller.claim()   # raises Taken
+        try: t.R.messenger.call("getMe")   # a token that Telegram refuses is no use. If Telegram can't be reached, the start goes on trying
+        except urllib.error.HTTPError as e:
+            if e.code in folder.REFUSED: raise folder.Unusable(f"Telegram doesn't accept the bot's token: it was replaced, or the bot was deleted. {folder.SETUP}") from None
+        except Exception: pass
+        t.creator_fn, t.claim_code = t.owner, OWN["claim"]
         if not t.owner(): log("the bot has no owner yet: open the claim link that setup gave you")
+
+    def fit_whatsapp(self, t):
+        if check_key(WHATSAPP_KEY) == "invalid":   # as above
+            raise folder.Unusable(f"WhatsApp doesn't accept the agent's key: it was replaced, or the agent was deleted. {folder.SETUP}")
+        if not t.owner(): log("the WhatsApp agent has no owner yet: your first message to it makes it yours")
 
 
 class Saving:
@@ -112,7 +138,7 @@ class H(WebHandler):
 
 
 app.TELEGRAM = "poll"
-hand_in(Accounts(), Saving())
+hand_in(Accounts(), Saving(), setup_md=setup_page.page(OWN["agent"]), muse_setup="muse/own_setup")
 
 
 def main():

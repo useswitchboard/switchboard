@@ -4,7 +4,7 @@
 
 A **Codex thread** is a thread in ChatGPT's Codex section; it runs on a Codex Cloud Linux machine (`/workspace`). It runs a bot through the **Switchboard connector**, a custom MCP server added in ChatGPT, and answers every chat of it itself. Nothing can wake it: it has no subscribe tool for MCP events (checked 2026-12-16), so it **loops on `next_events` inside its own turn**. The bot is named Codex.
 
-How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block's format and the reply tools: [What `next_events` returns](../claude/ARCHITECTURE.md#what-next_events-returns). `codex exec --cloud` tasks started from the CLI are out of scope.
+How the server itself works, on the hosted service and [on your own](#on-a-server-of-your-own), is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block's format and the reply tools: [What `next_events` returns](../claude/ARCHITECTURE.md#what-next_events-returns). `codex exec --cloud` tasks started from the CLI are out of scope.
 
 ```mermaid
 flowchart TB
@@ -32,9 +32,9 @@ flowchart TB
 
 | Component | Where it runs | Role |
 |---|---|---|
-| `server/bot.py` | the cloud | `router_setup` with `app: "codex"` names the bot Codex (`chatgpt_name`); `next_events(chatgpt=True)` waits up to `CHATGPT_WAIT`; the watchdog's DM says how to restart the thread. |
-| `server/connector/guides.py` | the cloud | `Setup (ChatGPT)` (add `app: "codex"`) and `Loop (Codex)` in the ANSWER guide (`next_events`' description). |
-| `server/static/codex-avatar.png` | the cloud | The bot's picture: the Codex mark (LobeHub Icons, MIT) on white. |
+| `server/bot.py` | the server | `router_setup` with `app: "codex"` names the bot Codex (`chatgpt_name`); `next_events(chatgpt=True)` waits up to `CHATGPT_WAIT`; the watchdog's DM says how to restart the thread. |
+| `server/connector/guides.py` | the server | `Setup (ChatGPT)` (add `app: "codex"`) and `Loop (Codex)` in the ANSWER guide (`next_events`' description). |
+| `server/static/codex-avatar.png` | the server | The bot's picture: the Codex mark (LobeHub Icons, MIT) on white. |
 
 ## The loop
 
@@ -90,6 +90,10 @@ sequenceDiagram
 3. The thread calls `router_setup` with its id and `app: "codex"`. `RUNNING @<bot>` means it runs the bot, and it loops on `next_events` from then on.
 
 End-to-end test: [docs/e2e/codex.md](../../../docs/e2e/codex.md).
+
+### On a server of your own
+
+With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is no sign-in. The person adds the custom MCP server with the address that `python3 -m server setup` printed (`<address>/mcp/<key>`) and **No authentication**. The server needs a public address. The rest is the same.
 
 ## Limits
 

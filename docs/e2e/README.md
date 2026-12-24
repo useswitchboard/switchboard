@@ -29,10 +29,10 @@ The agent's file says what each one includes. If it doesn't yet, the regular run
 Much of what these scenarios check is a decision the AI makes from our tools and guides: what it says in a group, whether it takes a bot over, what it does after `/new`. One command checks those with a real Claude, with no browser, Telegram account or bot: a local server, the tests' fake Telegram, and the `claude` command line.
 
 ```sh
-python3 tests/ai/run.py                        # every scenario, 3 runs each, on Sonnet
-python3 tests/ai/run.py group stop --runs 10   # only these, ten runs each
-python3 tests/ai/run.py --model haiku --runs 1
-python3 tests/ai/run.py --list                 # the scenarios
+python3 tests/hosted/ai/run.py                        # every scenario, 3 runs each, on Sonnet
+python3 tests/hosted/ai/run.py group stop --runs 10   # only these, ten runs each
+python3 tests/hosted/ai/run.py --model haiku --runs 1
+python3 tests/hosted/ai/run.py --list                 # the scenarios
 ```
 
 - **When:** after a change to anything the AI reads (the guides, tool descriptions, tool results) or to the code that builds it. Three runs of each scenario for a pull request, ten before a deploy.

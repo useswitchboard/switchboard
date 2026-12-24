@@ -5,7 +5,7 @@ without asking, and the choose-a-bot menu goes to every Telegram account of thei
 links by an /add code."""
 import json, os, re, sys, threading, time, unittest, urllib.request
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T        # noqa: E402
 import setups, signin     # noqa: E402
 

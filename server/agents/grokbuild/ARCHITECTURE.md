@@ -2,7 +2,7 @@
 
 ## Architecture
 
-Switchboard Cloud holds the bot and receives its messages. One Grok Build **chat**, the one the person set Switchboard up in, listens for them and answers through a **Switchboard MCP server**. A cloud chat answers with the app and the browser closed. A chat on the person's computer answers while the computer is on and awake, with Grok Build open. No repo, no bot token, nothing to paste. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
+Switchboard holds the bot and receives its messages. One Grok Build **chat**, the one the person set Switchboard up in, listens for them and answers through a **Switchboard MCP server**. A cloud chat answers with the app and the browser closed. A chat on the person's computer answers while the computer is on and awake, with Grok Build open. No repo, no bot token, nothing to paste. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ```mermaid
 sequenceDiagram
@@ -48,6 +48,8 @@ sequenceDiagram
 **Why its own address.** Both apps register the same OAuth callback (`www.cursor.com`), so the callback can't tell them apart. The address can: a sign-in for `<server>/grok-build` is Grok Build's (`OWN_URL` in `server/hosted/account/oauth.py`), as Muse's `/muse` is.
 
 **On GrokBot's connector.** A connector GrokBot added is in Grok Build's list too, already signed in, and calls from the two apps look the same (`User-Agent: Cursor/1.0.0`, seen 2026-12-23). So Grok Build says who it is: it passes `agent: "grok-build"` to `prompt` and `add_bot`, and gets a new bot next to GrokBot's. A bot becomes Grok Build's, name and picture included, when its chat calls `listen` (`Grok.answers_for`).
+
+**On a server of your own** (`python3 -m server`, [the guide](../../../docs/self-hosting.md)) the connector is at `<address>/mcp/<key>`, like every other agent's there, and `/grok-build` answers 404: the server has one agent, so nothing needs telling apart. The bell stays at `<address>/grok-build/bell/<bell>`. A Cloud chat reaches both from outside, so it needs a public address. A chat on the same computer doesn't: `python3 -m server setup` prints the command that opens the filled-in screen there. No real Grok Build has tried either yet.
 
 ## What the person sees
 

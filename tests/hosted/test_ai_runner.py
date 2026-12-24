@@ -1,6 +1,6 @@
-"""The AI decision tests' own runner (tests/ai/), without any AI: a scripted agent (tests/ai/scripted.py) stands in for
+"""The AI decision tests' own runner (tests/hosted/ai/), without any AI: a scripted agent (tests/hosted/ai/scripted.py) stands in for
 `claude`. It does every scenario right once, and then gets one thing wrong at a time, so each scenario is shown to notice.
-The scenarios with a real Claude are never started from here: that's `python3 tests/ai/run.py`."""
+The scenarios with a real Claude are never started from here: that's `python3 tests/hosted/ai/run.py`."""
 import argparse, os, shutil, subprocess, sys, tempfile, unittest
 from concurrent.futures import ThreadPoolExecutor
 
@@ -114,7 +114,7 @@ class TestAiRunner(unittest.TestCase):
     def test_the_other_test_runs_never_start_it(self):
         here = os.path.dirname(AI)
         self.assertFalse([f for f in os.listdir(AI) if f.startswith("test") or f == "__init__.py"])   # tests/run.py and unittest discover
-        with open(os.path.join(os.path.dirname(here), ".github", "workflows", "ci.yml")) as f: self.assertNotIn("tests/ai", f.read())
+        with open(os.path.join(os.path.dirname(os.path.dirname(here)), ".github", "workflows", "ci.yml")) as f: self.assertNotIn("hosted/ai", f.read())
 
 
 if __name__ == "__main__":

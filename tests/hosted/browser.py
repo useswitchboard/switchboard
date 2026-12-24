@@ -1,11 +1,11 @@
 """The sign-in page in a real browser: each way to sign in, as a person does it, on a desktop and on a phone.
 
-    python -m pip install -r tests/requirements-browser.txt
+    python -m pip install -r tests/hosted/requirements-browser.txt
     python -m playwright install --only-shell chromium           # once: the browser
 
-    python tests/browser.py                                      # everything, about two minutes
-    python tests/browser.py Phone                                # only the phone
-    python tests/browser.py Desktop.test_whatsapp_with_a_key     # one test
+    python tests/hosted/browser.py                                      # everything, about two minutes
+    python tests/hosted/browser.py Phone                                # only the phone
+    python tests/hosted/browser.py Desktop.test_whatsapp_with_a_key     # one test
 
 The server runs in this process, between the fake Telegram and the fake WhatsApp (setups.py). The browser opens its real
 page, and the test does what the person does elsewhere: in Telegram, in WhatsApp and in the app that asked (signin.py).
@@ -14,15 +14,16 @@ Whatever the page does, a test fails on a JavaScript error, on an answer from th
 to anywhere but this computer. Two kinds of address are elsewhere and still expected: Telegram, in a tab of its own, and
 the app's return address. The test answers those itself, so they never leave the computer.
 
-When a test fails, what the page showed is in tests/browser-shots/. tests/run.py doesn't start this: it needs a browser."""
+When a test fails, what the page showed is in tests/hosted/browser-shots/. tests/run.py doesn't start this: it needs a browser."""
 import json, os, re, shutil, socketserver, sys, threading, unittest, urllib.parse
 
-import signin
-from inside import MGR, wait_for
-from setups import WhatsApp
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # tests/
+import signin  # noqa: E402
+from inside import MGR, wait_for  # noqa: E402
+from setups import WhatsApp  # noqa: E402
 
 try: from playwright.sync_api import Error, expect, sync_playwright
-except ImportError: sys.exit("This test needs Playwright and its browser:\n  python -m pip install -r tests/requirements-browser.txt\n"
+except ImportError: sys.exit("This test needs Playwright and its browser:\n  python -m pip install -r tests/hosted/requirements-browser.txt\n"
                              "  python -m playwright install --only-shell chromium")
 
 SHOTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "browser-shots")

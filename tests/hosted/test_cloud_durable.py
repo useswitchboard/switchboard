@@ -6,7 +6,7 @@ server/hosted/persist.py uses) and Telegram are inside.py's fakes."""
 import base64, json, os, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import signin  # noqa: E402
 from inside import MGR, Clock, FakeDB, FakeTG, Routine, _post, call, load_app, wait_for  # noqa: E402
 

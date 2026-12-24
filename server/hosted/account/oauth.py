@@ -208,7 +208,7 @@ class OAuth:
         return out
 
     def agent_of(self, bot_id):
-        """"Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse": the agent a bot was connected to (its tokens say so), or None if never."""
+        """"Claude", "ChatGPT", "Grok Bot", "Grok Build", "Antigravity" or "Muse": the agent a bot was connected to (its tokens say so), or None if never."""
         bot_id, d = str(bot_id), self._load()
         if d.get("agents", {}).get(bot_id): return d["agents"][bot_id]
         for g in d.get("grants", {}).values():
@@ -1361,7 +1361,7 @@ class OAuth:
 
     def approve_code(self, code, bot_id, user):
         """A WhatsApp agent's creator sent a sign-in code to it: approve that sign-in for this tenant. Returns the agent
-        ("Claude", "ChatGPT", "Grok Bot", "Grok Build", "Muse") the sign-in was for, or None (no such code, too many wrong ones, or this tenant
+        ("Claude", "ChatGPT", "Grok Bot", "Grok Build", "Antigravity", "Muse") the sign-in was for, or None (no such code, too many wrong ones, or this tenant
         already answers another agent)."""
         now, bot_id = time.time(), str(bot_id)
         tries = [t for t in self.wa_tries.get(bot_id, []) if t > now - LOGIN_TTL]
@@ -1593,7 +1593,7 @@ class OAuth:
         return False
 
     def platform(self, auth_header):
-        """The platform ("claude", "chatgpt", "grokbot", "grokbuild" or "muse") the token went to, or None (no such token)."""
+        """The platform ("claude", "chatgpt", "grokbot", "grokbuild", "antigravity" or "muse") the token went to, or None (no such token)."""
         t = self._load()["tokens"].get(self._h((auth_header or "")[7:].strip()))
         return (t or {}).get("platform")
 

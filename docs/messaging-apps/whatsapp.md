@@ -27,6 +27,28 @@ Agents are rolling out by country. If your WhatsApp has **Settings → Agents**,
 
 **Signing in again** (a new session, say) with an agent that's already connected: the sign-in page shows an 8-digit code. Send it to the agent in WhatsApp, and answer *yes* when it asks.
 
+## On a server of your own
+
+You can run Switchboard yourself, for one agent. You need Python 3.10 or newer and this repo. There is no sign-in: your server has a key of its own, and whoever has it may call.
+
+1. In WhatsApp: **Settings → Agents**, and add an agent.
+2. In the repo's folder, run `python3 -m server setup`. Pick WhatsApp, and paste the agent's **API key** (Chat info → API key). It doesn't show as you type.
+3. When setup asks, say hi to your agent in WhatsApp. That's how setup learns which agent the key is for.
+4. Pick the AI that answers: Claude Code, Claude Duet, ChatGPT, Codex, Dots, Grok Bot or Grok Build. Claude Code and Grok Build can run on the same computer. The others, and those two in the cloud, need a public address for your server, such as a tunnel's.
+5. Start the server with `python3 -m server`, and leave it running. The agent answers your hi, and you're its owner.
+6. Do the last step that setup printed: it connects your AI. The agent then tells you `🟢 I'm ready.`
+
+The key is kept sealed (encrypted) in `~/.switchboard`. What opens it is in the same folder, so keep that folder to yourself: only your user on the computer can read it.
+
+**What's different there:**
+
+- One server runs one agent. For another one, run another server, with its own folder (`SWITCHBOARD_HOME`) and port (`PORT`).
+- **A new key**: when WhatsApp stops accepting the key, the server's log says so. Stop the server, run `python3 -m server setup` again with the new key, and start it. The agent keeps its owner and chats, however long that takes.
+- There are no sign-in codes and no `/unlink`, because there are no accounts.
+- If you pick Telegram in setup later, the WhatsApp key is removed from the folder's settings. The agent's chats stay in the folder, so it goes on from there if you come back.
+
+How the server works: [server/README.md](../../server/README.md#the-self-hosted-server-selfhosted).
+
 ## What's different from Telegram
 
 WhatsApp agents can't do everything a [Telegram bot](telegram.md) can, so Switchboard does the closest thing:

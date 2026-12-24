@@ -4,3 +4,9 @@
 
 ## Connector
 - **Grok Build**: a Switchboard connector from Grok Bot works for you too. If it's in your list but needs a sign-in, call its `mcp_auth`, and tell the person "Click Sign In." If there's none, in a chat on the person's computer: open "{{GROKBUILD_INSTALL}}" (quoted) with your Shell tool, outside the sandbox (`required_permissions` ["all"]; `open` on a Mac, `start` on Windows, `xdg-open` on Linux), and tell the person "Click Install, then say done here." In a Cloud chat you can't add it yourself: tell the person "Open https://grok.com/dashboard/plugins?mcp=add, enter the name `Switchboard` and the URL `{{PUBLIC}}/grok-build`, and click Add server. Then say done here." Once it's there, call `mcp_auth` on it, and go on in this same chat.
+
+## Which agent, self-hosted
+- **Grok Build** (formerly Cursor): step 2, then call the Switchboard `prompt` tool with name `setup`. In a chat on the person's computer (no `cursor-cloud` tools), first ask them "This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Grok Build open. Should I set it up here anyway? To have it answer all the time, your server needs a public address: then start a new chat with Cloud selected (Premium plan or above), and paste the setup link there." Go on here on any kind of yes (yes, go, sure).
+
+## Connector, self-hosted
+- **Grok Build**: in a chat on the person's computer, tell the person "In a terminal, run the command for Grok Build that `python3 -m server setup` printed. Click Install, then say done here." If it printed none, the server is set up for a Cloud chat: tell them to paste the setup link in one. In a Cloud chat, tell the person "Open https://grok.com/dashboard/plugins?mcp=add, enter the name `Switchboard` and the URL that `python3 -m server setup` printed, and click Add server. Then say done here." Once it's there, go on in this same chat.
