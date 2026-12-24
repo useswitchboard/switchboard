@@ -37,7 +37,7 @@ KEEP_DONE = 500
 RETRY_503 = [float(x) for x in os.environ.get("SB_RETRY_503", "5,15,45").split(",") if x]   # Switchboard restarting
 CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL")   # tests: one connection name for every server
 DEFAULT_PROVIDER = "switchboard-cloud"   # the connection setups made before each server had its own
-HOSTED = "https://mcp.useswitchboard.chat"
+HOSTED = ""   # the hosted server's address: that server writes it here as it serves this file (server/app.py muse_sb)
 
 
 def connection_for(url):

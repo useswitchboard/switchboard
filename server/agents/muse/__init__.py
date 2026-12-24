@@ -24,7 +24,7 @@ State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell
 """
 import base64, json, os, re, secrets, shutil, tempfile, threading, time
 
-from server.connector import prompts
+from server.connector import guides, prompts
 from server.agents.muse import cli, sink, spool
 
 MUSE_FILE = "muse.json"
@@ -158,7 +158,8 @@ class Muse:
             with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())
             told = bool(self.t.became_ready())   # the bot already told its creator it's ready: no "/start" to ask for
             slug = re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
-            v = {"BOT": "@" + str(self.t.username or self.t.id), "DIR": f"~/switchboard-cloud/requests/{slug}"}
+            v = {"BOT": "@" + str(self.t.username or self.t.id), "DIR": f"~/switchboard-cloud/requests/{slug}",
+                 "SETUP": guides.SETUP_LINK}
             return {"bell": self.bell, "lane": S.LANE, "hook": "switchboard-" + slug,
                     "requests": slug, "identity": bool(self._state().get("identity_at")), "told": told,
                     "prompts": {k: prompts.render("muse/" + k, **v) for k in ("relay", "handling")}}

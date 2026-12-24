@@ -9,6 +9,7 @@ from outside import PUBLIC, ROOT, World, addresses, answer, as_json, check_recor
 
 SIGN_IN = ("/.well-known", "/authorize", "/register", "/token")   # in the other file's record
 LIST_TOKEN = "made-up-list-token"
+GREETING = "in about 5 minutes: paste `Set up "   # the greeting's setup link (connector/templates/greeting.md)
 GUIDES = os.path.join(ROOT, "tests", "data", "guides")
 # Addresses that hold an id or a secret, and other methods: recorded whatever they answer
 MORE = ("GET /nowhere", "POST /nowhere", "GET /assets/signin.js", "GET /muse-bell/x/telegram", "POST /muse/take", "POST /tg/4001/x", "POST /tg-manager/x",
@@ -16,6 +17,12 @@ MORE = ("GET /nowhere", "POST /nowhere", "GET /assets/signin.js", "GET /muse-bel
         "DELETE /nowhere", "PUT /mcp", "OPTIONS /mcp")
 DEMO = {"CLOUD_DEMO_ENABLED": "1", "CLOUD_DEMO_URL": "https://demo.test", "CLOUD_DEMO_PASSWORD": "made-up-demo-password-for-tests",
         "CLOUD_DEMO_KEY": "made-up-demo-key-for-tests-only-0000"}
+
+
+def as_hosted(text, before):
+    """text with the hosted server's setup link where the test server put its own after `before`: the record holds what
+    the hosted server says (test_own_address.py checks that another server says its own)."""
+    return text.replace(before + PUBLIC + "/setup.md", before + "https://mcp.useswitchboard.chat/setup.md")
 
 
 def guide_names():
@@ -40,7 +47,7 @@ def agent(w, token, guides):
     """What an agent on /mcp is told when it connects, and its tools."""
     hello = w.mcp(token, "initialize", protocolVersion="2025-06-18")["result"]
     if not hello["serverInfo"].pop("version"): raise AssertionError("the server names no version")   # a release changes it
-    return {"initialize": dict(hello, instructions=lines(hello["instructions"])),
+    return {"initialize": dict(hello, instructions=lines(as_hosted(hello["instructions"], "Setting it up: "))),
             "tools": {t["name"]: tool(t, guides) for t in w.mcp(token, "tools/list")["result"]["tools"]}}
 
 
@@ -64,10 +71,10 @@ def record():
             got["on WhatsApp, what differs"] = differs(got, agent(w, on_wa["access"], guides))
             if p == "claude": got["with the list-only token, what differs"] = differs(got, agent(w, LIST_TOKEN, guides))
             if p == "chatgpt": got["events"] = w.mcp(me["access"], "events/list")["result"]["events"]
-            if p == "grokbot": got["prompts"] = {n: lines(w.call(me, "prompt", name=n)) for n in ("setup", "routine")}
+            if p == "grokbot": got["prompts"] = {n: lines(as_hosted(w.call(me, "prompt", name=n), GREETING)) for n in ("setup", "routine")}
             out[p + ".json"] = as_json(got)
         me = w.sign_in("muse", 63, 4004); hooks = w.muse(me, "hooks"); hooks["bell"] = "(its own)"
-        out["muse.json"] = as_json(dict(hooks, prompts={k: lines(v) for k, v in hooks["prompts"].items()}))
+        out["muse.json"] = as_json(dict(hooks, prompts={k: lines(as_hosted(v, GREETING)) for k, v in hooks["prompts"].items()}))
         for page in ("setup.md", "setup-muse.md"): out[page] = http(f"{s.base}/{page}")[2].decode()
 
         paths = [p for p in addresses() if not p.startswith(SIGN_IN)]
