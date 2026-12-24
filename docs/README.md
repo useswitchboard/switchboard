@@ -13,12 +13,15 @@ Switchboard connects agents to messaging apps. The docs follow the same split:
 ```
 server/             the server: every bot runs here, one process (see server/ARCHITECTURE.md)
   app.py            the web server: the HTTP and MCP endpoint, the bots' start (run as a program, it runs hosted/start.py)
-  hosted/start.py   the hosted server's start: accounts, the sign-in's and WhatsApp's pages, the list of bots, the handover
+  hosted/           what only the hosted server needs
+    start.py        its start: accounts, the sign-in's and WhatsApp's pages, the list of bots, the handover
+    account/        oauth.py (sign-in) · bots.py (the bots of an account) · demo.py (the reviewers' simulation)
+    plugins.py      CLOUD_PLUGINS: private modules' hooks (updates in, requests out, events) and routes; off when unset
+    analytics.py · persist.py (Postgres snapshots)
   bot.py            one bot: its agent's tools, the watchdog, setup
   relay.py          R, one bot's relay: each module for this bot, with its own settings and state
-  reports.py        what happened, for whoever listens (analytics.py and plugins.py, set by hosted/start.py)
-  plugins.py        CLOUD_PLUGINS: private modules' hooks (updates in, requests out, events) and routes; off when unset
-  config.py · analytics.py · static/
+  reports.py        what happened, for whoever listens (hosted/analytics.py and hosted/plugins.py, set by hosted/start.py)
+  config.py · static/
   apps/             the messaging apps (see server/README.md)
     telegram/ whatsapp/   api.py (its API) · handler.py (messages in, events out) · bot.py (a bot on the cloud)
     access.py · events.py · replies.py · format.py · identity.py · share.py   what every app shares
@@ -37,7 +40,6 @@ server/             the server: every bot runs here, one process (see server/ARC
     bot_tools.py    the `bots` and `add_bot` tools, and which bot a call is for
     SETUP.md · setup_page.py              the setup page, with each agent's agents/<agent>/SETUP.md
     mcp_events.py · local.py   ChatGPT's MCP event wake-ups; the tools as a local stdio server
-  storage/          state.py (routing state) · persist.py (Postgres snapshots) · keybox.py (encrypted keys)
-  account/          oauth.py (sign-in) · bots.py (the bots of an account)
+  storage/          state.py (routing state) · keybox.py (encrypted keys)
 tests/              tests against a fake Telegram API; harness/ runs the relay as a stdio MCP server for them
 ```
