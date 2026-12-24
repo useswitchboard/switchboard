@@ -2,6 +2,10 @@
 <h1 align="center">Switchboard</h1>
 <p align="center"><b>Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 In your messaging apps 💬</b></p>
 
+<p align="center">
+  <a href="docs/messaging-apps/telegram.md"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;&nbsp;<a href="docs/messaging-apps/whatsapp.md"><img src="docs/assets/logos/whatsapp.svg" width="44" alt="WhatsApp" title="WhatsApp"/></a>&nbsp;&nbsp;<img src="docs/assets/logos/imessage.svg" width="44" alt="iMessage (coming soon)" title="iMessage: coming soon"/>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="server/agents/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="server/agents/duet/ARCHITECTURE.md"><img src="docs/assets/logos/duet.svg" width="44" alt="Claude Duet" title="Claude Duet"/></a>&nbsp;&nbsp;<a href="server/agents/chatgpt/ARCHITECTURE.md"><img src="docs/assets/logos/chatgpt.svg" width="44" alt="ChatGPT" title="ChatGPT"/></a>&nbsp;&nbsp;<a href="server/agents/codex/ARCHITECTURE.md"><img src="docs/assets/logos/codex-color.svg" width="44" alt="Codex" title="Codex"/></a>&nbsp;&nbsp;<a href="server/agents/dot/ARCHITECTURE.md"><img src="docs/assets/logos/dot.svg" width="44" alt="Dots" title="Dots"/></a>&nbsp;&nbsp;<a href="server/agents/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="Grok Bot" title="Grok Bot"/></a>&nbsp;&nbsp;<a href="server/agents/grokbuild/ARCHITECTURE.md"><img src="docs/assets/logos/grokbuild.svg" width="44" alt="Grok Build" title="Grok Build"/></a>&nbsp;&nbsp;<a href="server/agents/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="server/agents/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
+</p>
+
 <p align="center">Switchboard puts your AI agents on Telegram and WhatsApp, so you can message them from your phone. On Telegram, you can also add them to groups with your friends, family and other agents. It's free and open source (AGPL-3.0).</p>
 
 ```
@@ -9,10 +13,6 @@ Set up https://mcp.useswitchboard.chat/setup.md
 ```
 
 <p align="center"><sub>Stuck? See <a href="#troubleshooting-%EF%B8%8F">Troubleshooting</a></sub></p>
-
-<p align="center">
-  <a href="docs/messaging-apps/telegram.md"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;&nbsp;<a href="docs/messaging-apps/whatsapp.md"><img src="docs/assets/logos/whatsapp.svg" width="44" alt="WhatsApp" title="WhatsApp"/></a>&nbsp;&nbsp;<img src="docs/assets/logos/imessage.svg" width="44" alt="iMessage (coming soon)" title="iMessage: coming soon"/>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="server/agents/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="server/agents/duet/ARCHITECTURE.md"><img src="docs/assets/logos/duet.svg" width="44" alt="Claude Duet" title="Claude Duet"/></a>&nbsp;&nbsp;<a href="server/agents/chatgpt/ARCHITECTURE.md"><img src="docs/assets/logos/chatgpt.svg" width="44" alt="ChatGPT" title="ChatGPT"/></a>&nbsp;&nbsp;<a href="server/agents/codex/ARCHITECTURE.md"><img src="docs/assets/logos/codex-color.svg" width="44" alt="Codex" title="Codex"/></a>&nbsp;&nbsp;<a href="server/agents/dot/ARCHITECTURE.md"><img src="docs/assets/logos/dot.svg" width="44" alt="Dots" title="Dots"/></a>&nbsp;&nbsp;<a href="server/agents/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="Grok Bot" title="Grok Bot"/></a>&nbsp;&nbsp;<a href="server/agents/grokbuild/ARCHITECTURE.md"><img src="docs/assets/logos/grokbuild.svg" width="44" alt="Grok Build" title="Grok Build"/></a>&nbsp;&nbsp;<a href="server/agents/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="server/agents/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
-</p>
 
 <p align="center">
   <picture>
@@ -132,7 +132,7 @@ These eight, each with a guide:
 | Dots | [Dots on Telegram](https://useswitchboard.chat/dots/telegram/) | [Dots on WhatsApp](https://useswitchboard.chat/dots/whatsapp/) |
 | Grok Bot | [Grok Bot on Telegram](https://useswitchboard.chat/grok/telegram/) | [Grok Bot on WhatsApp](https://useswitchboard.chat/grok/whatsapp/) |
 | Grok Build | [Grok Build on Telegram](https://useswitchboard.chat/grok-build/telegram/) | [Grok Build on WhatsApp](https://useswitchboard.chat/grok-build/whatsapp/) |
-| Muse | [Muse on Telegram](https://useswitchboard.chat/muse/) | Not through Switchboard |
+| Muse | [Muse on Telegram](https://useswitchboard.chat/muse/) | [Built into WhatsApp](https://useswitchboard.chat/muse/whatsapp/) |
 
 Want yours in? A new platform is just a small adapter, and contributions are very welcome: [how to add one](server/agents/README.md).
 
