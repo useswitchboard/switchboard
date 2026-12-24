@@ -5,7 +5,7 @@ Switchboard's messaging core, shared by every platform: each messaging app's log
 | Module | What it does |
 |---|---|
 | `relay.py` | One bot's relay, `R`: each module for this bot (`R.access`, `R.handler`…), with the bot's own settings and state. The relay's functions that need the bot take `R` first. |
-| `config.py` | Settings: the relay's own from the environment, and each bot's (`settings()`: its state dir, messaging app and token). |
+| `config.py` | Settings: the relay's own from the environment, and each bot's (`settings()`: its state dir, messaging app and token). `HOSTED` is the hosted server's address, written only here: a server's own links and texts take `CLOUD_PUBLIC_URL`. |
 | `reports.py` | What happened, said in one place: the core calls it (a message came in or went out, a bot's log line, a step of someone's onboarding, Telegram can't be reached) and never the analytics or the plugins. Whoever starts the server says who listens; with nobody, a report does nothing. |
 | `apps/telegram/api.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…, and the outbox for replies that can't reach Telegram. |
 | `apps/telegram/poll.py` | Telegram messages by polling (`getUpdates`), for a server with no public address: a bot made with `arrive="poll"` uses it instead of the webhook. [How it works](#telegram-by-polling-appstelegrampollpy). |
