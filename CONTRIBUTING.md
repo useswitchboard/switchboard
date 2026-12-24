@@ -70,6 +70,16 @@ python3 tests/outside.py --update
 
 The long guides inside the tools' descriptions have a record of their own, `tests/data/guides/`. After a change to one, update that first: `python3 -I tests/test_guide_layers.py --update` (`duet.txt` and `waker.txt` are edited by hand).
 
+### What monitoring sends changed
+
+`tests/test_monitoring.py` walks one person through a sign-in, a new bot, a message and its answer, tool calls (one fails) and removing the bot, on Telegram and on WhatsApp, with a fake PostHog. `tests/data/monitoring.json` records every event, its fields and whose event it is. If you meant the change, rewrite the record and commit it:
+
+```sh
+python3 tests/test_monitoring.py --update
+```
+
+It also fails when an event holds a name, anything anyone wrote, a token or a secret. Then fix the change: `--update` refuses to write that.
+
 ### The border between the core and the hosted parts moved
 
 The core is messaging, the agents and the connector. The hosted parts are the sign-in (`server/account/`), analytics (`server/analytics.py`), saving to the database (`server/storage/persist.py`), and whatever names PostHog, Neon or Render. `tests/data/border.json` lists each place where the core uses a hosted part, and `tests/test_border.py` compares it with the code. `server/app.py` holds both sides, so it's listed by function.
