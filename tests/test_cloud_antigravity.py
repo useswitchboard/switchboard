@@ -73,6 +73,12 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
         self.message("hello"); wait_for(self.t.batch_waits, "the message"); away()
         self.assertEqual(len(told()), 1); self.assertIn("with Antigravity open", told()[0]); self.assertIn('choose "Yes, and always allow"', told()[0]); self.assertNotIn("Grok", told()[0])
         got = self.call("messages")[0]; self.assertIn("hello", got); self.assertNotIn("NEXT WAKE", got)
+        # it took the message, and stopped on a permission card: nobody is at the computer to see it
+        with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r["computer_alerted"] = 0
+        self.message("and now?"); wait_for(self.t.batch_waits, "the message"); self.assertIn("and now?", self.call("messages")[0])
+        away(); self.assertEqual(len(told()), 1)   # it may still be working on it
+        typ = self.t.R.config.TYP; key = os.path.join(typ, os.listdir(typ)[0]); os.utime(key, (time.time() - 3600,) * 2)
+        away(); self.assertEqual(len(told()), 2); self.assertEqual(os.listdir(typ), [])   # and no "Still working…" goes on
 
     def test_a_long_quiet_wait_gets_a_new_helper(self):
         self.tok = self.sign_in(); _, cmd = self.listen(chat_id="otter7")

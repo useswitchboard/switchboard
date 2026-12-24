@@ -1040,11 +1040,17 @@ class Bot:
     def _housekeeping(self):
         """Every 30 s, on the watchdog's thread: what an app's bot retries on its own (Telegram: its command menu)."""
 
+    def _stuck(self):
+        """Whether an agent took a message a while ago, and neither answered it nor said how it's going."""
+        typ, old = self.R.config.TYP, time.time() - self.watch_after()
+        try: return any(os.path.getmtime(os.path.join(typ, key)) < old for key in os.listdir(typ))
+        except OSError: return False   # none, or answered right now
+
     def _computer_tick(self, sid, r, down):
         """The watchdog for a chat on the owner's computer. That one sleeps every night, and may wake for seconds at a time:
-        the owner is told only when messages wait for it, once until the chat takes them (GrokBuild.t_messages), at most
-        once in COMPUTER_QUIET_S, and never that it's back."""
-        if not down or not self.batch_waits() or r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S: return
+        the owner is told only when messages wait for it (or it took them, and stopped on a permission card), once until the
+        chat takes them (GrokBuild.t_messages), at most once in COMPUTER_QUIET_S, and never that it's back."""
+        if not down or not (self.batch_waits() or self._stuck()) or r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S: return
         self._clear_activity()
         with self.R.state.editing(self.R.state.ROUTER) as w: w["computer_alerted"] = time.time(); w["computer_told"] = True
         build = str(sid).startswith(grokbuild.SESSION); who = "Grok Build" if build else "Antigravity"
