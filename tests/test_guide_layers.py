@@ -9,6 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tests"))
 import setups, signin  # noqa: E402
 from inside import _mcp, _post, wait, wait_for  # noqa: E402
+from server.config import HOSTED  # noqa: E402
 from server.connector import guides as g  # noqa: E402
 
 SNAPSHOTS = os.path.join(ROOT, "tests", "data", "guides")
@@ -22,7 +23,7 @@ def own_app(text):
 
 
 def hosted(text):   # the snapshots hold the hosted setup link; a test server puts its own in
-    return text.replace(g.SETUP_LINK, g.HOSTED_SETUP)
+    return text.replace(g.SETUP_LINK, HOSTED + "/setup.md")
 
 
 class TestDuetGuides(unittest.TestCase):

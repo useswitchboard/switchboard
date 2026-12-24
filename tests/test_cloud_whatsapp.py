@@ -86,6 +86,19 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         self.assertEqual(load_keys(t.dir), [])
 
 
+    def test_a_bots_own_save_reaches_the_database(self):
+        """What the bot itself says to keep (Bot.keep_state), past what app.py saves: here a rejected key, whose grace
+        period must outlive a restart."""
+        app, wa, db = self.app, self.wa, FakeDB().attach(self.app)
+        key = wa.agent(777, name="Ann"); self.connect(key)
+        t = app.BOTS["wa777"]; kid = t.Wa.key_id(key)
+        def saved():
+            got = db.files("bot:wa777", app.persist).get(t.Wa.KEYS) if "bot:wa777" in db.rows else None
+            return got and json.loads(base64.b64decode(got)).get(kid, {}).get("rejected_at")
+        self.assertFalse(saved())
+        wa.rotate(key)
+        self.assertTrue(wait(saved, timeout=10))
+
     def test_dot_gets_events_for_a_whatsapp_agent(self):
         """MCP events aren't Telegram's: Dots subscribes to a WhatsApp agent's messages, and a message is an event."""
         app, wa = self.app, self.wa

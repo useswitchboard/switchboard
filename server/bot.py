@@ -8,10 +8,9 @@ the relay's functions take first. self.R.access.load() is server/apps/access.py'
 import base64, hashlib, json, mimetypes, os, re, secrets, threading, time, traceback
 import urllib.parse, urllib.request
 
-from server import analytics, plugins
-from server.account import bots
+from server import reports
 from server.connector import guides
-from server.storage import persist
+from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
 from server.agents.grokbuild import GrokBuild
 from server.agents.muse import Muse
@@ -116,7 +115,7 @@ def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
     whatsapp_keys (a list, possibly empty) it speaks WhatsApp, and R.messenger is server/apps/whatsapp/api.py, which offers the
     same calls."""
     R = Relay(state_dir, "telegram" if whatsapp_keys is None else "whatsapp", token, whatsapp_keys or ())
-    R.bot_id = str(bot_id)   # for the plugin hooks (server/plugins.py)
+    R.bot_id = str(bot_id)   # for whoever hears the reports (server/reports.py)
     return R, R.add("wait", wait)
 
 
@@ -156,9 +155,9 @@ class Bot:
         self.grok_funcs = self.grok.funcs()
         self.grokbuild = GrokBuild(self)
         self.on_agent = lambda t, agent: t.set_agent(agent)   # app.py also saves it: Grok Bot's and Grok Build's bots can change hands
-        self.save = lambda: None   # app.py sets it: saves this bot's state to the database now
         self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
+        self.keep_state = lambda: None   # called when a change must outlive a crash; the start says how (app.py: to the database)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
         self.away_told = {}        # chat -> when it was last told that no waker runs (away_due)
@@ -166,7 +165,9 @@ class Bot:
         self.public = ""           # this server's public URL (start)
         self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
-        self.R.events.OBSERVER = self._observe   # analytics: what happened to each message, never what it said
+        self.extra_tools = lambda platform, agent, app: []   # the app sets it: tools listed after the bot's own (tools())
+        self.extra_args = {}       # the app sets it: arguments each of the bot's own tools also takes, {name: its schema}
+        self.R.events.OBSERVER = self._observe   # what happened to each message, never what it said
 
     # ------------------------------------------------------------ what each app's bot does its own way
     def _load_relay(self, state_dir):
@@ -264,7 +265,7 @@ class Bot:
     def log(self, *a):
         parts = [self.R.config.redact(str(x)) for x in a]
         self._log(f"[{self.id}]", *parts)
-        plugins.event(self.id, "log", {"line": " ".join(parts)})
+        reports.event(self.id, "log", {"line": " ".join(parts)})
 
     def owner(self):
         return str(self.R.access.load().get("owner") or "") or None
@@ -274,25 +275,20 @@ class Bot:
         return d.get("user_id") or dm
 
     def _observe(self, kind, d):
-        """server/events.observe: one sb_message per message that reached the bot, delivered to the agent or skipped
-        (a group message that never got to it, and why). Ids, flags and the chat's type only (server/analytics.py)."""
-        if not analytics.enabled() or any(k in d for k in ("group_added", "group_removed", "group_migrated")): return
+        """server/events.observe: one report per message that reached the bot, delivered to the agent or skipped
+        (a group message that never got to it, and why). Ids, flags and the chat's type only (server/reports.py)."""
+        if not reports.heard("message") or any(k in d for k in ("group_added", "group_removed", "group_migrated")): return
         cid = d.get("chat_id")
         if cid is None: return
         owner = self.owner() or self.creator_fn()
         private = str(cid).lstrip("-").isdigit() and int(cid) > 0
         sender = self._sender(d, cid if private else None)
-        props = {"bot_id": str(self.id), "outcome": "delivered" if kind == "emitted" else "skipped",
-                 "chat_type": "private" if private else "group",
-                 "chat": hashlib.sha256(f"{self.id}:{cid}".encode()).hexdigest()[:12],
-                 "from_owner": bool(owner) and str(sender) == str(owner)}
-        plat = analytics.platform_of(self.agent)
-        if plat: props["platform"] = plat
+        flags = {}
         if kind == "skipped":
-            props.update(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")),
+            flags = dict(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")),
                          reason=str(d.get("reason") or "not_addressed"))
-        elif d.get("maybe_for_you"): props["smart_mode"] = True
-        analytics.capture("sb_message", analytics.person(owner), props)
+        elif d.get("maybe_for_you"): flags["smart_mode"] = True
+        reports.message(self.id, self.agent, owner, cid, private, bool(owner) and str(sender) == str(owner), kind == "emitted", **flags)
 
     def disconnect(self):
         """The owner disconnected their agent from the manager bot (/mybots): it's let go, and the
@@ -335,7 +331,7 @@ class Bot:
             return ("live" if self.ready() else "free"), self.agent
         sid = self.R.router.config_().get("session_id")
         if not sid or self.reconnecting(): return "free", None
-        where = bots.session_where(sid, self.duet())
+        where = session_where(sid, self.duet())
         if session_id and sid == session_id: return "this", where
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
         return ("idle" if down else "live"), where
@@ -751,7 +747,7 @@ class Bot:
         """The ChatGPT chat that runs this bot polled: once, a bot set up before Codex and Dots were told apart takes
         the name and picture of the one that runs it."""
         if self.chatgpt_kind() or kind not in CHATGPT_KINDS: return
-        if not str(self.R.router.config_().get("session_id") or "").startswith(bots.CHATGPT_SESSION): return
+        if not str(self.R.router.config_().get("session_id") or "").startswith(CHATGPT_SESSION): return
         with self.R.state.editing(self.R.state.ROUTER) as r: r["chatgpt"] = kind
         self.set_agent("ChatGPT")
 
@@ -786,7 +782,7 @@ class Bot:
         again = current == sid and state == "this" and not duet   # Duet's channel is replaced often: its setup is routine
         head = ("ALREADY_RUNNING " if again else "RUNNING ") + self.handle()
         if current != sid:
-            if current: self.moved = (time.time(), bots.session_where(sid, duet))
+            if current: self.moved = (time.time(), session_where(sid, duet))
             if current and EVENTS: EVENTS.moved(self.id)   # the old chat's events stop waking it
             # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
             # the old one's "back" is moot
@@ -849,7 +845,7 @@ class Bot:
                      "\"" + self.on_event() + "\" "
                      "Each event then starts a turn in this chat: no loop is needed, and you may end your turn. "
                      "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex))." + ONLY_OLD_EVENT)
-        if str(sid).startswith(bots.CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
+        if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
         head += "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False)
         return head + ("\n" + guides.ENV_CARD if not again else "")   # the setup page leaves it to here
@@ -886,7 +882,7 @@ class Bot:
         if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
                 and platform not in GROK_PLATFORMS:
             out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
-        if name in SAVE_NOW: persist.save_now(f"bot:{self.id}")   # routing state: saved before the tool returns
+        if name in SAVE_NOW: self.keep_state()   # routing state: saved before the tool returns
         if name in TURN_END_TOOLS and platform == "chatgpt" and isinstance(out, str) and self.events_on():
             b = self.handle()
             if self._held_answer():
@@ -987,19 +983,18 @@ class Bot:
         return re.sub(r'(Switchboard \w+ )\{(\s*\})?', lambda m: m.group(1) + '{"bot": ' + b + ("}" if m.group(2) else ", "), out)
 
     def tools(self, platform="claude", agent=None, app=None):
-        """The tools the agent sees. Each bot's tool takes an optional `bot` (a connector may run several bots); Claude
-        also gets the account's bots and add_bot (server/account/bots.py). The guides are for this agent only (None:
-        every agent), with no messaging app's rules (each bot's router_setup gives its own); the bots guide is for the
-        sign-in's app (app); wake_duet only for Claude Duet's side."""
-        if platform == "grokbuild":
-            return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + grokbuild.TOOLS] + grokbuild.ACCOUNT_TOOLS
-        if platform == "grokbot":
-            from server.agents.grokbot import ACCOUNT_TOOLS as GROK_ACCOUNT
-            return [_with_bot(t) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS + grokbuild.SHARED] + GROK_ACCOUNT
+        """The tools the agent sees: the bot's own, each with extra_args, then extra_tools. server/app.py sets both (the
+        account's bots and add_bot, and `bot`, as a connector may run several bots); a bot handed nothing has only its own.
+        The guides are for this agent only (None: every agent), with no messaging app's rules (each bot's router_setup
+        gives its own); app: the sign-in's, for the extra tools' guides; wake_duet only for Claude Duet's side."""
+        extra = self.extra_tools(platform, agent, app)
+        if platform in GROK_PLATFORMS:
+            own = grokbuild.TOOLS if platform == "grokbuild" else GROK_TOOLS + grokbuild.SHARED
+            return [_with_args(t, self.extra_args) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + own] + extra
         duet = agent in (None, "duet", "claude")
         own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
             ([WAKE_DUET_TOOL] if duet else [])
-        tools = [_with_bot(t) for t in own] + [bots.bots_tool(agent, app), bots.add_bot_tool()]
+        tools = [_with_args(t, self.extra_args) for t in own] + extra
         if platform == "chatgpt":
             # Sends can be irreversible, progress can replace a status, and moving a bot
             # ends the old session's subscriptions. Never mutate shared annotations.
@@ -1047,7 +1042,7 @@ class Bot:
                                "It runs on your computer, and answers while the computer is on and awake, with Grok Build open. If "
                                "it still doesn't answer then, open its chat in Grok Build: choose Always Run if it asks to run a step, or send: continue")
         except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
-        self.save(); self.log("watchdog: the chat on the owner's computer is away, owner alerted")
+        self.keep_state(); self.log("watchdog: the chat on the owner's computer is away, owner alerted")
 
     def _watchdog_tick(self):
         st = self.R.state
@@ -1059,7 +1054,7 @@ class Bot:
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
         # the held batch before wake_at (event_tick sets them the other way round), so a batch held this moment is
         # always seen with its own wake's time, never the last one's: that once alerted a second before the wake
-        chatgpt = str(sid).startswith(bots.CHATGPT_SESSION) and self.events_on()
+        chatgpt = str(sid).startswith(CHATGPT_SESSION) and self.events_on()
         held = chatgpt and self._held_answer(); woke = self.wake_at
         if chatgpt and woke and self.dot_missed != woke and time.time() - woke > DOT_MISSED_S and held:
             # an event's wake is best effort: when it didn't come, say so every time, so the owner can send continue
@@ -1084,7 +1079,7 @@ class Bot:
                     self._owner_alert("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       "To restart it, tell Claude Duet: restart Switchboard" +
                                       (". Then tap Start on the waker card it shows." if self.uses_waker() else ""))
-                elif str(sid).startswith(bots.CHATGPT_SESSION):
+                elif str(sid).startswith(CHATGPT_SESSION):
                     who, where = ((self.chatgpt_name(), f"open {self.chatgpt_where()} in ChatGPT") if self.chatgpt_kind() else
                                   ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
                     self._owner_alert(f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
@@ -1099,14 +1094,14 @@ class Bot:
             except Exception as e:   # e.g. a revoked WhatsApp key: marked as sent anyway, or it's retried every 30 s
                 self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = not never   # "I'm ready" follows a first start
-            persist.save_now(f"bot:{self.id}")
+            self.keep_state()
             self.log("watchdog: Duet's waker never started, owner told (once)" if never else "watchdog: router down, owner alerted (once)")
         elif not down and r.get("back_pending") and back:   # a real poll, not just a fresh start after a deploy
-            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else (self.chatgpt_name() if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
+            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else (self.chatgpt_name() if str(sid).startswith(CHATGPT_SESSION) else "Your Claude agent")
             try: self._owner_alert(f"✅ {who} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too
-            persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
+            self.keep_state(); self.log("watchdog: router back")
 
 TURN_END_TOOLS = {"send", "skip"}   # a ChatGPT chat with events hears MORE_WAITING or NEXT after these (call_tool)
 BATCH_TOOLS = {"send", "progress", "claim", "skip", "next_events"}   # they name the event's batch they answer (take_event)
@@ -1183,9 +1178,10 @@ def _with_guide(t, duet=True):
     return t
 
 
-def _with_bot(t):
+def _with_args(t, more):
+    """A tool that also takes these arguments. Always a copy: what's done to one bot's tools stays off the shared ones."""
     schema = dict(t.get("inputSchema") or {"type": "object"})
-    schema["properties"] = dict(schema.get("properties") or {}, bot=bots.BOT_ARG)
+    schema["properties"] = dict(schema.get("properties") or {}, **more)
     return dict(t, inputSchema=schema)
 
 

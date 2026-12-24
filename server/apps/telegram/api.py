@@ -2,7 +2,7 @@
 images, forum topics, and the typing indicator / Thinking… placeholder."""
 import io, json, os, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
-from server import plugins
+from server import reports
 from server.config import CTX, EFFECTS, TIME_SCALE, no_network
 from server.apps.telegram import reach
 from server.apps.format import has_markdown, hard_breaks, normalize
@@ -23,13 +23,14 @@ def _bid(R): return R.config.TOKEN.split(":", 1)[0]
 
 def _refused(e):
     """Telegram's refusal as an HTTPError that says why: "HTTP Error 400: Bad Request: chat not found", its JSON
-    still readable (e.read()) for callers that want retry_after, plus .description. Its result for plugins, in
-    Telegram's own error shape."""
+    still readable (e.read()) for callers that want retry_after, plus .description. Its address (.url) comes without
+    the token. Its result for plugins, in Telegram's own error shape."""
     try: body = e.read()
     except Exception: body = b""
     try: desc = str(json.loads(body or b"{}").get("description") or "")[:200]
     except Exception: desc = ""
-    err = urllib.error.HTTPError(e.url, e.code, f"{e.msg}: {desc.split(': ', 1)[-1]}" if desc else e.msg, e.hdrs, io.BytesIO(body))
+    url = re.sub(r"/bot[^/]*", "/bot***", e.url or "")
+    err = urllib.error.HTTPError(url, e.code, f"{e.msg}: {desc.split(': ', 1)[-1]}" if desc else e.msg, e.hdrs, io.BytesIO(body))
     err.description = desc
     return err, {"ok": False, "error_code": e.code, "description": desc or f"HTTP {e.code}", "error": f"HTTPError: {err}"[:300]}
 
@@ -41,11 +42,11 @@ def call(R, method, **p):
             out = json.load(r)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
-        plugins.outbound(R, "telegram", method, p, out); raise err from None
+        reports.outbound(R, "telegram", method, p, out); raise err from None
     except Exception as e:
         if no_network(e): reach.failed(e)
-        plugins.outbound(R, "telegram", method, p, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
-    reach.ok(); plugins.outbound(R, "telegram", method, p, out)
+        reports.outbound(R, "telegram", method, p, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
+    reach.ok(); reports.outbound(R, "telegram", method, p, out)
     return out
 
 def upload(R, method, field, name, data, **p):
@@ -61,11 +62,11 @@ def upload(R, method, field, name, data, **p):
         with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT, context=CTX) as r: out = json.load(r)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
-        plugins.outbound(R, "telegram", method, sent, out); raise err from None
+        reports.outbound(R, "telegram", method, sent, out); raise err from None
     except Exception as e:
         if no_network(e): reach.failed(e)
-        plugins.outbound(R, "telegram", method, sent, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
-    reach.ok(); plugins.outbound(R, "telegram", method, sent, out)
+        reports.outbound(R, "telegram", method, sent, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
+    reach.ok(); reports.outbound(R, "telegram", method, sent, out)
     return out
 
 

@@ -1,10 +1,4 @@
 {
- "server/agents/muse/__init__.py": [
-  "(top): import server.storage.persist",
-  "Muse.set_own_memory: persist.save_now",
-  "Muse.activate: persist.save_now",
-  "Muse.command: persist.save_now"
- ],
  "server/app.py": [
   "(top): a hosting service",
   "(top): analytics",
@@ -56,61 +50,13 @@
   "H.do_GET: analytics",
   "H.do_POST: the sign-in",
   "H.do_POST: the database",
-  "H.do_POST: analytics",
-  "H.call: analytics",
   "H.call: the sign-in",
-  "H.list_only: analytics",
   "H.muse_call: the sign-in",
-  "H.tool_call.report: analytics",
-  "chatgpt_session: the sign-in",
   "Account.call_tool: the sign-in",
   "Account.call_tool: the database",
   "Account.tools: the sign-in",
   "Picker.call_tool: the sign-in",
   "Picker.call_tool: the database",
   "main: a hosting service"
- ],
- "server/apps/telegram/bot.py": [
-  "(top): import server.analytics",
-  "TelegramBot.became_ready: analytics.capture",
-  "TelegramBot.became_ready: analytics.person",
-  "TelegramBot.became_ready: analytics.platform_of",
-  "TelegramBot._first_steps: analytics.onboard_step"
- ],
- "server/apps/telegram/reach.py": [
-  "(top): import server.analytics",
-  "failed: analytics.capture",
-  "ok: analytics.capture"
- ],
- "server/apps/whatsapp/bot.py": [
-  "(top): import server.storage.persist",
-  "WhatsAppBot._run_loop: persist.save_now",
-  "WhatsAppBot._accepted: persist.save_now",
-  "WhatsAppBot._intercept: persist.save_now"
- ],
- "server/bot.py": [
-  "(top): import server.analytics",
-  "(top): import server.account.bots",
-  "(top): import server.storage.persist",
-  "Bot._observe: analytics.enabled",
-  "Bot._observe: analytics.platform_of",
-  "Bot._observe: analytics.capture",
-  "Bot._observe: analytics.person",
-  "Bot.router_state: bots.session_where",
-  "Bot.chatgpt_seen: bots.CHATGPT_SESSION",
-  "Bot.t_router_setup: bots.session_where",
-  "Bot.t_router_setup: bots.CHATGPT_SESSION",
-  "Bot.call_tool: persist.save_now",
-  "Bot.tools: bots.bots_tool",
-  "Bot.tools: bots.add_bot_tool",
-  "Bot._watchdog_tick: bots.CHATGPT_SESSION",
-  "Bot._watchdog_tick: bots.CHATGPT_SESSION #2",
-  "Bot._watchdog_tick: persist.save_now",
-  "Bot._watchdog_tick: bots.CHATGPT_SESSION #3",
-  "Bot._watchdog_tick: persist.save_now #2",
-  "_with_bot: bots.BOT_ARG"
- ],
- "server/connector/local.py": [
-  "tools: app.analytics.with_model_arg"
  ]
 }

@@ -1,18 +1,17 @@
 """Where events go. Each bot's sink is set by the cloud (server/bot.py); relay code calls emit()."""
 import sys
 
-from server import plugins
-
+from server import reports
 
 
 def observe(R, kind, d, u=None):
-    """Tell the observer what happened (kind: "emitted" or "skipped"), and the plugins. Never raises. u: the Telegram
-    update, so the plugins get the message's id (which message reached the agent); the agent's event stays as it is."""
+    """Tell the observer what happened (kind: "emitted" or "skipped"), and report it. Never raises. u: the Telegram
+    update, so the report has the message's id (which message reached the agent); the agent's event stays as it is."""
     pd = d
-    if plugins.ACTIVE and u and "message_id" not in d:
+    if u and "message_id" not in d and reports.heard("bot_event"):
         m = u.get("message") or u.get("edited_message") or (u.get("callback_query") or {}).get("message") or {}
         if m.get("message_id") is not None: pd = dict(d, message_id=m["message_id"])
-    plugins.bot_event(R, kind, pd)
+    reports.bot_event(R, kind, pd)
     if R.events.OBSERVER is None: return
     try: R.events.OBSERVER(kind, d)
     except Exception: pass
@@ -38,6 +37,6 @@ def emit(R, d, u):
 
 
 def per_bot(R):
-    """EMIT_SINK: where this bot's events go. OBSERVER: the cloud's analytics (server/bot.py), observe(kind, d) for each
+    """EMIT_SINK: where this bot's events go. OBSERVER: the bot's own (server/bot.py _observe), observe(kind, d) for each
     event; it never changes delivery."""
     return {"EMIT_SINK": None, "OBSERVER": None}

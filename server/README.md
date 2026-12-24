@@ -5,9 +5,11 @@ Switchboard's messaging core, shared by every platform: each messaging app's log
 | Module | What it does |
 |---|---|
 | `relay.py` | One bot's relay, `R`: each module for this bot (`R.access`, `R.handler`…), with the bot's own settings and state. The relay's functions that need the bot take `R` first. |
-| `config.py` | Settings: the relay's own from the environment, and each bot's (`settings()`: its state dir, messaging app and token). |
+| `config.py` | Settings: the relay's own from the environment, and each bot's (`settings()`: its state dir, messaging app and token). `HOSTED` is the hosted server's address, written only here: a server's own links and texts take `CLOUD_PUBLIC_URL`. |
+| `reports.py` | What happened, said in one place: the core calls it (a message came in or went out, a bot's log line, a step of someone's onboarding, Telegram can't be reached), and so does the web server in `app.py` (a setup page was read, an app connected, a tool call ended). Neither calls the analytics or the plugins for these. A report holds named fields, never a request's headers. Whoever starts the server says who listens; with nobody, a report does nothing. |
 | `apps/telegram/api.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…, and the outbox for replies that can't reach Telegram. |
-| `apps/telegram/reach.py` | Whether the server reaches Telegram right now, for every bot at once: one log line and PostHog event when calls stop getting through, one when they get through again. |
+| `apps/telegram/poll.py` | Telegram messages by polling (`getUpdates`), for a server with no public address: a bot made with `arrive="poll"` uses it instead of the webhook. [How it works](#telegram-by-polling-appstelegrampollpy). |
+| `apps/telegram/reach.py` | Whether the server reaches Telegram right now, for every bot at once: one log line and report when calls stop getting through, one when they get through again. |
 | `apps/whatsapp/api.py` | The WhatsApp Agent Platform: replies (Markdown turned into WhatsApp's, split into WhatsApp-sized messages), numbered choices for buttons and approvals, reactions, files, typing. |
 | `apps/replies.py` | What every app's replies share: `FILE:` blocks, the queue of messages a reply quotes, pending and typing markers, the `/stop` flag that drops late output, image squaring. |
 | `apps/access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
@@ -19,7 +21,7 @@ Switchboard's messaging core, shared by every platform: each messaging app's log
 | `apps/format.py` | Repairs a reply before it's rendered: a literal `\n`, and items joined with ` • `. `hard_breaks()` keeps single newlines as line breaks in Rich Markdown. |
 | `apps/whatsapp/format.py` | Markdown into WhatsApp's formatting, and a reply split into WhatsApp-sized messages. |
 | `connector/tools.py` | The tools: the reply tools for every platform, and the Claude router's tools. The server uses its tool functions and `TOOLS` list. |
-| `connector/router.py` | The Claude session's view of a batch of events: the `ANSWER` block (each chat's `CHAT` line, history and events, and the commands), and which chats the session may answer. |
+| `connector/router.py` | The Claude session's view of a batch of events: the `ANSWER` block (each chat's `CHAT` line, history and events, and the commands), which chats the session may answer, and where that session is, in words. |
 | `connector/history.py` | Each chat's recent conversation, for the `ANSWER` block. |
 | `connector/prompts.py` | Renders the prompt templates (`{{VAR}}` and `{{> include}}`, strict). `python3 -I server/connector/prompts.py <name> [VAR=value …]`. Shared pieces are in `connector/templates/`, platform prompts in `agents/<id>/prompts/`. |
 | `storage/state.py` | Routing state in code: `routes.json`, `router.json`, `migrated.json` (groups that became supergroups). Atomic writes, mode 600, under a lock; a broken file raises instead of being overwritten. |
@@ -28,7 +30,7 @@ How each platform uses it: see [server/agents/README.md](agents/README.md).
 
 ## The tools (`connector/tools.py`)
 
-Each bot's `R.tools` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The cloud lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `server/bot.py`). It adds `next_events` and the account's `bots` and `add_bot` (`server/account/bots.py`), gives every bot's tool an optional `bot` argument (one connector may run several bots), and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. A Grok Bot gets only the reply tools, plus its own routing tools (`server/agents/grokbot/__init__.py`); a Muse reaches the same code through `POST /muse/<command>` (`server/agents/muse/__init__.py`).
+Each bot's `R.tools` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The cloud lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `server/bot.py`). It adds `next_events`, and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. `server/app.py` hands each bot it starts the account's side (`extra_tools` and `extra_args` in `server/bot.py`): the tools `bots` and `add_bot` (`server/account/bots.py`), and an optional `bot` argument on every tool of the bot (one connector may run several bots). A bot that is handed nothing lists only its own tools. A Grok Bot gets only the reply tools, plus its own routing tools (`server/agents/grokbot/__init__.py`); a Muse reaches the same code through `POST /muse/<command>` (`server/agents/muse/__init__.py`).
 
 Events reach the router through `inbox.jsonl`: `event_sink` appends each event as one JSON line, and the cloud's `next_events` turns new ones into the router's tool calls with `server/agents/claude/wait.py`.
 
@@ -57,6 +59,18 @@ Settings: none are needed. All of them are [below](#environment-variables).
 - The Claude session's tools: `skip(chat)` (no reply is coming: stops the typing indicator), `claim(chat, message_id)` (smart mode: 👀, typing, and the reply quotes the message) and `router_setup(session_id, agent?)`. A Claude session may answer only chats that reached its bot. See [server/agents/claude/ARCHITECTURE.md](agents/claude/ARCHITECTURE.md).
 - `claim(chat, message_id)`: smart mode, when the agent will answer a `maybe_for_you` message (pass the event's `message_id`; without it, the latest pending one): it's handled like a mention from then on (👀, typing indicator, quoted reply). If `claim` wasn't called, `send` with `reply_to_message_id` claims that message, and `send`/`progress` otherwise claim the latest one in the same chat or topic received since the agent's last reply there, unless a request there is waiting for its reply. Messages left unanswered for 15 minutes are no longer claimed implicitly.
 
+## Telegram by polling (`apps/telegram/poll.py`)
+
+Telegram calls the hosted server for each message (a webhook), and that is the default. A server that Telegram can't call asks for its messages instead: `TelegramBot(…, arrive="poll")`, which `app.py` passes on from its `TELEGRAM` setting. Everything after a message arrives is the same code, `TelegramBot.take_update`.
+
+- The bot's webhook is removed first, because Telegram refuses `getUpdates` while one is set. The bot never sets one, also not after a new token: polling goes on with the new token from the same place.
+- `poll.json` in the bot's state folder holds the place: the first update not handled yet, written after each one. A restart goes on from there. A process killed in the moment between handling an update and writing that gets this one update again. A place older than 3 days isn't used: Telegram keeps an update for a day, and after a week without any it numbers a bot's updates anew.
+- An update that can't be delivered to the agent is tried again after 5 s, and the ones after it wait, so nothing is lost or out of order.
+- An exclusive `flock` on `poll.lock` in the state folder lets one server on the computer poll the bot. A second one's `start()` raises `poll.Taken` before it does anything to the bot.
+- When Telegram answers 409 (another program polls the bot, or set a webhook for it), polling stops, the log says so once, and it's tried again every 30 s.
+- `stop()` waits for the update being handled (10 s at most) and begins no other. Then the next server can have the bot. A call still open at Telegram ends by itself within 15 s, and what it brings stays with Telegram.
+- The token is in every address of the Bot API, so the log gets only what Telegram answered or the kind of error, never the error's own text.
+
 ## Plugins (`plugins.py`)
 
 A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>…]`; the hosted service uses it for a private support viewer. Unset, nothing loads and every hook returns at once. Each module has `setup(api)`:
@@ -75,7 +89,7 @@ A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>�
 
 The manager bot (it creates bots and signs people in) comes through `on_inbound` and `on_outbound` too, as `bot_id` `"manager"`: every update it receives, and its chats' requests (`sendMessage`, `editMessageText`, `editMessageReplyMarkup`, `answerCallbackQuery`, `deleteMessage`) with their answers. Its other requests never reach a plugin: `getManagedBotToken` (its answer is a bot's token), its webhook, its profile and its `getChat` lookups.
 
-The hooks put an item on a bounded queue and return; one thread hands it to the plugins, and a full queue drops it: delivery never waits. A plugin's exception is logged, never raised into the server. Fields are only added to this contract. Tests: `tests/test_cloud_plugins.py` (and the WhatsApp tests, which run with a plugin on).
+The core doesn't know the plugins: it reports what happened (`reports.py`), and `app.py` has them listen when it starts. The hooks put an item on a bounded queue and return; one thread hands it to the plugins, and a full queue drops it: delivery never waits. A plugin's exception is logged, never raised into the server. Fields are only added to this contract. Tests: `tests/test_cloud_plugins.py` (and the WhatsApp tests, which run with a plugin on).
 
 ## Tests
 
@@ -92,7 +106,10 @@ The tests never use a real token. They run against a fake Telegram HTTP server (
 - `test_oauth.py` and the other files listed in `test_sign_in_apart.py` are the sign-in's own tests: only they use `server/account/` directly.
 - `test_outside*.py` and `test_saved_state.py` run the server as its own process and use it over HTTP only (`outside.py`): what agents and apps get from it is what `tests/data/outside/` records, and people set up with an older version go on with this one, and back ([CONTRIBUTING.md](../CONTRIBUTING.md#when-a-safety-test-fails)).
 - `test_monitoring.py` does the same with a fake PostHog: every event that's sent, from the sign-in to the bot's removal, is what `tests/data/monitoring.json` records, and none holds a message, a name or a token.
+- `test_addresses.py` covers how the hosted server answers `/mcp/<anything>` (a 404), and every kind of address once it has handed over to a newer server.
+- `test_bot_tools.py` starts a bot with nothing handed in: it lists its own tools, and no `bots`, `add_bot` or `bot`.
 - `test_border.py` reads the server's code: the core uses the hosted parts (`account/`, `analytics.py`, `storage/persist.py`) only in the places that `tests/data/border.json` lists, and that list only gets shorter.
+- `test_reports.py` covers `reports.py`: a listener that fails is logged and skipped, and the message still reaches the agent, a setup page is still served, an app still connects and a tool still answers; what those last three reports hold; and no core file imports `analytics.py` or `plugins.py`. `test_reports_outbound.py`: every request a bot makes to Telegram or WhatsApp is reported with its answer, also one that's refused or gets none.
 - `browser.py` opens the sign-in page in a real browser and goes through each way to sign in, on a desktop and a phone size. It isn't part of `run.py`: it needs Playwright, and CI runs it as a job of its own ([CONTRIBUTING.md](../CONTRIBUTING.md#the-sign-in-page-in-a-browser)).
 
 # Reference

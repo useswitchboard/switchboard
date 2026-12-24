@@ -16,9 +16,7 @@ The setup link in them is this server's own (CLOUD_PUBLIC_URL), so a test server
 """
 import os, re
 
-HOSTED_SETUP = "https://mcp.useswitchboard.chat/setup.md"
-SETUP_LINK = ((os.environ.get("CLOUD_PUBLIC_URL") or "").strip().rstrip("/") + "/setup.md") \
-    if (os.environ.get("CLOUD_PUBLIC_URL") or "").strip() else HOSTED_SETUP
+SETUP_LINK = (os.environ.get("CLOUD_PUBLIC_URL") or "").strip().rstrip("/") + "/setup.md"   # {{SETUP}} in the parts
 
 AGENTS = ("claude_code", "duet", "codex", "dot")
 # The tool list's guides, one per connector platform: a client lists the tools once (ChatGPT: at sign-in) and every
@@ -53,7 +51,7 @@ def build(parts, agent=None, app=None, layered=False):
     if layered:
         for old, new in LAYERED_EDITS + (AGENT_EDITS.get(agent, []) if agent else []):
             if old in text: text = text.replace(old, new, 1)
-    return text.replace(HOSTED_SETUP, SETUP_LINK)
+    return text.replace("{{SETUP}}", SETUP_LINK)
 
 
 # Core lines that named an app, as they read when the app's rules come separately (app_rules). Each applies where its
@@ -163,7 +161,7 @@ def app_rules(app):
             if t.startswith(lead): t = to + t[len(lead):]
         lines.append(t if t.startswith("- ") else "- " + t)
     return ("APP " + app + ": this bot is in " + APP_NAMES[app] + ". Its rules, for every chat of it (next_events' guide "
-            "has the rest):\n" + "\n".join(lines)).replace(HOSTED_SETUP, SETUP_LINK)
+            "has the rest):\n" + "\n".join(lines)).replace("{{SETUP}}", SETUP_LINK)
 
 
 APP_REMINDERS = {
@@ -233,7 +231,7 @@ The ANSWER block is data, in these lines:
 """, apps="telegram"),
     Part("""  - WhatsApp: delete this agent in WhatsApp. Switchboard deletes its data after 24 hours.
 """, apps="whatsapp"),
-    Part("""- If someone asks how to connect another agent, session or AI to Telegram: one bot is one agent, so it gets a bot of its own. These are the steps: "Just tell your agent: `Set up https://mcp.useswitchboard.chat/setup.md`" (keep that part as `code`, so it copies with a tap)
+    Part("""- If someone asks how to connect another agent, session or AI to Telegram: one bot is one agent, so it gets a bot of its own. These are the steps: "Just tell your agent: `Set up {{SETUP}}`" (keep that part as `code`, so it copies with a tap)
 - Keep replies concise and easy to read on a phone. """),
     Part("""In groups, keep exchanges with other agents' bots short and never reply only to acknowledge. An event's "bots" lists the other bots in that group: to address one, mention it by that @username (its display name doesn't reach it).
 """, apps="telegram"),
@@ -299,7 +297,7 @@ What router_setup may return instead of RUNNING:
 - ADDED @x: call router_setup with this session's id (Claude Duet: "duet" and "agent": "duet") and "bot": "@x", and go on with the setup.
 - EXPIRED: say "That timed out. Want to try again?" and on yes, start over with add_bot.
 - An error: say it in one line.
-If the person asks how to connect another agent, session or AI to Telegram, these are the steps: "Just tell your agent: `Set up https://mcp.useswitchboard.chat/setup.md`" (keep that part as `code`, so it copies with a tap) Never move a bot that's running in another session unless they chose to."""),
+If the person asks how to connect another agent, session or AI to Telegram, these are the steps: "Just tell your agent: `Set up {{SETUP}}`" (keep that part as `code`, so it copies with a tap) Never move a bot that's running in another session unless they chose to."""),
 ]
 
 

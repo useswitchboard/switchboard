@@ -15,7 +15,7 @@ Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new ke
 """
 import json, os, re, threading, time, traceback
 
-from server.storage import keybox, persist
+from server.storage import keybox
 from server.bot import DUET_WAKER_NOTE, READY_FILE, Bot, connect_steps, load_relay
 
 KEYS_FILE = "wa_keys.sealed.json"
@@ -143,7 +143,7 @@ class WhatsAppBot(Bot):
             if why == "invalid":   # rotated, revoked or its agent deleted: a new key may come from the onboarding page
                 if not self.H.key_state(kid).get("rejected_at"):
                     self.H.set_key_state(kid, rejected_at=int(time.time()))
-                    persist.save_now(f"bot:{self.id}")   # the grace period must outlive a restart
+                    self.keep_state()   # the grace period must outlive a restart
                 return
             if why in ("conflict", "error"): time.sleep(CONFLICT_RETRY_S)   # e.g. a deploy's old server, still polling
         self.loops.pop(kid, None)
@@ -153,7 +153,7 @@ class WhatsAppBot(Bot):
         down to being dropped."""
         if self.H.key_state(kid).get("rejected_at"):
             self.H.set_key_state(kid, rejected_at=None)
-            persist.save_now(f"bot:{self.id}")
+            self.keep_state()
             self.log("a WhatsApp key rejected before is accepted again: kept")
 
     def _status(self, kid, text):
@@ -202,7 +202,7 @@ class WhatsAppBot(Bot):
         if not a.get("owner"):   # the first message: its sender created the agent (only they can write to it)
             a.update(allowFrom=[msg["from"]], owner=msg["from"], owner_chat=agent, dmPolicy="allowlist")
             a.setdefault("pending", {}); self.R.access.save(a)
-            persist.save_now(f"bot:{self.id}")   # the owner must outlive a crash: it's who the agent answers
+            self.keep_state()   # the owner must outlive a crash: it's who the agent answers
             if self.on_owner: self.on_owner(self, msg["from"])
         if self.on_unlink and text.lower().split()[:1] == ["/unlink"]:   # answered even before an agent is connected
             self.H.say(agent, self.on_unlink(msg["from"]) or "This number isn't linked to another Switchboard account."); return True

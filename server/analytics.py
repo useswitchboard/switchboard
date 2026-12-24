@@ -6,6 +6,9 @@
 Events go to PostHog's capture API in batches from one background thread, so a request never waits for them and a
 PostHog outage never changes what a user or an agent gets. Stdlib only, like the rest.
 
+It hears the reports (server/reports.py): message, ready_notice, onboard_step, telegram_unreachable, telegram_reachable,
+setup_fetched, connected and tool_called below. The hosted parts (server/app.py, server/account/oauth.py) call it themselves.
+
 What is sent, and only this:
 * sb_onboard_step      a step of someone's onboarding (the manager bot's "onboard <user> [<bot>]: <step>" log lines),
                        as a fixed key such as "bot_created", plus the agent platform when the step names one.
@@ -64,6 +67,9 @@ What is sent, and only this:
                        $mcp_llm_model_source) as the SDK finds it: the client's own metadata first (Codex sends it
                        in _meta), else the optional llm_model argument every tool lists. No other arguments, no
                        results, no error text, no intent.
+                       The error type is "validation" when the agent sent arguments the tool doesn't have, or left out
+                       a required one (its own mistake: the alert on failed calls leaves these out), "internal" for
+                       every other failure, and "cancelled" when the client hung up.
                        Not for next_events or wake_duet, unless it failed: a router (or Claude Duet's waker) calls
                        it all day long to wait for messages, and its client often hangs up mid-wait, so the rest is
                        only noise.
@@ -217,6 +223,27 @@ def onboard_step(uid, what, bot=None):
     capture("sb_onboard_step", person(uid), props)
 
 
+def message(bot, agent, owner, chat, private, from_owner, delivered, **flags):
+    """A message reached a bot (server/bot.py _observe). The chat is a hash of its id: enough to count a bot's chats."""
+    p = {"bot_id": str(bot), "outcome": "delivered" if delivered else "skipped", "chat_type": "private" if private else "group",
+         "chat": hashlib.sha256(f"{bot}:{chat}".encode()).hexdigest()[:12], "from_owner": from_owner}
+    plat = platform_of(agent)
+    if plat: p["platform"] = plat
+    capture("sb_message", person(owner), {**p, **flags})
+
+
+def ready_notice(creator, bot, ok, agent):
+    capture("sb_ready_notice", person(creator), {"bot_id": str(bot), "ok": ok, "platform": platform_of(agent)})
+
+
+def telegram_unreachable(reason):
+    capture("sb_telegram_unreachable", "switchboard-server", {"reason": reason}, person_profile=False)
+
+
+def telegram_reachable(seconds, failed_calls):
+    capture("sb_telegram_reachable", "switchboard-server", {"seconds": seconds, "failed_calls": failed_calls}, person_profile=False)
+
+
 def bot_created(uid, bot, first, bots, platform=None):
     """A bot created through the manager bot: sb_owner_new if it's their first ever, else sb_bot_added with how many
     they created. platform: the agent it is for, when known (OAuth.waiting_platform); it is also kept on the person
@@ -247,19 +274,13 @@ def signin_picker(client_id, client, step, platform=None):
     capture("sb_signin_picker", f"client_{client_id}", p, person_profile=False)
 
 
-def setup_fetched(headers, query="", page="short"):
+def setup_fetched(page, user_agent, referrer_host, utm_source):
     """Someone, or their agent, read /setup.md ("short") or Muse's /setup-muse.md ("muse", since 2026-12-19). Older events also have
     "full", the long page before 2026-12-18. No person: a fresh id each time."""
-    ua, ref = headers.get("User-Agent"), headers.get("Referer")
     p = {"page": page}
-    if ua: p["$raw_user_agent"] = _clip(ua)  # PostHog classifies the fetcher from it at query time
-    try:
-        host = urllib.parse.urlsplit(ref).hostname if ref else None
-        if host: p["referrer_host"] = _clip(host)
-        src = urllib.parse.parse_qs(query or "").get("utm_source")
-        if src: p["utm_source"] = _clip(src[0], 64)
-    except Exception:
-        pass
+    if user_agent: p["$raw_user_agent"] = _clip(user_agent)  # PostHog classifies the fetcher from it at query time
+    if referrer_host: p["referrer_host"] = _clip(referrer_host)
+    if utm_source: p["utm_source"] = _clip(utm_source, 64)
     capture("sb_setup_fetched", "setup_" + os.urandom(8).hex(), p, person_profile=False)
 
 
@@ -274,17 +295,19 @@ def _clip(v, n=256):
     return str(v)[:n] if v is not None else None
 
 
-def mcp_props(session, platform, headers, version, client=None, protocol=None):
-    p = {"$mcp_source": "posthog_mcp_analytics", "$session_id": session, "$mcp_server_name": SERVER_NAME,
+def mcp_props(platform, session, protocol, version, user_agent, vendor, app=None, app_version=None):
+    p = {"$mcp_source": "posthog_mcp_analytics", "$session_id": session_id(session), "$mcp_server_name": SERVER_NAME,
          "$mcp_server_version": _clip(version), "sb_platform": platform}
-    ua, vendor = headers.get("User-Agent"), headers.get("X-Anthropic-Client")
-    if ua: p["$mcp_client_user_agent"] = _clip(ua)
+    if user_agent: p["$mcp_client_user_agent"] = _clip(user_agent)
     if vendor: p["$mcp_vendor_client"] = _clip(vendor)
-    if client:
-        if client.get("name"): p["$mcp_client_name"] = _clip(client["name"])
-        if client.get("version"): p["$mcp_client_version"] = _clip(client["version"])
+    if app: p["$mcp_client_name"] = _clip(app)
+    if app_version: p["$mcp_client_version"] = _clip(app_version)
     if protocol: p["$mcp_protocol_version"] = _clip(protocol)
     return p
+
+
+def connected(user, bot, app, app_version, **client):
+    capture("$mcp_initialize", person(user), {**mcp_props(app=app, app_version=app_version, **client), "bot_id": str(bot)})
 
 
 # The calling model, the way PostHog's MCP SDK (posthog.mcp, capture_model) finds it: unverified client input, for
@@ -330,16 +353,16 @@ def take_model(params):
 LONG_POLLS = ("next_events", "wake_duet")   # the router's and Duet's waker's long polls
 
 
-def tool_call(distinct_id, base_props, tool, description, started, error_type=None, bot=None, model=(None, None)):
-    if tool in LONG_POLLS and error_type != "internal": return   # noise, unless it broke
-    p = dict(base_props)
+def tool_called(user, bot, tool, description, started, error, model, **client):
+    if tool in LONG_POLLS and error not in ("internal", "validation"): return   # noise, unless it broke
+    p = mcp_props(**client)
     p.update({"$mcp_tool_name": _clip(tool), "$mcp_resource_name": _clip(tool),
-              "$mcp_is_error": bool(error_type), "$mcp_duration_ms": round((time.time() - started) * 1000)})
+              "$mcp_is_error": bool(error), "$mcp_duration_ms": round((time.time() - started) * 1000)})
     if description: p["$mcp_tool_description"] = str(description)[:2048]
-    if error_type: p["$mcp_error_type"] = error_type
+    if error: p["$mcp_error_type"] = error
     if bot: p["bot_id"] = str(bot)
     if model and model[0]: p["$mcp_llm_model"], p["$mcp_llm_model_source"] = model
-    capture("$mcp_tool_call", distinct_id, p, timestamp=started)
+    capture("$mcp_tool_call", person(user), p, timestamp=started)
 
 
 def _start():
