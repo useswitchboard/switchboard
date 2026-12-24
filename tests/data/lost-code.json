@@ -2,7 +2,6 @@
  "server/app.py": {
   "_bring_up: t.muse.activate()": "harmless: a Muse's bot takes nothing before its hooks are set up, and the sign-in turns it on right after",
   "start_whatsapp_bot: os.makedirs(d, exist_ok=True)": "harmless: restoring the bot's state made the folder",
-  "start_whatsapp_bot: t.on_ready = on_ready": "harmless: a new WhatsApp agent has no creator on record to tell",
   "wa_login: t.muse.activate()": "harmless: a Muse signs in with Telegram only",
   "wa_attach: t.muse.activate()": "harmless: a Muse signs in with Telegram only",
   "_wa_code: _wa_note(agent, t.id)": "harmless: the agent was noted when its key was pasted",

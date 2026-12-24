@@ -126,7 +126,7 @@ A bot deleted in Telegram is forgotten within about 10 minutes, and one whose ow
 
 ## Planned: the web server and the hosted side
 
-`app.py` holds two things: the web server every Switchboard needs, and the parts only the hosted service needs. They are to come apart. `app.py` keeps the web server, and the rest moves to `server/hosted/`. This is the list the split works from, read from `app.py` as it is now. Built so far: the three new reports and the two `llm_model` steps ([below](#saving-and-reports)), and the seven questions on a request: the web server's half (`WebHandler`) asks the object `accounts`, and the class `Accounts`, still in the same file, holds the hosted answers. The rest is a plan.
+`app.py` holds two things: the web server every Switchboard needs, and the parts only the hosted service needs. They are to come apart. `app.py` keeps the web server, and the rest moves to `server/hosted/`. This is the list the split works from, read from `app.py` as it is now. Built so far: the three new reports and the two `llm_model` steps ([below](#saving-and-reports)), and the nine questions: the web server's half (`WebHandler`, and what starts and stops a bot) asks the object `accounts`, and the class `Accounts`, still in the same file, holds the hosted answers. The rest is a plan.
 
 The same web server then has two starts:
 
@@ -137,7 +137,7 @@ The start hands the web server three things: **accounts** (who may call, and whi
 
 ### What the web server asks accounts
 
-Nine questions, each a method of `accounts`. The first seven are built; `tests/test_accounts.py` runs the web server with answers of its own to them, and `tests/test_border.py` checks that its half of `app.py` names nothing of the hosted half's. With what stays inside the hosted side, below, they cover all 53 members of `AUTH` that `app.py` uses. None of them needs a sign-in to be answered.
+Nine questions, each a method of `accounts`. All are built: `tests/test_accounts.py` runs the web server with answers of its own to them, and `tests/test_border.py` checks that its half of `app.py` names nothing of the hosted half's. With what stays inside the hosted side, below, they cover all 53 members of `AUTH` that `app.py` uses. None of them needs a sign-in to be answered.
 
 **On a request**
 
@@ -157,28 +157,27 @@ With question 1 comes one value: the connector's address, `/mcp` or `/mcp/<key>`
 
 | Question | Goes in | Comes back | Hosted answers with | One owner, one key |
 |---|---|---|---|---|
-| 8. `start_bots`: start your bots | The web server's "start this bot, with this token" | Nothing | The list of bots, each token from the manager bot, bots deleted in Telegram, `CLOUD_FORGET`: `_migrate`, `start`, `managed_token`, `get_bot_token`, `bot_deleted`, `_registry`, `_boot_bot`, `forget_gone` | Starts the one bot, with the token in its folder |
+| 8. `start_bots`: start your bots | Nothing. It calls the web server's `start_telegram_bot(bot, token)` and `start_whatsapp_bot` | Nothing | The list of bots, each token from the manager bot, bots deleted in Telegram, `CLOUD_FORGET`: `_migrate`, `start`, `managed_token`, `get_bot_token`, `bot_deleted`, `_registry`, `_boot_bot`, `forget_gone` | Starts the one bot, with the token in its folder |
 | 9. `fit_out`: give this bot what it needs from you | A new bot, before it starts | Nothing: it's set on the bot, as below | See below | See below |
 
 | What a bot is given | Hosted | One owner, one key |
 |---|---|---|
 | Who made it, so only they can claim it (`creator_fn`) | `AUTH.creator` | Whoever opened the claim link: until then the bot waits, and the first person who writes doesn't own it. **Awkward:** today "nobody known" means just that, so before the claim it has to mean "nobody yet" |
-| How its Telegram messages arrive (`TELEGRAM`) | `webhook` | `poll` when the server has no public address (`apps/telegram/poll.py`), else `webhook` |
-| Its agent | `AUTH.agent_of` | The one named at setup |
+| Its agent (`agent_fn`) | `AUTH.agent_of` | The one named at setup |
 | What to do once it's ready (`on_ready`) | `AUTH.step`, and `AUTH.tell` when the bot couldn't tell its owner itself | Nothing: the bot tells its owner itself |
-| Extra tools (`extra_tools`), and the line about them in the connector's instructions | `bots`, `add_bot` | The same two tools, answered for one bot (question 3). What they say of themselves is in `connector/bot_tools.py`, and the hosted side keeps how it answers them |
-| The `bot` argument (`extra_args`) | Yes | Yes: results, guides and ChatGPT's events tell the agent to pass it |
 | WhatsApp: codes, `/unlink`, the owner's first message | `check_code`, `approve_code`, `ident`, `linked`, `unlink`, `wa_owner_known`, `step` | None: the bot already works without them |
+
+Two things need no question. Every bot gets the `bots` and `add_bot` tools (`extra_tools`) and the `bot` argument (`extra_args`) from the web server, on both kinds of server. And one setting, `TELEGRAM`, says how its Telegram messages arrive: `webhook`, or `poll` on a server with no public address (`apps/telegram/poll.py`).
 
 The other nine members are only used inside the hosted side: `forget_bot`, `set_creator`, `resume_login`, `resume_add`, `add_waiting`, `owner_tell`, `bot_label`, `mtoken`, `_tg`.
 
-The hosted side also tells the web server things: start this bot, stop it and delete its folder, and stop starting bots (after a handover). It reads which bots run (`BOTS`).
+The hosted side also tells the web server things: start this bot, stop it (`stop_bot`), and stop starting bots (after a handover). It reads which bots run (`BOTS`).
 
 ### What goes where in `app.py`
 
-- **Web server**: `log`, the state folders and `_bot_dir`, `BOTS` and its locks, `_bring_up_again`, `_passing`, `_bell_bot`, `_events_loop`, `Server`, most of `WebHandler`, `agent_of`, `chatgpt_kind`, `chatgpt_session`, `_any_bot`, `wrong_arguments`, `_result_kind`, `server_info`.
-- **Hosted**: the bot list (`_registry` and what writes it), `forget_gone`, everything named `_wa_…` and `wa_…`, the pages (`add_page`, `whatsapp_page`), new and changed bots (`on_new_bot`, `onboard`, `bot_changed`, `on_connected`, `on_ready`, `Manage`), `take_over`, `hand_over`, `_each`, `_boot_bot`, `_boot_bot_again`, the `_plugin_…` functions, what `MUSE_PLAIN` is, `H` (a `WebHandler` with the two `llm_model` steps), `Accounts`, `Account`, `Picker`, `SESSIONS`, `WebHandler.list_only`.
-- **Both, to be cut**: `forget_bot` (stopping the bot and deleting its folder stays), `start_telegram_bot`, `_bring_up`, `_start_again`, `start_whatsapp_bot`, `boot`, `main`, `EVENTS` (how it saves), `STATIC` and `ICON`, `INSTRUCTIONS`, `muse_provider`.
+- **Web server**: `log`, the state folders and `_bot_dir`, `BOTS` and its locks, `stop_bot`, `_bring_up`, `_bring_up_again`, `_passing`, `_bell_bot`, `_events_loop`, `Server`, most of `WebHandler`, `agent_of`, `chatgpt_kind`, `chatgpt_session`, `_any_bot`, `wrong_arguments`, `_result_kind`, `server_info`.
+- **Hosted**: the bot list (`_registry` and what writes it), `start_bot`, `forget_bot`, `forget_gone`, everything named `_wa_…` and `wa_…`, the pages (`add_page`, `whatsapp_page`), new and changed bots (`on_new_bot`, `onboard`, `bot_changed`, `on_connected`, `on_ready`, `Manage`), `take_over`, `hand_over`, `_each`, `_boot_bot`, `_boot_bot_again`, the `_plugin_…` functions, what `MUSE_PLAIN` is, `H` (a `WebHandler` with the two `llm_model` steps), `Accounts`, `Account`, `Picker`, `SESSIONS`, `WebHandler.list_only`.
+- **Both, to be cut**: `start_telegram_bot` and `start_whatsapp_bot` (how they save), `_start_again` (it stops after a handover), `boot`, `main`, `EVENTS` (how it saves), `STATIC` and `ICON`, `INSTRUCTIONS`, `muse_provider`.
 
 ### Saving and reports
 
