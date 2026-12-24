@@ -70,17 +70,34 @@ python3 tests/outside.py --update
 
 The long guides inside the tools' descriptions have a record of their own, `tests/data/guides/`. After a change to one, update that first: `python3 -I tests/test_guide_layers.py --update` (`duet.txt` and `waker.txt` are edited by hand).
 
+### What monitoring sends changed
+
+`tests/test_monitoring.py` walks one person through a sign-in, a new bot, a message and its answer, tool calls (one fails) and removing the bot, on Telegram and on WhatsApp, with a fake PostHog. `tests/data/monitoring.json` records every event, its fields and whose event it is. If you meant the change, rewrite the record and commit it:
+
+```sh
+python3 tests/test_monitoring.py --update
+```
+
+It also fails when an event holds a name, anything anyone wrote, a token or a secret. Then fix the change: `--update` refuses to write that.
+
+### The border between the core and the hosted parts moved
+
+The core is messaging, the agents and the connector. The hosted parts are the sign-in (`server/account/`), analytics (`server/analytics.py`), saving to the database (`server/storage/persist.py`), and whatever names PostHog, Neon or Render. `tests/data/border.json` lists each place where the core uses a hosted part, and `tests/test_border.py` compares it with the code. `server/app.py` holds both sides, so it's listed by function.
+
+- **A new place**: don't add it to the list. Let `server/app.py` hand the core what it needs, as a function or a value. If you only moved or renamed code, change its entry.
+- **A place that's gone**: take its entry off the list, by hand. The list only gets shorter.
+
 ### Updates and rollbacks
 
 `tests/test_saved_state.py` starts the server on state that an older version saved (`tests/data/made-up-saved-state.json`: made-up people, bots and sign-ins), and checks that everyone goes on as before and that the older version could still read what's saved now. When it fails, change the code so that it still reads the old state, and still writes what the old version needs.
 
-Before a deploy, do the update and the rollback for real, with the code of the commit that is live (it needs that commit in your clone, `1b54493` or later, and takes about 15 seconds):
+Before a deploy, do the update and the rollback for real, with the code of the commit that is live (it needs that commit in your clone, `1b54493` or later, and takes about a minute):
 
 ```sh
 python3 tests/test_saved_state.py --with <the live commit>
 ```
 
-After a deploy, `--make <the live commit>` writes the made-up state again with that version. Do it only when nobody would roll back to an older one.
+After a deploy, `--make <the live commit>` writes the made-up state again with that version. Do it only when nobody would roll back to an older one. To add someone new and leave everyone in the file as they are, give them a function like `make_more_people`, let `add` run that one, and run `--add` with the commit that the file names.
 
 ## Licence
 

@@ -28,7 +28,7 @@ import signin
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECRET = "made-up-key-secret-for-tests-only"   # CLOUD_KEY_SECRET: seals the made-up saved state
-CODEX = "openai-mcp/1.0.0 (Codex)"   # the MCP client of a ChatGPT Work chat
+CODEX, DOTS = "openai-mcp/1.0.0 (Codex)", "openai-mcp/1.0.0"   # the MCP client of a ChatGPT Work chat, and Dots'
 
 CHILD = r'''
 import itertools, os, runpy, secrets, socket, socketserver, sys, threading, time, urllib.request
@@ -41,10 +41,11 @@ if made_up:   # state to commit: its tokens and ids say what they are, numbered 
 if at:
     real, ahead = time.time, at - time.time()
     time.time = lambda: real() + ahead
+def say(*a): os.write(1, ("\n" + " ".join(map(str, a)) + "\n").encode())   # a line of its own, whatever other threads print meanwhile
 lookup, opened, listen = socket.getaddrinfo, urllib.request.OpenerDirector.open, socketserver.TCPServer.server_activate
 def local(host, *a, **k):
     if host not in ("127.0.0.1", "localhost", "0.0.0.0", None):
-        print("OUTSIDE", host, flush=True); raise socket.gaierror(f"{host}: a test server reaches nothing outside")
+        say("OUTSIDE", host); raise socket.gaierror(f"{host}: a test server reaches nothing outside")
     return lookup(host, *a, **k)
 def reroute(self, req, *a, **k):
     if isinstance(req, str): req = urllib.request.Request(req)
@@ -52,7 +53,7 @@ def reroute(self, req, *a, **k):
         req.add_unredirected_header("X-Test-Host", req.host)
         req.full_url = net + req.selector
     return opened(self, req, *a, **k)
-def up(self): listen(self); print("LISTENING", self.server_address[1], flush=True)
+def up(self): listen(self); say("LISTENING", self.server_address[1])
 socket.getaddrinfo, urllib.request.OpenerDirector.open, socketserver.TCPServer.server_activate = local, reroute, up
 app = os.path.join(root, "server", "app.py")
 sys.argv, sys.path[0] = [app, "0"], os.path.dirname(app)
@@ -134,7 +135,7 @@ class World:
     """Everything around the server, and the people and apps that use it."""
     def __init__(self):
         self.tg, self.wa = FakeTG(), FakeWhatsApp(hold=0.3, rate_limits=False)
-        self.rows, self.posts, self.up, self.servers, self.n = {}, [], None, [], 0   # posts: what Grok Bot and ChatGPT were sent
+        self.rows, self.posts, self.up, self.servers, self.n = {}, [], None, [], 0   # posts: what Grok Bot, ChatGPT and PostHog were sent
         self.net = _Net(("127.0.0.1", 0), _NetH); self.net.world = self
         threading.Thread(target=self.net.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
@@ -212,17 +213,18 @@ class World:
     def wrote(self, key): return [m["text"]["body"] for m in self.wa.sent(key) if m.get("type") == "text"]
 
     # ------------------------------------------------------------ the agent
-    def mcp(self, token, method, **params):
-        """One MCP request -> its JSON-RPC message."""
+    def mcp(self, token, method, agent=CODEX, **params):
+        """One MCP request -> its JSON-RPC message. agent: the User-Agent."""
         code, _, body = http(self.up.base + "/mcp", {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
-                             {"Authorization": f"Bearer {token}", "User-Agent": CODEX})
+                             {"Authorization": f"Bearer {token}", "User-Agent": agent})
         text = body.decode()
         if code != 200: raise AssertionError(f"/mcp answered {code} to {method}: {text}")
         return json.loads(text if text.startswith("{") else [ln for ln in text.splitlines() if ln.startswith("data: ")][-1][6:])
 
     def call(self, me, tool, **args):
-        """A tool call's text."""
-        return self.mcp(me["access"], "tools/call", name=tool, arguments=args)["result"]["content"][0]["text"]
+        """A tool call's text. With several bots on the sign-in (me["several"]), it names the one it's for."""
+        if me.get("several") and tool not in ("bots", "add_bot"): args.setdefault("bot", me["bot"])
+        return self.mcp(me["access"], "tools/call", me.get("agent", CODEX), name=tool, arguments=args)["result"]["content"][0]["text"]
 
     def bots(self, me): return self.muse(me, "bots")["out"] if me["platform"] == "muse" else self.call(me, "bots")
 

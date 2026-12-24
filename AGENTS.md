@@ -41,7 +41,9 @@ After a change to what the AI reads (the guides, tool descriptions, tool results
 
 ## When a safety test fails
 
-Two kinds of tests fail on a change every user would feel, so it has to be meant:
+These tests fail on a change that people would feel or that must be meant ([CONTRIBUTING.md](CONTRIBUTING.md#when-a-safety-test-fails)):
 
 - **What the outside gets** (`test_outside.py`, and `test_outside_sign_in.py` for the sign-in): each agent's tools and instructions, the setup pages, and how every address answers, compared with the record in `tests/data/outside/`. If the change is meant, rewrite the record with `python3 tests/outside.py --update` and commit it with the change.
+- **What monitoring sends** (`test_monitoring.py`): every event, its fields and whose it is, compared with `tests/data/monitoring.json`. If the change is meant: `python3 tests/test_monitoring.py --update`. No event may hold anything anyone wrote, a name or a token.
+- **The border** (`test_border.py`): the places where the core (messaging, agents, connector) uses the hosted parts (sign-in, analytics, database), listed in `tests/data/border.json`. Don't add a new place: let `server/app.py` hand it in. Take a place that's gone off the list.
 - **Saved state** (`test_saved_state.py`): people set up with an older server go on with this one, and could go back. If it fails, fix the change: don't rewrite the made-up state to make it pass. Before a deploy, run the update and the rollback with the live server's own code: `python3 tests/test_saved_state.py --with <the live commit>`.

@@ -91,6 +91,8 @@ The tests never use a real token. They run against a fake Telegram HTTP server (
 - `test_cloud*.py` cover Switchboard Cloud, with each bot's relay inside it. They load the server into their own process (`inside.py`) and sign people in with `signin.py`.
 - `test_oauth.py` and the other files listed in `test_sign_in_apart.py` are the sign-in's own tests: only they use `server/account/` directly.
 - `test_outside*.py` and `test_saved_state.py` run the server as its own process and use it over HTTP only (`outside.py`): what agents and apps get from it is what `tests/data/outside/` records, and people set up with an older version go on with this one, and back ([CONTRIBUTING.md](../CONTRIBUTING.md#when-a-safety-test-fails)).
+- `test_monitoring.py` does the same with a fake PostHog: every event that's sent, from the sign-in to the bot's removal, is what `tests/data/monitoring.json` records, and none holds a message, a name or a token.
+- `test_border.py` reads the server's code: the core uses the hosted parts (`account/`, `analytics.py`, `storage/persist.py`) only in the places that `tests/data/border.json` lists, and that list only gets shorter.
 
 # Reference
 
