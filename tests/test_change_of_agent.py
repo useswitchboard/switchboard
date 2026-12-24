@@ -1,6 +1,6 @@
 """A bot whose agent goes, or is picked again: what the start asks of the bot (Bot.reconnect, Bot.disconnect) and what the people
 who write to it see meanwhile. On the hosted server a sign-in or /mybots starts it: hosted/test_cloud_reconnect.py, test_cloud_mybots.py."""
-import time, unittest
+import json, time, unittest
 
 import setups
 from inside import Routine, wait_for
@@ -45,6 +45,10 @@ class TestSessions(setups.OwnBot, unittest.TestCase):
         t.reconnect(); self.assertNotIn("back_pending", t.R.router.config_()); self.assertEqual(t.R.router.config_()["down_alerted"], "session_A")
         t.reconnected(); t.last_poll = time.time(); t._watchdog_tick(); self.assertEqual(len(self.bot_says()), n)
 
+    def test_a_muse_takes_a_bot_that_runs(self):
+        """What comes next is kept for its hooks, without a restart."""
+        t = self.set_up(); t.muse.activate(); self.dm(OWNER, "for the Muse"); self.assertEqual(len(t.muse.S.pending(t.muse.S.LANE)), 1)
+
     def test_disconnected(self):
         """Its session's open call ends, and nobody runs the bot. Its owner stays."""
         t = self.set_up(); self.next(1); self.assertIn("listening", t.status())
@@ -79,10 +83,19 @@ class TestGrokBot(setups.OwnBot, unittest.TestCase):
         t.reconnect(); self.assertIn('"state": "free"', self.call("bots")); self.assertEqual(ready(), 1)
         self.set_routine(); self.assertIn('"state": "live"', self.call("bots")); self.assertEqual(ready(), 2)   # and it says so again
 
-    def test_a_grok_build_chat_takes_it_over(self):
-        """They share a connector. The bot takes the new agent's name, also under a start that does nothing about it."""
-        for _ in range(2): out = self.call("listen", chat_id="bc-1", take_over=True)   # the first says what to tell the person
-        self.assertTrue(out.startswith("LISTENING"), out[:200]); self.assertEqual(self.app.BOTS[BOT].agent, "Grok Build")
+    def test_a_grok_build_chat_takes_it_over_and_gives_it_back(self):
+        """They share a connector. The bot takes the new agent's name, also under a start that does nothing about it, and its
+        messages go to the new one only."""
+        t = self.app.BOTS[BOT]; name = lambda: self.tg.by(BOT, "setMyName")[-1]["name"]
+        def listen():
+            for _ in range(2): out = self.call("listen", chat_id="bc-1", take_over=True)   # the first says what to tell the person
+            self.assertTrue(out.startswith("LISTENING"), out[:200]); self.assertEqual((t.agent, name()), ("Grok Build", "Grok Build"))
+        with t.grok._edit() as g: g["held_from"] = 1   # messages waited for an old routine: the chat gets them now, not the next routine
+        listen(); self.assertNotIn("held_from", t.grok._load()); self.dm(OWNER, "for the chat"); self.assertIn("for the chat", self.call("messages")); self.assertEqual(self.hook.posts, [])
+        self.assertFalse(t.grok.active()); self.assertIsNone(t.grok.P.WEBHOOK); self.assertNotIn("webhook", t.R.router.config_())
+        self.call("identity", name="Nova"); self.assertEqual((t.agent, name()), ("Grok Bot", "Nova"))   # Grok Bot sets it up again, its name first
+        listen(); self.set_routine(); self.assertEqual((t.agent, name()), ("Grok Bot", "GrokBot")); self.assertTrue(self.call("messages").startswith("STOP"))
+        self.dm(OWNER, "for the routine"); wait_for(lambda: self.hook.posts, "the routine's wake"); self.assertIn("for the routine", json.loads(self.hook.posts[-1][1])["answer"])
 
 
 if __name__ == "__main__":

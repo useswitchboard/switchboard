@@ -3,6 +3,7 @@
   "_bring_up: t.muse.activate()": "harmless: a Muse's bot takes nothing before its hooks are set up, and the sign-in turns it on right after",
   "start_whatsapp_bot: os.makedirs(d, exist_ok=True)": "harmless: restoring the bot's state made the folder",
   "Server.process_request: self.shutdown_request(request)": "harmless: Python closes a socket that nothing holds",
+  "WebHandler._bell: self.close_connection = True": "harmless: the Connection header does it",
   "WebHandler._body: self.close_connection = True #4": "harmless: the client closed its side already",
   "WebHandler.call: args.pop(\"name\", None)": "harmless: only Dots' setup reads a name",
   "WebHandler.muse_call: t.agent_seen = time.time()": "harmless: nothing reads it",
