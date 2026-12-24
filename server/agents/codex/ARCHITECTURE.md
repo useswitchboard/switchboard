@@ -20,7 +20,7 @@ flowchart TB
     thread -- "send · progress · skip" --> tools
 ```
 
-**Which agent.** A Codex thread signs in through ChatGPT's connector (OAuth callback `https://chatgpt.com/connector/oauth/<id>`), so its token is marked `chatgpt` (`_platform_of` in `server/account/oauth.py`). Its MCP client (User-Agent `openai-mcp/1.0.0 (Codex)`, an `exec-` call id in `_meta`; seen 2026-12-16) doesn't say it's a Codex thread, so the thread says so itself: it passes `app: "codex"` to `router_setup` (the setup guide tells it to, when it's in ChatGPT's Codex section with a `/workspace` shell). The server stores that as `chatgpt_app` "codex", and the bot is named Codex, with the Codex mark on white (`server/static/codex-avatar.png`).
+**Which agent.** A Codex thread signs in through ChatGPT's connector (OAuth callback `https://chatgpt.com/connector/oauth/<id>`), so its token is marked `chatgpt` (`_platform_of` in `server/hosted/account/oauth.py`). Its MCP client (User-Agent `openai-mcp/1.0.0 (Codex)`, an `exec-` call id in `_meta`; seen 2026-12-16) doesn't say it's a Codex thread, so the thread says so itself: it passes `app: "codex"` to `router_setup` (the setup guide tells it to, when it's in ChatGPT's Codex section with a `/workspace` shell). The server stores that as `chatgpt_app` "codex", and the bot is named Codex, with the Codex mark on white (`server/static/codex-avatar.png`).
 
 **Sessions.** ChatGPT opens a new MCP session for every tool call, so the server can't tell its chats apart by session: the thread passes an id as `session_id` to `router_setup`, stored as `chatgpt:<id>` (`chatgpt_session` in `server/app.py`).
 

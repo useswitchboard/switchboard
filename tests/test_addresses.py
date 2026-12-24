@@ -82,7 +82,7 @@ class TestAddressesWithEverythingOn(Addresses, unittest.TestCase):
     def setUp(self):
         super().setUp(); self.asked = []
         def answers(method, path, query, headers, body): self.asked.append(f"{method} {path}"); return 299, {"Content-Type": "text/plain"}, b"the plugin's"
-        on = mock.patch.object(sys.modules["server.plugins"], "http", answers); on.start(); self.addCleanup(on.stop)
+        on = mock.patch.object(sys.modules["server.hosted.plugins"], "http", answers); on.start(); self.addCleanup(on.stop)
 
     def test_a_plugin_comes_last_and_the_handover_first(self):
         path, headers = signin.manager_hook(self.tg); manager = f"POST {path}"

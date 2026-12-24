@@ -1,9 +1,9 @@
-"""The sign-in's own pieces, with no server around them (server/account/oauth.py and bots.py): the person's first bot and
+"""The sign-in's own pieces, with no server around them (server/hosted/account/oauth.py and bots.py): the person's first bot and
 the ones after it, which agent and messaging app each record is for, and the page that asks which AI it is."""
 import json, os, sys, tempfile, time, unittest, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from server.account import bots, oauth   # noqa: E402
+from server.hosted.account import bots, oauth   # noqa: E402
 
 
 class TestBotCreated(unittest.TestCase):

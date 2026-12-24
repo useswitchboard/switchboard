@@ -1,6 +1,6 @@
 """Switchboard Cloud, offline: one connector runs several bots, one per agent session. A sign-in's grant holds a set of
 bots; add_bot adds one without signing in again (a new bot from a t.me/newbot link, or one of the person's own once
-they confirm it in Telegram); each call names its bot, or the cloud picks it (server/account/bots.py)."""
+they confirm it in Telegram); each call names its bot, or the cloud picks it (server/hosted/account/bots.py)."""
 import json, os, sys, tempfile, threading, unittest
 from http.server import ThreadingHTTPServer
 from unittest import mock
@@ -220,7 +220,7 @@ class TestBots(unittest.TestCase):
     def test_a_muse_hears_why_it_gets_no_new_bot(self):
         muse = {"Authorization": "Bearer " + signin.sign_in(self.base, self.tg, U, "5001", "muse")["access"]}
         T._until(lambda: "5001" in self.app.BOTS); logs = []
-        with mock.patch.object(sys.modules["server.account.oauth"], "MAX_LOGINS", 0), \
+        with mock.patch.object(sys.modules["server.hosted.account.oauth"], "MAX_LOGINS", 0), \
                 mock.patch.object(self.app.BOTS["5001"], "log", lambda *a: logs.append(" ".join(map(str, a)))):
             code, _, out = T.http(self.base + "/muse/new-bot", {}, headers=muse)
         self.assertEqual((code, json.loads(out)), (200, {"error": "too many bots are being added right now: try again in a few minutes"}))

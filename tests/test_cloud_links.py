@@ -1,5 +1,5 @@
 """Switchboard Cloud, offline: one sign-in with bots in any app (/add), and linked accounts: one person, several Telegram
-accounts and WhatsApp numbers, one connector sign-in (server/account/oauth.py, "linked accounts"). An account that isn't
+accounts and WhatsApp numbers, one connector sign-in (server/hosted/account/oauth.py, "linked accounts"). An account that isn't
 linked asks: the sign-in's Telegram accounts get Approve and Decline, and Approve links it. After that it adds bots
 without asking, and the choose-a-bot menu goes to every Telegram account of theirs. A sign-in with no Telegram account
 links by an /add code."""

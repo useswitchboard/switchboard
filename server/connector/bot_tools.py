@@ -1,6 +1,6 @@
 """The tools about the bots themselves, `bots` and `add_bot`, the `bot` argument every other tool takes, and which bot a call is
 for. A server with several bots per person and one with a single bot list them the same; what they answer is the server's own
-(for the hosted one, server/account/bots.py). What each result means is in the guide of `bots` (guides.py BOTS_PARTS).
+(for the hosted one, server/hosted/account/bots.py). What each result means is in the guide of `bots` (guides.py BOTS_PARTS).
 """
 import json
 

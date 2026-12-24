@@ -2,37 +2,25 @@
  "server/app.py": {
   "_bring_up: t.muse.activate()": "harmless: a Muse's bot takes nothing before its hooks are set up, and the sign-in turns it on right after",
   "start_whatsapp_bot: os.makedirs(d, exist_ok=True)": "harmless: restoring the bot's state made the folder",
-  "start_whatsapp_bot: t.on_ready = on_ready": "harmless: a new WhatsApp agent has no creator on record to tell",
-  "wa_login: t.muse.activate()": "harmless: a Muse signs in with Telegram only",
-  "wa_attach: t.muse.activate()": "harmless: a Muse signs in with Telegram only",
-  "_wa_code: _wa_note(agent, t.id)": "harmless: the agent was noted when its key was pasted",
-  "_wa_code: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
-  "onboard: t.muse.activate()": "harmless: starting the bot turned it on already",
-  "bot_changed: persist.save_now(f\"bot:{bot_id}\")": "harmless: the token isn't part of what's saved for a bot",
-  "take_over: r.read()": "harmless: the answer says nothing more, and it's closed either way",
   "Server.process_request: self.shutdown_request(request)": "harmless: Python closes a socket that nothing holds",
   "WebHandler._body: self.close_connection = True #4": "harmless: the client closed its side already",
-  "Accounts._post: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
   "WebHandler.call: args.pop(\"name\", None)": "harmless: only Dots' setup reads a name",
-  "Accounts.which_bot: SESSIONS.clear()": "not worth it: it takes 20,000 sessions in one run of the server, and only forgets a hint",
   "WebHandler.muse_call: t.agent_seen = time.time()": "harmless: nothing reads it",
   "WebHandler.tool_call: self.close_connection = True": "harmless: the Connection header does it",
   "WebHandler.tool_call.ping: self.wfile.flush()": "harmless: what's written isn't held back",
   "WebHandler.tool_call: self.wfile.flush()": "harmless: what's written isn't held back",
-  "Account.call_tool: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
-  "Picker.call_tool: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
-  "main: os.makedirs(CLOUD_DIR, exist_ok=True)": "harmless: restoring the saved state makes the folder"
+  "run: os.makedirs(CLOUD_DIR, exist_ok=True)": "harmless: restoring the saved state makes the folder"
  },
- "server/account/bots.py": {},
- "server/account/demo.py": {
+ "server/hosted/account/bots.py": {},
+ "server/hosted/account/demo.py": {
   "Demo.check_tools: upstream.close()": "harmless: it closes once nothing uses it",
   "Demo.proxy: h.close_connection = True": "harmless: the Connection header does it",
   "Demo.proxy: h.wfile.flush()": "harmless: what's written isn't held back",
   "Demo.proxy: upstream.close()": "harmless: it closes once nothing uses it"
  },
- "server/account/oauth.py": {
-  "OAuth.__init__: self.owner_tell = None": "harmless: app.py sets it right after",
-  "OAuth.__init__: self.bot_label = None": "harmless: app.py sets it right after",
+ "server/hosted/account/oauth.py": {
+  "OAuth.__init__: self.owner_tell = None": "harmless: hosted/start.py sets it right after",
+  "OAuth.__init__: self.bot_label = None": "harmless: hosted/start.py sets it right after",
   "OAuth._migrate: t.pop(\"bot\", None)": "harmless: nothing reads the old field any more",
   "OAuth.start_add: self.adds.pop(rid, None)": "harmless: nobody was sent a button for it, and it expires",
   "OAuth._linked: self.owner_tell(grant_id, note)": "harmless: a second try at the same message, to the same account",
@@ -58,7 +46,7 @@
   "OAuth._prune: self.used = {k: v for k, v in self.used.items() if v[\"exp\"] > now}": "not worth it: only frees memory: whoever reads these checks their time",
   "OAuth._prune: self.pages = {k: v for k, v in self.pages.items() if v[\"exp\"] > now}": "not worth it: only frees memory: whoever reads these checks their time"
  },
- "server/analytics.py": {},
+ "server/hosted/analytics.py": {},
  "server/bot.py": {
   "Bot.__init__: os.makedirs(state_dir, exist_ok=True)": "harmless: restoring the bot's state made the folder",
   "Bot.__init__: self.agent = None": "harmless: set as the bot starts",
@@ -77,13 +65,26 @@
  "server/connector/mcp_events.py": {
   "Events.__init__: self.load()": "harmless: app.py loads them at boot, once the saved state is there"
  },
- "server/plugins.py": {
+ "server/hosted/start.py": {
+  "wa_login: t.muse.activate()": "harmless: a Muse signs in with Telegram only",
+  "wa_attach: t.muse.activate()": "harmless: a Muse signs in with Telegram only",
+  "_wa_code: _wa_note(agent, t.id)": "harmless: the agent was noted when its key was pasted",
+  "_wa_code: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
+  "onboard: t.muse.activate()": "harmless: starting the bot turned it on already",
+  "bot_changed: persist.save_now(f\"bot:{bot_id}\")": "harmless: the token isn't part of what's saved for a bot",
+  "take_over: r.read()": "harmless: the answer says nothing more, and it's closed either way",
+  "Accounts._post: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
+  "Accounts.which_bot: SESSIONS.clear()": "not worth it: it takes 20,000 sessions in one run of the server, and only forgets a hint",
+  "Account.call_tool: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
+  "Picker.call_tool: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after"
+ },
+ "server/hosted/plugins.py": {
   "load: _inbound.clear()": "harmless: the server loads its plugins once",
   "load: _outbound.clear()": "harmless: the server loads its plugins once",
   "load: _event.clear()": "harmless: the server loads its plugins once",
   "load: _routes.clear()": "harmless: the server loads its plugins once"
  },
- "server/storage/persist.py": {
+ "server/hosted/persist.py": {
   "_ensure_table: _table[0] = True": "harmless: only saves asking for the table again"
  }
 }

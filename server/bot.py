@@ -165,6 +165,7 @@ class Bot:
         self.public = ""           # this server's public URL (start)
         self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
+        self.agent_fn = lambda: None   # the app sets it: the agent that was connected to this bot, asked when it starts
         self.extra_tools = lambda platform, agent, app: []   # the app sets it: tools listed after the bot's own (tools())
         self.extra_args = {}       # the app sets it: arguments each of the bot's own tools also takes, {name: its schema}
         self.R.events.OBSERVER = self._observe   # what happened to each message, never what it said

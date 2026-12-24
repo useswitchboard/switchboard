@@ -1,6 +1,6 @@
 """Which bots a connector runs, and adding one without signing in again.
 
-One Telegram bot answers to one agent session. A sign-in's grant (server/account/oauth.py) holds a set of bots, so one
+One Telegram bot answers to one agent session. A sign-in's grant (server/hosted/account/oauth.py) holds a set of bots, so one
 connector per account runs several: each Claude Code session runs one of them (Claude Duet runs one for now). This module is
 the account-level side of the connector, the part that needs no bot. What the two tools say of themselves, and which bot a
 call is for, is in server/connector/bot_tools.py; how they are answered for an account is here:
@@ -20,7 +20,7 @@ import json, time
 from server.connector.bot_tools import find
 from server.connector.router import session_where
 
-AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/account/oauth.py AGENTS); no default
+AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/hosted/account/oauth.py AGENTS); no default
 
 
 def agent_of_grant(grant):
@@ -37,8 +37,8 @@ def _name(t, bid):
 
 
 def app_of_bot(bid):
-    """The messaging app a bot is in, by how each app names its bots (server/account/oauth.py bot_app), or None."""
-    from server.account.oauth import bot_app
+    """The messaging app a bot is in, by how each app names its bots (server/hosted/account/oauth.py bot_app), or None."""
+    from server.hosted.account.oauth import bot_app
     return bot_app(bid)
 
 

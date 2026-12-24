@@ -29,7 +29,7 @@ The relay speaks to Telegram by default, or to WhatsApp agents ([docs/messaging-
 
 Every platform plugs into the same relay, so a new agent needs a small adapter in the cloud. Look at `server/agents/grokbot/__init__.py` and `server/agents/muse/__init__.py`: each is a class the tenant creates per bot (`server/bot.py`).
 
-1. **Sign-in.** The agent signs in to the cloud with OAuth, and its token is marked with its platform (`AGENTS` in `server/account/oauth.py`). The token's platform picks the tools and instructions the agent sees (`server/app.py`).
+1. **Sign-in.** The agent signs in to the cloud with OAuth, and its token is marked with its platform (`AGENTS` in `server/hosted/account/oauth.py`). The token's platform picks the tools and instructions the agent sees (`server/app.py`).
 2. **Receive events.** Pick how events reach your agent:
    - **The agent can hold a connector call open** (like Claude and ChatGPT): it uses the `next_events` long poll. Keep the decisions in code, like `server/connector/router.py`, so the agent only makes the calls it's given.
    - **The agent is woken from outside** (like GrokBot): set the bot's event sink with `R.events.set_emit(fn)` and POST each event to the agent.

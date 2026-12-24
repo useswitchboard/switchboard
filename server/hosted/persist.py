@@ -14,7 +14,7 @@ file's path must stay inside its dir.
 Changes that must survive a restart (a chat's route, a webhook routine's URL) call save_now() instead of waiting.
 A deploy starts the new server, moves traffic to it, and only then sends SIGTERM to the old one, so the old server's
 SIGTERM save comes after the new one restored. The new server therefore asks the old one to hand over first
-(server/app.py, /_handover): hand_over() saves everything now and stops saving, so a late SIGTERM save can't
+(server/hosted/start.py, /_handover): hand_over() saves everything now and stops saving, so a late SIGTERM save can't
 overwrite what the new server has written since.
 
     DATABASE_URL=postgresql://user:pass@host/db?sslmode=require
@@ -174,7 +174,7 @@ def start():
     def on_term(*_):
         save_all(force=True)
         try:
-            from server import analytics
+            from server.hosted import analytics
             analytics.flush()
         except Exception: pass
         os._exit(0)   # after a handover save() is a no-op: the new server's state wins

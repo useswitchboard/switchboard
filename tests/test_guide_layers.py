@@ -334,7 +334,7 @@ class TestNoDefaults(unittest.TestCase):
         self.assertEqual((TelegramBot.APP, WhatsAppBot.APP), ("telegram", "whatsapp"))
 
     def test_analytics_names_each_app(self):
-        from server import analytics
+        from server.hosted import analytics
         self.assertEqual(analytics.person("42"), "tg:42"); self.assertEqual(analytics.person("user:7"), "wa:user:7")
 
     def test_the_relay_names_its_app_and_agent(self):

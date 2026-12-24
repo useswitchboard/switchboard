@@ -33,7 +33,7 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         try: urllib.request.urlopen(urllib.request.Request(f"{self.base}/tg/wa777/x", b"{}", {"Content-Type": "application/json"}))
         except urllib.error.HTTPError as e: self.assertEqual(e.code, 404)
         else: self.fail("/tg/ answered for a WhatsApp agent")
-        from server.storage import persist
+        from server.hosted import persist
         self.assertEqual(persist._stores["bot:wa777"]["dir"], t.dir)   # saved to the database, so a restart keeps it
         self.assertTrue(self.said(key, "/setup.md"))
         self.assertEqual(t.owner(), wa.keys[key].user)

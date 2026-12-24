@@ -1,4 +1,4 @@
-"""Switchboard Cloud, offline: product analytics (server/analytics.py). With a PostHog token set, onboarding steps,
+"""Switchboard Cloud, offline: product analytics (server/hosted/analytics.py). With a PostHog token set, onboarding steps,
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import inside as T   # noqa: E402
 import setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402
-from server import analytics   # noqa: E402
+from server.hosted import analytics   # noqa: E402
 
 SECRET = "my bank PIN is 4321"
 GROUP = -100777
@@ -415,6 +415,7 @@ class TestAnalyticsOnWhatsApp(setups.WhatsApp, unittest.TestCase):
         tok = signin.trade(self.base, lg, code)[1]["access_token"]
         self.assertEqual(signin.grant_of(self.app, tok)["user"], "wa777", "the sign-in itself is kept as it was")
         wait = lambda name, n=1: T._until(lambda: len(self.events(name)) >= n)
+        T._until(lambda: "wa777" in self.app.BOTS and self.app.BOTS["wa777"].owner())   # the sign-in is done a moment before its bot runs and has read "hi"
         self.tool(tok, "router_setup", session_id="session_A"); wait("$mcp_tool_call")
         steps = lambda: [e["properties"]["step"] for e in self.events("sb_onboard_step")]
         for text in ("one", "two"): self.wa.say(key, text)

@@ -9,7 +9,7 @@ bot's session don't change. What differs:
 * Notices (not set up yet, ready, router down) go in the agent chat itself: there's no manager bot.
 * A deleted agent can't be told apart from a revoked key: WhatsApp just rejects the key. A rejected key that isn't
   replaced on the onboarding page within FORGET_AFTER_S is dropped (drop_rejected), and a tenant left with no key is
-  forgotten with all its data (server/app.py, _gone_loop), as a Telegram bot is when its owner deletes it.
+  forgotten with all its data (server/hosted/start.py, _gone_loop), as a Telegram bot is when its owner deletes it.
 * No bot name, picture, commands or privacy mode to set: WhatsApp has no API for them.
 Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new key replaces an old one).
 """

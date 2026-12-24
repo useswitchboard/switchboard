@@ -44,7 +44,7 @@ class TestTelegramPolling(setups.OneBot, unittest.TestCase):
     def gets(self, t, *texts): wait_for(lambda: self.got(t) == list(texts), f"the agent to get {texts}")
 
     def restart(self):
-        self.app.BOTS.pop(BOT).stop(); return self.app.start_telegram_bot(BOT)
+        self.app.BOTS.pop(BOT).stop(); return self.app.start_bot(BOT)
 
     def asks(self): return [p for p in self.tg.by(BOT, "getUpdates") if p.get("timeout") == str(self.poll.HOLD_S)]
 

@@ -45,7 +45,7 @@ sequenceDiagram
 | What answers | a new routine run per message | the chat that listens |
 | Name and picture | the Bot's own | "Grok Build" and its mark |
 
-**Why its own address.** Both apps register the same OAuth callback (`www.cursor.com`), so the callback can't tell them apart. The address can: a sign-in for `<server>/grok-build` is Grok Build's (`OWN_URL` in `server/account/oauth.py`), as Muse's `/muse` is.
+**Why its own address.** Both apps register the same OAuth callback (`www.cursor.com`), so the callback can't tell them apart. The address can: a sign-in for `<server>/grok-build` is Grok Build's (`OWN_URL` in `server/hosted/account/oauth.py`), as Muse's `/muse` is.
 
 **On GrokBot's connector.** A connector GrokBot added is in Grok Build's list too, already signed in, and calls from the two apps look the same (`User-Agent: Cursor/1.0.0`, seen 2026-12-23). So Grok Build says who it is: it passes `agent: "grok-build"` to `prompt` and `add_bot`, and gets a new bot next to GrokBot's. A bot becomes Grok Build's, name and picture included, when its chat calls `listen` (`Grok.answers_for`).
 
@@ -186,7 +186,7 @@ What we tried on 2026-12-23, in Switchboard's order of preference:
 
 What matters is where the chat runs, not where it's opened: a cloud chat uses the connectors of the account, in the browser and in the desktop app. A chat on the computer doesn't see those, only the ones added on that computer. The install link below adds one there (`install_link`). When the account has a connector of the same name, the app closes the screen and saves nothing (2026-12-24), so ours is called Switchboard Local.
 
-**Signing in differs.** The app registers two return addresses, `https://www.cursor.com/agents/mcp/oauth/callback` and `http://localhost:8787/callback`. The website signs in with the first and the desktop app with the second, on the person's own computer. `register` keeps https addresses only, so `_returns_to` in `server/account/oauth.py` allows exactly that one, and only for an app that registered the first.
+**Signing in differs.** The app registers two return addresses, `https://www.cursor.com/agents/mcp/oauth/callback` and `http://localhost:8787/callback`. The website signs in with the first and the desktop app with the second, on the person's own computer. `register` keeps https addresses only, so `_returns_to` in `server/hosted/account/oauth.py` allows exactly that one, and only for an app that registered the first.
 
 A cloud chat can't add a connector or show a prefilled one. What we tried on 2026-12-23:
 
