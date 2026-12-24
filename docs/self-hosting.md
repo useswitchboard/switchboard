@@ -101,7 +101,7 @@ A bot on your own server answers only while that computer is on, awake and onlin
   python3 -m server
   ```
 
-It uses port 8765. For another one, name it both times:
+It uses port 8765. For another one, name it both times (setup's step 2 doesn't add the number for you):
 
 ```sh
 PORT=9000 python3 -m server setup
