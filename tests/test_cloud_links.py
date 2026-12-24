@@ -402,7 +402,7 @@ class LinkedWhatsApp(TestLinkedAccounts):
         self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("ADDED"))
 
         # one more of theirs, connected by itself: the agent sees it among their bots, not yet its own
-        self.connect_wa(wa.agent(797, user=owner, name="Jo"))
+        self.connect_wa(wa.agent(797, user=owner, name="Jo")); self.assertEqual(T.wait(h.app.BOTS["wa797"].owner), owner)
         self.assertIn('"bot": "wa797", "state": "free"', h.tool(tok, "bots"))
 
         # /unlink from the number undoes it, saved before it says so
@@ -427,7 +427,7 @@ class LinkedWhatsApp(TestLinkedAccounts):
         h, auth, user = self.h, self.h.app.AUTH, "user:555000796"
         tok = self.tg_sign_in(A, 5100); auth.link(auth.grant(f"Bearer {tok}")["id"], f"wa:{user}")
         rid, key = self.add(tok)["request"], h.wa.agent(796, user=user, name="Hal")
-        self.connect_wa(key, first="/unlink")   # its number is out again: answered, and linked anew
+        self.connect_wa(key, first="/unlink"); self.assertTrue(h.said(key, "Unlinked"))   # its number is out again, and linked anew:
         auth.link(auth.grant(f"Bearer {tok}")["id"], f"wa:{user}")
         db = T.FakeDB().attach(h.app)
         self.assertEqual(self.paste_for(key, rid), "connected")
