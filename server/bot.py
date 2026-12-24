@@ -1033,10 +1033,11 @@ class Bot:
 
     def _computer_tick(self, sid, r, down):
         """The watchdog for a chat on the owner's computer. That one sleeps every night, and may wake for seconds at a time:
-        the owner is told only when messages wait for it, at most once in COMPUTER_QUIET_S, and never that it's back."""
-        if not down or not self.batch_waits() or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S: return
+        the owner is told only when messages wait for it, once until the chat takes them (GrokBuild.t_messages), at most
+        once in COMPUTER_QUIET_S, and never that it's back."""
+        if not down or not self.batch_waits() or r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S: return
         self._clear_activity()
-        with self.R.state.editing(self.R.state.ROUTER) as w: w["computer_alerted"] = time.time()
+        with self.R.state.editing(self.R.state.ROUTER) as w: w["computer_alerted"] = time.time(); w["computer_told"] = True
         try: self._owner_alert("⚠️ Messages to this bot are waiting, and Grok Build isn't answering.\n\n"
                                "It runs on your computer, and answers while the computer is on and awake. If it is, open the Grok Build "
                                "chat that runs it. If it asks to run a step, choose Always Run. Otherwise send: continue")

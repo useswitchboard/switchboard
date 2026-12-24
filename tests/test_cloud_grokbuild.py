@@ -210,10 +210,15 @@ class TestCloudGrokBuild(unittest.TestCase):
         alerts = lambda: [m["text"] for m in self.tg.by("3001", "sendMessage") if "It runs on your computer" in m["text"] or "listening again" in m["text"]]
         def asleep(): self.t.last_poll = time.time() - 3600; self.t.watch = {"since": 0}; self.t._watchdog_tick()
         p.kill(); p.communicate()
+        def next_day():
+            with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r["computer_alerted"] = 0
         asleep(); self.assertEqual(alerts(), [])
         self.message("anyone?"); wait_for(self.t.batch_waits, "the message"); asleep(); self.assertEqual(len(alerts()), 1)
+        next_day(); asleep(); self.assertEqual(len(alerts()), 1)   # the same messages still wait: said once
+        with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r["computer_alerted"] = time.time()
         self.assertIn("anyone?", self.call("messages")[0]); self.t.last_poll = time.time(); self.t._watchdog_tick()
         self.message("again?"); wait_for(self.t.batch_waits, "the message"); asleep(); asleep(); self.assertEqual(len(alerts()), 1)
+        next_day(); asleep(); self.assertEqual(len(alerts()), 2)
         out, _ = self.listen(chat_id="bc-1")   # and it can move to the cloud
         self.assertIn("subscribe_timer", out); self.assertNotIn("full_network", out); self.assertNotIn("WAKE 5", out)
 

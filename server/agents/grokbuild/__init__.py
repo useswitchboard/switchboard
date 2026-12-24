@@ -137,6 +137,7 @@ class GrokBuild:
         out = self.t._next_events(ping, 2)
         if not bots.on_computer(self._session()): return out
         with self.t.R.state.editing(BUILD_FILE) as b: b["wake"] = self.wake = self.wake + 1
+        with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r.pop("computer_told", None)   # the next ones that wait are told again
         return f"NEXT WAKE {self.wake}\n{out}"
 
     def call(self, name, args, ping):
