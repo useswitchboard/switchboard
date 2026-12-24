@@ -7,7 +7,6 @@
 * Bots: each one created through the manager bot (Telegram's managed bots) becomes a tenant: the manager gets a
   managed_bot update, fetches the bot's token with getManagedBotToken (tokens are never stored), and the bot's
   relay starts (server/bot.py). After a restart every tenant comes back from its saved state.
-  A TELEGRAM_BOT_TOKEN, for one bot not created through the manager bot, is also loaded as a tenant.
 * POST /tg/<bot_id>/<secret>   that bot's Telegram webhook.
 * POST /tg-manager/<secret>    the manager bot's webhook: new bots, and "Log in with Telegram" (server/account/oauth.py).
 * POST /mcp                    MCP over streamable HTTP, OAuth Bearer token; the token names the bot, and whether it
@@ -59,14 +58,12 @@ def _bot_dir(bot_id):
 # list the tools Claude sees, and nothing else. No bot, no messages. Unset = off.
 LIST_TOKEN = os.environ.get("CLOUD_LIST_TOKEN", "").strip()
 PUBLIC = os.environ.get("CLOUD_PUBLIC_URL", "").strip().rstrip("/")
-LEGACY_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-LEGACY_ID = LEGACY_TOKEN.split(":")[0] if LEGACY_TOKEN else None
 NAME, VERSION = "switchboard", "0.2.0"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 BOTS = {}          # bot_id -> Bot
 # Deploy handover (see take_over): a key both servers derive from the same environment, and whether this server has
 # handed its state to a newer one (then it answers 503, so Telegram and clients retry against the new server).
-_HKEY = os.environ.get("MANAGER_BOT_TOKEN", "").strip() or LEGACY_TOKEN
+_HKEY = os.environ.get("MANAGER_BOT_TOKEN", "").strip()
 HANDOVER_KEY = hmac.new(_HKEY.encode(), b"switchboard-handover", hashlib.sha256).hexdigest() if _HKEY else ""
 HANDED_OVER = threading.Event()
 HANDOVER_TIMEOUT = int(os.environ.get("CLOUD_HANDOVER_TIMEOUT", "90"))   # how long a new server waits for the old one's save
@@ -223,7 +220,7 @@ def start_telegram_bot(bot_id, token=None):
     with _start_lock(bot_id):   # this bot's own lock: its token and snapshot fetches don't hold up other bots
         with _bots_lock:
             if bot_id in BOTS: return BOTS[bot_id]
-        token = token or (LEGACY_TOKEN if bot_id == LEGACY_ID else AUTH.get_bot_token(bot_id))
+        token = token or AUTH.get_bot_token(bot_id)
         if not token: log(f"[{bot_id}] no token (is it managed by our manager bot?); skipped"); return None
         try: d = _bot_dir(bot_id)
         except ValueError as e: log(e); return None
@@ -616,7 +613,7 @@ class Manage:
     def forget(bid): forget_bot(bid, "its owner deleted its data")
 
 
-AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, default_bot=LEGACY_ID, on_new_bot=on_new_bot,
+AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, on_new_bot=on_new_bot,
              on_connected=on_connected, whatsapp=keybox.enabled(), manage=Manage)
 AUTH.owner_tell, AUTH.bot_label = owner_tell, bot_label
 DEMO = None
@@ -743,7 +740,6 @@ def boot():
     EVENTS.load()   # ChatGPT's event subscriptions, from the snapshot just restored (a deploy's disk starts empty)
     ids = set(_registry())
     ids |= {k[4:] for k in persist.keys("bot:")}
-    if LEGACY_ID: ids.add(LEGACY_ID)
     for bid in sorted(ids): _register(bid)
     AUTH._migrate()   # sign-ins saved before grants
     AUTH.start()
@@ -765,7 +761,7 @@ def _boot_bot(bot_id):
     """One bot at boot, with one token call: True when its owner deleted it in Telegram (boot forgets it), else it's
     started (its webhook up; the rest of its setup runs on after, see TelegramBot.start)."""
     token = None
-    if not bot_id.startswith("wa") and bot_id != LEGACY_ID:
+    if not bot_id.startswith("wa"):
         try: token, deleted = AUTH.managed_token(bot_id)
         except Exception as e:
             if not _passing(e): raise
