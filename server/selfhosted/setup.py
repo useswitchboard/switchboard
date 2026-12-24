@@ -1,15 +1,21 @@
-"""python3 -m server setup: asks for the bot's token, the agent and the server's public address, writes config.json (folder.py),
-and says what to do next. Run again, Enter keeps an answer. The bot's owner and chats aren't in config.json: they stay.
+"""python3 -m server setup: asks for the messaging app, the bot's token (or the WhatsApp agent's key), the agent and the server's
+public address, writes config.json (folder.py), and says what to do next. Run again, Enter keeps an answer. The bot's owner and
+chats aren't in config.json: they stay.
 
     python3 -m server setup --new-key   a new key, and nothing else
 
 What it makes itself: the key, new again when the agent changes to another app's (the last one's connector must not get in), and
-the claim code, new again when the bot changes. It shows the key only in what the person needs it for, and never the token."""
-import getpass, json, re, secrets, sys, urllib.error, urllib.request
+the claim code, new again when the bot changes. It shows the key only in what the person needs it for, and never the token.
+
+On WhatsApp, the wait for the agent's first message is the hosted server's own (server/apps/whatsapp/onboard.py), without its
+page. The agent's key is kept sealed, with a secret that's new for each key."""
+import getpass, json, os, re, secrets, sys, time, urllib.error, urllib.request
 
 from server import config
 from server.agents.grokbuild import install_link
+from server.apps.whatsapp import onboard
 from server.selfhosted import folder
+from server.storage import keybox
 
 CLAUDE = """In https://claude.ai/settings/connectors, tap "Add custom connector":
      Name: Switchboard Chat
@@ -59,38 +65,53 @@ def main(argv, ask=input, secret=getpass.getpass, say=print):
     """ask and secret ask a question and return what was typed; secret doesn't show it. Raises folder.Unusable."""
     if argv == ["--new-key"]:
         own = dict(folder.read(), key=new_key()); folder.write(own)
-        say("The server has a new key. The old one works until you stop the server and start it again: python3 -m server\n")
+        say(f"The server has a new key. The old one works until you stop the server and start it again: {command()}\n")
         return say(f"Then give {folder.NAMES[own['agent']]} the new one, in place of the old:\n\n   {connect(own)}")
     if argv: raise folder.Unusable("usage: python3 -m server setup [--new-key]")
     had = folder.kept()
-    try: own, bot = answers(had, ask, secret, say)
+    try: own, claim = answers(had, ask, secret, say)
     except (EOFError, KeyboardInterrupt): raise folder.Unusable("\nStopped. Nothing was changed.") from None
-    folder.write(own)
+    folder.write(own); whatsapp = folder.app(own) == "whatsapp"
+    steps = [*([claim] if claim else []), f"""Start the server, and leave it running (if it runs already, stop it first):
+     {command()}""" + ("""
+   Your agent then answers you in WhatsApp. If it doesn't, say hi to it again: your first message makes it yours.""" if whatsapp else ""), connect(own)]
     say(f"""
 Saved in {folder.home()}, for you only.{" The server has a new key, so its last agent can't get in once you start it again." if had.get("key", own["key"]) != own["key"] else ""} Now:
+""")
+    for n, step in enumerate(steps, 1): say(f"{n}. {step}\n")
+    say(f"The bot tells you in {folder.APPS[folder.app(own)]} when it's ready. Write to it after that: what you send before doesn't reach your agent.")
 
-1. Open this link, and tap Start if Telegram shows it. It makes the bot yours, and it answers nobody before that{" (skip this if it's yours already)" if own["claim"] == had.get("claim") else ""}:
-     https://t.me/{bot}?start=claim_{own["claim"]}
 
-2. Start the server, and leave it running (if it runs already, stop it first):
-     python3 -m server
-
-3. {connect(own)}
-
-The bot tells you in Telegram when it's ready. Write to it after that: what you send before doesn't reach your agent.""")
+def command():
+    """What starts the server where this setup said it is: at $PORT, if that's set."""
+    return (f"PORT={os.environ['PORT']} " if os.environ.get("PORT") else "") + "python3 -m server"
 
 
 def answers(had, ask, secret, say):
-    """(what config.json is to hold, the bot's @username)."""
-    say("This sets up a Switchboard server of your own: one Telegram bot, answered by your agent."
+    """(what config.json is to hold, the step that makes the bot theirs, or None on WhatsApp)."""
+    say("This sets up a Switchboard server of your own: one Telegram bot or WhatsApp agent, answered by your AI agent."
         + ("\nIt's set up already. Enter keeps an answer. The bot's owner and chats stay." if had else ""))
-    token, bot = ask_token(had.get("token"), secret, say)
-    agent = ask_agent(had.get("agent"), ask, say)
+    say("\nThe messaging app you want to chat in.")
+    app = choose(folder.APPS, folder.app(had), ask, say)
+    if app == "whatsapp": bot, claim = ask_whatsapp(had, secret, say), None
+    else:
+        token, name = ask_token(had.get("token"), secret, say); same_bot = had.get("token", "").split(":")[0] == token.split(":")[0]
+        bot = {"token": token, "claim": same_bot and had.get("claim") or secrets.token_urlsafe(16)}
+        claim = ("Open this link, and tap Start if Telegram shows it. It makes the bot yours, and it answers nobody before that"
+                 + (" (skip this if it's yours already)" if bot["claim"] == had.get("claim") else "") + f":\n     https://t.me/{name}?start=claim_{bot['claim']}")
+    agent = ask_agent(app, had.get("agent"), ask, say)
     address = ask_address(agent, had.get("address"), ask, say)
     same_app = folder.AGENTS[had.get("agent", agent)] == folder.AGENTS[agent]
-    same_bot = had.get("token", "").split(":")[0] == token.split(":")[0]
-    return {"agent": agent, "token": token, "key": same_app and had.get("key") or new_key(),
-            "claim": same_bot and had.get("claim") or secrets.token_urlsafe(16), "address": address}, bot
+    return {"agent": agent, **bot, "key": same_app and had.get("key") or new_key(), "address": address}, claim
+
+
+def choose(names, kept, ask, say):
+    """One of names ({id: name}), by its number. kept: the id that Enter keeps, or None."""
+    for n, name in enumerate(names.values(), 1): say(f"  {n}  {name}")
+    while True:
+        typed = ask(f"Which one? 1 to {len(names)}" + (f" (Enter keeps {names[kept]})" if kept in names else "") + ": ").strip()
+        if kept in names and not typed: return kept
+        if re.fullmatch(f"[1-{len(names)}]", typed): return list(names)[int(typed) - 1]
 
 
 def new_key(): return secrets.token_urlsafe(32)
@@ -118,15 +139,35 @@ def username(token):
         raise folder.Unusable("Telegram can't be reached to check the token. Nothing was changed: try again in a while.") from None
 
 
-def ask_agent(agent, ask, say):
-    say("\nThe agent that answers in it. Claude Code and Grok Build can run on this computer. In the cloud,\n"
+def ask_whatsapp(had, secret, say):
+    """What config.json holds of a WhatsApp agent. Only WhatsApp knows which agent a key is for, and its first message says it."""
+    say("\nThe agent in WhatsApp. To make one: Settings > Agents, and add an agent. Its key is in its chat: Chat info > API key.")
+    key, found = folder.whatsapp_key(had), []
+    works = onboard.check_key(key) if key else None
+    if works == "invalid": say("WhatsApp doesn't accept the key you gave before any more."); key = None
+    page = onboard.Onboarding(lambda key, agent, since, login, writer: found.append((agent, since)) or ("", "connected"), lambda *a: None, lambda key: None)
+    while works != "unreachable":
+        typed = secret("Another key (Enter keeps the agent you have): " if key else "Key (it doesn't show as you type): ").strip()
+        if key and not typed: return {k: had[k] for k in folder.OF_WHATSAPP}
+        code, got = page.submit(json.dumps({"key": typed}))
+        if code == 200: break
+        if code == 503: works = "unreachable"
+        else: say("WhatsApp doesn't accept that key. Copy it again, the whole of it: Chat info > API key, in the agent's chat.")
+    if works == "unreachable": raise folder.Unusable("WhatsApp can't be reached to check the key. Nothing was changed: try again in a while.")
+    say("WhatsApp accepts it. Now say hi to your agent in WhatsApp: that tells this setup which agent it is. Waiting for it…")
+    while not found:
+        if page.poll("page=" + got["page"])["status"] not in ("waiting", "connected"):
+            raise folder.Unusable(f"No message came, or WhatsApp stopped accepting the key. Nothing was changed. {folder.SETUP}")
+        time.sleep(0.2)
+    say("Got it. It answers you once the server runs.")
+    new = secrets.token_urlsafe(32)
+    return {"whatsapp": keybox.seal(typed, new), "secret": new, "bot": f"wa{found[0][0]}", "since": str(found[0][1])}
+
+
+def ask_agent(app, agent, ask, say):
+    say("\nThe AI agent that answers in it. Claude Code and Grok Build can run on this computer. In the cloud,\n"
         "they need this server to have a public address. So does every other agent.")
-    names = list(folder.NAMES)
-    for n, name in enumerate(names, 1): say(f"  {n}  {folder.NAMES[name]}")
-    while True:
-        typed = ask(f"Which one? 1 to {len(names)}" + (f" (Enter keeps {folder.NAMES[agent]})" if agent else "") + ": ").strip()
-        if agent and not typed: return agent
-        if re.fullmatch(f"[1-{len(names)}]", typed): return names[int(typed) - 1]
+    return choose({a: name for a, name in folder.NAMES.items() if app != "whatsapp" or a in folder.ON_WHATSAPP}, agent, ask, say)
 
 
 def ask_address(agent, address, ask, say):

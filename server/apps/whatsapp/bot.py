@@ -49,6 +49,7 @@ class WhatsAppBot(Bot):
         self.on_first_dm = None  # set by the app: (tenant) at the owner's first message once it's set up
         self._confirm = {}       # agent -> (code, when): a sign-in code it got, waiting for the owner's "yes"
         self.public = ""
+        self.connect_note = ""   # the start sets one where "go back to your agent" isn't the way to finish the setup
         self.loops = {}          # key id -> thread
         self.problems = {}       # key id -> what's wrong with it (rejected, another poller)
         self._told = {}          # agent -> when it was last told "not set up yet"
@@ -228,6 +229,7 @@ class WhatsAppBot(Bot):
         if self.on_first_dm: self.on_first_dm(self)
 
     def _not_ready_text(self):
+        if self.connect_note: return self.connect_note
         if self.agent == "Grok Bot":
             return "⏳ Connecting Grok Bot to me. I'll message you here when I'm ready."
         if self.agent:
