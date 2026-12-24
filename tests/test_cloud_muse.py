@@ -100,6 +100,8 @@ class TestCloudMuse(unittest.TestCase):
         self.assertIn("From here on, SB means  ~/switchboard-cloud/sb BOT", prompt); self.assertNotIn("~/switchboard/cloud/muse/sb", prompt)
         self.assertNotIn("POLLER DOWN", prompt); self.assertNotIn("switchboard-telegram-requests", prompt)
         self.assertEqual(urllib.request.urlopen(f"{base}/muse/sb").read(), open(CLI, "rb").read())
+        # only the hosted server writes its address into the script it serves
+        self.assertEqual(app.muse_sb(app.HOSTED).decode(), open(CLI, encoding="utf-8").read().replace('\nHOSTED = ""', f'\nHOSTED = "{app.HOSTED}"'))
 
         sb_env = dict(env, SB_HOME=home, SB_CLOUD_TOKEN=key, RELAY_MUSE_HOOKS=hooks)
         def sb(*args, stdin="", **extra):
@@ -386,6 +388,7 @@ class TestServerPerBot(unittest.TestCase):
             # setup that leaves the name out still gets the server's own connection, the one its setup page names
             sb.BOT = None; sb.main(["cloud", "https://switchboard-x.example.org"])
             self.assertEqual(conf()["connection"], "switchboard-cloud-switchboard-x-example-org")
+            sb.HOSTED = "https://mcp.useswitchboard.chat"   # as in the copy the hosted server serves
             sb.main(["cloud", "https://mcp.useswitchboard.chat"]); self.assertEqual(conf()["connection"], "switchboard-cloud")
             self.assertEqual(sb.connection_for("https://cloud.test"), "switchboard-cloud-cloud-test")   # as the server's setup page says
 
