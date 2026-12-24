@@ -51,11 +51,11 @@ It takes about two minutes; a name runs less (`python tests/hosted/browser.py Ph
 There are two folders, and `tests/run.py` runs both:
 
 - `tests/`: the agents, Telegram, the connector, the tools, groups, access and replies. These tests start a server with a key and one bot, as `python3 -m server` does. They have to pass without `server/hosted/` and `tests/hosted/`: a CI job deletes both and runs them.
-- `tests/hosted/`: what only the hosted server has (`server/hosted/`): signing in, linked accounts, `/mybots`, several bots or people on one server, the database copy, analytics, the plugins, and WhatsApp's setup.
+- `tests/hosted/`: what only the hosted server has (`server/hosted/`): signing in, linked accounts, `/mybots`, several bots or people on one server, the database copy, analytics, the plugins, and connecting WhatsApp on the sign-in page.
 
 A test file never imports from another one. What they share is in modules without tests, and a new test takes its set-up from one of these:
 
-- `tests/setups.py`: `OwnBot` is the usual start, the server with a key in the test's own process: `set_up()` claims the bot and sets its agent up, `dm()` writes to it, `call()` uses a tool. `WebServer` is the web server alone, with stand-ins.
+- `tests/setups.py`: `OwnBot` is the usual start, the server with a key in the test's own process: `set_up()` claims the bot and sets its agent up, `dm()` writes to it, `call()` uses a tool. `WebServer` is the web server alone, with stand-ins. `own_whatsapp` writes the folder of a server on WhatsApp.
 - `tests/inside.py`: what `setups.py` is made of: loading the server, the fakes (Telegram, a Grok Bot routine) and the HTTP calls.
 - `tests/outside.py`: the server as a process of its own, used over HTTP only (`World.start_own`).
 - In `tests/hosted/`: `signin.py` signs a person in, as the app and the person do it, and says what the server knows about a sign-in; `hosted_setups.py` has the set-ups (`OneBot`, `WhatsApp`, a fake database); `hosted_outside.py` is `outside.py` with sign-ins and a database.
