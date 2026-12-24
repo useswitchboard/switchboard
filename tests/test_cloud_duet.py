@@ -451,6 +451,7 @@ class TestDuet(unittest.TestCase):
         t.waker_poll = time.time()   # the first chat's waker is waiting for messages
         out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
         self.assertEqual(out, "DUET_RUNNING @bot4001")   # every Duet chat is "duet": the bot is answered in the first one
+        self.assertNotIn("CHOOSE", self.call(tok, "router_setup", {"agent": "duet"}))   # no menu to move its own bot, also when it leaves session_id out
         t.waker_poll = time.time() - 600   # that waker stopped: setting up again starts over, with a new waker
         self.assertTrue(self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"}).startswith("RUNNING @bot4001"))
 

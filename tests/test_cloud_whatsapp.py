@@ -53,6 +53,8 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         self.assertTrue(out.startswith("RUNNING "), out); self.assertIn('\nTITLE "WhatsApp Ann"\n', out); self.assertIn("\nAPP whatsapp: ", out)
         # no Telegram to choose in: another session is asked in Claude, and take_over is the person's choice there
         self.assertTrue(self.tool(token, "router_setup", session_id="session_other").startswith("LIVE_ELSEWHERE "))
+        for sid in ("session_other", "session_router"):   # there, and back
+            self.assertTrue(self.tool(token, "router_setup", session_id=sid, take_over=True).startswith("RUNNING "))
         self.assertTrue(self.said(key, "🟢 I'm ready"))
         wa.say(key, "build me a site")
         out = self.tool(token, "next_events", wait_s=10)

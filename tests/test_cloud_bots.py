@@ -118,6 +118,8 @@ class TestBots(unittest.TestCase):
         self.assertTrue(self.tg.by("1000", "editMessageText")[-1]["text"].startswith("✅ @bot5001 now runs in that Claude session."))
         self.assertEqual(self.app.BOTS["5001"].R.router.config_()["session_id"], "session_C")
         self.assertTrue(self.call(tok, "next_events", {}).startswith("WHICH_BOT"))
+        b = self.bot_lines(self.call(tok, "next_events", {"session_id": "session_B"}))   # it lists them, and which one this session runs
+        self.assertEqual((b["@bot5001"]["state"], b["@bot5002"]["state"]), ("live", "this"))
         self.assertTrue(self.call(tok, "next_events", {"bot": "@bot5002"}).startswith("CHECK_TIMEOUT"))
         self.assertTrue(self.call(tok, "next_events", {"bot": "bot5001"}).startswith("CHECK_TIMEOUT"))   # "@" optional
         # an MCP session that named its bot keeps it for calls that don't
@@ -176,6 +178,56 @@ class TestBots(unittest.TestCase):
                 self.assertEqual(out, "LIVE_ELSEWHERE " + json.dumps({"bot": "@bot5001", "session": "https://claude.ai/code/session_A"}))
         b = self.bot_lines(self.call(tok, "bots", {"session_id": "session_A"})); self.assertEqual(b["@bot5001"]["state"], "this")
         self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True}).startswith("CHOOSE "))   # the menu again
+        self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_B", "bot": "@nobody"}), 'NOT_CONNECTED {"bot": "@nobody"}')   # no menu for a bot that isn't theirs
+
+    def test_a_sessions_last_bot_is_that_sign_ins(self):
+        """A call that names no bot is for the one its MCP session used last. Another sign-in with the same session id has its own."""
+        tok, other = self.login()["access"], signin.sign_in(self.base, self.tg, U + 1, "5009")["access"]
+        self.create("5002"); self.app.AUTH.add_to_grant(self.app.AUTH.grant(f"Bearer {tok}")["id"], "5002", "Claude")
+        asked = []
+        with mock.patch.object(self.app.TelegramBot, "call_tool", lambda t, *a: asked.append(t.id) or "ok"):
+            self.call(tok, "react", {"bot": "@bot5002"}, sid="s"); self.call(other, "react", {}, sid="s"); self.call(tok, "react", {}, sid="s")
+            self.assertTrue(self.call(tok, "react", {}, sid="new").startswith("WHICH_BOT\n"))
+        self.assertEqual(asked, ["5002", "5009", "5002"])
+
+    def test_a_bot_that_is_not_running(self):
+        """It didn't start (Telegram gave no token, say): 503, so the app tries again. `bots` still lists it."""
+        tok = self.login()["access"]; muse = signin.sign_in(self.base, self.tg, U + 1, "5009", "muse")["access"]
+        T._until(lambda: "5009" in self.app.BOTS)
+        gone = {b: self.app.BOTS.pop(b) for b in ("5001", "5009")}
+        try:
+            for path, body, who in (("/mcp", {"id": 1, "method": "tools/call", "params": {"name": "react"}}, tok), ("/muse/status", {}, muse)):
+                with self.subTest(path):
+                    code, _, out = T.http(self.base + path, body, headers={"Authorization": f"Bearer {who}"})
+                    self.assertEqual((code, out), (503, b'{"error":"bot not running"}'))
+            self.assertEqual(self.bot_lines(self.call(tok, "bots", {}))["5001"]["connected"], True)
+        finally: self.app.BOTS.update(gone)
+
+    def test_a_muse_that_names_no_bot_means_its_first(self):
+        me = signin.sign_in(self.base, self.tg, U, "5001", "muse")["access"]
+        self.create("5002"); self.app.AUTH.add_to_grant(self.app.AUTH.grant(f"Bearer {me}")["id"], "5002", "Muse")
+        for named, bot in (({}, "bot5001"), ({"bot": "@bot5002"}, "bot5002")):
+            out = T.http(self.base + "/muse/status", named, headers={"Authorization": f"Bearer {me}"})[2]
+            self.assertIn(json.dumps({"username": bot}), json.loads(out)["out"])
+
+    def test_grok_bot_has_no_session_to_choose_for(self):
+        """router_setup is an agent session's. Grok Bot's bot answers a call of it itself, by saying it has no such tool."""
+        tok = signin.sign_in(self.base, self.tg, U, "5001", "grokbot")["access"]
+        T._until(lambda: "5001" in self.app.BOTS)
+        self.assertEqual(self.call(tok, "router_setup", {"session_id": "s", "request": "p_made_up"}), "error: unknown tool router_setup")
+        self.assertEqual([p for p in self.tg.by("1000", "sendMessage") if "needs a bot for this session" in p["text"]], [])
+
+    def test_a_muse_hears_why_it_gets_no_new_bot(self):
+        muse = {"Authorization": "Bearer " + signin.sign_in(self.base, self.tg, U, "5001", "muse")["access"]}
+        T._until(lambda: "5001" in self.app.BOTS); logs = []
+        with mock.patch.object(sys.modules["server.account.oauth"], "MAX_LOGINS", 0), \
+                mock.patch.object(self.app.BOTS["5001"], "log", lambda *a: logs.append(" ".join(map(str, a)))):
+            code, _, out = T.http(self.base + "/muse/new-bot", {}, headers=muse)
+        self.assertEqual((code, json.loads(out)), (200, {"error": "too many bots are being added right now: try again in a few minutes"}))
+        self.assertIn("muse new-bot: too many bots are being added right now: try again in a few minutes", logs)
+        asked = json.loads(json.loads(T.http(self.base + "/muse/new-bot", {}, headers=muse)[2])["out"][4:])["request"]
+        self.assertEqual(json.loads(T.http(self.base + "/muse/new-bot", {"args": [asked]}, headers=muse)[2])["out"],
+                         "WAITING " + json.dumps({"request": asked}))   # and it waits for the one it asked for
 
 
 if __name__ == "__main__":

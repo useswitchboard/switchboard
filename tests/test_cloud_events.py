@@ -71,6 +71,13 @@ class TestSubscriptions(setups.OneBot, unittest.TestCase):
         clock.ahead = 61; self.dm(OWNER, "hello"); T.wait_for(lambda: self.events, "the event")
         self.assertEqual(self.kept(), ["b"]); self.assertEqual(self.events, ["b"])
 
+    def test_a_subscription_of_a_sign_in_that_lost_the_bot_goes(self):
+        """Disconnected in /mybots, connected again and set up by the same chat: what it subscribed to before doesn't wake it too."""
+        self.subscribe("a"); signin.tap(self.base, self.tg, OWNER, f"m:dis!:{BOT}")
+        self.tok = signin.sign_in(self.base, self.tg, OWNER, BOT, "chatgpt", pick=True)["access"]
+        self.assertIn("RUNNING", self.use("router_setup", session_id="chat-a")); self.subscribe("b")
+        self.dm(OWNER, "hello"); T.wait_for(lambda: self.events, "the event"); self.assertEqual((self.kept(), self.events), (["b"], ["b"]))
+
     def test_a_wrong_secret_is_refused_and_a_failed_event_sent_again_later(self):
         self.subscribe("a"); self.assertEqual(self.subscribe("a", secret="whsec_short")["error"]["code"], -32602)
         clock = self.clock(self.app.events.Events, by_hand=1)   # the first wait

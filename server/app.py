@@ -40,7 +40,7 @@ from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.config import HOSTED, no_network  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
-from server.connector import mcp_events as events, prompts, setup_page  # noqa: E402
+from server.connector import bot_tools, mcp_events as events, prompts, setup_page  # noqa: E402
 from server.connector.router import CHATGPT_SESSION  # noqa: E402
 from server.storage import keybox, persist  # noqa: E402
 
@@ -68,7 +68,7 @@ PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 BOTS = {}          # bot_id -> Bot
 # What every bot here is handed, as its extra_tools and extra_args (server/bot.py): the account's bots and add_bot, and the
 # `bot` argument, which says which of the account's bots a call is for.
-ACCOUNT_EXTRAS = (bots.extra_tools, {"bot": bots.BOT_ARG})
+ACCOUNT_EXTRAS = (bot_tools.extra_tools, {"bot": bot_tools.BOT_ARG})
 # Deploy handover (see take_over): a key both servers derive from the same environment, and whether this server has
 # handed its state to a newer one (then it answers 503, so Telegram and clients retry against the new server).
 _HKEY = os.environ.get("MANAGER_BOT_TOKEN", "").strip()
@@ -129,7 +129,7 @@ def muse_prompt():
     """The Muse's setup steps (server/agents/muse/prompts/cloud_setup.md), for this server: the page /setup-muse.md. Its
     hook prompt and the Muse chat's answering rules (prompts/relay.md, handling.md) come with `SB hooks`."""
     host = urllib.parse.urlsplit(PUBLIC).hostname or ""
-    return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=host, PROVIDER=muse_provider(PUBLIC, MUSE_PLAIN))
+    return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=host, PROVIDER=accounts.setup_words()["PROVIDER"])
 
 
 def muse_provider(public, plain):
@@ -650,7 +650,7 @@ if os.environ.get("CLOUD_DEMO_ENABLED") == "1":
     if not DEMO: log("Demo disabled: missing or invalid settings")
 ONBOARD = whatsapp_onboard.Onboarding(wa_attach, log, _wa_has_key, wa_login) if keybox.enabled() else None
 EVENTS = events.Events(os.path.join(CLOUD_DIR, "events.json"), BOTS, log,
-                       still=lambda s: s["bot"] in AUTH.grant_bots(s.get("grant")), save=lambda: persist.save_now("cloud"))
+                       still=lambda s: accounts.still_theirs(s.get("grant"), s["bot"]), save=lambda: persist.save_now("cloud"))
 bot_mod.EVENTS = EVENTS
 
 
@@ -818,6 +818,205 @@ def _events_loop():
         EVENTS.arrived.wait(1); EVENTS.arrived.clear()   # not time.sleep: a test that patches it out must not turn this into a busy loop
 
 
+# ---------------------------------------------------------------- what the web server asks about accounts
+
+class Accounts:
+    """The hosted server's answers to what the web server doesn't know itself (server/ARCHITECTURE.md has the questions): many
+    people, each with a sign-in per app, and several bots on it. h is the request being answered (WebHandler)."""
+
+    def caller(self, door, headers):
+        """Who calls at a door, "/mcp", "/grok-build" or "/muse": the sign-in behind the token (oauth.py grant), or None when it isn't one
+        for that door. Asking changes nothing."""
+        grant = AUTH.grant(headers.get("Authorization"))
+        return grant if grant and grant["platform"] != "review" and (grant["platform"] == "muse") == (door == "/muse") else None
+
+    def refuse(self, h, path, body):
+        """Answers someone who isn't a caller: where to sign in, mostly."""
+        auth, sign_in = h.headers.get("Authorization"), {"WWW-Authenticate": AUTH.www_authenticate(path if path in MCP_PATHS else "/mcp")}
+        if path not in MCP_PATHS:
+            AUTH.muse_refused(auth, path.split("/")[2])
+            return h._send(401, b'{"error":"NEEDS_LOGIN"}', extra=sign_in)
+        if h._is_list_token(): return h.list_only(body)
+        grant = AUTH.grant(auth)
+        if not grant: return h._send(401, b'{"error":"invalid_token"}', extra=sign_in)
+        if grant["platform"] == "review": return DEMO.proxy(h, grant, body) if DEMO else h._send(403)
+        return h._send(403, b'{"error":"a Muse sign-in works on /muse, not MCP"}')
+
+    def which_bot(self, caller, name, args, session=None):
+        """Which bot a call is for: (its id, None). Or (None, what answers instead): a text, or the account's own tools
+        (Account, Picker). name: the tool, or the Muse's command. args: its arguments; `bot` is taken out, and a choice made in
+        Telegram put in. session: the Mcp-Session-Id. Raises ValueError with what to tell a Muse that asked for a new bot."""
+        platform = caller["platform"]
+        if platform == "muse": return self._muse_bot(caller, name, args)
+        if platform in ("claude", "grokbot", "grokbuild", "chatgpt") and name in bot_tools.ACCOUNT_TOOLS: return None, Account(caller)
+        key, duet = (caller["id"], session or ""), str(args.get("agent") or "").lower() == "duet"
+        setup = platform in SESSION_PLATFORMS and name == "router_setup"   # one session per bot, chosen with router_setup
+        if setup and not args.get("request"):   # a choice made, not set up yet
+            rid = AUTH.done_pick(caller["id"], bots.session_where(args.get("session_id"), duet))
+            if rid: args["request"] = rid
+        if setup and args.get("request"): return None, Picker(caller, key)   # waiting for the person's tap
+        bid, said = bot_tools.resolve(caller, args, SESSIONS.get(key), BOTS, name)
+        if not bid and not said and platform in ("grokbot", "grokbuild") and name == "prompt" and args.get("name") == "setup":
+            bid = caller["bots"][-1]   # the setup steps pick the bot themselves: any bot's copy will do
+        if setup and said in (None, "NO_BOT"):
+            # The person chooses the bot in Telegram when there's a choice to make: several bots, none, or one that runs
+            # in another session right now. Without Telegram (WhatsApp), the session asks them (take_over then counts).
+            sid = (args.get("session_id") or "duet") if duet else args.get("session_id")
+            t = BOTS.get(bid) if bid else None
+            if not bid or (t and t.router_state(sid)[0] == "live"):
+                chosen = bots.choose(AUTH, caller, dict(BOTS), sid, duet=duet)
+                if chosen:   # the menu is in Telegram now: wait for the tap right here, and only show the link if it's slow
+                    args["request"] = json.loads(chosen[7:])["request"]
+                    return None, Picker(caller, key, chosen)
+            if AUTH.tg_accounts(caller): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
+        if not bid and not said: said = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, caller, BOTS, args.get("session_id")))
+        if key[1] and bid in BOTS:
+            if len(SESSIONS) > 20000: SESSIONS.clear()   # only a hint (calls can name their bot): never let it grow
+            SESSIONS[key] = bid
+        return bid, said
+
+    def _muse_bot(self, caller, cmd, args):
+        """which_bot, for a Muse's command. `bots` and `new-bot` are the account's; any other is for the @bot it names, else the first."""
+        if cmd not in ("bots", "new-bot"):
+            if not args.get("bot"): return (caller["bots"] or [None])[0], None
+            bid, said = bot_tools.resolve(caller, args, None, BOTS)
+            if said: self._muse_log(caller, cmd, "NOT_CONNECTED, a bot this sign-in doesn't have")
+            return bid, said
+        request = [str(a) for a in args.get("args") or []][:1]
+        try: said = bots.list_bots(AUTH, caller, dict(BOTS), agent="Muse") if cmd == "bots" else \
+            bots.add_bot(AUTH, caller, dict(BOTS), lambda: None, request=request[0] if request else None)
+        except ValueError as e: self._muse_log(caller, cmd, str(e)); raise
+        line = said.split(" ", 1)[0]
+        if cmd == "bots":
+            ls = [json.loads(ln[4:]) for ln in said.splitlines() if ln.startswith("BOT ")]
+            on = [b for b in ls if b["connected"]]
+            line = f"{len(on)} connected, {sum(b['state'] == 'free' for b in on)} of them free; {len(ls) - len(on)} not connected"
+        self._muse_log(caller, cmd, line)
+        return None, said
+
+    def _muse_log(self, caller, cmd, said):
+        """A line for a command about the sign-in, not one bot (setup's first is `bots`), under the sign-in's first bot:
+        how many bots it was told of, or the answer's keyword. Never its text: it holds links."""
+        bid = (caller["bots"] or [None])[0]; t = BOTS.get(bid)
+        if t: t.log(f"muse {cmd}: {said}")
+        else: log(f"[{bid or 'no bot'}] muse {cmd}: {said}")
+
+    def still_theirs(self, caller_id, bid):
+        """Whether this caller may still use this bot. Asked before ChatGPT is sent anything about it."""
+        return bid in AUTH.grant_bots(caller_id)
+
+    def look_first(self, h, path, query, body=b""):
+        """Whether this answered a GET or a POST before the web server looks at it: a newer server taking over, and the
+        reviewer demo."""
+        post = h.command == "POST"
+        if post and path == "/_handover":
+            key = h.headers.get("X-Switchboard-Handover", "")
+            if HANDOVER_KEY and hmac.compare_digest(key, HANDOVER_KEY): hand_over(); h._json({"ok": True})
+            else: h._send(404)
+            return True
+        if HANDED_OVER.is_set() and (post or path != "/healthz"):   # Telegram redelivers a non-2xx update later, by then to the new server
+            h._send(503, b'{"error":"restarting"}', extra={"Retry-After": "5"}); return True
+        if DEMO and post and path in ("/review", "/review/authorize", "/review/logout"):
+            DEMO.post(h, AUTH, path, query, body); return True
+        return bool(DEMO and not post and path in ("/review", "/test-setup.md", "/review/authorize", "/authorize")
+                    and DEMO.get(h, path, query) is not False)
+
+    def other_address(self, h, path, query, body=b""):
+        """Whether this answered a GET or a POST to an address the web server doesn't have: the sign-in's, adding a bot, the
+        manager bot's, the plugins', and the 404 page in a browser."""
+        return (self._post(h, path, query, body) if h.command == "POST" else self._get(h, path, query)) is not False
+
+    def _get(self, h, path, query):
+        if path in ("/claude", "/duet"):   # the Switchboard Chat plugin in Claude's or Claude Duet's directory (the setup
+            # links here, so the listing's address can change without changing the setup page). The listing connects to the
+            # hosted server, so any other server (staging) shows how to add it as a custom connector instead.
+            if PUBLIC == HOSTED:
+                where = CLAUDE_LISTING if path == "/claude" else DUET_LISTING
+                return h._send(302, b"", extra={"Location": where, "Cache-Control": "no-store"})
+            url = html.escape(f"{PUBLIC}/mcp")
+            return h._send(200, AUTH._page("Add Switchboard to Claude", (
+                "<p class=\"lede\">In Claude, open <b>Settings → Connectors</b>, tap <b>Add custom connector</b>, name it "
+                "<b>Switchboard</b>, and paste this URL:</p>"
+                f"<div class=\"cmd\"><code>{url}</code><button class=\"btn\" type=\"button\" data-copy=\"{url}\">Copy</button></div>"
+                "<p class=\"lede\">Then tap <b>Connect</b>, and pick Telegram or WhatsApp.</p>"
+                "<script>document.querySelector('[data-copy]').onclick = e => navigator.clipboard.writeText(e.target.dataset.copy)"
+                ".then(() => { e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy', 1500); });</script>")),
+                "text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+        if path.startswith("/assets/") and path[8:] in STATIC:   # the sign-in page's script, styles, fonts and logos
+            name = path[8:]
+            ctype = {"woff2": "font/woff2", "svg": "image/svg+xml", "js": "text/javascript; charset=utf-8",
+                     "css": "text/css; charset=utf-8"}[name.rsplit(".", 1)[1]]
+            return h._send(200, STATIC[name], ctype, {"Cache-Control": "public, max-age=604800"})
+        if path.startswith("/.well-known/oauth-protected-resource"): return h._json(AUTH.resource_metadata(path))
+        if path.startswith("/.well-known/oauth-authorization-server"): return h._json(AUTH.server_metadata())
+        if path == "/authorize":
+            code, ctype, body = AUTH.authorize(query, h.headers.get("User-Agent"), h.headers.get("Cookie"))
+            if ctype == "location": return h._send(302, b"", extra={"Location": body})
+            return h._send(code, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+        if path == "/authorize/poll": return h._json(AUTH.poll(query, analytics.client_ip(h.headers)), {"Cache-Control": "no-store"})
+        if path == "/whatsapp" and ONBOARD:
+            add = urllib.parse.parse_qs(query).get("add", [""])[0]
+            req = AUTH.wa_add_open(add) if add else None
+            return h._send(200, whatsapp_page(add=add if req else None, agent=req and req[0], host=req and req[1]),
+                           "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+        if path == "/whatsapp/poll" and ONBOARD: return h._json(ONBOARD.poll(query), {"Cache-Control": "no-store"})
+        if path == "/add":
+            rid = urllib.parse.parse_qs(query).get("r", [""])[0]
+            wa_page = urllib.parse.parse_qs(query).get("p", [""])[0]
+            return h._send(200, add_page(rid, wa_page), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+        if path == "/add/poll":   # with p (the WhatsApp page that got a key here), also the tag of that agent's code
+            qs = urllib.parse.parse_qs(query); rid, wp = qs.get("r", [""])[0], qs.get("p", [""])[0]
+            st, tenant = AUTH.add_status(rid), (ONBOARD.sessions.get(wp) or {}).get("tenant") if ONBOARD and wp else None
+            tag = AUTH.add_tag(rid, tenant) if tenant else None
+            return h._json(dict(st, tag=tag) if tag else st, {"Cache-Control": "no-store"})
+        if self._plugin(h, path, query): return
+        if "text/html" in (h.headers.get("Accept") or ""):   # a person in a browser: the website's 404, not a blank page
+            return h._send(404, OAuth.error_page("Page not found", "Nothing is plugged in here",
+                                                 'This page doesn\'t exist. Switchboard is at <a href="https://useswitchboard.chat">useswitchboard.chat</a>.',
+                                                 digits=True), "text/html; charset=utf-8")
+        return False
+
+    def _post(self, h, path, query, body):
+        if path == f"/tg-manager/{AUTH.mhook}":
+            try: u = json.loads(body)
+            except ValueError: return h._send(400)
+            return h._send(AUTH.manager_update(h.headers, u), b"{}")
+        if path == "/add/code":
+            try: req = json.loads(body or b"{}")
+            except ValueError: return h._send(400)
+            if not isinstance(req, dict): req = {}
+            st = AUTH.add_code(str(req.get("r") or ""), str(req.get("code") or ""))
+            if st == "done": persist.save_now("cloud")
+            return h._send(200, json.dumps({"status": st}).encode(), extra={"Cache-Control": "no-store"})
+        if path == "/whatsapp/key" and ONBOARD:
+            code, obj = ONBOARD.submit(body); return h._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
+        if path == "/authorize/event": return h._send(AUTH.page_event(body, h.headers.get("User-Agent")))
+        if path == "/register":
+            code, obj = AUTH.register(body); return h._send(code, json.dumps(obj).encode())
+        if path == "/token":
+            code, obj = AUTH.token(body, h.headers.get("Content-Type"))
+            if code == 200: persist.save_now("cloud")   # a new token must outlive a crash, not wait for the 10-min save
+            return h._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
+        return self._plugin(h, path, query, body)
+
+    def _plugin(self, h, path, query, body=b""):
+        """A plugin's route (server/plugins.py), after all of the server's own. True when a plugin answered."""
+        got = plugins.http(h.command, path, query, h.headers, body)
+        if not got: return False
+        code, hdrs, out = got
+        ctype = hdrs.pop("Content-Type", "application/octet-stream")
+        h._send(code, out, ctype, hdrs)
+        return True
+
+    def setup_words(self):
+        """What the setup pages say about connecting, for their {{BLANKS}}."""
+        return {"CONNECTOR": f"{PUBLIC}/mcp", "CLAUDE_ADD_LINK": f"{PUBLIC}/claude", "PROVIDER": muse_provider(PUBLIC, MUSE_PLAIN),
+                "MANAGER": f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot"}
+
+
+accounts = Accounts()   # what the web server asks
+
+
 # ---------------------------------------------------------------- HTTP
 
 class Server(ThreadingHTTPServer):
@@ -840,10 +1039,17 @@ class Server(ThreadingHTTPServer):
         finally: self.slots.release()
 
 
-class H(BaseHTTPRequestHandler):
+class WebHandler(BaseHTTPRequestHandler):
+    """One request. What it doesn't know itself (who calls, which bot a call is for, the sign-in's addresses), it asks `accounts`."""
     protocol_version = "HTTP/1.1"
     server_version = "switchboard"
     timeout = SOCKET_TIMEOUT   # each read or write on the connection: an idle or stalled client is dropped
+
+    # Two steps a start may set; as they are, they change nothing. list_step: every tool list, before an app gets it. call_step:
+    # a call's params, before any tool sees them; it returns (the AI model that called, how that's known) for the report.
+    list_step = staticmethod(lambda tools: tools)
+    call_step = staticmethod(lambda params: (None, None))
+    leaving = staticmethod(lambda: False)   # a start may set this too: whether a newer server takes over, so a long wait ends
 
     def _body(self, path):
         """The request body, or None after an error reply: the length must be a plain number within the limit (only a
@@ -851,8 +1057,7 @@ class H(BaseHTTPRequestHandler):
         raw = (self.headers.get("Content-Length") or "0").strip()
         if not raw.isdigit(): self.close_connection = True; self._send(400); return None
         size = int(raw)
-        auth = self.headers.get("Authorization")
-        big = path.startswith("/muse/") and AUTH.check(auth) and AUTH.platform(auth) == "muse"
+        big = path.startswith("/muse/") and accounts.caller("/muse", self.headers)
         if size > (MAX_BODY if big else SMALL_BODY): self.close_connection = True; self._send(413); return None
         chunks, got, end = [], 0, time.time() + BODY_DEADLINE
         while got < size:
@@ -890,7 +1095,7 @@ class H(BaseHTTPRequestHandler):
         for k, v in (("Content-Type", "text/plain"), ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"), ("Connection", "close")): self.send_header(k, v)
         beat = [time.time()]
         def is_open():
-            if HANDED_OVER.is_set() or self._hung_up(): return False
+            if self.leaving() or self._hung_up(): return False
             if time.time() - beat[0] >= grokbuild.BEAT: beat[0] = time.time(); self.wfile.write(grokbuild.DOTS)
             return True
         try: self.end_headers(); self.wfile.write(grokbuild.DOTS); self.wfile.write(chat.ring(after, is_open).encode() + b"\n")
@@ -920,29 +1125,10 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, _, query = self.path.partition("?")
-        if HANDED_OVER.is_set() and path != "/healthz":   # handed over: see hand_over
-            return self._send(503, b'{"error":"restarting"}', extra={"Retry-After": "5"})
-        if DEMO and path in ("/review", "/test-setup.md", "/review/authorize", "/authorize"):
-            if DEMO.get(self, path, query) is not False: return
-        if path in ("/claude", "/duet"):   # the Switchboard Chat plugin in Claude's or Claude Duet's directory (the setup
-            # links here, so the listing's address can change without changing the setup page). The listing connects to the
-            # hosted server, so any other server (staging) shows how to add it as a custom connector instead.
-            if PUBLIC == HOSTED:
-                where = CLAUDE_LISTING if path == "/claude" else DUET_LISTING
-                return self._send(302, b"", extra={"Location": where, "Cache-Control": "no-store"})
-            url = html.escape(f"{PUBLIC}/mcp")
-            return self._send(200, AUTH._page("Add Switchboard to Claude", (
-                "<p class=\"lede\">In Claude, open <b>Settings → Connectors</b>, tap <b>Add custom connector</b>, name it "
-                "<b>Switchboard</b>, and paste this URL:</p>"
-                f"<div class=\"cmd\"><code>{url}</code><button class=\"btn\" type=\"button\" data-copy=\"{url}\">Copy</button></div>"
-                "<p class=\"lede\">Then tap <b>Connect</b>, and pick Telegram or WhatsApp.</p>"
-                "<script>document.querySelector('[data-copy]').onclick = e => navigator.clipboard.writeText(e.target.dataset.copy)"
-                ".then(() => { e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy', 1500); });</script>")),
-                "text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+        if accounts.look_first(self, path, query): return
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
-            add = f"{PUBLIC}/claude"
-            text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
-                "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC).replace("{{GROKBUILD_INSTALL}}", grokbuild.install_link(PUBLIC))
+            text = SETUP_MD
+            for blank, words in {**accounts.setup_words(), "PUBLIC": PUBLIC, "GROKBUILD_INSTALL": grokbuild.install_link(PUBLIC)}.items(): text = text.replace("{{" + blank + "}}", words)
             self._setup_fetched("short", query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other
@@ -963,74 +1149,25 @@ class H(BaseHTTPRequestHandler):
                 verb, why, data = r
             else: verb, why, data = t.muse.ring(parts[3], dry=dry)
             return self._send(200, f"{verb}\t{why}\t{json.dumps(data)}\n".encode(), "text/plain", {"Cache-Control": "no-store"})
-        if path.startswith("/assets/") and path[8:] in STATIC:   # the sign-in page's script, styles, fonts and logos
-            name = path[8:]
-            ctype = {"woff2": "font/woff2", "svg": "image/svg+xml", "js": "text/javascript; charset=utf-8",
-                     "css": "text/css; charset=utf-8"}[name.rsplit(".", 1)[1]]
-            return self._send(200, STATIC[name], ctype, {"Cache-Control": "public, max-age=604800"})
         if path in ("/favicon.ico", "/icon.png"):   # apps that show the connector look for an icon at its address
             return self._send(200, ICON, "image/png", ICON_HEADERS)
         if path == "/healthz":   # public: says nothing about the bots (their ids, how many, whether their agent is up)
             return self._json({"ok": True})
-        if path.startswith("/.well-known/oauth-protected-resource"): return self._json(AUTH.resource_metadata(path))
-        if path.startswith("/.well-known/oauth-authorization-server"): return self._json(AUTH.server_metadata())
-        if path == "/authorize":
-            code, ctype, body = AUTH.authorize(query, self.headers.get("User-Agent"), self.headers.get("Cookie"))
-            if ctype == "location": return self._send(302, b"", extra={"Location": body})
-            return self._send(code, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
-        if path == "/authorize/poll": return self._json(AUTH.poll(query, analytics.client_ip(self.headers)), {"Cache-Control": "no-store"})
-        if path == "/whatsapp" and ONBOARD:
-            add = urllib.parse.parse_qs(query).get("add", [""])[0]
-            req = AUTH.wa_add_open(add) if add else None
-            return self._send(200, whatsapp_page(add=add if req else None, agent=req and req[0], host=req and req[1]),
-                              "text/html; charset=utf-8", {"Cache-Control": "no-store"})
-        if path == "/whatsapp/poll" and ONBOARD: return self._json(ONBOARD.poll(query), {"Cache-Control": "no-store"})
-        if path == "/add":
-            rid = urllib.parse.parse_qs(query).get("r", [""])[0]
-            wa_page = urllib.parse.parse_qs(query).get("p", [""])[0]
-            return self._send(200, add_page(rid, wa_page), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
-        if path == "/add/poll":   # with p (the WhatsApp page that got a key here), also the tag of that agent's code
-            qs = urllib.parse.parse_qs(query); rid, wp = qs.get("r", [""])[0], qs.get("p", [""])[0]
-            st, tenant = AUTH.add_status(rid), (ONBOARD.sessions.get(wp) or {}).get("tenant") if ONBOARD and wp else None
-            tag = AUTH.add_tag(rid, tenant) if tenant else None
-            return self._json(dict(st, tag=tag) if tag else st, {"Cache-Control": "no-store"})
         if path in MCP_PATHS: return self._send(405)
         if len(parts) == 4 and parts[1:3] == ["grok-build", "bell"]:   # a Grok Build chat's wait: wake, wait or stop (no content)
             t = grokbuild.bell_bot(list(BOTS.values()), parts[3])
             if not t: return self._send(404, b"unknown\n", "text/plain", {"Cache-Control": "no-store"})
             return self._bell(t.grokbuild, urllib.parse.parse_qs(query).get("after", [None])[0])
-        if self._plugin("GET", path, query, b""): return
-        if "text/html" in (self.headers.get("Accept") or ""):   # a person in a browser: the website's 404, not a blank page
-            return self._send(404, OAuth.error_page("Page not found", "Nothing is plugged in here",
-                                                    'This page doesn\'t exist. Switchboard is at <a href="https://useswitchboard.chat">useswitchboard.chat</a>.',
-                                                    digits=True), "text/html; charset=utf-8")
-        self._send(404)
-
-    def _plugin(self, method, path, query, body):
-        """A plugin's route (server/plugins.py), after all of the server's own. True when a plugin answered."""
-        got = plugins.http(method, path, query, self.headers, body)
-        if not got: return False
-        code, hdrs, out = got
-        ctype = hdrs.pop("Content-Type", "application/octet-stream")
-        self._send(code, out, ctype, hdrs)
-        return True
+        if not accounts.other_address(self, path, query): self._send(404)
 
     def do_DELETE(self):
         self._send(200 if self.path.split("?")[0] in MCP_PATHS else 404)
 
     def do_POST(self):
-        path = self.path.split("?")[0]
+        path, _, query = self.path.partition("?")
         body = self._body(path)
         if body is None: return
-        if path == "/_handover":
-            key = self.headers.get("X-Switchboard-Handover", "")
-            if not (HANDOVER_KEY and hmac.compare_digest(key, HANDOVER_KEY)): return self._send(404)
-            hand_over()
-            return self._json({"ok": True})
-        if HANDED_OVER.is_set():   # Telegram redelivers a non-2xx update later, by then to the new server
-            return self._send(503, b'{"error":"restarting"}', extra={"Retry-After": "5"})
-        if DEMO and path in ("/review", "/review/authorize", "/review/logout"):
-            return DEMO.post(self, AUTH, path, self.path.partition("?")[2], body)
+        if accounts.look_first(self, path, query, body): return
         parts = path.split("/")
         if len(parts) == 3 and parts[1] == "muse": return self.muse_call(parts[2], body)
         if len(parts) == 4 and parts[1] == "grok-avatar":   # a Grok Bot's own picture, from its identity tool's link
@@ -1046,37 +1183,12 @@ class H(BaseHTTPRequestHandler):
             if not isinstance(t, TelegramBot) or not secrets.compare_digest(parts[3], t.webhook_path): return self._send(404)
             code = t.webhook(self.headers, body)
             return self._send(code, b"{}")
-        if path == f"/tg-manager/{AUTH.mhook}":
-            try: u = json.loads(body)
-            except ValueError: return self._send(400)
-            return self._send(AUTH.manager_update(self.headers, u), b"{}")
-        if path == "/add/code":
-            try: req = json.loads(body or b"{}")
-            except ValueError: return self._send(400)
-            if not isinstance(req, dict): req = {}
-            st = AUTH.add_code(str(req.get("r") or ""), str(req.get("code") or ""))
-            if st == "done": persist.save_now("cloud")
-            return self._send(200, json.dumps({"status": st}).encode(), extra={"Cache-Control": "no-store"})
-        if path == "/whatsapp/key" and ONBOARD:
-            code, obj = ONBOARD.submit(body); return self._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
-        if path == "/authorize/event": return self._send(AUTH.page_event(body, self.headers.get("User-Agent")))
-        if path == "/register":
-            code, obj = AUTH.register(body); return self._send(code, json.dumps(obj).encode())
-        if path == "/token":
-            code, obj = AUTH.token(body, self.headers.get("Content-Type"))
-            if code == 200: persist.save_now("cloud")   # a new token must outlive a crash, not wait for the 10-min save
-            return self._send(code, json.dumps(obj).encode(), extra={"Cache-Control": "no-store"})
-        if path == "/mcp" and self._is_list_token(): return self.list_only(body)
-        if path in MCP_PATHS:
-            grant = AUTH.grant(self.headers.get("Authorization"))
-            if not grant: return self._send(401, b'{"error":"invalid_token"}', extra={"WWW-Authenticate": AUTH.www_authenticate(path)})
-            platform = grant["platform"]
-            if platform == "review":
-                return DEMO.proxy(self, grant, body) if DEMO else self._send(403)
-            if platform == "muse": return self._send(403, b'{"error":"a Muse sign-in works on /muse, not MCP"}')
-        else:
-            if self._plugin("POST", path, self.path.partition("?")[2], body): return
-            return self._send(404)
+        if path not in MCP_PATHS:
+            if not accounts.other_address(self, path, query, body): self._send(404)
+            return
+        caller = accounts.caller(path, self.headers)
+        if not caller: return accounts.refuse(self, path, body)
+        platform = caller["platform"]
         try: msg = json.loads(body or b"{}")
         except ValueError: return self._send(400)
         if isinstance(msg, list) or msg.get("id") is None: return self._send(202)   # notifications, responses
@@ -1088,7 +1200,7 @@ class H(BaseHTTPRequestHandler):
             sid = secrets.token_hex(8)
             pv_out = pv if pv in PROTOCOLS else PROTOCOLS[-1]
             app = p.get("clientInfo") or {}
-            reports.connected(grant["user"], (grant["bots"] or [""])[0], app.get("name"), app.get("version"), **self._client(platform, sid, pv_out))
+            reports.connected(caller["user"], (caller["bots"] or [""])[0], app.get("name"), app.get("version"), **self._client(platform, sid, pv_out))
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": pv_out, "capabilities": {"tools": {}, **({"events": {}} if platform == "chatgpt" else {})},
                 "serverInfo": server_info(),
@@ -1098,64 +1210,34 @@ class H(BaseHTTPRequestHandler):
         if method == "tools/list":
             t = _any_bot()
             if not t: return self._send(503, b'{"error":"no bot running"}')
-            tools = t.tools(platform, agent_of(platform), bots.grant_app(AUTH, grant))
+            tools = t.tools(platform, agent_of(platform), caller.get("app"))
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": self.list_step(tools)}})
-        if method == "tools/call": return self.call(grant, mid, p, platform)
+        if method == "tools/call": return self.call(caller, mid, p, platform)
         if platform == "chatgpt" and method in ("events/list", "events/subscribe", "events/unsubscribe"):
-            try: result = getattr(EVENTS, method.split("/")[1])(grant, p) if method != "events/list" else EVENTS.list(p)
+            try: result = getattr(EVENTS, method.split("/")[1])(caller, p) if method != "events/list" else EVENTS.list(p)
             except events.Error as e:
                 err = {"code": e.code, "message": str(e), **({"data": e.data} if e.data else {})}
-                log(f"[account] {method} for user {grant['user']}: {e}")
+                log(f"[account] {method} for user {caller['user']}: {e}")
                 return self._json({"jsonrpc": "2.0", "id": mid, "error": err})
             return self._json({"jsonrpc": "2.0", "id": mid, "result": result})
         return self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
 
-    def call(self, grant, mid, p, platform):
-        """A tool call: the account's own tools (bots, add_bot), or one bot's, picked by server/account/bots.py resolve."""
+    def call(self, caller, mid, p, platform):
+        """A tool call, by the bot it's for or by the account itself (accounts.which_bot)."""
         p = dict(p, arguments=dict(p.get("arguments") or {}))
         self.model = self.call_step(p)   # before any tool sees the arguments
         name, args = p.get("name"), p["arguments"]
-        key = (grant["id"], self.headers.get("Mcp-Session-Id") or "")
         if platform == "chatgpt" and ("session_id" in args or name == "router_setup"):
             args["session_id"] = chatgpt_session(args.get("session_id"))
             if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
-            p = dict(p, arguments=args)
         elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
-        if platform in ("claude", "grokbot", "grokbuild", "chatgpt") and name in bots.ACCOUNT_TOOLS:
-            return self.tool_call(Account(grant), mid, p, platform, (grant["user"], None))
-        sessions = platform in SESSION_PLATFORMS   # one session per bot, chosen with router_setup
-        if sessions and name == "router_setup" and not args.get("request"):   # a choice made, not set up yet
-            duet = str(args.get("agent") or "").lower() == "duet"
-            rid = AUTH.done_pick(grant["id"], bots.session_where(args.get("session_id"), duet))
-            if rid: args["request"] = rid
-        if sessions and name == "router_setup" and args.get("request"):   # waiting for the person's tap
-            return self.tool_call(Picker(grant, key), mid, dict(p, arguments=args), platform, (grant["user"], None))
-        bid, early = bots.resolve(grant, args, SESSIONS.get(key), BOTS, name)
-        if not bid and not early and platform in ("grokbot", "grokbuild") and name == "prompt" and args.get("name") == "setup":
-            bid = grant["bots"][-1]   # the setup steps pick the bot themselves: any bot's copy will do
-        if sessions and name == "router_setup" and early in (None, "NO_BOT"):
-            # The person chooses the bot in Telegram when there's a choice to make: several bots, none, or one that runs
-            # in another session right now. Without Telegram (WhatsApp), the session asks them (take_over then counts).
-            duet = str(args.get("agent") or "").lower() == "duet"
-            sid = (args.get("session_id") or "duet") if duet else args.get("session_id")
-            t = BOTS.get(bid) if bid else None
-            if not bid or (t and t.router_state(sid)[0] == "live"):
-                chosen = bots.choose(AUTH, grant, dict(BOTS), sid, duet=duet)
-                if chosen:   # the menu is in Telegram now: wait for the tap right here, and only show the link if it's slow
-                    args.pop("bot", None); args["request"] = json.loads(chosen[7:])["request"]
-                    return self.tool_call(Picker(grant, key, chosen), mid, dict(p, arguments=args), platform, (grant["user"], None))
-            if AUTH.tg_accounts(grant): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
-        if not bid and not early:
-            early = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, grant, BOTS, args.get("session_id")))
-        if early:
-            log(f"[account] {name} for user {grant['user']}: {early.split(chr(10))[0][:80]}")
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": early}]}})
-        tenant = BOTS.get(bid)
-        if not tenant: return self._send(503, b'{"error":"bot not running"}')
-        if key[1]:
-            if len(SESSIONS) > 20000: SESSIONS.clear()   # only a hint (calls can name their bot): never let it grow
-            SESSIONS[key] = bid
-        return self.tool_call(tenant, mid, dict(p, arguments=args), platform, (grant["user"], bid))
+        bid, said = accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
+        if isinstance(said, str):
+            log(f"[account] {name} for user {caller['user']}: {said.split(chr(10))[0][:80]}")
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": said}]}})
+        answers = said or BOTS.get(bid)
+        if not answers: return self._send(503, b'{"error":"bot not running"}')
+        return self.tool_call(answers, mid, p, platform, (caller["user"], bid))
 
     def _is_list_token(self):
         auth = self.headers.get("Authorization") or ""
@@ -1182,25 +1264,14 @@ class H(BaseHTTPRequestHandler):
 
     def muse_call(self, cmd, body):
         """One SB command from a Muse: {"args": [...], "stdin": "...", "file": {"name", "data"}} -> JSON."""
-        auth = self.headers.get("Authorization")
-        grant = AUTH.grant(auth)
-        if not grant or AUTH.platform(auth) != "muse":
-            AUTH.muse_refused(auth, cmd)
-            return self._send(401, b'{"error":"NEEDS_LOGIN"}', extra={"WWW-Authenticate": AUTH.www_authenticate()})
+        caller = accounts.caller("/muse", self.headers)
+        if not caller: return accounts.refuse(self, f"/muse/{cmd}", body)
         try: req = json.loads(body or b"{}")
         except ValueError: return self._send(400, b'{"error":"bad request"}')
-        if cmd in ("bots", "new-bot"):   # the account's bots, and a new one in one tap (server/account/bots.py)
-            args = [str(a) for a in req.get("args") or []]
-            try:
-                if cmd == "bots": out = {"out": bots.list_bots(AUTH, grant, dict(BOTS), agent="Muse")}
-                else: out = {"out": bots.add_bot(AUTH, grant, dict(BOTS), lambda: None, request=args[0] if args else None)}
-            except ValueError as e: out = {"error": str(e)}
-            self._muse_log(grant, cmd, out)
-            return self._send(200, json.dumps(out).encode(), extra={"Cache-Control": "no-store"})
-        bid = bots._find(req["bot"], grant["bots"], BOTS) if req.get("bot") else (grant["bots"] or [None])[0]
-        if req.get("bot") and not bid:
-            self._muse_log(grant, cmd, {"error": "NOT_CONNECTED, a bot this sign-in doesn't have"})
-            return self._send(200, json.dumps({"error": "NOT_CONNECTED " + json.dumps({"bot": str(req["bot"])})}).encode())
+        try: bid, said = accounts.which_bot(caller, cmd, req)
+        except ValueError as e: return self._send(200, json.dumps({"error": str(e)}).encode(), extra={"Cache-Control": "no-store"})
+        if said and said.startswith("NOT_CONNECTED"): return self._send(200, json.dumps({"error": said}).encode())
+        if said: return self._send(200, json.dumps({"out": said}).encode(), extra={"Cache-Control": "no-store"})
         t = BOTS.get(bid)
         if not t:
             log(f"[{bid or 'no bot'}] muse {cmd}: bot not running")
@@ -1215,19 +1286,6 @@ class H(BaseHTTPRequestHandler):
             out, code = {"error": t.describe(e)}, 200
         if cmd not in ("hooks",): t.log(f"muse {cmd}" + (f": {out.get('error')}" if "error" in out else ""))
         return self._send(code, t.redact(json.dumps(out)).encode(), extra={"Cache-Control": "no-store"})
-
-    def _muse_log(self, grant, cmd, out):
-        """A line for a command about the sign-in, not one bot (setup's first is `bots`), under the sign-in's first bot:
-        how many bots it was told of, or the answer's keyword. Never its text: it holds links."""
-        if "error" in out: said = out["error"]
-        elif cmd == "bots":
-            ls = [json.loads(ln[4:]) for ln in out["out"].splitlines() if ln.startswith("BOT ")]
-            on = [b for b in ls if b["connected"]]
-            said = f"{len(on)} connected, {sum(b['state'] == 'free' for b in on)} of them free; {len(ls) - len(on)} not connected"
-        else: said = out["out"].split(" ", 1)[0]
-        bid = (grant["bots"] or [None])[0]; t = BOTS.get(bid)
-        if t: t.log(f"muse {cmd}: {said}")
-        else: log(f"[{bid or 'no bot'}] muse {cmd}: {said}")
 
     def tool_call(self, tenant, mid, p, platform, who=None):
         """Answer as an SSE stream: comments keep a long call alive, then one result event."""
@@ -1282,10 +1340,13 @@ def wrong_arguments(tenant, platform, name, args):
                                               set(schema.get("required") or []) - set(args))
 
 
-# Two steps the start hands in. list_step: every tool list, before an app gets it. call_step: a call's params, before any tool
-# sees them; it returns (the AI model that called, how that's known) for the report. Here every tool also takes an optional
-# llm_model, and it's taken out of each call.
+class H(WebHandler):
+    """The hosted server's requests."""
+
+
+# The two steps the hosted start hands in: every tool also takes an optional llm_model, and it's taken out of each call.
 H.list_step, H.call_step = staticmethod(analytics.with_model_arg), staticmethod(analytics.take_model)
+H.leaving = staticmethod(HANDED_OVER.is_set)
 
 SESSIONS = {}   # (grant id, Mcp-Session-Id) -> the bot that MCP session used last: its calls without `bot` go there
 SESSION_PLATFORMS = ("claude", "chatgpt")   # an agent session runs a bot and sets it up with router_setup
@@ -1336,7 +1397,7 @@ class Account:
         return out
 
     def tools(self, platform):
-        return bots.extra_tools(platform, None, bots.grant_app(AUTH, self.grant))
+        return bot_tools.extra_tools(platform, None, self.grant.get("app"))
     def log(self, *a): log("[account]", *a)
     def describe(self, e): return str(e) if isinstance(e, ValueError) else type(e).__name__
     def redact(self, s): return s

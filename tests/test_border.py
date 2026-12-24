@@ -10,6 +10,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECORD = "tests/data/border.json"
 HOSTED = {"account": "the sign-in", "analytics": "analytics", "storage.persist": "the database"}   # under server/
 BOTH = "server/app.py"
+WEB = ("WebHandler", "instructions", "muse_prompt", "server_info", "wrong_arguments")   # its half of that file, and what it can't name there
+THEIRS = set("AUTH OAuth bots Account Accounts Picker SESSIONS DEMO ONBOARD analytics plugins hand_over HANDED_OVER".split())
 SERVICE = re.compile(r"(?i:posthog|neon)|RENDER_|\bRender\b|onrender|DATABASE_URL")   # not "render", which the prompts do
 DEF = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 Place = collections.namedtuple("Place", "file line text")
@@ -130,6 +132,15 @@ class TestBorder(unittest.TestCase):
     def test_the_core_uses_the_hosted_parts_only_where_it_did(self):
         with open(os.path.join(ROOT, RECORD), encoding="utf-8") as f: wrong = check(ROOT, json.load(f))
         if wrong: self.fail("the border between the core and the hosted parts moved:\n" + "\n".join(wrong) + WHAT_TO_DO)
+
+
+    def test_the_web_server_asks_accounts(self):
+        """The web server's half of server/app.py names nothing of the hosted half's: who calls, and which bot a call is for,
+        it asks `accounts`."""
+        with open(os.path.join(ROOT, BOTH), encoding="utf-8") as f: found = {n.name: n for n in ast.parse(f.read()).body if isinstance(n, DEF)}
+        for name in WEB:
+            with self.subTest(name):
+                self.assertEqual(sorted({n.id for n in ast.walk(found[name]) if isinstance(n, ast.Name)} & THEIRS), [])
 
 
 class TestTheCheckItself(unittest.TestCase):
