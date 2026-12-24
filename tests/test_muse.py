@@ -242,6 +242,10 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         for _ in range(2):
             c.request("GET", f"/muse-bell/{t.muse.bell}/{t.muse.S.LANE}?dry=0"); self.assertTrue(c.getresponse().read().startswith(b"silent\tnothing new")); time.sleep(0.2)
         self.assertIs(c.sock, used); c.close()
+        # only so many hooks wait at once, the others are answered right away: one that's answered makes room for the next
+        self.app.BELL_WAITS = threading.BoundedSemaphore(1); muse_mod.HOLD = 0.5
+        for _ in range(2): at = time.time(); self.assertTrue(hook().startswith("SILENT nothing new")); self.assertGreater(time.time() - at, 0.4)
+        muse_mod.HOLD = 0.2
         for f in os.listdir(os.path.join(req, "pending")):
             if f != files[0]: os.remove(os.path.join(req, "pending", f))
         # no /new in any menu (the owner's in each group too) or in /help

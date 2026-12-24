@@ -34,7 +34,7 @@ class TestWatchdog(setups.OwnBot, unittest.TestCase):
         t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(alerts(), ["down"])   # one outage: told once
         t.last_poll = time.time(); t._watchdog_tick()
-        self.assertEqual(alerts()[-1], "back")
+        self.assertEqual(alerts()[-1], "back"); t._watchdog_tick(); self.assertEqual(alerts(), ["down", "back"])   # told once too
         t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(alerts(), ["down", "back", "down"])   # the same session down again: told again
 

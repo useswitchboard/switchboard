@@ -275,7 +275,7 @@ class TestRouter(TempState):
         self.R.router.setup("duet", duet=True)
         self.assertTrue(self.R.router.duet())
         json.dump({"session_id": "duet", "solo": True}, open(self.R.state.path("router.json"), "w"))   # Duet, from before
-        self.assertTrue(self.R.router.duet())
+        self.assertTrue(self.R.router.duet()); self.R.router.setup("session_S"); self.assertFalse(self.R.router.duet())
 
     def test_events_come_back_per_chat_with_their_history(self):
         out = self.R.router.answer([ev(chat_id=OWNER, **{"from": "Ann"}, text="hi"), ev(chat_id=GROUP, group="Team", text="yo"),
@@ -313,6 +313,13 @@ class TestRouter(TempState):
         self.assertIsNone(self.R.router.answer([ev(group_removed=GROUP, group="Team")]))
         self.assertIsNone(self.R.state.route("-1009"))
         self.assertIsNone(self.R.router.answer([ev(owner_claimed=OWNER), ev(group_migrated="-1001009", old_chat_id=GROUP)]))
+
+    def test_a_group_the_bot_is_added_to_and_one_it_leaves(self):
+        """The session may write to a group nobody wrote in yet. What came from one that the bot left isn't handed over any more, nor kept."""
+        self.assertIsNone(self.R.router.answer([ev(group_added=-1008, group="New")])); self.assertEqual(self.R.state.route("-1008"), {"id": "session_R", "name": "New"})
+        self.R.router.answer([ev(chat_id=GROUP, group="Team", text="earlier")]); self.assertTrue(self.R.history.recent("-1009"))
+        out = self.R.router.answer([ev(chat_id=GROUP, group="Team", text="yo"), ev(chat_id=OWNER, text="hi"), ev(group_removed=GROUP, group="Team")])
+        self.assertIn("CHAT 111", out); self.assertNotIn("-1009", out); self.assertEqual(self.R.history.recent("-1009"), [])
 
     def test_group_tasks_go_to_the_group_itself(self):
         out = self.R.router.answer([ev(chat_id=GROUP, thread_id=3, group="Team", command="groupupdate", context=["Ann: hi"])])

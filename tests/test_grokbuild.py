@@ -1,7 +1,7 @@
 """Grok Build as a bot's agent: a chat that runs the bot, in the cloud or on its person's computer. Its bell (wake, wait or
 stop), the very command it waits with, its messages, and moving the bot. hosted/test_cloud_grokbuild.py has how it signs in
 on the hosted server, and how the bot changes hands between Grok Build and Grok Bot."""
-import json, re, subprocess, time, unittest, unittest.mock, urllib.error, urllib.request
+import http.client, json, os, re, subprocess, time, unittest, unittest.mock, urllib.error, urllib.request
 
 import setups
 from inside import wait_for
@@ -88,6 +88,18 @@ class TestGrokBuild(setups.OwnBot, unittest.TestCase):
                 t0 = time.time(); self.assertEqual(r.read().lstrip(b"."), b"wait\n"); self.assertLess(time.time() - t0, 3)
             finally: self.app.HANDED_OVER.clear()
 
+    def test_what_a_proxy_and_curl_see_of_a_bell_that_waits(self):
+        """Dots at once, and again only every BEAT, so curl doesn't take the line for dead. Nothing on the way may keep the
+        answer or hold it back. It ends with its connection, also for an app that would send its next request on it."""
+        _, cmd = self.listen(); path = re.search(r"http://[^/]+([^\"]+)", cmd).group(1); gb = self.app.grokbuild
+        with unittest.mock.patch.multiple(gb, HOLD=4, BEAT=3):
+            c = http.client.HTTPConnection(self.base.split("//")[1], timeout=10); self.addCleanup(c.close); t0 = time.time()
+            c.request("GET", path); r = c.getresponse()
+            self.assertEqual({k: r.headers[k] for k in ("Content-Type", "Cache-Control", "X-Accel-Buffering", "Connection")},
+                             {"Content-Type": "text/plain", "Cache-Control": "no-store", "X-Accel-Buffering": "no", "Connection": "close"})
+            self.assertEqual(r.read(64), b"." * 64); self.assertLess(time.time() - t0, 1.5)
+            self.assertEqual(r.read(), b"." * 64 + b"wait\n"); self.assertLess(time.time() - t0, 8)
+
     def test_a_new_timer_before_the_old_one_expires(self):
         """Grok Build removes a chat's timer after 7 days: a quiet chat is woken once before that, and told to set a new one."""
         out, cmd = self.listen()
@@ -151,7 +163,9 @@ class TestGrokBuild(setups.OwnBot, unittest.TestCase):
         with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r["computer_alerted"] = time.time()
         self.assertIn("anyone?", self.call("messages")); self.t.last_poll = time.time(); self.t._watchdog_tick()
         self.dm(OWNER, "again?"); wait_for(self.t.batch_waits, "the message"); asleep(); asleep(); self.assertEqual(len(alerts()), 1)
-        next_day(); asleep(); self.assertEqual(len(alerts()), 2)
+        kept = []; self.t.keep_state = lambda: kept.append(1); typing = lambda: os.listdir(self.t.R.config.TYP); self.assertEqual(typing(), [str(OWNER)])
+        next_day(); asleep(); self.assertEqual(len(alerts()), 2); self.assertEqual((typing(), kept), ([], [1]))   # it isn't on it, and a restart knows what was said
+        self.assertIn("again?", self.call("messages")); self.dm(OWNER, "and now?"); wait_for(self.t.batch_waits, "the message"); asleep(); self.assertEqual(len(alerts()), 2)
         out, _ = self.listen(chat_id="bc-1")   # and it can move to the cloud
         self.assertIn("subscribe_timer", out); self.assertNotIn("full_network", out); self.assertNotIn("WAKE 5", out)
 

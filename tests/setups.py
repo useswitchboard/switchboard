@@ -74,7 +74,7 @@ class WebServer:
         self.tg, d = FakeTG(), tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         env = {k: v for k, v in saved.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "WHATSAPP_", "MANAGER_", "SWITCHBOARD_"))}
         env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", CLOUD_STATE_DIR=d, CLOUD_PUBLIC_URL="https://cloud.test",
-                   RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0", **self.ENV)
+                   RELAY_CA_BUNDLE="/nonexistent", **{"RELAY_SHARE": "0", **self.ENV})
         os.environ.clear(); os.environ.update(env)
         self.app = load_app("web_server"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True)
         self.accounts, self.saving = Accounts(), Saving(); self.app.hand_in(self.accounts, self.saving)

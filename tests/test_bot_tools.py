@@ -1,6 +1,6 @@
 """A bot by itself (server/bot.py) lists its own tools and nothing about an account. What server/app.py hands each bot it
 starts (ACCOUNT_EXTRAS: bots, add_bot and the `bot` argument) is in the lists that tests/data/outside records."""
-import os, sys, tempfile, unittest
+import os, sys, tempfile, time, unittest
 
 from inside import ROOT, FakeTG, wait_for
 
@@ -27,6 +27,13 @@ class TestNothingHandedIn(unittest.TestCase):
                 tools = self.bot.tools(platform, None if platform.startswith("grok") else platform, "telegram")
                 self.assertEqual(sorted(t["name"] for t in tools), sorted(want))   # so neither bots nor add_bot
                 self.assertEqual([t["name"] for t in tools if "bot" in t["inputSchema"]["properties"]], [])
+
+    def test_what_it_says_and_offers_before_anyone_is_set_up(self):
+        """The start names neither its agent nor its creator here."""
+        self.bot.take_update({"update_id": 1, "message": {"message_id": 1, "date": int(time.time()), "chat": {"id": 60, "type": "private"}, "from": {"id": 60, "first_name": "Ann"}, "text": "hi"}})
+        self.assertTrue(self.tg.by("4001", "sendMessage")[-1]["text"].startswith("⏳")); self.assertTrue(os.path.isdir(self.bot.R.config.TYP))
+        new = type(self.bot)("4002", "4002:made-up", tempfile.mkdtemp(), lambda *a: None); new._refresh_menu(); self.assertTrue(self.tg.by("4002", "setMyCommands"))
+        new.creator_fn = lambda: 60; self.assertEqual(new.R.handler.CLAIMER(), 60)   # nobody else can claim it (handler.py)
 
 
 if __name__ == "__main__": unittest.main()

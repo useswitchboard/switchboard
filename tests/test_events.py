@@ -1,6 +1,6 @@
 """The chats that ChatGPT subscribed to a bot's messages (MCP events, server/connector/mcp_events.py). When
 an event goes out, when it's sent again, and what ends a subscription. test_chatgpt.py has what an event holds."""
-import json, os, sys, time, unittest
+import json, os, sys, time, types, unittest
 
 import inside as T
 import setups
@@ -77,8 +77,10 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
     def test_a_wrong_secret_is_refused_and_a_failed_event_sent_again_later(self):
         self.subscribe("a"); self.assertEqual(self.subscribe("a", secret="whsec_short")["error"]["code"], -32602)
         clock = self.clock(self.app.events.Events, by_hand=1)   # the first wait
+        told = []; self.app.reports.listen(types.SimpleNamespace(event=lambda bot, kind, d: kind == "wake" and told.append((bot, d["try"], d["status"]))))
         self.codes["a"] = [500, 200]; self.dm(OWNER, "hello"); T.wait_for(lambda: self.events, "the event"); time.sleep(0.1)
         self.assertEqual(self.events, ["a"]); clock.turn(); T.wait_for(lambda: self.events == ["a", "a"], "the second try")
+        T.wait_for(lambda: len(told) == 2, "its report"); self.assertEqual(told, [(BOT, 1, 500), (BOT, 2, 200)])
 
 
 if __name__ == "__main__":

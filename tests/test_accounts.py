@@ -64,7 +64,8 @@ class TestTheWebServer(setups.WebServer, unittest.TestCase):
         t = self.app.BOTS[BOT]; self.assertEqual(self.app.TELEGRAM, "webhook")   # for a start that says nothing
         self.assertEqual((t.username, t.agent, t.owner()), (f"bot{BOT}", "Claude", str(OWNER)))   # what fit_out gave it, from the start
         self.assertIs(self.app.start_telegram_bot(BOT, lambda: self.fail("it runs: nobody needs its token")), t)
-        self.app.stop_bot(BOT); self.assertEqual((t.stopped, self.app.BOTS), (True, {}))
+        self.assertEqual(t.R.identity.platform(), "claude"); self.assertEqual(len(self.tg.by(BOT, "setWebhook")), 1)
+        self.app.stop_bot(BOT); self.assertEqual((t.stopped, self.app.BOTS), (True, {})); self.assertTrue(self.tg.by(BOT, "deleteWebhook"))   # Telegram keeps what comes
         self.app.start_telegram_bot(BOT, lambda: f"{BOT}:made-up"); self.assertEqual(self.app.BOTS[BOT].owner(), str(OWNER))   # its state is still there
         self.app.bring_back(); self.assertEqual(self.accounts.starts, 1)   # which bots a server starts, it asks too
 
