@@ -7,7 +7,7 @@ nobody listens to the reports.
 * POST /mcp/<key>        the connector. Any other key, and /mcp without one, is an address this server doesn't have.
 * POST /muse/<command>   the Muse's, with the key as its Bearer token.
 * Everything else is the web server's own. There are no sign-in addresses."""
-import hashlib, hmac, json, os, re, signal, sys
+import hashlib, hmac, json, os, re, signal, sys, urllib.error
 
 from server.selfhosted import folder
 
@@ -15,14 +15,14 @@ OWN, STATE = folder.read(), os.path.join(folder.home(), "state")
 # Before the rest of server/ is imported: some of it reads these as it's imported. Without a public address, only this
 # computer reaches the server, at the port that run() listens on.
 os.environ["CLOUD_STATE_DIR"] = STATE
-os.environ["CLOUD_PUBLIC_URL"] = OWN["address"] or f"http://localhost:{sys.argv[1] if len(sys.argv) > 1 else os.environ.get('PORT', '8765')}"
+os.environ["CLOUD_PUBLIC_URL"] = folder.address(OWN, sys.argv[1] if len(sys.argv) > 1 else None)
 from server import app  # noqa: E402
 from server.app import BOTS, PUBLIC, WebHandler, hand_in, log, muse_provider, run, start_telegram_bot  # noqa: E402
 from server.apps.telegram import poll  # noqa: E402
-from server.connector import bot_tools  # noqa: E402
+from server.connector import bot_tools, setup_page  # noqa: E402
 
 BOT, PLATFORM = OWN["token"].split(":")[0], folder.AGENTS[OWN["agent"]]
-AGENT = {"claude": "Claude", "chatgpt": "ChatGPT", "grokbot": "Grok Bot", "muse": "Muse"}[PLATFORM]
+AGENT = {"claude": "Claude", "chatgpt": "ChatGPT", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse"}[PLATFORM]
 # The one caller. The id is made from the key, so a new key ends what the old one subscribed to (ChatGPT's events).
 OWNER = {"id": hashlib.sha256(OWN["key"].encode()).hexdigest()[:16], "user": "owner", "bots": [BOT], "platform": PLATFORM, "app": "telegram"}
 
@@ -59,16 +59,21 @@ class Accounts:
 
     def setup_words(self):
         """The pages are open to everyone, so they say where the key goes and never what it is."""
-        return {"CONNECTOR": f"{PUBLIC}/mcp/<key>", "CLAUDE_ADD_LINK": "https://claude.ai/settings/connectors", "MANAGER": "@BotFather",
-                "PROVIDER": muse_provider(PUBLIC, "")}
+        return {"CONNECTOR": f"{PUBLIC}/mcp/<key>", "PROVIDER": muse_provider(PUBLIC, ""), "AGENT": folder.NAMES[OWN["agent"]]}
 
     def start_bots(self): start_telegram_bot(BOT, OWN["token"])
 
     def fit_out(self, t):
         t.poller.claim()   # raises Taken here, where nothing catches it: without its one bot this server has nothing to do (main)
+        try: t.R.messenger.call("getMe")   # nor with a token that Telegram refuses. If Telegram can't be reached, the start goes on trying
+        except urllib.error.HTTPError as e:
+            if e.code in folder.REFUSED: raise folder.Unusable(f"Telegram doesn't accept the bot's token: it was replaced, or the bot was deleted. {folder.SETUP}") from None
+        except Exception: pass
         before = folder.AGENTS.get(t.R.access.load().get("identity_platform"))
         if before not in (None, PLATFORM): t.disconnect()   # setup named another agent since: the last one is let go
         t.agent_fn, t.creator_fn, t.claim_code = lambda: AGENT, t.owner, OWN["claim"]
+        t.connect_note = (f"⏳ Almost there: now connect {folder.NAMES[OWN['agent']]} to me, as the last step in your terminal says. "
+                          "I'll message you here when I'm ready.")
         if not t.owner(): log("the bot has no owner yet: open the claim link that setup gave you")
 
 
@@ -112,7 +117,7 @@ class H(WebHandler):
 
 
 app.TELEGRAM = "poll"
-hand_in(Accounts(), Saving())
+hand_in(Accounts(), Saving(), setup_md=setup_page.page(OWN["agent"]), muse_setup="muse/own_setup")
 
 
 def main():

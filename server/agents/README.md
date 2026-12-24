@@ -5,7 +5,8 @@ Switchboard is hosted: one server (`server/`) runs every bot on the shared [rela
 ```
 server/agents/<id>/
   ARCHITECTURE.md    how it's wired: a diagram, the components, and the session model; and what the person sees, for each interface
-  SETUP.md           its lines on the setup page: "## Which agent" (its bullet), "## Connector" if it hosts one, "## Page" for a section of its own
+  SETUP.md           its lines on the setup page: "## Which agent" (its bullet), "## Connector" if it hosts one, "## Page" for a section of its own.
+                     A heading that ends in ", self-hosted" takes its place on a self-hosted server's page (no sign-in there)
   __init__.py        optional: the adapter, a class each bot creates (Grok Bot, Grok Build, Muse)
   prompts/           optional: the platform's prompt templates, rendered by server/connector/prompts.py
   avatar.py          optional: the bot's generated avatar, avatar(seed=None, size=512) -> PNG bytes

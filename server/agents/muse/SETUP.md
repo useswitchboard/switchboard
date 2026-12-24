@@ -3,3 +3,6 @@
      /setup.md never see Muse's script download and background hooks as steps for themselves. -->
 ## Which agent
 - **Muse** (Meta's agent): no connector. Fetch {{PUBLIC}}/setup-muse.md and follow it.
+
+## Connector, self-hosted
+- **Muse**: no connector. {{PUBLIC}}/setup-muse.md has your connection.
