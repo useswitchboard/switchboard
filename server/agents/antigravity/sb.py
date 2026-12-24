@@ -21,7 +21,7 @@ RETRY_503 = (5, 15, 45)   # Switchboard is restarting, and didn't run the call
 
 CLOUD_HOME = "/home/antigravity"   # the home folder of a cloud chat's computer (2026-12-23)
 ON_COMPUTER = ("ON_COMPUTER: nothing was changed. This chat runs on the person's computer. Unless they already chose that, ask them: "
-               "\"This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Antigravity open. Should I set it up here anyway? "
+               "\"This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Antigravity open. Should I set it up here anyway, and send the bot's answers without asking you each time? "
                "To have it answer all the time, start a new remote chat, and paste the setup link there.\" On any kind of yes (yes, go, sure), call listen again with \"on_computer\": true.")
 
 

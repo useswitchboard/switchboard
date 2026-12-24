@@ -98,6 +98,9 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
         self.assertIn("https://cloud.test/setup-antigravity.md", urllib.request.urlopen(self.base + "/setup.md").read().decode())
         page = urllib.request.urlopen(self.base + "/setup-antigravity.md").read().decode()
         self.assertIn("mkdir -p ~/.switchboard-cloud/cloud.test && curl -fsS https://cloud.test/antigravity/sb", page)
+        ask = "Should I set it up here anyway, and send the bot's answers without asking you each time?"
+        self.assertLess(page.index(ask), page.index("sb login`"))   # a "no" must come before the bot leaves the chat it's in
+        self.assertLess(page.index("sb login wait"), page.index("[Sign in to Switchboard]"))   # the link is the turn's last line: the app hides the rest
         home = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, home); path = os.path.join(home, "sb")
         with open(path, "wb") as f: f.write(urllib.request.urlopen(self.base + "/antigravity/sb").read())
         def sb(*args, stdin="", at="/home/antigravity"):
