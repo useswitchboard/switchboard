@@ -2,7 +2,7 @@
 images, forum topics, and the typing indicator / Thinking… placeholder."""
 import io, json, os, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
-from server import plugins
+from server import reports
 from server.config import CTX, EFFECTS, TIME_SCALE, no_network
 from server.apps.telegram import reach
 from server.apps.format import has_markdown, hard_breaks, normalize
@@ -41,11 +41,11 @@ def call(R, method, **p):
             out = json.load(r)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
-        plugins.outbound(R, "telegram", method, p, out); raise err from None
+        reports.outbound(R, "telegram", method, p, out); raise err from None
     except Exception as e:
         if no_network(e): reach.failed(e)
-        plugins.outbound(R, "telegram", method, p, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
-    reach.ok(); plugins.outbound(R, "telegram", method, p, out)
+        reports.outbound(R, "telegram", method, p, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
+    reach.ok(); reports.outbound(R, "telegram", method, p, out)
     return out
 
 def upload(R, method, field, name, data, **p):
@@ -61,11 +61,11 @@ def upload(R, method, field, name, data, **p):
         with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT, context=CTX) as r: out = json.load(r)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
-        plugins.outbound(R, "telegram", method, sent, out); raise err from None
+        reports.outbound(R, "telegram", method, sent, out); raise err from None
     except Exception as e:
         if no_network(e): reach.failed(e)
-        plugins.outbound(R, "telegram", method, sent, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
-    reach.ok(); plugins.outbound(R, "telegram", method, sent, out)
+        reports.outbound(R, "telegram", method, sent, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
+    reach.ok(); reports.outbound(R, "telegram", method, sent, out)
     return out
 
 

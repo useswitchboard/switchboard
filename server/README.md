@@ -6,8 +6,9 @@ Switchboard's messaging core, shared by every platform: each messaging app's log
 |---|---|
 | `relay.py` | One bot's relay, `R`: each module for this bot (`R.access`, `R.handler`…), with the bot's own settings and state. The relay's functions that need the bot take `R` first. |
 | `config.py` | Settings: the relay's own from the environment, and each bot's (`settings()`: its state dir, messaging app and token). |
+| `reports.py` | What happened, said in one place: the core calls it (a message came in or went out, a bot's log line, a step of someone's onboarding, Telegram can't be reached) and never the analytics or the plugins. Whoever starts the server says who listens; with nobody, a report does nothing. |
 | `apps/telegram/api.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…, and the outbox for replies that can't reach Telegram. |
-| `apps/telegram/reach.py` | Whether the server reaches Telegram right now, for every bot at once: one log line and PostHog event when calls stop getting through, one when they get through again. |
+| `apps/telegram/reach.py` | Whether the server reaches Telegram right now, for every bot at once: one log line and report when calls stop getting through, one when they get through again. |
 | `apps/whatsapp/api.py` | The WhatsApp Agent Platform: replies (Markdown turned into WhatsApp's, split into WhatsApp-sized messages), numbered choices for buttons and approvals, reactions, files, typing. |
 | `apps/replies.py` | What every app's replies share: `FILE:` blocks, the queue of messages a reply quotes, pending and typing markers, the `/stop` flag that drops late output, image squaring. |
 | `apps/access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
@@ -75,7 +76,7 @@ A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>�
 
 The manager bot (it creates bots and signs people in) comes through `on_inbound` and `on_outbound` too, as `bot_id` `"manager"`: every update it receives, and its chats' requests (`sendMessage`, `editMessageText`, `editMessageReplyMarkup`, `answerCallbackQuery`, `deleteMessage`) with their answers. Its other requests never reach a plugin: `getManagedBotToken` (its answer is a bot's token), its webhook, its profile and its `getChat` lookups.
 
-The hooks put an item on a bounded queue and return; one thread hands it to the plugins, and a full queue drops it: delivery never waits. A plugin's exception is logged, never raised into the server. Fields are only added to this contract. Tests: `tests/test_cloud_plugins.py` (and the WhatsApp tests, which run with a plugin on).
+The core doesn't know the plugins: it reports what happened (`reports.py`), and `app.py` has them listen when it starts. The hooks put an item on a bounded queue and return; one thread hands it to the plugins, and a full queue drops it: delivery never waits. A plugin's exception is logged, never raised into the server. Fields are only added to this contract. Tests: `tests/test_cloud_plugins.py` (and the WhatsApp tests, which run with a plugin on).
 
 ## Tests
 
@@ -94,6 +95,7 @@ The tests never use a real token. They run against a fake Telegram HTTP server (
 - `test_monitoring.py` does the same with a fake PostHog: every event that's sent, from the sign-in to the bot's removal, is what `tests/data/monitoring.json` records, and none holds a message, a name or a token.
 - `test_bot_tools.py` starts a bot with nothing handed in: it lists its own tools, and no `bots`, `add_bot` or `bot`.
 - `test_border.py` reads the server's code: the core uses the hosted parts (`account/`, `analytics.py`, `storage/persist.py`) only in the places that `tests/data/border.json` lists, and that list only gets shorter.
+- `test_reports.py` covers `reports.py`: a listener that fails is logged and skipped, and the message still reaches the agent; and no core file imports `analytics.py` or `plugins.py`.
 - `browser.py` opens the sign-in page in a real browser and goes through each way to sign in, on a desktop and a phone size. It isn't part of `run.py`: it needs Playwright, and CI runs it as a job of its own ([CONTRIBUTING.md](../CONTRIBUTING.md#the-sign-in-page-in-a-browser)).
 
 # Reference

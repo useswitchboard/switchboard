@@ -21,7 +21,7 @@ The keys themselves are never written anywhere: only their hashes.
 """
 import sys, hashlib, json, mimetypes, os, random, threading, time, urllib.error, urllib.parse, urllib.request
 
-from server import plugins
+from server import reports
 from server.config import CTX, TIME_SCALE
 from server.apps.format import normalize
 from server.apps.replies import (STOPPED, _key, _pending, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401
@@ -99,7 +99,7 @@ def request(R, key, method, path, query=None, body=None, multipart=None, timeout
     elif body is not None:
         data = json.dumps(body).encode(); headers["Content-Type"] = "application/json"
     req = urllib.request.Request(u, data, headers, method=method)
-    # for the plugins: the request's fields, never the key or a media download's signed URL
+    # for the report: the request's fields, never the key or a media download's signed URL
     sent = {"path": path if not url else "(media download)", **({"query": query} if query else {}),
             **({"body": body} if body is not None else {}), **({"file": True} if multipart is not None else {})}
     try:
@@ -110,12 +110,12 @@ def request(R, key, method, path, query=None, body=None, multipart=None, timeout
     except urllib.error.HTTPError as e:
         try: err = (json.loads(e.read() or b"{}") or {}).get("error") or {}
         except Exception: err = {}
-        plugins.outbound(R, "whatsapp", method, sent, {"status": e.code, "error": err})
+        reports.outbound(R, "whatsapp", method, sent, {"status": e.code, "error": err})
         raise WAError(e.code, err.get("code"), str(err.get("message") or e.reason or ""),
                       str((err.get("error_data") or {}).get("details") or ""), key=key) from None
     except Exception as e:
-        plugins.outbound(R, "whatsapp", method, sent, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
-    plugins.outbound(R, "whatsapp", method, sent, {"status": out[0], "bytes": len(out[1])} if url else {"status": out[0], "result": out[1]})
+        reports.outbound(R, "whatsapp", method, sent, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
+    reports.outbound(R, "whatsapp", method, sent, {"status": out[0], "bytes": len(out[1])} if url else {"status": out[0], "result": out[1]})
     return out
 
 

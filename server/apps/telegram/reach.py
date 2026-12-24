@@ -1,9 +1,9 @@
 """Whether this server reaches Telegram's Bot API right now. Every bot calls the same api.telegram.org, so this is one
-state for the whole server: one log line (and one PostHog event) when calls stop getting through, one when they get
+state for the whole server: one log line (and one report) when calls stop getting through, one when they get
 through again, instead of a traceback for every failed call. A Telegram answer, even an error, means it's reachable."""
 import sys, threading, time
 
-from server import analytics
+from server import reports
 
 _lock = threading.Lock()
 _down = {"since": None, "fails": 0}
@@ -20,8 +20,7 @@ def failed(e):
         _down["fails"] += 1
     if first:
         _log(f"Telegram unreachable: {getattr(e, 'reason', e)}. Agent replies wait in their bots' outboxes")
-        analytics.capture("sb_telegram_unreachable", "switchboard-server", {"reason": str(getattr(e, "reason", e))[:200]},
-                          person_profile=False)
+        reports.telegram_unreachable(str(getattr(e, "reason", e))[:200])
 
 
 def ok():
@@ -33,8 +32,7 @@ def ok():
         _down["since"] = None; _down["fails"] = 0
     secs = round(time.time() - since)
     _log(f"Telegram reachable again after {secs // 60}m {secs % 60}s ({fails} calls failed)")
-    analytics.capture("sb_telegram_reachable", "switchboard-server", {"seconds": secs, "failed_calls": fails},
-                      person_profile=False)
+    reports.telegram_reachable(secs, fails)
 
 
 def down_since():

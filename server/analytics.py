@@ -6,6 +6,9 @@
 Events go to PostHog's capture API in batches from one background thread, so a request never waits for them and a
 PostHog outage never changes what a user or an agent gets. Stdlib only, like the rest.
 
+It hears the core's reports (server/reports.py): message, ready_notice, onboard_step, telegram_unreachable and
+telegram_reachable below. The hosted parts (server/app.py, server/account/oauth.py) call it themselves.
+
 What is sent, and only this:
 * sb_onboard_step      a step of someone's onboarding (the manager bot's "onboard <user> [<bot>]: <step>" log lines),
                        as a fixed key such as "bot_created", plus the agent platform when the step names one.
@@ -214,6 +217,27 @@ def onboard_step(uid, what, bot=None):
     if bot: props["bot_id"] = str(bot)
     if plat and key == "agent_connected": props["$set_once"] = {"first_platform": plat}
     capture("sb_onboard_step", person(uid), props)
+
+
+def message(bot, agent, owner, chat, private, from_owner, delivered, **flags):
+    """A message reached a bot (server/bot.py _observe). The chat is a hash of its id: enough to count a bot's chats."""
+    p = {"bot_id": str(bot), "outcome": "delivered" if delivered else "skipped", "chat_type": "private" if private else "group",
+         "chat": hashlib.sha256(f"{bot}:{chat}".encode()).hexdigest()[:12], "from_owner": from_owner}
+    plat = platform_of(agent)
+    if plat: p["platform"] = plat
+    capture("sb_message", person(owner), {**p, **flags})
+
+
+def ready_notice(creator, bot, ok, agent):
+    capture("sb_ready_notice", person(creator), {"bot_id": str(bot), "ok": ok, "platform": platform_of(agent)})
+
+
+def telegram_unreachable(reason):
+    capture("sb_telegram_unreachable", "switchboard-server", {"reason": reason}, person_profile=False)
+
+
+def telegram_reachable(seconds, failed_calls):
+    capture("sb_telegram_reachable", "switchboard-server", {"seconds": seconds, "failed_calls": failed_calls}, person_profile=False)
 
 
 def bot_created(uid, bot, first, bots, platform=None):
