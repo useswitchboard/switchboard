@@ -142,7 +142,7 @@ Live, on a test server, on 2026-12-24, with Telegram, on a Google AI Pro account
 |---|---|---|
 | Remote, browser | A new bot, from the link to the second message. An hour of quiet with everything closed. A server restart. Stop, the alert, and "continue". A group, and its privacy. `/stop` during a long answer, `/status`, and `/new` | |
 | Remote, desktop app | Started in the app, inside a project, with a bot the person already had. Its first message | Creating a new bot |
-| Computer, desktop app | On a Mac: yes and no to the question, a bot they already had, and a new one with the computer signed in already. A server restart, the window closed, the app quit and opened again, a card left open, and the alert. "Yes, and always allow" in this conversation: the next message was answered in 15 seconds, untouched. Two chats with a bot each | Windows and Linux. The computer really sleeping. A message sent during a move (a test covers it) |
+| Computer, desktop app | On a Mac: yes and no to the question, a bot they already had, and a new one with the computer signed in already. A server restart, the window closed, the app quit and opened again, a card left open, and the alert. "Yes, and always allow" in this conversation: the next message was answered in 15 seconds, untouched. After the Mac had slept and woken, a message was answered in 16 seconds. Two chats with a bot each | Windows and Linux. A message sent during a move (a test covers it) |
 
 Not tested with Antigravity: WhatsApp (its texts here come from the code), the free plan, and **SSH Host**.
 
