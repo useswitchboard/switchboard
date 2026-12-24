@@ -81,7 +81,7 @@ All of it happens in that one chat, and nothing is copied from Grok Build into S
 1. If one of the person's connected bots has no agent answering it, the chat uses that bot, and goes straight to step 5 above.
 2. Otherwise it writes "[Create your bot](#connecting-the-bot), then come back here.", with the link, and waits. Once the person created or picked a bot in Telegram, it goes on by itself: they don't have to say "done".
 
-If the MCP server is there but isn't signed in, the chat shows the sign-in card and says "Click Sign In."
+If the MCP server is there but isn't signed in, the chat shows the sign-in card, and the person [connects their bot](#connecting-the-bot). The chat then uses the bot they made or picked at the sign-in, also when they asked for "a new bot".
 
 ### Cloud chat, in the desktop app
 
@@ -121,6 +121,7 @@ An MCP server added to the account doesn't reach this chat. It needs one on this
 - Then: "✅ Grok Build is connected to @your_bot." For a bot they already had, it adds: "Go back to Grok Build to finish the setup. @your_bot will message you when it's ready."
 - When the chat starts listening, the bot itself says "🟢 I'm ready. Grok Build is listening: say hi!" If the person never opened the bot's chat, Telegram doesn't let it write first, so the manager bot says it: "🟢 @your_bot is ready. Grok Build is listening: say hi!", with **💬 Open @your_bot**.
 - A new bot is called Grok Build and has its picture. A name the person chose stays.
+- With an MCP server at GrokBot's address, the manager bot's sign-in messages say "Grok Bot", and a bot created there is called GrokBot. It becomes Grok Build, name and picture, when the chat starts listening.
 
 **WhatsApp** opens a guide on the sign-in page: **Add an agent** (in WhatsApp: Settings → Agents → Add agent), **Copy its API key**, **Paste it here** (only on that page, never in a chat), **Say hi to it**. The rest is in [WhatsApp](../../../docs/messaging-apps/whatsapp.md).
 
@@ -160,7 +161,7 @@ Live, on a test server, on 2026-12-23 and 24, with Telegram:
 | Where | Tested | Not tested |
 |---|---|---|
 | Cloud, browser | With no MCP server, and with Grok Build's (new bots). With one at GrokBot's address (a bot the person already had) | An MCP server that the Grok Bot app added itself |
-| Cloud, desktop app | With no MCP server, and with Grok Build's (a bot the person already had) | Creating a new bot |
+| Cloud, desktop app | With no MCP server, and with Grok Build's (a bot the person already had). With one at GrokBot's address that wasn't signed in: a new bot, created at the sign-in. The chat then asked for one more bot, because the person had written "with a new bot". After the fix, the same message with that same bot picked at the sign-in went through | Creating a bot and going through in one run, after that fix. In the GrokBot run, **Sign In** was clicked on the website, with the same chat open in the app |
 | Computer, desktop app | On a Mac: the whole setup (a bot the person already had), window closed, app quit, and "continue". The words "with Grok Build open" were added after this run | Windows and Linux. Creating a new bot. The computer really sleeping while the chat waits for messages: only its waiting command was tried, frozen for up to 25 s against a server on the same computer. It went on by itself, and printed the message sent meanwhile 5 s after it resumed |
 
 Not tested with Grok Build: WhatsApp (its texts here come from the code), and **Remote Machine**.
