@@ -2,7 +2,7 @@
 <cloud>/muse) and creating its bot through the manager bot, then the real `SB` (server/agents/muse/cli.py) in cloud
 mode: hooks that ask the bell, take, send, files, status.
 Uses the fake Telegram API from inside.py; never a real token."""
-import http.client, json, os, socket, struct, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
+import http.client, json, os, socket, struct, subprocess, sys, tempfile, threading, time, types, unittest, urllib.error, urllib.request
 import unittest.mock
 from http.server import ThreadingHTTPServer
 
@@ -101,7 +101,16 @@ class TestCloudMuse(unittest.TestCase):
         self.assertNotIn("POLLER DOWN", prompt); self.assertNotIn("switchboard-telegram-requests", prompt)
         self.assertEqual(urllib.request.urlopen(f"{base}/muse/sb").read(), open(CLI, "rb").read())
         # only the hosted server writes its address into the script it serves
-        self.assertEqual(app.muse_sb(app.HOSTED).decode(), open(CLI, encoding="utf-8").read().replace('\nHOSTED = ""', f'\nHOSTED = "{app.HOSTED}"'))
+        served, disk = app.muse_sb(app.HOSTED).decode().split("\n"), open(CLI, encoding="utf-8").read().split("\n")
+        self.assertEqual(len(served), len(disk))
+        changed = [(a, b) for a, b in zip(disk, served) if a != b]
+        self.assertEqual(len(changed), 1, changed)
+        self.assertTrue(changed[0][1].startswith('HOSTED = "https://mcp.useswitchboard.chat"'), changed)
+        self.assertEqual(sum(l.startswith('HOSTED = "https://mcp.useswitchboard.chat"') for l in served), 1)
+        self.assertFalse([l for l in served if l.startswith('HOSTED = ""')])
+        hosted = types.ModuleType("sb_hosted"); hosted.__file__ = CLI
+        exec(compile("\n".join(served), "sb_hosted", "exec"), hosted.__dict__)   # the served copy runs
+        self.assertEqual(hosted.connection_for("https://mcp.useswitchboard.chat"), "switchboard-cloud")
 
         sb_env = dict(env, SB_HOME=home, SB_CLOUD_TOKEN=key, RELAY_MUSE_HOOKS=hooks)
         def sb(*args, stdin="", **extra):

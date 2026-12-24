@@ -111,7 +111,10 @@ def muse_sb(public):
     """server/agents/muse/sb.py as this server serves it at /muse/sb. The hosted server writes its address into it: that
     one's Muse connection has the plain name (muse_provider). Another server's copy holds no address."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "agents", "muse", "sb.py"), "rb") as f: script = f.read()
-    return script.replace(b'\nHOSTED = ""', f'\nHOSTED = "{HOSTED}"'.encode(), 1) if public == HOSTED else script
+    if public != HOSTED: return script
+    empty = b'\nHOSTED = ""'
+    if script.count(empty) != 1: raise RuntimeError('server/agents/muse/sb.py must have one line starting HOSTED = ""')
+    return script.replace(empty, f'\nHOSTED = "{HOSTED}"'.encode())
 
 
 MUSE_SB = muse_sb(PUBLIC)
