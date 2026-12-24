@@ -52,6 +52,10 @@ class TestTelegramPolling(setups.OneBot, unittest.TestCase):
         """Another program calls Telegram with this bot's token."""
         return _post(f"http://127.0.0.1:{self.tg.server_address[1]}/bot{token}/{method}", "&".join(f"{k}={v}" for k, v in p.items()).encode())
 
+    def another(self, t):
+        """The bot on a second server on this computer: the same state folder."""
+        b = self.app.TelegramBot(BOT, TOKEN, t.dir, self.app.log, "poll"); self.addCleanup(b.stop); return b
+
     def ended(self, t): t.poller._thread.join(40); self.assertFalse(t.poller._thread.is_alive(), "the loop still runs")
 
     def told(self, part): return [x for x in self.lines if part in x]
@@ -120,6 +124,8 @@ class TestTelegramPolling(setups.OneBot, unittest.TestCase):
         wait_for(lambda: self.told("from Telegram again"), "the log to say that it's over")
         self.assertEqual(len(self.told("another program is getting this bot's messages")), 1, self.lines)
         self.assertEqual(len(self.told("from Telegram again")), 1); self.assertFalse(self.told("Traceback"), self.lines)
+        def again(): self.elsewhere("getUpdates"); return len(self.told("another program is getting this bot's messages")) > 1
+        wait_for(again, "the log to say it once more: it's a new trouble")
 
     def test_another_server_sets_a_webhook(self):
         t, _ = self.set_up(); self.elsewhere("setWebhook", url="https://other.test/")
@@ -143,8 +149,7 @@ class TestTelegramPolling(setups.OneBot, unittest.TestCase):
 
     def test_a_second_server_on_this_computer_is_refused(self):
         t, _ = self.set_up(); n = len(self.tg.calls); real, C = t.R.config.API, self.poll
-        second = self.app.TelegramBot(BOT, TOKEN, t.dir, self.app.log, "poll"); self.addCleanup(second.stop)
-        second.R.config.API = real.replace(BOT, "9009")   # the fake lists its calls under another bot
+        second = self.another(t); second.R.config.API = real.replace(BOT, "9009")   # the fake lists its calls under another bot
         with self.assertRaisesRegex(C.Taken, "another Switchboard server on this computer"): second.start("")
         self.assertEqual([c for c in self.tg.calls[n:] if c[0] == "9009"], [])   # it did nothing to the bot
         self.dm(OWNER, "hello"); self.gets(t, "hello")
@@ -156,6 +161,24 @@ class TestTelegramPolling(setups.OneBot, unittest.TestCase):
         with self.assertRaises(C.Taken): second.start("")
         crashed.kill(); crashed.wait(); second.R.config.API = real; second.start(""); self.dm(OWNER, "again"); self.gets(second, "hello", "again")
 
+    def test_a_stopped_bot_is_free_at_once(self):
+        """Also one that was stopped before it had started. The test holds on to the lock's files, so it's never Python's
+        cleaning up that closes one."""
+        t, _ = self.set_up(); held, files, C = t.poller._lock, [], self.poll; second, third = self.another(t), self.another(t)
+        C.open = lambda *a: files.append(open(*a)) or files[-1]
+        with self.assertRaises(C.Taken): second.poller.claim()
+        self.assertTrue(files[-1].closed)   # one that keeps trying doesn't pile them up
+        t.stop(); second.poller.claim(); self.assertTrue(held.closed)
+        second.stop(); n = len(self.asks()); second.start(""); third.poller.claim(); self.assertEqual(len(self.asks()), n)
+
+    def test_an_update_that_takes_too_long_keeps_the_bot(self):
+        """stop() doesn't wait for it forever, but no other server has the bot before it's done: it would get it again."""
+        t, _ = self.set_up(); self.poll.STOP_S = 0.1; begun, go, handle = threading.Event(), threading.Event(), t.R.handler.handle
+        t.R.handler.handle = lambda u: (begun.set(), go.wait(40), handle(u)); self.addCleanup(go.set)
+        self.dm(OWNER, "one"); self.assertTrue(begun.wait(40)); t.stop(); second = self.another(t)
+        with self.assertRaises(self.poll.Taken): second.poller.claim()
+        go.set(); self.ended(t); second.start(""); self.dm(OWNER, "two"); self.gets(second, "one", "two")
+
     def test_a_new_token(self):
         t, _ = self.set_up(); self.dm(OWNER, "one"); self.gets(t, "one"); new = f"{BOT}:rotated"; self.tg.current[BOT] = new
         def refused(): self.elsewhere("getUpdates", new); return self.told("doesn't accept this bot's token")
@@ -165,6 +188,10 @@ class TestTelegramPolling(setups.OneBot, unittest.TestCase):
         self.dm(OWNER, "two"); self.gets(t, "one", "two")
         first = next(p for p in self.tg.with_token(new, "getUpdates") if p.get("timeout") == str(self.poll.HOLD_S))
         self.assertEqual(int(first["offset"]), self.sent[-2]["update_id"] + 1)   # from where the old one was
+        def taken(): self.elsewhere("getUpdates", new); return self.told("another program")
+        wait_for(taken, "a 409"); n = len(self.asks())   # and the next long wait is one again
+        for _ in range(2): time.sleep(0.2); self.elsewhere("getUpdates", new)   # a call that's open would end, and another follow
+        time.sleep(0.2); self.assertEqual(len(self.asks()), n)
         self.assertEqual(self.tg.by(BOT, "setWebhook"), [])
 
     def test_a_place_that_no_longer_counts(self):
@@ -175,6 +202,10 @@ class TestTelegramPolling(setups.OneBot, unittest.TestCase):
             self.app.BOTS[BOT].stop(); t.R.state.write_json(self.poll.PLACE, place); t = self.restart()
             seen.append(f"after {place}"); self.dm(OWNER, seen[-1]); self.gets(t, *seen)
         t.stop(); self.assertEqual(t.R.state.read_json(self.poll.PLACE)["next"], self.sent[-1]["update_id"] + 1)
+
+    def test_a_first_call_that_fails(self):
+        self.tg.refuse = {"getUpdates"}; self.managed_bot(OWNER); wait_for(lambda: len(self.asks()) > 2, "more tries")
+        self.tg.refuse = (); self.dm(OWNER, "/start"); wait_for(lambda: self.told("update 101:"), "the message")
 
     def test_a_start_that_telegram_cut_short(self):
         self.app.START_RETRY_S = (0.05,); self.tg.refuse, self.tg.retry_after = {"deleteWebhook"}, 1   # a 429: it goes away

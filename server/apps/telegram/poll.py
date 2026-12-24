@@ -17,6 +17,7 @@ HOLD_S = 15       # how long Telegram keeps a call open while nothing is new: le
 AGAIN_S = 5       # the wait before an update that couldn't be delivered is tried again
 RETRY_S = 30      # the wait after a 409 or a refused token, and the longest one after any other failure
 REPORT_S = 120    # another failure is logged once it has lasted this long: most are over by the next try
+STOP_S = 10       # how long stop() waits for the update being handled
 STEADY_S = 75     # trouble is over once polling has worked this long. More than RETRY_S: two servers that keep taking the
 #                   bot from each other would else both say so again at every turn
 QUIET_S = 3 * 86400   # a place this old is no use (_from): Telegram keeps an update for a day, and numbers them anew after a quiet week
@@ -38,7 +39,6 @@ class Poller:
     def __init__(self, bot):
         self.bot = bot
         self._lock = None      # the open lock file, while this poller holds it
-        self._thread = None
         self._wake = threading.Event()   # ends a wait early: stop(), or a new token
         self._busy = threading.RLock()   # held while an update is handled and its place is kept (stop waits for it)
         self._next, self._at = 0, 0.0    # the place, as in PLACE
@@ -52,7 +52,6 @@ class Poller:
         # typed in by hand, it may hold a space or a line break: Python's error for such an address would show all of it
         if not TOKEN.fullmatch(C.TOKEN): raise ValueError("this isn't a Telegram bot token: copy it again from @BotFather")
         if self._lock: return
-        os.makedirs(C.STATE, exist_ok=True)
         f = open(os.path.join(C.STATE, LOCK), "a")
         try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)   # the system lets go of it when the process ends, however it ends
         except OSError:
@@ -78,7 +77,7 @@ class Poller:
         """Once the bot is stopped: no update is begun any more, and when this returns another poller can have the bot. A call
         still open at Telegram ends by itself within HOLD_S: what it brings stays with Telegram, for the next poller."""
         self._wake.set()
-        if self._busy.acquire(timeout=10):   # an update being handled: its place is kept first, or it would come twice
+        if self._busy.acquire(timeout=STOP_S):   # an update being handled: its place is kept first, or it would come twice
             self._busy.release(); self._release()   # one that takes longer: the loop lets go of the bot when it's done with it
 
     def _release(self):
