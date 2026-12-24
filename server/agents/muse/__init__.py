@@ -25,7 +25,6 @@ State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell
 import base64, json, os, re, secrets, shutil, tempfile, threading, time
 
 from server.connector import prompts
-from server.storage import persist
 from server.agents.muse import cli, sink, spool
 
 MUSE_FILE = "muse.json"
@@ -34,8 +33,8 @@ STILL_WAITING = 300   # wake again when events have waited this long since the l
 HOLD = 15             # the bell waits this long for an event before it says silent (the hook's curl gives up at 20 s)
 HELD_RETRY = 60       # a wake answered after a wait may reach nobody (the computer went down meanwhile): sooner again
 MAX_UPLOAD = 20 * 1024 * 1024
-# Commands whose change a restart must not lose (setup done, a chat dropped, the bot's name and picture): saved to the
-# database before they return, like the routing tools (server/bot.py SAVE_NOW). The rest keep the throttled save.
+# Commands whose change a restart must not lose (setup done, a chat dropped, the bot's name and picture): kept (Bot.keep_state)
+# before they return, like the routing tools (server/bot.py SAVE_NOW). The rest keep the throttled save.
 SAVE_NOW = {"hooks", "forget", "identity"}
 
 
@@ -82,7 +81,7 @@ class Muse:
         self.own_memory = own
         if own: self.S.forget_all_history()
         self.t.log("muse: its Muse chat answers, no history kept" if own else "muse: an older setup's worker answers, history kept")
-        persist.save_now(f"bot:{self.t.id}")
+        self.t.keep_state()
 
     def activate(self):
         with self.R.state.editing(MUSE_FILE) as m:
@@ -91,7 +90,7 @@ class Muse:
             self.on, self.bell = True, m["bell"]
         self.R.events.set_emit(self.deliver)
         self.t.log("muse: on")
-        persist.save_now(f"bot:{self.t.id}")
+        self.t.keep_state()
 
     def deliver(self, d, u):
         r = self.P.deliver(d, u)
@@ -148,7 +147,7 @@ class Muse:
         """One SB command, run here. Returns {"out": text}, or {"file": {...}} for fetch-*, or {"bell", "lanes"}."""
         if cmd == "take": self.set_own_memory(bool(own_memory))
         out = self._command(cmd, args, stdin, upload)
-        if cmd in SAVE_NOW: persist.save_now(f"bot:{self.t.id}")
+        if cmd in SAVE_NOW: self.t.keep_state()
         return out
 
     def _command(self, cmd, args, stdin="", upload=None):
