@@ -60,13 +60,14 @@ _bots_lock = threading.Lock()   # BOTS itself: held only briefly, never across a
 _start_locks = {}   # bot_id -> Lock: one start (or forget) of a bot at a time, while other bots start alongside it
 
 
-def hand_in(its_accounts, its_saving, muse_plain=""):
+def hand_in(its_accounts, its_saving, muse_plain="", setup_md=None, muse_setup="muse/cloud_setup"):
     """What the start knows and this server asks. accounts: who may call, which bot a call is for, and which bots there are (the
     questions are in server/ARCHITECTURE.md). saving: restore(folder, name) brings a saved folder back, and says False when it
     can't be used; save_now(name) keeps what's in it now. name: "cloud", or "bot:<id>". muse_plain: this server's address if its
-    Muse connection has the plain name (muse_provider)."""
-    global accounts, saving, MUSE_SB
-    accounts, saving, MUSE_SB = its_accounts, its_saving, muse_sb(muse_plain)
+    Muse connection has the plain name (muse_provider). setup_md, muse_setup: another /setup.md (setup_page.page), and the prompt
+    that is /setup-muse.md."""
+    global accounts, saving, MUSE_SB, SETUP_MD, MUSE_SETUP
+    accounts, saving, MUSE_SB, SETUP_MD, MUSE_SETUP = its_accounts, its_saving, muse_sb(muse_plain), setup_md or SETUP_MD, muse_setup
 
 
 def _start_lock(bot_id):
@@ -83,6 +84,7 @@ ICON = open(os.path.join(STATIC_DIR, "switchboard.png"), "rb").read()   # switch
 # (connector/setup_page.py).
 SETUP_MD = setup_page.page()
 MCP_PATHS = ("/mcp", "/grok-build")   # the connector; Grok Build's own address, which tells it from Grok Bot at sign-in (oauth.py OWN_URL)
+MUSE_SETUP = "muse/cloud_setup"
 MAX_BODY = 32 * 1024 * 1024   # a Muse file upload (20 MB, base64) fits: only for a signed-in Muse (/muse/<cmd>)
 SMALL_BODY = 1024 * 1024      # every other request: sign-in, webhooks, MCP calls
 SOCKET_TIMEOUT = float(os.environ.get("CLOUD_SOCKET_TIMEOUT", "30"))   # a connection that sends nothing this long is closed
@@ -107,7 +109,7 @@ def muse_prompt():
     """The Muse's setup steps (server/agents/muse/prompts/cloud_setup.md), for this server: the page /setup-muse.md. Its
     hook prompt and the Muse chat's answering rules (prompts/relay.md, handling.md) come with `SB hooks`."""
     host = urllib.parse.urlsplit(PUBLIC).hostname or ""
-    return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=host, PROVIDER=accounts.setup_words()["PROVIDER"])
+    return prompts.render(MUSE_SETUP, CLOUD=PUBLIC, HOST=host, PROVIDER=accounts.setup_words()["PROVIDER"])
 
 
 def muse_provider(public, plain):

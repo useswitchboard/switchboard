@@ -6,6 +6,7 @@ import json, os, unittest
 from outside import GREETING, MORE, RECORD, World, addresses, agent, answer, as_hosted, as_json, check_record, guide_names, http, lines, probe
 from setups import KEY
 
+AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "muse")
 THE_KEY, MODEL = "<the key>", "llm_model"
 # What an address is asked with the key, by the agent it's for
 WITH_KEY = {"claude": ("GET /mcp/" + KEY, "POST /mcp/" + KEY, "DELETE /mcp/" + KEY, "POST /muse/bots"), "muse": ("GET /mcp/" + KEY, "POST /mcp/" + KEY, "POST /muse/bots")}
@@ -28,9 +29,11 @@ def record():
             if name == "claude": first = got
             else: got = {k: v for k, v in got.items() if v != first.get(k)}
             out["addresses" if name == "claude" else "addresses, when its agent is Muse"] = got
-        for page in ("setup.md", "setup-muse.md"):
-            was = hosted(page).split("\n")
-            out[page + ", the lines the hosted server doesn't have"] = [ln for ln in http(f"{base}/{page}")[2].decode().split("\n") if ln not in was]
+        had = [*hosted("setup.md").split("\n"), *hosted("setup-muse.md").split("\n")]
+        def new(page): got = [ln for ln in http(f"{w.up.base}/{page}")[2].decode().split("\n") if ln not in had]; had.extend(got); return got
+        out["setup-muse.md, the lines the hosted server doesn't have"] = new("setup-muse.md")
+        out["setup.md for each agent, the lines that neither the hosted server nor an agent above has"] = pages = {}
+        for name in AGENTS: w.start_own(name); pages[name] = new("setup.md")
     return {"selfhosted.json": as_json(out)}
 
 
