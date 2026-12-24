@@ -22,14 +22,25 @@ State, in the tenant's state dir (saved with the rest of it): grokbuild.json = {
 """
 import base64, json, os, re, secrets, threading, time, urllib.parse
 
-from server.account import bots
 from server.agents import grokbot
 from server.connector import guides, prompts
 
 BUILD_FILE = "grokbuild.json"
+SESSION = "grokbuild:"   # a chat's session id, as the server stores it: this and the chat's own id
 HOLD = int(os.environ.get("CLOUD_GROKBUILD_HOLD_S", "50"))   # how long one bell request waits for a message
 AWAIT_MS = 7_140_000   # AwaitShell's longest wait, 119 minutes (its own description, 2026-12-23)
 CHECK_S = 600          # the chat's timer: how often it checks that it still listens
+
+
+def on_computer(session_id):
+    """Whether the bot's chat runs on the owner's own computer (cloud chats have a bc- id)."""
+    return str(session_id).startswith(SESSION) and not str(session_id).startswith(SESSION + "bc-")
+
+
+def chat_link(session_id):
+    """The link to a chat, or "" for one on the person's computer: it has none."""
+    chat = str(session_id)[len(SESSION):]
+    return f"https://cursor.com/agents/{chat}" if chat.startswith("bc-") else ""
 
 
 def command(url):
@@ -89,7 +100,7 @@ class GrokBuild:
 
     def _session(self):
         sid = str(self.t.R.router.config_().get("session_id") or "")
-        return sid if sid.startswith(bots.GROKBUILD_SESSION) else None
+        return sid if sid.startswith(SESSION) else None
 
     # ------------------------------------------------------------ tools
     def t_prompt(self, name="setup", agent=None):
@@ -100,7 +111,7 @@ class GrokBuild:
         """This chat runs the bot from now on: LISTENING, the command that waits, and how to answer."""
         t = self.t
         chat = re.sub(r"[^\w-]", "", str(chat_id or ""))[:80]
-        sid = bots.GROKBUILD_SESSION + chat
+        sid = SESSION + chat
         cloud, same = chat.startswith("bc-"), bool(chat) and self._session() == sid
         if not chat or not (cloud or on_computer or same): return ON_COMPUTER
         state, where = t.router_state(sid)
@@ -135,7 +146,7 @@ class GrokBuild:
         """What woke the chat: the ANSWER block, or NO ACTIONS."""
         if not self._session(): return "STOP: this chat no longer runs " + self.t.handle() + "."
         out = self.t._next_events(ping, 2)
-        if not bots.on_computer(self._session()): return out
+        if not on_computer(self._session()): return out
         with self.t.R.state.editing(BUILD_FILE) as b: b["wake"] = self.wake = self.wake + 1
         with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r.pop("computer_told", None)   # the next ones that wait are told again
         return f"NEXT WAKE {self.wake}\n{out}"

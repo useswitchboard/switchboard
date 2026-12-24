@@ -161,7 +161,7 @@ Live, on a test server, on 2026-12-23 and 24, with Telegram:
 |---|---|---|
 | Cloud, browser | With no MCP server, and with Grok Build's (new bots). With one at GrokBot's address (a bot the person already had) | An MCP server that the Grok Bot app added itself |
 | Cloud, desktop app | With no MCP server, and with Grok Build's (a bot the person already had) | Creating a new bot |
-| Computer, desktop app | On a Mac: the whole setup (a bot the person already had), window closed, app quit, and "continue". The words "with Grok Build open" were added after this run | Windows and Linux. Creating a new bot. The computer sleeping while the chat waits for messages |
+| Computer, desktop app | On a Mac: the whole setup (a bot the person already had), window closed, app quit, and "continue". The words "with Grok Build open" were added after this run | Windows and Linux. Creating a new bot. The computer really sleeping while the chat waits for messages: only its waiting command was tried, frozen for up to 25 s against a server on the same computer. It went on by itself, and printed the message sent meanwhile 5 s after it resumed |
 
 Not tested with Grok Build: WhatsApp (its texts here come from the code), and **Remote Machine**.
 

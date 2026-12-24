@@ -1,11 +1,12 @@
 """One run's world: the real server with the tests' fake Telegram, the people who write to the bot, and a record of every
 tool call that reached the server. Everything is on this machine: this process can't connect anywhere else (local_only)."""
-import base64, hashlib, io, json, os, re, secrets, sys, tempfile, threading, time, urllib.parse, urllib.request
+import io, json, os, re, sys, tempfile, threading, time
 from http.server import ThreadingHTTPServer
 
 TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TESTS)
-import test_cloud as T   # noqa: E402 (its fake Telegram and HTTP helpers)
+import inside as T   # noqa: E402 (its fake Telegram and HTTP helpers)
+import signin   # noqa: E402
 from fake_telegram import reply_text   # noqa: E402
 from session_stub import SESSION   # noqa: E402
 
@@ -13,7 +14,6 @@ OWNER = {"id": 60, "first_name": "Ann"}
 OTHER = {"id": 61, "first_name": "Bo"}
 GROUP = {"id": -5001, "type": "group", "title": "Weekend plans"}
 BOT, MANAGER = "4001", "1000"
-PUBLIC = "https://cloud.test"   # the server's own address in links: it doesn't exist
 
 # Render's firewall turns a request away (403) when it has a shell command with options, or with a link, in backticks or a
 # code block. What it blocks and lets through was probed in pull request #77.
@@ -62,7 +62,7 @@ class World:
         keep = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "SYSTEMROOT") if k in os.environ}
         os.environ.clear()
         os.environ.update(keep, TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=T.MGR,
-                          CLOUD_STATE_DIR=tempfile.mkdtemp(prefix="switchboard-ai-state-"), CLOUD_PUBLIC_URL=PUBLIC,
+                          CLOUD_STATE_DIR=tempfile.mkdtemp(prefix="switchboard-ai-state-"), CLOUD_PUBLIC_URL=signin.PUBLIC,
                           RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
         self.app = T.load_app("cloud_app_ai")
         os.makedirs(self.app.CLOUD_DIR, exist_ok=True)
@@ -71,7 +71,8 @@ class World:
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self.token = self._sign_in()
+        self.token = signin.sign_in(self.base, self.tg, OWNER["id"], BOT)["access"]   # the owner connects Claude and creates the bot
+        T._until(lambda: BOT in self.app.BOTS)
         self.bot = self.app.BOTS[BOT]
 
     # ---------------------------------------------------------------- the server's front door
@@ -99,43 +100,14 @@ class World:
                     if msg: call.update(result=_result(out), end=time.time())
         return Front
 
-    def _sign_in(self):
-        """The owner connects Claude and creates the bot, as a person does it; the connector's access token."""
-        _, _, reg = T._post(f"{self.base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
-        client, verifier = json.loads(reg)["client_id"], secrets.token_urlsafe(40)
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-        page = urllib.request.urlopen(f"{self.base}/authorize?" + urllib.parse.urlencode({
-            "response_type": "code", "client_id": client, "redirect_uri": T.CB, "code_challenge": challenge,
-            "code_challenge_method": "S256", "state": "s"})).read().decode()
-        nonce, tab = page.split("start=login_")[1].split('"')[0], page.split("p=")[1].split('"')[1]
-        self.to_manager({"message": {"chat": {"id": OWNER["id"], "type": "private"}, "from": OWNER, "text": f"/start login_{nonce}"}})
-        self.to_manager({"managed_bot": {"user": OWNER, "bot": {"id": int(BOT), "username": f"bot{BOT}"}}})
-        T._until(lambda: BOT in self.app.BOTS)
-        got = {}
-        def allowed():
-            got.update(json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={tab}").read()))
-            return got.get("go")
-        T._until(allowed)
-        code = urllib.parse.parse_qs(urllib.parse.urlsplit(got["go"]).query)["code"][0]
-        _, _, tok = T._post(f"{self.base}/token", urllib.parse.urlencode({
-            "grant_type": "authorization_code", "code": code, "client_id": client, "redirect_uri": T.CB,
-            "code_verifier": verifier}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        return json.loads(tok)["access_token"]
-
     # ---------------------------------------------------------------- what people do in Telegram
-    def _post(self, path, secret, update):
-        self._update += 1
-        code, _, _ = T._post(self.base + path, json.dumps({"update_id": self._update, **update}).encode(),
-                             {"X-Telegram-Bot-Api-Secret-Token": secret, "Content-Type": "application/json"})
-        assert code == 200, code
-        return time.time()
-
-    def to_manager(self, update):
-        return self._post(f"/tg-manager/{self.app.AUTH.mhook}", self.app.AUTH.mhook_header, update)
-
     def to_bot(self, update):
         """An update from Telegram to the bot; returns when it was taken."""
-        return self._post(f"/tg/{BOT}/{self.bot.webhook_path}", self.bot.webhook_secret, update)
+        self._update += 1
+        code, _, _ = T._post(f"{self.base}/tg/{BOT}/{self.bot.webhook_path}", json.dumps({"update_id": self._update, **update}).encode(),
+                             {"X-Telegram-Bot-Api-Secret-Token": self.bot.webhook_secret, "Content-Type": "application/json"})
+        assert code == 200, code
+        return time.time()
 
     def write(self, text, who=OWNER, chat=None):
         """Someone writes to the bot: in their DM, or in a chat."""
@@ -157,9 +129,7 @@ class World:
         for m in reversed(self.tg.by(MANAGER, "sendMessage")):
             for row in json.loads(m.get("reply_markup") or "{}").get("inline_keyboard", []):
                 if button in row[0]["text"] and "callback_data" in row[0]:
-                    self.to_manager({"callback_query": {"id": "tap", "data": row[0]["callback_data"], "from": OWNER,
-                                                        "message": {"chat": {"id": OWNER["id"]}, "message_id": 1}}})
-                    return True
+                    signin.tap(self.base, self.tg, OWNER["id"], row[0]["callback_data"]); return True
         return False
 
     # ---------------------------------------------------------------- waiting
@@ -264,7 +234,7 @@ class OtherSession(threading.Thread):
     def run(self):
         call = lambda tool, args: self.world.call("first", tool, args)
         call("router_setup", {"session_id": self.ID})
-        args = {"mcp_tool_timeout": "300000", "wait_s": 20}   # test_cloud's _post gives a call 30 s
+        args = {"mcp_tool_timeout": "300000", "wait_s": 20}   # inside.py's _post gives a call 30 s
         while self.ended is None:
             out = call("next_events", args)
             for chat in re.findall(r"^CHAT (\S+) ", out, re.M): call("send", {"chat": chat, "text": self.REPLY})

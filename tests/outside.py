@@ -17,20 +17,18 @@ the server. After a change that's meant, this rewrites it, and the pull request 
 
 The child process gets a few changes, all to Python's own library: .test addresses
 go to the test, any other host is refused, and the clock can start at another time (saved state is of its day)."""
-import ast, base64, difflib, glob, hashlib, importlib, json, os, queue, re, secrets, shutil, signal, subprocess, sys, tempfile, threading, time
-import urllib.error, urllib.parse, urllib.request
+import ast, difflib, glob, importlib, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from fake_telegram import reply_text
 from fake_whatsapp import FakeWhatsApp
-from test_cloud import CB, GROK_CB, MGR, FakeTG
+from inside import MGR, FakeTG, http
+from signin import PUBLIC
+import signin
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PUBLIC = "https://cloud.test"
 SECRET = "made-up-key-secret-for-tests-only"   # CLOUD_KEY_SECRET: seals the made-up saved state
-CALLBACKS = {"claude": CB, "chatgpt": "https://chatgpt.com/connector/oauth/made-up", "grokbot": GROK_CB,
-             "muse": "https://muse.example/oauth/callback"}
-CODEX = "openai-mcp/1.0.0 (Codex)"   # the MCP client of a ChatGPT Work chat
+CODEX, DOTS = "openai-mcp/1.0.0 (Codex)", "openai-mcp/1.0.0"   # the MCP client of a ChatGPT Work chat, and Dots'
 
 CHILD = r'''
 import itertools, os, runpy, secrets, socket, socketserver, sys, threading, time, urllib.request
@@ -43,10 +41,11 @@ if made_up:   # state to commit: its tokens and ids say what they are, numbered 
 if at:
     real, ahead = time.time, at - time.time()
     time.time = lambda: real() + ahead
+def say(*a): os.write(1, ("\n" + " ".join(map(str, a)) + "\n").encode())   # a line of its own, whatever other threads print meanwhile
 lookup, opened, listen = socket.getaddrinfo, urllib.request.OpenerDirector.open, socketserver.TCPServer.server_activate
 def local(host, *a, **k):
     if host not in ("127.0.0.1", "localhost", "0.0.0.0", None):
-        print("OUTSIDE", host, flush=True); raise socket.gaierror(f"{host}: a test server reaches nothing outside")
+        say("OUTSIDE", host); raise socket.gaierror(f"{host}: a test server reaches nothing outside")
     return lookup(host, *a, **k)
 def reroute(self, req, *a, **k):
     if isinstance(req, str): req = urllib.request.Request(req)
@@ -54,35 +53,12 @@ def reroute(self, req, *a, **k):
         req.add_unredirected_header("X-Test-Host", req.host)
         req.full_url = net + req.selector
     return opened(self, req, *a, **k)
-def up(self): listen(self); print("LISTENING", self.server_address[1], flush=True)
+def up(self): listen(self); say("LISTENING", self.server_address[1])
 socket.getaddrinfo, urllib.request.OpenerDirector.open, socketserver.TCPServer.server_activate = local, reroute, up
 app = os.path.join(root, "server", "app.py")
 sys.argv, sys.path[0] = [app, "0"], os.path.dirname(app)
 runpy.run_path(app, run_name="__main__")
 '''
-
-
-def http(url, data=None, headers=None, method=None, timeout=30):
-    """(status, headers, body) of one request; redirects are answers, not followed. A tool that waits keeps its call
-    alive, so the whole answer has timeout seconds, too."""
-    if isinstance(data, (dict, list)): data, headers = json.dumps(data).encode(), {"Content-Type": "application/json", **(headers or {})}
-    req = urllib.request.Request(url, data, headers or {}, method=method)
-    try:
-        with _OPEN.open(req, timeout=timeout) as r:
-            got, end = [], time.time() + timeout
-            while not got or got[-1]:
-                if time.time() > end: raise AssertionError(f"no answer from {url} in {timeout} s")
-                got.append(r.read1(65536))
-            return r.status, r.headers, b"".join(got)
-    except urllib.error.HTTPError as e:
-        with e: return e.code, e.headers, e.read()
-
-
-class _Stay(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *a, **k): return None
-
-
-_OPEN = urllib.request.build_opener(_Stay, urllib.request.ProxyHandler({}))
 
 
 def until(cond, what, timeout=20):
@@ -159,7 +135,7 @@ class World:
     """Everything around the server, and the people and apps that use it."""
     def __init__(self):
         self.tg, self.wa = FakeTG(), FakeWhatsApp(hold=0.3, rate_limits=False)
-        self.rows, self.posts, self.up, self.servers, self.n = {}, [], None, [], 0   # posts: what Grok Bot and ChatGPT were sent
+        self.rows, self.posts, self.up, self.servers, self.n = {}, [], None, [], 0   # posts: what Grok Bot, ChatGPT and PostHog were sent
         self.net = _Net(("127.0.0.1", 0), _NetH); self.net.world = self
         threading.Thread(target=self.net.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
@@ -211,51 +187,13 @@ class World:
         return [reply_text(p) or p.get("text", "") for b, m, p in list(self.tg.calls)
                 if b == str(bot) and m.startswith("send") and m != "sendChatAction" and p.get("chat_id") == str(chat) and m != "sendMessageDraft"]
 
-    # ------------------------------------------------------------ an app signs in
-    def register(self, platform):
-        return json.loads(http(self.up.base + "/register", {"redirect_uris": [CALLBACKS[platform]], "client_name": platform})[2])["client_id"]
-
-    def open_sign_in(self, platform, client, **query):
-        """The app sends the person to the sign-in page. What comes with it is what the app or the page then needs."""
-        v = secrets.token_urlsafe(40)
-        q = {"response_type": "code", "client_id": client, "redirect_uri": CALLBACKS[platform], "code_challenge_method": "S256", "state": "made-up",
-             "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode(),
-             **({"resource": PUBLIC + "/muse"} if platform == "muse" else {}), **query}
-        code, head, body = http(self.up.base + "/authorize?" + urllib.parse.urlencode(q)); page = body.decode()
-        got = {"platform": platform, "client": client, "verifier": v, "answer": (code, head, page)}
-        if "start=login_" in page:
-            wa = re.search(r"Send it <b>(\d{4} \d{4})</b> in WhatsApp", page)
-            got.update(nonce=page.split("start=login_")[1].split('"')[0], page=page.split("p=")[1].split('"')[1], code=wa and wa.group(1))
-        return got
-
-    def poll(self, lg):
-        return json.loads(http(self.up.base + f"/authorize/poll?nonce={lg['nonce']}&page={lg['page']}")[2])
-
-    def token(self, **form):
-        """POST /token -> (status, answer)."""
-        code, _, body = http(self.up.base + "/token", urllib.parse.urlencode(form).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        return code, json.loads(body)
-
-    def approved(self, lg):
-        """What the page hears once the sign-in is approved, and the code in it."""
-        said = {}
-        until(lambda: said.update(self.poll(lg)) or "go" in said, "the sign-in's approval")
-        return said, urllib.parse.parse_qs(urllib.parse.urlsplit(said["go"]).query)["code"][0]
-
-    def finish_sign_in(self, lg):
-        """The page returns to the app, which trades the code for its tokens."""
-        _, code = self.approved(lg)
-        st, t = self.token(grant_type="authorization_code", code=code, client_id=lg["client"], redirect_uri=CALLBACKS[lg["platform"]],
-                           code_verifier=lg["verifier"])
-        if st != 200: raise AssertionError(f"/token answered {st} {t}")
-        return {"platform": lg["platform"], "client": lg["client"], "access": t["access_token"], "refresh": t["refresh_token"]}
-
+    # ------------------------------------------------------------ an app signs in (signin.py has the steps)
     def sign_in(self, platform, user, bot):
         """A sign-in on Telegram: the person opens the manager bot from the page and creates the bot there."""
-        lg = self.open_sign_in(platform, self.register(platform))
+        lg = signin.open_page(self.up.base, platform, signin.register(self.up.base, platform, platform))
         self.say(1000, user, f"/start login_{lg['nonce']}")
         self.update(1000, managed_bot={"user": {"id": user, "first_name": "Ann"}, "bot": {"id": bot, "username": f"bot{bot}"}})
-        me = dict(self.finish_sign_in(lg), user=user, bot=str(bot))
+        me = dict(signin.finish(self.up.base, lg), user=user, bot=str(bot))
         until(lambda: f'"@bot{bot}"' in self.bots(me), f"bot {bot} to start")   # Telegram has said its name
         return me
 
@@ -264,10 +202,10 @@ class World:
         page = json.loads(http(self.up.base + "/whatsapp/key", {"key": key})[2])["page"]
         self.write(key, "hi")
         until(lambda: json.loads(http(self.up.base + f"/whatsapp/poll?page={page}")[2])["status"] == "connected", "the WhatsApp agent")
-        lg = self.open_sign_in(platform, self.register(platform))
+        lg = signin.open_page(self.up.base, platform, signin.register(self.up.base, platform, platform))
         self.write(key, lg["code"]); until(lambda: any("This code connects" in t for t in self.wrote(key)), "the question about the code")
         self.write(key, "yes")
-        return dict(self.finish_sign_in(lg), key=key, bot="wa" + self.wa.keys[key].id)
+        return dict(signin.finish(self.up.base, lg), key=key, bot="wa" + self.wa.keys[key].id)
 
     # ------------------------------------------------------------ WhatsApp
     def write(self, key, text): self.wa.say(key, text, ts=self.up.now() + 1)   # whole seconds: never before the key was pasted
@@ -275,23 +213,18 @@ class World:
     def wrote(self, key): return [m["text"]["body"] for m in self.wa.sent(key) if m.get("type") == "text"]
 
     # ------------------------------------------------------------ the agent
-    def refresh(self, me):
-        """The app trades its refresh token, as it does every day. Returns the status and the answer."""
-        st, t = self.token(grant_type="refresh_token", refresh_token=me["refresh"], client_id=me["client"])
-        if st == 200: me.update(access=t["access_token"], refresh=t["refresh_token"])
-        return st, t
-
-    def mcp(self, token, method, **params):
-        """One MCP request -> its JSON-RPC message."""
+    def mcp(self, token, method, agent=CODEX, **params):
+        """One MCP request -> its JSON-RPC message. agent: the User-Agent."""
         code, _, body = http(self.up.base + "/mcp", {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
-                             {"Authorization": f"Bearer {token}", "User-Agent": CODEX})
+                             {"Authorization": f"Bearer {token}", "User-Agent": agent})
         text = body.decode()
         if code != 200: raise AssertionError(f"/mcp answered {code} to {method}: {text}")
         return json.loads(text if text.startswith("{") else [ln for ln in text.splitlines() if ln.startswith("data: ")][-1][6:])
 
     def call(self, me, tool, **args):
-        """A tool call's text."""
-        return self.mcp(me["access"], "tools/call", name=tool, arguments=args)["result"]["content"][0]["text"]
+        """A tool call's text. With several bots on the sign-in (me["several"]), it names the one it's for."""
+        if me.get("several") and tool not in ("bots", "add_bot"): args.setdefault("bot", me["bot"])
+        return self.mcp(me["access"], "tools/call", me.get("agent", CODEX), name=tool, arguments=args)["result"]["content"][0]["text"]
 
     def bots(self, me): return self.muse(me, "bots")["out"] if me["platform"] == "muse" else self.call(me, "bots")
 

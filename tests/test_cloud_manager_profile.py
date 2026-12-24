@@ -4,7 +4,8 @@ import json, os, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests")); sys.path.insert(0, ROOT)
-from test_cloud import FakeTG, MGR   # noqa: E402
+import inside   # noqa: E402
+from inside import FakeTG, MGR   # noqa: E402
 from server.account import oauth   # noqa: E402
 
 MGR_ID = MGR.split(":")[0]
@@ -35,8 +36,7 @@ class TestManagerProfile(unittest.TestCase):
         self.assertLessEqual(len(oauth.MANAGER_DESCRIPTION), 512); self.assertLessEqual(len(oauth.MANAGER_SHORT), 120)
 
     def test_nothing_sent_when_already_set(self):
-        import test_cloud
-        real = test_cloud.FakeH.do_POST
+        real = inside.FakeH.do_POST
         def same(h):   # Telegram already has our profile, and the bot already can't join groups
             tok, method = h.path.split("/")[1:3]
             res = {"getMyDescription": {"description": oauth.MANAGER_DESCRIPTION},
@@ -48,13 +48,13 @@ class TestManagerProfile(unittest.TestCase):
             with h.server.lock: h.server.calls.append((tok[3:].split(":")[0], method, {}))
             out = json.dumps({"ok": True, "result": res}).encode()
             h.send_response(200); h.send_header("Content-Length", str(len(out))); h.end_headers(); h.wfile.write(out)
-        test_cloud.FakeH.do_POST = same
+        inside.FakeH.do_POST = same
         try:
             self.start()
             end = time.time() + 10
             while time.time() < end and not self.tg.by(MGR_ID, "getMyCommands"): time.sleep(0.05)
             time.sleep(0.3)
-        finally: test_cloud.FakeH.do_POST = real
+        finally: inside.FakeH.do_POST = real
         for m in ("setMyDescription", "setMyShortDescription", "setMyCommands", "setMySettings"):
             self.assertEqual(self.tg.by(MGR_ID, m), [], m)
 

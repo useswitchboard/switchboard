@@ -1,15 +1,16 @@
 """Switchboard Cloud with Grok Build, offline: signing in at its own address (its OAuth callback is Grok Bot's), and a chat
 that runs the bot: its bell (wake, wait or stop), the very command it waits with, its messages, and moving the bot.
-Uses the fake Telegram API from test_cloud.py; never a real token."""
-import base64, hashlib, json, os, re, secrets, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+Uses the fake Telegram API from inside.py; never a real token."""
+import base64, json, os, re, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_cloud import MGR, FakeTG, _post, load_app  # noqa: E402
-from test_cloud_grokbot import GROK_CB, Routine, wait_for  # noqa: E402
+import signin  # noqa: E402
+from inside import MGR, FakeTG, Routine, _post, load_app, wait_for  # noqa: E402
 
 JSON = {"Content-Type": "application/json"}
+GROK_CB = signin.CALLBACKS["grokbuild"]
 
 
 class TestCloudGrokBuild(unittest.TestCase):
@@ -26,15 +27,12 @@ class TestCloudGrokBuild(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H)
         threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.base = f"http://127.0.0.1:{srv.server_address[1]}"
-        self.mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, **JSON}
-        self.manager({"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}})
+        signin.create_bot(self.base, self.tg, 52, "3001")
         wait_for(lambda: "3001" in app.BOTS and app.BOTS["3001"].username, "the tenant")
         self.t = app.BOTS["3001"]; self.uid = 100
 
     def tearDown(self):
         os.environ.clear(); os.environ.update(self.saved)
-
-    def manager(self, upd): _post(f"{self.base}/tg-manager/{self.app.AUTH.mhook}", json.dumps(upd).encode(), self.mh)
 
     def message(self, text):
         self.uid += 1
@@ -47,24 +45,16 @@ class TestCloudGrokBuild(unittest.TestCase):
 
     def sign_in(self, agent="Grok Build", mark="grokbuild-mark.svg", back=GROK_CB):
         """A sign-in for this connector's address (Grok Build's own, or /mcp, Grok Bot's) -> its access token."""
-        cid = json.loads(_post(f"{self.base}/register", json.dumps({"redirect_uris": [GROK_CB]}).encode(), JSON)[2])["client_id"]
-        v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": back, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s", "resource": "https://cloud.test" + self.path})
-        page = urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
-        self.assertIn(f"Plug the cord into <b>Telegram</b> to connect {agent}.", page); self.assertIn(mark, page)
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        self.manager({"update_id": 2, "message": {"chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": f"/start login_{nonce}"}})
-        data = json.loads(self.tg.by("1000", "sendMessage")[-1]["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
-        for i, d in enumerate((data, "go:" + data[3:])):
-            self.manager({"update_id": 3 + i, "callback_query": {"id": "c", "data": d, "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}})
-        go = json.loads(urllib.request.urlopen(f"{self.base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
+        client = signin.register(self.base, "grokbuild")
+        lg = signin.open_page(self.base, "grokbuild", client, resource=signin.PUBLIC + self.path, redirect_uri=back)
+        self.assertIn(f"Plug the cord into <b>Telegram</b> to connect {agent}.", lg["html"]); self.assertIn(mark, lg["html"])
+        signin.say(self.base, self.tg, 52, f"/start login_{lg['nonce']}")
+        for verb in ("ok", "go"): signin.tap(self.base, self.tg, 52, f"{verb}:{lg['nonce']}:3001")
+        go = signin.poll(self.base, lg)["go"]
         self.assertTrue(go.startswith(back + "?"), go)
-        st, _, tok = _post(f"{self.base}/token", urllib.parse.urlencode({
-            "grant_type": "authorization_code", "code": parse_qs(urllib.parse.urlsplit(go).query)["code"][0], "client_id": cid,
-            "redirect_uri": back, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        st, tok = signin.trade(self.base, lg, parse_qs(urllib.parse.urlsplit(go).query)["code"][0], redirect_uri=back)
         self.assertEqual(st, 200, tok)
-        return json.loads(tok)["access_token"]
+        return tok["access_token"]
 
     def rpc(self, method, params=None):
         raw = _post(self.base + self.path, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode(),
@@ -111,7 +101,7 @@ class TestCloudGrokBuild(unittest.TestCase):
 
     def test_end_to_end(self):
         self.tok = self.sign_in()
-        self.assertEqual(self.app.AUTH.platform(f"Bearer {self.tok}"), "grokbuild")
+        self.assertEqual(signin.platform_of(self.app, self.tok), "grokbuild")
         wait_for(lambda: self.tg.by("3001", "setMyName") and self.tg.by("3001", "setMyProfilePhoto"), "its name and picture")
         self.assertEqual(self.tg.by("3001", "setMyName")[-1]["name"], "Grok Build")
         init = self.rpc("initialize", {"protocolVersion": "2025-11-25"})["instructions"]
@@ -209,7 +199,7 @@ class TestCloudGrokBuild(unittest.TestCase):
         # the computer sleeps: the owner hears of it only once messages wait, once, and not that it's back
         alerts = lambda: [m["text"] for m in self.tg.by("3001", "sendMessage") if "It runs on your computer" in m["text"] or "listening again" in m["text"]]
         def asleep(): self.t.last_poll = time.time() - 3600; self.t.watch = {"since": 0}; self.t._watchdog_tick()
-        p.kill(); p.communicate()
+        p.kill(); p.communicate(); time.sleep(1.5)   # its last request to the bell still counts as listening until it ends (1 s here)
         def next_day():
             with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r["computer_alerted"] = 0
         asleep(); self.assertEqual(alerts(), [])
@@ -253,18 +243,18 @@ class TestCloudGrokBuild(unittest.TestCase):
         bot next to Grok Bot's, and a bot that a chat takes over becomes Grok Build's."""
         self.path = "/mcp"
         self.tok = self.sign_in("Grok Bot", "grokbot-mark.svg")
-        self.assertEqual(self.app.AUTH.platform(f"Bearer {self.tok}"), "grokbot"); self.assertEqual(self.t.agent, "Grok Bot")
+        self.assertEqual(signin.platform_of(self.app, self.tok), "grokbot"); self.assertEqual(self.t.agent, "Grok Bot")
         self.assertIn("webhook_key", self.call("prompt", name="setup")[0])   # Grok Bot, as before
         self.assertIn("Switchboard listen", self.call("prompt", name="setup", agent="grok-build")[0])
         link = json.loads(self.call("add_bot", agent="grok-build")[0][4:])["request"]
-        self.assertEqual(self.app.AUTH.add_page(link)["agent"], "Grok Build")
-        self.assertEqual(self.app.AUTH.add_page(json.loads(self.call("add_bot")[0][4:])["request"])["agent"], "Grok Bot")
+        self.assertEqual(signin.new_bot_page(self.app, link)["agent"], "Grok Build")
+        self.assertEqual(signin.new_bot_page(self.app, json.loads(self.call("add_bot")[0][4:])["request"])["agent"], "Grok Bot")
 
         key = self.call("webhook_key")[0].split()[1]
         self.assertFalse(self.call("set_router_webhook", url=self.hook.url)[1])
         self.assertTrue(self.call("listen", chat_id="bc-1")[0].startswith("LIVE_ELSEWHERE"))   # Grok Bot's routine answers it
         _, cmd = self.listen(take_over=True)
-        self.assertEqual((self.t.agent, self.app.AUTH.agent_of("3001")), ("Grok Build", "Grok Build"))
+        self.assertEqual((self.t.agent, signin.agent_of(self.app, "3001")), ("Grok Build", "Grok Build"))
         self.assertEqual(self.tg.by("3001", "setMyName")[-1]["name"], "Grok Build")
         self.message("hello"); self.assertEqual(self.done(self.wait(cmd)), "WAKE")
         self.assertIn("hello", self.call("messages")[0]); self.assertEqual(self.hook.posts, [])
@@ -273,7 +263,7 @@ class TestCloudGrokBuild(unittest.TestCase):
         # and back: Grok Bot sets it up again, and the chat's wait ends
         self.assertNotEqual(self.call("webhook_key")[0].split()[1], key)
         self.assertFalse(self.call("set_router_webhook", url=self.hook.url)[1])
-        self.assertEqual((self.t.agent, self.app.AUTH.agent_of("3001")), ("Grok Bot", "Grok Bot"))
+        self.assertEqual((self.t.agent, signin.agent_of(self.app, "3001")), ("Grok Bot", "Grok Bot"))
         self.assertTrue(self.call("messages")[0].startswith("STOP"))
         self.message("again"); wait_for(lambda: self.hook.posts, "the wake")
 

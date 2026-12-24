@@ -1,22 +1,18 @@
 """Switchboard Cloud, offline: the manager bot's /mybots. An owner sees each bot's status and can disconnect its
 agent (every sign-in for it stops working), make it private in Telegram, or delete what Switchboard keeps for it.
-Nobody else can do any of it. Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
-import json, os, sys, time, unittest
+Nobody else can do any of it. Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
+import json, os, sys, threading, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T   # noqa: E402
-import test_cloud_managed_changes as MC   # noqa: E402
-BOT, OWNER = MC.BOT, MC.OWNER
+import inside as T   # noqa: E402
+import setups, signin   # noqa: E402
+from setups import BOT, OWNER   # noqa: E402
 
 STRANGER = 70
 
 
-class TestMyBots(MC.TestManagedBotChanges):
-    test_new_bot_is_onboarded_once = test_new_token = test_new_owner = None   # those run in their own module
-
-    def tap(self, uid, data):
-        self.mgr({"callback_query": {"id": f"q{self.n}", "data": data, "from": {"id": uid},
-                                     "message": {"chat": {"id": uid}, "message_id": 42}}})
+class TestMyBots(setups.OneBot, unittest.TestCase):
+    def tap(self, uid, data): return signin.tap(self.base, self.tg, uid, data)
 
     def edits(self, uid): return [p for p in self.tg.by("1000", "editMessageText") if p["chat_id"] == str(uid)]
 
@@ -25,7 +21,7 @@ class TestMyBots(MC.TestManagedBotChanges):
 
     def test_mybots_lists_status(self):
         self.set_up()
-        self.mgr({"message": {"chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER}, "text": "/mybots"}})
+        signin.say(self.base, self.tg, OWNER, "/mybots")
         T._until(lambda: any(m.startswith("Your bots:") for m in self.to_manager(OWNER)))
         text = [m for m in self.to_manager(OWNER) if m.startswith("Your bots:")][-1]
         self.assertIn(f"@bot{BOT}: Claude listening 🟢", text)
@@ -49,7 +45,11 @@ class TestMyBots(MC.TestManagedBotChanges):
         self.tap(OWNER, f"m:dis:{BOT}")
         self.assertTrue(self.last_edit(OWNER)[0].startswith("Disconnect Claude from"))
         self.assertEqual(self.app.AUTH.check(f"Bearer {tok}"), (str(OWNER), BOT))   # asking isn't doing
+        self.call(tok, "next_events", wait_s=1, mcp_tool_timeout="2400000"); polled = t.last_poll; said = []
+        loop = threading.Thread(target=lambda: said.append(self.call(tok, "next_events", wait_s=30))); loop.start()
+        T._until(lambda: t.last_poll > polled)
         self.tap(OWNER, f"m:dis!:{BOT}")
+        loop.join(5); self.assertTrue(said and said[0].startswith("SUPERSEDED"), said)   # its open call ends at once
         self.assertIsNone(self.app.AUTH.check(f"Bearer {tok}"))
         self.assertEqual(T._post(f"{self.base}/mcp", b"{}", {"Authorization": f"Bearer {tok}"})[0], 401)
         self.assertFalse(t.ready()); self.assertIsNone(self.app.AUTH.agent_of(BOT))
@@ -60,6 +60,38 @@ class TestMyBots(MC.TestManagedBotChanges):
         # connecting again works
         tok2 = self.login(OWNER)
         self.assertEqual(self.app.AUTH.check(f"Bearer {tok2}"), (str(OWNER), BOT))
+
+    def test_a_muses_bot_goes_to_claude(self):
+        """Disconnected from Muse, it's nobody's: it says so. Then Claude's: what comes in waits for Claude, not for Muse's hooks."""
+        logs = []; signin.log_to(self.app, lambda *a: logs.append(" ".join(str(x) for x in a)))
+        signin.sign_in(self.base, self.tg, OWNER, BOT, "muse")
+        T._until(lambda: any("new bot onboarded" in l for l in logs)); self.assertTrue(self.app.BOTS[BOT].muse.active())
+        says = lambda uid: [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(uid)]
+        self.dm(77, "hi"); self.assertTrue(says(77)[0].startswith("⏳ Connecting Muse to me."))
+        self.tap(OWNER, f"m:dis!:{BOT}")
+        self.dm(78, "hi"); self.assertTrue(says(78)[0].startswith("⏳ I'm not set up yet."))
+        tok = self.login(OWNER); self.call(tok, "router_setup", session_id="session_A")
+        self.dm(OWNER, "for Claude"); self.assertIn("for Claude", self.call(tok, "next_events", wait_s=5, mcp_tool_timeout="2400000"))
+        self.assertIn("🟢 I'm ready. Claude is listening: say hi!", says(78)); self.assertEqual(len(says(77)), 1)   # 77 waited for Muse
+
+    def test_disconnecting_ends_what_was_on_its_way(self):
+        """A code an app hasn't traded yet, an approved sign-in whose page hasn't come back, and another agent's request for the
+        bot: disconnected (or its data deleted), none of them connects it again."""
+        self.set_up()
+        other = signin.sign_in(self.base, self.tg, OWNER, "3002")["access"]
+        T._until(lambda: "3002" in self.app.BOTS and self.app.BOTS["3002"].username)
+        request = json.loads(self.call(other, "add_bot", bot=f"@bot{BOT}")[len("CONFIRM "):])["request"]
+        def approve():
+            lg = signin.open_page(self.base); signin.say(self.base, self.tg, OWNER, f"/start login_{lg['nonce']}")
+            for verb in ("ok", "go"): self.tap(OWNER, f"{verb}:{lg['nonce']}:{BOT}")
+            return lg
+        traded_late, page_away = approve(), approve()
+        code = signin.approved(self.base, traded_late)[1]
+        self.tap(OWNER, f"m:dis!:{BOT}")
+        self.assertEqual(signin.trade(self.base, traded_late, code), (400, {"error": "invalid_grant"}))
+        self.assertEqual(signin.poll(self.base, page_away), {"status": "expired"})
+        self.assertEqual(self.tap(OWNER, f"add:{request}"), "This request has expired. Ask your agent again.")
+        self.assertIsNone(self.app.AUTH.agent_of(BOT))
 
     def test_private_keeps_the_people_allowed(self):
         t, _ = self.set_up()
@@ -82,7 +114,7 @@ class TestMyBots(MC.TestManagedBotChanges):
         self.assertTrue(t.stopped)
         self.assertFalse(os.path.exists(os.path.join(self.app.BASE, "bots", BOT)))
         self.assertTrue(self.last_edit(OWNER)[0].startswith("🗑 Done"))
-        self.mgr({"message": {"chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER}, "text": "/mybots"}})
+        signin.say(self.base, self.tg, OWNER, "/mybots")
         T._until(lambda: any(m.startswith("You have no Switchboard bots") for m in self.to_manager(OWNER)))
 
 

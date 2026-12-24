@@ -239,6 +239,21 @@
   ],
   "whatsapp": true
  },
+ "page for grokbuild": {
+  "status": 200,
+  "location": null,
+  "page": [
+   "Sign in · Switchboard",
+   "Where do you want to chat?"
+  ],
+  "agent": [
+   "Grok Build"
+  ],
+  "telegram": [
+   "https://t.me/bot1000?start=login_<nonce>"
+  ],
+  "whatsapp": true
+ },
  "page for muse": {
   "status": 200,
   "location": null,

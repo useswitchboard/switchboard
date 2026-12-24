@@ -1,6 +1,6 @@
 # Switchboard review sandbox
 
-This separate entry point runs one synthetic Telegram DM with the existing Switchboard MCP server, ChatGPT event subscriptions, OAuth code exchange, bot and message relay. The browser replaces the Telegram client. A loopback-only Bot API replaces Telegram's servers. The test fixtures in `tests/test_cloud.py` and `tests/test_cloud_chatgpt.py` provide the model for the simulated calls and managed bot update. No test server runs in production.
+This separate entry point runs one synthetic Telegram DM with the existing Switchboard MCP server, ChatGPT event subscriptions, OAuth code exchange, bot and message relay. The browser replaces the Telegram client. A loopback-only Bot API replaces Telegram's servers. The test fixtures in `tests/inside.py` and `tests/test_cloud_chatgpt.py` provide the model for the simulated calls and managed bot update. No test server runs in production.
 
 ## Isolation and scope
 

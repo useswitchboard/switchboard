@@ -22,9 +22,38 @@ python -m pip install -r tests/requirements-dev.txt
 python tests/run.py
 ```
 
-`tests/run.py` runs the test files in parallel (about 40 s; `-j` sets how many at once, and file names run only those). One process for everything still works, just slower: `env -u TELEGRAM_BOT_TOKEN python -m unittest discover -s tests -v`.
+`tests/run.py` runs the test files in parallel (about a minute; `-j` sets how many at once, and file names run only those). Each file needs a process of its own, so `unittest discover` over all of them doesn't work: 5 tests of `test_telegram_unreachable.py` fail after any file that loads the server again.
 
 CI runs the same tests on Python 3.10 to 3.13 on each pull request.
+
+### The sign-in page in a browser
+
+Did you change the sign-in page, its scripts or its styles (`server/static/`)? Then also run the browser test. It goes through each way to sign in, in a real browser, on a desktop and a phone size:
+
+```sh
+python -m pip install -r tests/requirements-browser.txt
+python -m playwright install --only-shell chromium
+python tests/browser.py
+```
+
+It takes about two minutes; a name runs less (`python tests/browser.py Phone`). It fails on a JavaScript error, a wrong return address, or a request to anywhere outside your computer. What the page showed when a test failed is in `tests/browser-shots/`. CI runs it as a job of its own, and keeps those pictures with the run. `tests/run.py` never starts it, so you can run the other tests without the browser.
+
+### Writing a test
+
+A test file never imports from another one. What they share is in modules without tests:
+
+- `tests/inside.py`: the server loaded into the test's own process, the fakes (Telegram, the database, a Grok Bot routine) and the HTTP calls.
+- `tests/signin.py`: signs a person in, as the app and the person do it, and says what the server knows about a sign-in. The sign-in is a part of its own, so only its own tests reach into `app.AUTH` and `server/account/`. `tests/test_sign_in_apart.py` lists them, and fails when another file does.
+- `tests/setups.py`: whole set-ups that several files start from.
+- `tests/outside.py`: the server as a process of its own, used over HTTP only.
+
+Did you move code, or split a file? Then also check that nothing got lost on the way. A test that runs a line doesn't always check it, so this deletes the server's statements one at a time, in a temporary copy, and runs the tests that go there:
+
+```sh
+python3 tests/lost_code.py server/plugins.py    # one or more files; without any, every file in the record
+```
+
+It lists what no test notices. `tests/data/lost-code.json` holds the ones where that's fine, each with the reason: write a test for a new one, or add it there. The record names a statement by its file, the function it's in and its text, so when a function moves to another file, move its entries too (it says which). A small file takes about 5 minutes, all of them one to two hours. When it's stopped, the same command goes on from there. `tests/run.py` and CI never start it.
 
 Did you change something the AI reads (a guide, a tool description, a tool's result)? Then also run the AI decision tests: a real Claude uses your version against the same fake Telegram, and each scenario checks what it did.
 
@@ -53,17 +82,34 @@ python3 tests/outside.py --update
 
 The long guides inside the tools' descriptions have a record of their own, `tests/data/guides/`. After a change to one, update that first: `python3 -I tests/test_guide_layers.py --update` (`duet.txt` and `waker.txt` are edited by hand).
 
+### What monitoring sends changed
+
+`tests/test_monitoring.py` walks one person through a sign-in, a new bot, a message and its answer, tool calls (one fails) and removing the bot, on Telegram and on WhatsApp, with a fake PostHog. `tests/data/monitoring.json` records every event, its fields and whose event it is. If you meant the change, rewrite the record and commit it:
+
+```sh
+python3 tests/test_monitoring.py --update
+```
+
+It also fails when an event holds a name, anything anyone wrote, a token or a secret. Then fix the change: `--update` refuses to write that.
+
+### The border between the core and the hosted parts moved
+
+The core is messaging, the agents and the connector. The hosted parts are the sign-in (`server/account/`), analytics (`server/analytics.py`), saving to the database (`server/storage/persist.py`), and whatever names PostHog, Neon or Render. `tests/data/border.json` lists each place where the core uses a hosted part, and `tests/test_border.py` compares it with the code. `server/app.py` holds both sides, so it's listed by function.
+
+- **A new place**: don't add it to the list. Let `server/app.py` hand the core what it needs, as a function or a value. If you only moved or renamed code, change its entry.
+- **A place that's gone**: take its entry off the list, by hand. The list only gets shorter.
+
 ### Updates and rollbacks
 
 `tests/test_saved_state.py` starts the server on state that an older version saved (`tests/data/made-up-saved-state.json`: made-up people, bots and sign-ins), and checks that everyone goes on as before and that the older version could still read what's saved now. When it fails, change the code so that it still reads the old state, and still writes what the old version needs.
 
-Before a deploy, do the update and the rollback for real, with the code of the commit that is live (it needs that commit in your clone, `1b54493` or later, and takes about 15 seconds):
+Before a deploy, do the update and the rollback for real, with the code of the commit that is live (it needs that commit in your clone, `1b54493` or later, and takes about a minute):
 
 ```sh
 python3 tests/test_saved_state.py --with <the live commit>
 ```
 
-After a deploy, `--make <the live commit>` writes the made-up state again with that version. Do it only when nobody would roll back to an older one.
+After a deploy, `--make <the live commit>` writes the made-up state again with that version. Do it only when nobody would roll back to an older one. To add someone new and leave everyone in the file as they are, give them a function like `make_more_people`, let `add` run that one, and run `--add` with the commit that the file names.
 
 ## Licence
 

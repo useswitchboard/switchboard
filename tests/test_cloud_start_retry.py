@@ -2,7 +2,8 @@
 up. Each start gives it a new webhook address, so one left half started would get no messages until the next deploy."""
 import os, tempfile, threading, time, unittest, urllib.error
 
-from test_cloud import MGR, FakeTG, load_app
+import signin
+from inside import MGR, Clock, FakeTG, load_app
 
 DOWN = urllib.error.URLError(OSError(101, "Network is unreachable"))
 
@@ -63,12 +64,18 @@ class TestStartRetry(unittest.TestCase):
         time.sleep(0.2); self.assertEqual((len(self.hooks("5001")), loops), (1, ["5001"]))   # up once, its loops once
         self.assertFalse([l for l in self.lines if "Traceback" in l], self.lines)
 
+    def test_it_waits_before_each_try(self):
+        clock = Clock(self.app, by_hand=7); self.app.START_RETRY_S = (7,); left = self.fail_calls("setWebhook", 2)
+        self.app.start_telegram_bot("5001"); time.sleep(0.1); self.assertEqual(left, [1])
+        clock.turn(); until(lambda: left == [0]); time.sleep(0.1); self.assertEqual(self.hooks("5001"), [])
+        clock.turn(); until(lambda: self.hooks("5001"))
+
     def test_no_token_at_boot_is_that_bots_trouble_only(self):
-        app = self.app; real, left = app.AUTH.managed_token, [2]
-        def token(bid):
+        app, left = self.app, [2]
+        def token(bid, ask):
             if bid == "5001" and left[0] > 0: left[0] -= 1; raise DOWN
-            return real(bid)
-        app.AUTH.managed_token = token
+            return ask(bid)
+        signin.on_bot_token(app, token)
         for b in ("5001", "5002"): app._register(b)
         app.boot()   # it used to raise, and the server never came up
         self.assertIn("5002", app.BOTS)
@@ -76,11 +83,11 @@ class TestStartRetry(unittest.TestCase):
         self.assertTrue(self.hooks("5001")[-1]["url"].endswith(app.BOTS["5001"].webhook_path))
 
     def test_a_deleted_bot_is_forgotten_once_telegram_says_so(self):
-        app = self.app; real, left = app.AUTH.managed_token, [1]
-        def token(bid):
+        app, left = self.app, [1]
+        def token(bid, ask):
             if left[0] > 0: left[0] -= 1; raise TimeoutError("timed out")
-            return real(bid)
-        app.AUTH.managed_token = token; self.tg.deleted = {"5001"}; app._register("5001")
+            return ask(bid)
+        signin.on_bot_token(app, token); self.tg.deleted = {"5001"}; app._register("5001")
         app.boot(); until(lambda: "5001" not in app._registry()); self.assertNotIn("5001", app.BOTS)
 
     def test_the_first_getme_failing_keeps_group_mentions(self):
