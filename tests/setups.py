@@ -87,7 +87,7 @@ class WebServer:
         bots = list(self.app.BOTS.values())
         # A bot's setup goes on in the background. Cut off by the fake Telegram's end, it logs that while Python exits, and
         # Python then aborts the process although every test passed.
-        for th in [t.setup_done for t in bots if t.setup_done]: th.join(10); self.assertFalse(th.is_alive(), f"{th.name} still runs")
+        for th in [t.setup_done for t in bots if getattr(t, "setup_done", None)]: th.join(10); self.assertFalse(th.is_alive(), f"{th.name} still runs")
         for t in bots: t.stop()
         self.srv.shutdown(); self.srv.server_close(); self.tg.shutdown(); self.tg.server_close()
 
