@@ -90,14 +90,15 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
         """A helper once started the command again at each "still running" notice: the older copy ends, and the chat goes on."""
         self.tok = self.sign_in(); out, cmd = self.listen(chat_id="otter7")
         self.assertIn("without NotificationTimeoutSeconds", out)
-        first = self.wait(cmd); time.sleep(.5); second = self.wait(cmd)
+        asked = self.t.antigravity.gen
+        first = self.wait(cmd); wait_for(lambda: self.t.antigravity.gen > asked, "the first copy"); second = self.wait(cmd)
         self.assertEqual(self.done(first), "REPLACED"); self.assertIsNone(second.poll())
         self.message("hello"); self.assertEqual(self.done(second), "WAKE")
 
     def test_a_message_during_a_move_is_for_the_new_chat(self):
         """The person signed in from a new chat, and it doesn't listen yet: the old one, still waiting, isn't woken."""
         self.tok = self.sign_in(); _, cmd = self.listen(chat_id="otter7"); old = self.wait(cmd)
-        self.tok = self.sign_in(LOCAL_CB); self.assertTrue(self.t.reconnecting())
+        self.tok = self.sign_in(LOCAL_CB); wait_for(self.t.reconnecting, "the move")
         self.message("hello"); time.sleep(2); self.assertIsNone(old.poll())
         _, cmd = self.listen(chat_id="heron2"); self.assertEqual(self.done(old), "STOP")
         self.assertEqual(self.done(self.wait(cmd)), "WAKE"); self.assertIn("hello", self.call("messages")[0])

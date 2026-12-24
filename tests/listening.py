@@ -1,6 +1,6 @@
 """A chat that runs the bot by listening for it (Grok Build's, Antigravity's), for their tests: the server in this process with
 the fake Telegram API from inside.py, the sign-in, the connector's calls, and the very command the chat waits with."""
-import json, os, re, subprocess, tempfile, threading, time
+import json, os, re, signal, subprocess, tempfile, threading, time
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -71,6 +71,13 @@ class ListeningChat:
 
     def wait(self, cmd):
         """The chat's waiting command, run as the chat runs it."""
-        return subprocess.Popen("exec " + cmd, shell=True, stdout=subprocess.PIPE, text=True)
+        p = subprocess.Popen("exec " + cmd, shell=True, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(self._end, p.pid)
+        return p
+
+    @staticmethod
+    def _end(group):   # a wait outlives the test's server: it asks again until it gets an answer
+        try: os.killpg(group, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError): pass
 
     def done(self, p): return p.communicate(timeout=15)[0].strip()
