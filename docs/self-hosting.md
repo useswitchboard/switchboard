@@ -26,13 +26,13 @@ Telegram never needs one: your server asks Telegram for new messages.
 
 **How to get one.** Use a tunnel: a small program that gives your computer an `https://` address and passes requests on to `http://localhost:8765`, where the server listens. Pick one whose address stays the same, because the address is part of what your agent saves.
 
-One example is [Tailscale Funnel](https://tailscale.com/kb/1223/funnel). It worked with every agent when we tried it on December 24, 2026. Once Tailscale is set up on your computer, this prints your address, and works until you stop it:
+One example is [Tailscale Funnel](https://tailscale.com/kb/1223/funnel). It has worked in our tests. Once Tailscale is set up on your computer, this prints your address, and works until you stop it:
 
 ```sh
 tailscale funnel 8765
 ```
 
-Any other tunnel, or a web server of yours with `https`, does the same job.
+Another tunnel, or a web server of yours with `https`, can do the same job. But some agents' services refuse some free tunnel addresses: Cloudflare's quick tunnels (`trycloudflare.com`) were refused by Claude and by Muse when we tried. If your agent can't open the setup page through a tunnel, try another tunnel.
 
 ## Set it up
 
@@ -101,6 +101,8 @@ A bot on your own server answers only while that computer is on, awake and onlin
   python3 -m server
   ```
 
+<!-- The port (piece B6 of the split): B6 changes how the port is chosen, to one way. Whichever of the two pull requests merges
+     second updates this part, down to "Change something". -->
 It uses port 8765. For another one, name it both times (setup's step 2 doesn't add the number for you):
 
 ```sh
@@ -173,6 +175,6 @@ A profile text that's already set stays: change it in @BotFather.
 | "another program is getting this bot's messages", in the server's log | The bot also runs somewhere else. Stop it there, or make a new bot for Switchboard. |
 | The bot doesn't answer at all | Is the server running? Did you open the claim link? |
 | The bot answers "Almost there: now connect …" | The server works, and your agent isn't connected yet: do step 4. |
-| Your agent can't open the setup page | Open `<your address>/setup.md` in a browser. If it doesn't load, the tunnel or the server isn't running. |
+| Your agent can't open the setup page | Open `<your address>/setup.md` in a browser. If it doesn't load, the tunnel or the server isn't running. If it does, your agent's service may refuse that tunnel's address: [try another tunnel](#does-your-agent-need-a-public-address). |
 
 How it works inside: [server/README.md](../server/README.md#the-self-hosted-server-selfhosted).
