@@ -67,6 +67,9 @@ What is sent, and only this:
                        $mcp_llm_model_source) as the SDK finds it: the client's own metadata first (Codex sends it
                        in _meta), else the optional llm_model argument every tool lists. No other arguments, no
                        results, no error text, no intent.
+                       The error type is "validation" when the agent sent arguments the tool doesn't have, or left out
+                       a required one (its own mistake: the alert on failed calls leaves these out), "internal" for
+                       every other failure, and "cancelled" when the client hung up.
                        Not for next_events or wake_duet, unless it failed: a router (or Claude Duet's waker) calls
                        it all day long to wait for messages, and its client often hangs up mid-wait, so the rest is
                        only noise.
@@ -354,7 +357,7 @@ LONG_POLLS = ("next_events", "wake_duet")   # the router's and Duet's waker's lo
 
 
 def tool_call(distinct_id, base_props, tool, description, started, error_type=None, bot=None, model=(None, None)):
-    if tool in LONG_POLLS and error_type != "internal": return   # noise, unless it broke
+    if tool in LONG_POLLS and error_type not in ("internal", "validation"): return   # noise, unless it broke
     p = dict(base_props)
     p.update({"$mcp_tool_name": _clip(tool), "$mcp_resource_name": _clip(tool),
               "$mcp_is_error": bool(error_type), "$mcp_duration_ms": round((time.time() - started) * 1000)})
