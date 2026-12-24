@@ -29,6 +29,11 @@ class TestSessions(setups.OwnBot, unittest.TestCase):
         self.assertFalse([m for m in self.bot_says()[before:] if m.startswith(("⚠️", "✅"))], self.bot_says())
         t.last_poll = time.time() - 3600; t._watchdog_tick(); self.assertIn("https://claude.ai/code/session_B", self.bot_says()[-1])   # watched as usual
 
+    def test_a_new_session_isnt_down_before_its_first_listen(self):
+        """The last one stopped long ago, and nobody picked the bot again: a new session just sets itself up."""
+        t = self.set_up(); self.next(1); t.last_poll = time.time() - 3600; t.watch = {"since": time.time() - 3600}
+        self.call("router_setup", session_id="session_C"); t._watchdog_tick(); self.assertFalse([m for m in self.bot_says() if m.startswith("⚠️")])
+
     def test_the_same_session_that_was_told_down(self):
         """Its next listen is its setup's: no "back" on top of "I'm ready", also when it never sets up again."""
         t = self.set_up(); self.next(1); t.last_poll = time.time() - 3600; t._watchdog_tick(); n = len(self.bot_says())
