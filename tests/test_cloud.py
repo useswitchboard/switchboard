@@ -145,7 +145,7 @@ def _run():
     # a restart (a deploy): the first menu the bot sends is already its agent's, never one without /newavatar
     n = len(dm_menu()); t1.stop(); app.BOTS.pop("2001")
     tg.refuse = {"setMyCommands"}   # and Telegram turns its first menu down: the loop sends all of it, groups' too
-    t1 = app.start_telegram_bot("2001")
+    t1 = app.start_bot("2001")
     _until(lambda: len(dm_menu()) > n); tg.refuse = set()
     k = len(last()); t1._retry_menu()
     assert any("all_group_chats" in p.get("scope", "") for p in last()[k:]), last()[k:]
@@ -287,7 +287,7 @@ def _run():
     for bad in ("..", "../_cloud", "a/b", "", "wa/../.."):
         try: app._bot_dir(bad); raise AssertionError(bad)
         except ValueError: pass
-    assert app.start_telegram_bot("..") is None and app.start_whatsapp_bot("wa/../..") is None
+    assert app.start_bot("..") is None and app.start_whatsapp_bot("wa/../..") is None
     app.forget_bot("../_cloud")
     assert os.path.isdir(app.CLOUD_DIR)
     assert _post(f"{base}/mcp", b"{}", {"Authorization": f"Bearer {tok43}"})[0] == 401
@@ -492,9 +492,9 @@ def _run_parallel_boot():
         # a bot started twice at once is still one bot (its own lock)
         t = app.BOTS[ids[0]]
         app.forget_bot(ids[1])
-        got = app._each(app.start_telegram_bot, [ids[0], ids[0], ids[1], ids[1]])
+        got = app._each(app.start_bot, [ids[0], ids[0], ids[1], ids[1]])
         assert got[ids[0]] is t and ids[1] in app.BOTS
-        assert len({id(x) for x in app._each(lambda _: app.start_telegram_bot(ids[2]), range(4)).values()}) == 1
+        assert len({id(x) for x in app._each(lambda _: app.start_bot(ids[2]), range(4)).values()}) == 1
     finally:
         menus.set(); app.TelegramBot._refresh_menu = real_menu
         for t in app.BOTS.values(): t.stop()

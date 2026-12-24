@@ -191,8 +191,7 @@ def forget_bot(bot_id, why="bot was deleted in Telegram", owner=None):
             analytics.bot_removed(owner or (t.owner() if t else None) or AUTH.creator(bot_id), bot_id, why,
                                   analytics.platform_of(AUTH.agent_of(bot_id)))
     except Exception as e: log(f"[{bot_id}] its removal wasn't reported:", type(e).__name__)
-    with _start_lock(bot_id), _bots_lock: t = BOTS.pop(bot_id, None)   # not while it starts: it would be put back
-    if t: t.stop()
+    stop_bot(bot_id)
     _unregister(bot_id)
     AUTH.forget_bot(bot_id)
     if bot_id.startswith("wa"): _wa_unnote(lambda a, tid: tid == bot_id); _wa_writers.pop(bot_id, None)   # and which agents it held
@@ -230,24 +229,36 @@ def forget_gone(now=None):
             log(f"[{bid}] deleted-bot check failed:", traceback.format_exc(limit=2))
 
 
-def start_telegram_bot(bot_id, token=None):
-    """Restore the bot's state, load its relay and point its webhook here. Idempotent. token: already fetched (boot)."""
+def stop_bot(bot_id):
+    """Stop a bot, and leave what it saved."""
+    with _start_lock(bot_id), _bots_lock: t = BOTS.pop(bot_id, None)   # not while it starts: it would be put back
+    if t: t.stop()
+
+
+def start_bot(bot_id, token=None):
+    """Start one of the list's bots, whichever app it's in. token: a Telegram bot's, already fetched (boot), else the manager
+    bot is asked for it."""
     bot_id = str(bot_id)
     if bot_id.startswith("wa"): return start_whatsapp_bot(bot_id)
+    return start_telegram_bot(bot_id, token or (lambda: AUTH.get_bot_token(bot_id)))
+
+
+def start_telegram_bot(bot_id, token):
+    """Restore the bot's state, load its relay and have its messages come here. Idempotent. token: the bot's, or a function
+    that gets it, asked only for a bot that doesn't run yet."""
     with _start_lock(bot_id):   # this bot's own lock: its token and snapshot fetches don't hold up other bots
         with _bots_lock:
             if bot_id in BOTS: return BOTS[bot_id]
-        token = token or AUTH.get_bot_token(bot_id)
+        if callable(token): token = token()
         if not token: log(f"[{bot_id}] no token (is it managed by our manager bot?); skipped"); return None
         try: d = _bot_dir(bot_id)
         except ValueError as e: log(e); return None
         if not persist.restore(d, f"bot:{bot_id}"): return None   # its sealed snapshot doesn't open: left as it is
         t = TelegramBot(bot_id, token, d, log, TELEGRAM)
-        t.on_ready = on_ready
         t.keep_state = lambda b=bot_id: persist.save_now(f"bot:{b}")
-        t.creator_fn = lambda b=bot_id: AUTH.creator(b)
         t.extra_tools, t.extra_args = ACCOUNT_EXTRAS
-        t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
+        accounts.fit_out(t)
+        t.agent = t.agent_fn()   # named before the webhook is up, for its "connecting…" replies
         with _bots_lock: BOTS[bot_id] = t
     try: _bring_up(t)
     except Exception as e:
@@ -261,7 +272,7 @@ def _bring_up(t):
     # a Muse's events are spooled for its hooks from the first one: the webhook is up before the rest of start()
     if t.agent == "Muse" and not t.muse.active(): t.muse.activate()
     if t.setup_done is None: t.start(PUBLIC)   # set once start() got through: its loops run once
-    agent = AUTH.agent_of(t.id)
+    agent = t.agent_fn()
     if agent: t.set_agent(agent)   # also names an older bot that got the relay's default "Claude"
 
 
@@ -336,15 +347,10 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
             if not keys: log(f"[{tid}] no WhatsApp key that opens with this CLOUD_KEY_SECRET; skipped"); return None
         os.makedirs(d, exist_ok=True)
         t = WhatsAppBot(tid, keys, d, log, since=since)
-        t.on_ready = on_ready
         t.keep_state = lambda: persist.save_now(f"bot:{tid}")
         t.extra_tools, t.extra_args = ACCOUNT_EXTRAS
-        t.on_code = _wa_code
-        t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
-        t.on_unlink = _wa_unlink
-        t.on_owner = lambda t, sender: AUTH.wa_owner_known(t.id, sender)
-        t.on_first_dm = lambda t: AUTH.step(t.id, "first message to the bot", t.id)
-        t.agent = AUTH.agent_of(tid) or agent   # agent: named while an add_bot request waits for its confirmation
+        accounts.fit_out(t)
+        t.agent = t.agent_fn() or agent   # agent: named while an add_bot request waits for its confirmation
         with _bots_lock: BOTS[tid] = t
     try:
         t.start(PUBLIC)
@@ -529,9 +535,9 @@ def onboard(bot_id, user_id, username):
     _register(bot_id)
     # started from the connector: connect it first, so the bot knows its agent before its first /start arrives
     agent = AUTH.resume_login(user_id, bot_id, username) or AUTH.resume_add(user_id, bot_id, username)
-    t = start_telegram_bot(bot_id)   # also gives it the agent's name and picture
+    t = start_bot(bot_id)   # also gives it the agent's name and picture
     if not t: return
-    if agent == "Muse" and not t.muse.active(): t.muse.activate()   # started before (start_telegram_bot does it otherwise)
+    if agent == "Muse" and not t.muse.active(): t.muse.activate()   # started before (start_bot does it otherwise)
     name = t.username or username
     if agent:
         persist.save_now("cloud")   # its grant now holds it: a restart must keep that
@@ -567,7 +573,7 @@ def bot_changed(bot_id, user_id, username, before):
             onboard(bot_id, user_id, username)
             return
         if not t:   # known but not running (it didn't start): start it, with the token Telegram gives now
-            _register(bot_id); start_telegram_bot(bot_id); return
+            _register(bot_id); start_bot(bot_id); return
         token = AUTH.get_bot_token(bot_id)
         if not token: log(f"[{bot_id}] managed_bot update, but Telegram gave no token"); return
         if t.set_token(token, PUBLIC):
@@ -581,7 +587,7 @@ def on_connected(bot_id, agent):
     """A sign-in finished: the bot now answers to this agent. Give it the agent's name and picture; a Muse's bot
     starts spooling its events for the Muse's hooks (server/agents/muse/__init__.py)."""
     def go():
-        t = BOTS.get(str(bot_id)) or start_telegram_bot(bot_id)
+        t = BOTS.get(str(bot_id)) or start_bot(bot_id)
         if not t: return
         if agent == "Muse": t.muse.activate()
         # a router (or Grok Bot routine) on record: the person picked this bot again, so a new one is on its way
@@ -757,22 +763,7 @@ def boot():
     if not persist.restore(CLOUD_DIR, "cloud"):   # sign-ins and the bot list: no use running without them
         sys.exit("the cloud snapshot is sealed with another CLOUD_KEY_SECRET: set the one it was saved with")
     EVENTS.load()   # ChatGPT's event subscriptions, from the snapshot just restored (a deploy's disk starts empty)
-    ids = set(_registry())
-    ids |= {k[4:] for k in persist.keys("bot:")}
-    for bid in sorted(ids): _register(bid)
-    AUTH._migrate()   # sign-ins saved before grants
-    AUTH.start()
-    # CLOUD_FORGET=<id>,<id>: bots to delete at boot, e.g. bots of a former manager bot or a WhatsApp tenant whose
-    # key was revoked. Done here, before anything runs, so no live server's save can bring them back.
-    for bid in {b.strip() for b in os.environ.get("CLOUD_FORGET", "").split(",") if b.strip()}:
-        ids.discard(bid); forget_bot(bid, "named in CLOUD_FORGET")
-    # Telegram and the database for every bot, BOOT_THREADS at a time (_each): the old server is already handed over
-    t0 = time.time()
-    gone = [b for b, deleted in _each(_boot_bot, sorted(ids)).items() if deleted]
-    for bid in gone: forget_bot(bid)
-    log(f"started {len(ids) - len(gone)} bot(s) in {time.time() - t0:.1f}s")
-    persist.start()
-    threading.Thread(target=_gone_loop, daemon=True).start()
+    accounts.start_bots()
     threading.Thread(target=_events_loop, daemon=True).start()
 
 
@@ -786,7 +777,7 @@ def _boot_bot(bot_id):
             if not _passing(e): raise
             _start_again(bot_id, lambda: _boot_bot_again(bot_id), e); return False   # one bot's, never the whole boot's
         if deleted: return True
-    start_telegram_bot(bot_id, token)
+    start_bot(bot_id, token)
     return False
 
 
@@ -795,7 +786,7 @@ def _boot_bot_again(bot_id):
     with _start_lock(bot_id):
         if bot_id in BOTS or bot_id not in _registry(): return   # started by a sign-in since, or forgotten
         token, deleted = AUTH.managed_token(bot_id)
-        if not deleted: start_telegram_bot(bot_id, token); return
+        if not deleted: start_bot(bot_id, token); return
     forget_bot(bot_id)
 
 
@@ -1002,6 +993,35 @@ class Accounts:
         """What the setup pages say about connecting, for their {{BLANKS}}."""
         return {"CONNECTOR": f"{PUBLIC}/mcp", "CLAUDE_ADD_LINK": f"{PUBLIC}/claude", "PROVIDER": muse_provider(PUBLIC, MUSE_PLAIN),
                 "MANAGER": f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot"}
+
+    def start_bots(self):
+        """Starts every bot on the list, once the saved state is back (boot), and then what goes on while they run: saving,
+        and forgetting deleted ones."""
+        ids = set(_registry())
+        ids |= {k[4:] for k in persist.keys("bot:")}
+        for bid in sorted(ids): _register(bid)
+        AUTH._migrate()   # sign-ins saved before grants
+        AUTH.start()
+        # CLOUD_FORGET=<id>,<id>: bots to delete at boot, e.g. bots of a former manager bot or a WhatsApp tenant whose
+        # key was revoked. Done here, before anything runs, so no live server's save can bring them back.
+        for bid in {b.strip() for b in os.environ.get("CLOUD_FORGET", "").split(",") if b.strip()}:
+            ids.discard(bid); forget_bot(bid, "named in CLOUD_FORGET")
+        # Telegram and the database for every bot, BOOT_THREADS at a time (_each): the old server is already handed over
+        t0 = time.time()
+        gone = [b for b, deleted in _each(_boot_bot, sorted(ids)).items() if deleted]
+        for bid in gone: forget_bot(bid)
+        log(f"started {len(ids) - len(gone)} bot(s) in {time.time() - t0:.1f}s")
+        persist.start()
+        threading.Thread(target=_gone_loop, daemon=True).start()
+
+    def fit_out(self, t):
+        """Gives a new bot what it needs from here, before it starts (server/bot.py says what each is)."""
+        t.on_ready, t.agent_fn = on_ready, lambda: AUTH.agent_of(t.id)
+        if not isinstance(t, WhatsAppBot): t.creator_fn = lambda: AUTH.creator(t.id); return
+        t.on_code, t.on_unlink = _wa_code, _wa_unlink
+        t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
+        t.on_owner = lambda t, sender: AUTH.wa_owner_known(t.id, sender)
+        t.on_first_dm = lambda t: AUTH.step(t.id, "first message to the bot", t.id)
 
 
 accounts = Accounts()   # what the web server asks

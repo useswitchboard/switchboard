@@ -56,7 +56,7 @@ class TestStartRetry(unittest.TestCase):
         app = self.app; self.fail_calls("setWebhook", 3)
         loops = []; real = app.TelegramBot._joins_loop
         app.TelegramBot._joins_loop = lambda t: (loops.append(t.id), real(t))
-        t = app.start_telegram_bot("5001")
+        t = app.start_bot("5001")
         self.assertIs(app.BOTS["5001"], t); self.assertEqual(self.hooks("5001"), [])
         until(lambda: t.setup_done)
         self.assertTrue(self.hooks("5001")[-1]["url"].endswith(t.webhook_path))   # the address this server answers at
@@ -66,7 +66,7 @@ class TestStartRetry(unittest.TestCase):
 
     def test_it_waits_before_each_try(self):
         clock = Clock(self.app, by_hand=7); self.app.START_RETRY_S = (7,); left = self.fail_calls("setWebhook", 2)
-        self.app.start_telegram_bot("5001"); time.sleep(0.1); self.assertEqual(left, [1])
+        self.app.start_bot("5001"); time.sleep(0.1); self.assertEqual(left, [1])
         clock.turn(); until(lambda: left == [0]); time.sleep(0.1); self.assertEqual(self.hooks("5001"), [])
         clock.turn(); until(lambda: self.hooks("5001"))
 
@@ -92,16 +92,16 @@ class TestStartRetry(unittest.TestCase):
 
     def test_the_first_getme_failing_keeps_group_mentions(self):
         self.fail_calls("getMe", 1)
-        t = self.app.start_telegram_bot("5001"); self.assertEqual(t.R.handler.BOT, "bot5001")
+        t = self.app.start_bot("5001"); self.assertEqual(t.R.handler.BOT, "bot5001")
 
     def test_a_refusal_is_not_retried(self):
         self.fail_calls("setWebhook", 99, urllib.error.HTTPError("u", 401, "Unauthorized", {}, None))
-        self.app.start_telegram_bot("5001"); time.sleep(0.3)
+        self.app.start_bot("5001"); time.sleep(0.3)
         self.assertEqual(len([l for l in self.lines if "start failed" in l]), 1, self.lines); self.assertEqual(self.hooks("5001"), [])
 
     def test_no_retry_after_the_handover_or_once_forgotten(self):
         app = self.app; left = self.fail_calls("setWebhook", 10**6)
-        app.start_telegram_bot("5001"); app.start_telegram_bot("5002"); until(lambda: left[0] < 10**6 - 4)
+        app.start_bot("5001"); app.start_bot("5002"); until(lambda: left[0] < 10**6 - 4)
         app.forget_bot("5002"); app.HANDED_OVER.set(); time.sleep(0.3); left[0] = 0; time.sleep(0.3)
         self.assertEqual(self.hooks("5001") + self.hooks("5002"), [])   # the newer server's webhooks stay
 

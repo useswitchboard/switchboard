@@ -6,7 +6,7 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 
 import inside, setups
-from setups import BOT
+from setups import BOT, OWNER
 
 KEY = {"Authorization": "Bearer the-key", "Content-Type": "application/json"}
 ASKING = {"Accept": "text/html"}   # a person in a browser
@@ -23,7 +23,7 @@ class Answers:
 
 class Accounts:
     """One caller, whoever has the key, and one bot."""
-    def __init__(self, bot_tools, running): self.resolve, self.running, self.asked = bot_tools.resolve, running, []
+    def __init__(self, bot_tools, running): self.resolve, self.running, self.asked, self.starts = bot_tools.resolve, running, [], 0
 
     def caller(self, door, headers):
         if headers.get("Authorization") != KEY["Authorization"]: return None
@@ -42,15 +42,16 @@ class Accounts:
         h._send(200, f"{h.command} {query} {body.decode()}".encode()); return True
     def setup_words(self):
         return {"CONNECTOR": "<the address>", "CLAUDE_ADD_LINK": "<how to add it>", "MANAGER": "<nobody>", "PROVIDER": "the-connection"}
+    def start_bots(self): self.starts += 1
+    def fit_out(self, t): t.agent_fn, t.creator_fn, t.on_ready = lambda: "Claude", lambda: OWNER, lambda t, told: None
 
 
 class TestTheWebServer(setups.OneBot, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.app.start_telegram_bot(BOT, f"{BOT}:made-up")
-        inside._until(lambda: self.app.BOTS[BOT].username)
         self.accounts = Accounts(self.app.bot_tools, self.app.BOTS)
         p = mock.patch.object(self.app, "accounts", self.accounts); p.start(); self.addCleanup(p.stop)
+        self.app.start_telegram_bot(BOT, f"{BOT}:made-up")
         web = ThreadingHTTPServer(("127.0.0.1", 0), self.app.WebHandler); self.addCleanup(web.shutdown)   # not H, the hosted server's
         threading.Thread(target=web.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.base = f"http://127.0.0.1:{web.server_address[1]}"
@@ -63,6 +64,19 @@ class TestTheWebServer(setups.OneBot, unittest.TestCase):
         code, got = self.ask("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})
         self.assertEqual(code, 200, got)
         return json.loads(got if got.startswith("{") else got.split("data: ")[1])["result"]["content"][0]["text"]
+
+    def test_starting_and_stopping(self):
+        t = self.app.BOTS[BOT]
+        self.assertEqual((t.username, t.agent, t.owner()), (f"bot{BOT}", "Claude", str(OWNER)))   # what fit_out gave it, from the start
+        self.assertIs(self.app.start_telegram_bot(BOT, lambda: self.fail("it runs: nobody needs its token")), t)
+        self.app.stop_bot(BOT); self.assertEqual((t.stopped, self.app.BOTS), (True, {}))
+        self.app.start_telegram_bot(BOT, lambda: f"{BOT}:made-up"); self.assertEqual(self.app.BOTS[BOT].owner(), str(OWNER))   # its state is still there
+        self.app.boot(); self.assertEqual(self.accounts.starts, 1)   # which bots a server starts, it asks too
+
+    def test_a_bot_that_is_given_nothing(self):
+        self.app.stop_bot(BOT)
+        with mock.patch.object(self.accounts, "fit_out", lambda t: None): t = self.app.start_telegram_bot(BOT, f"{BOT}:made-up")
+        self.assertEqual((t.username, t.agent), (f"bot{BOT}", None))   # it runs, for no agent yet
 
     def test_who_calls(self):
         for path in ("/mcp", "/muse/status"):
