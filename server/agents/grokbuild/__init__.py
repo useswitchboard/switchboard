@@ -56,7 +56,9 @@ def command(url, limit=None):
     """The command that waits for messages: it prints WAKE or STOP, and ends. An unknown bell counts as STOP only after
     two minutes of it: a server that is starting doesn't know its bots yet. limit: it starts no request after this many
     seconds, ends the last one a minute later at most, and prints AGAIN. REPLACED (Antigravity): a newer copy waits. It says
-    so late, so a chat that starts another one anyway can't do it in a fast loop."""
+    so late, so a chat that starts another one anyway can't do it in a fast loop.
+    A chat keeps the command it got for as long as it listens, through our deploys too. So never change what the bell answers
+    in a way that an older command doesn't understand: it would wait forever, and its bot would go silent."""
     loop = f"while [ $SECONDS -lt {limit} ]" if limit else "while :"
     return ("bash -c 'n=0; " + loop + "; do " + ask(url, f"$(({limit + 60}-SECONDS))" if limit else HOLD + 60) +
             "case \"$r\" in wake*) echo WAKE; exit;; stop*) echo STOP; exit;; replaced*) sleep " + str(LATE) + "; echo REPLACED; exit;; wait*) n=0;; "
