@@ -1,0 +1,98 @@
+{
+ "addresses": {
+  "POST /muse/": {
+   "status": 401,
+   "Content-Type": "application/json",
+   "WWW-Authenticate": "Bearer",
+   "body": {
+    "error": "NEEDS_LOGIN"
+   }
+  },
+  "POST /muse/sb": {
+   "status": 401,
+   "Content-Type": "application/json",
+   "WWW-Authenticate": "Bearer",
+   "body": {
+    "error": "NEEDS_LOGIN"
+   }
+  },
+  "GET /assets/signin.js": {
+   "status": 404,
+   "Content-Type": "application/json"
+  },
+  "POST /muse/take": {
+   "status": 401,
+   "Content-Type": "application/json",
+   "WWW-Authenticate": "Bearer",
+   "body": {
+    "error": "NEEDS_LOGIN"
+   }
+  },
+  "POST /grok-avatar/4001/x": {
+   "status": 404,
+   "Content-Type": "text/plain; charset=utf-8",
+   "body": "unknown link\n"
+  },
+  "POST /dot-avatar/4001/x": {
+   "status": 404,
+   "Content-Type": "text/plain; charset=utf-8",
+   "body": "unknown link\n"
+  },
+  "DELETE /mcp": {
+   "status": 404,
+   "Content-Type": "application/json"
+  },
+  "GET /mcp/x": {
+   "status": 404,
+   "Content-Type": "application/json"
+  },
+  "POST /mcp/x": {
+   "status": 404,
+   "Content-Type": "application/json"
+  },
+  "GET /mcp/<the key>, with the key": {
+   "status": 405,
+   "Content-Type": "application/json"
+  },
+  "POST /mcp/<the key>, with the key": {
+   "status": 202,
+   "Content-Type": "application/json"
+  },
+  "DELETE /mcp/<the key>, with the key": {
+   "status": 200,
+   "Content-Type": "application/json"
+  },
+  "POST /muse/bots, with the key": {
+   "status": 401,
+   "Content-Type": "application/json",
+   "WWW-Authenticate": "Bearer",
+   "body": {
+    "error": "NEEDS_LOGIN"
+   }
+  }
+ },
+ "addresses, when its agent is Muse": {
+  "POST /mcp/<the key>, with the key": {
+   "status": 403,
+   "Content-Type": "application/json",
+   "body": {
+    "error": "this server's agent is Muse: it works on /muse, not MCP"
+   }
+  },
+  "POST /muse/bots, with the key": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "Cache-Control": "no-store",
+   "body": {
+    "out": "BOT {\"bot\": \"@bot3001\", \"state\": \"free\", \"session\": \"Muse\", \"connected\": true}"
+   }
+  }
+ },
+ "setup.md, the lines the hosted server doesn't have": [
+  "- **Claude in a Claude Code cloud session**: you can't add connectors yourself. Send exactly this, and wait for \"done\": [Install Switchboard Chat](https://claude.ai/settings/connectors): install it and sign in.",
+  "  > 3. Server URL: `https://cloud.test/mcp/<key>`",
+  "- **Grok Bot**: add it yourself: a custom MCP server named `Switchboard`, Remote HTTPS, URL `https://cloud.test/mcp/<key>`, no headers or OAuth client ID. When the Connect card appears, say \"Tap Connect, then pick Telegram or WhatsApp.\"",
+  "The sign-in page guides the person (Telegram: @BotFather creates their bot; WhatsApp: they paste their agent's API key on the page, never in a chat). When they say done and the tools are still missing, ask them to send any message, then check again."
+ ],
+ "setup-muse.md, the lines the hosted server doesn't have": []
+}

@@ -18,6 +18,7 @@ server/             the server: every bot runs here, one process (see server/ARC
     account/        oauth.py (sign-in) · bots.py (the bots of an account) · demo.py (the reviewers' simulation)
     plugins.py      CLOUD_PLUGINS: private modules' hooks (updates in, requests out, events) and routes; off when unset
     analytics.py · persist.py (Postgres snapshots)
+  selfhosted/       the self-hosted server's start (python3 -m server): one owner, one bot, a key instead of a sign-in
   bot.py            one bot: its agent's tools, the watchdog, setup
   relay.py          R, one bot's relay: each module for this bot, with its own settings and state
   reports.py        what happened, for whoever listens (hosted/analytics.py and hosted/plugins.py, set by hosted/start.py)

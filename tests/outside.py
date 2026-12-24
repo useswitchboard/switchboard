@@ -1,4 +1,5 @@
-"""The server as its users meet it: server/app.py runs as its own process, and a test talks to it over HTTP only.
+"""The server as its users meet it: server/app.py runs as its own process, and a test talks to it over HTTP only. So does the
+self-hosted one, python3 -m server, with one owner and one bot (w.start_own).
 
     with World() as w:
         s = w.start()                                   # this checkout's server; w.start(root=...) runs another one's
@@ -24,7 +25,7 @@ from fake_telegram import reply_text
 from fake_whatsapp import FakeWhatsApp
 from inside import MGR, FakeTG, http
 from signin import PUBLIC
-import signin
+import setups, signin
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECRET = "made-up-key-secret-for-tests-only"   # CLOUD_KEY_SECRET: seals the made-up saved state
@@ -58,9 +59,13 @@ def reroute(self, req, *a, **k):
     return opened(self, req, *a, **k)
 def up(self): listen(self); say("LISTENING", self.server_address[1])
 socket.getaddrinfo, urllib.request.OpenerDirector.open, socketserver.TCPServer.server_activate = local, reroute, up
-app = os.path.join(root, "server", "app.py")
-sys.argv, sys.path[0] = [app, "0"], os.path.dirname(app)
-runpy.run_path(app, run_name="__main__")
+if sys.argv[4:] == ["own"]:   # python3 -m server
+    sys.argv, sys.path[0] = ["server", "0"], root
+    runpy.run_module("server", run_name="__main__", alter_sys=True)
+else:
+    app = os.path.join(root, "server", "app.py")
+    sys.argv, sys.path[0] = [app, "0"], os.path.dirname(app)
+    runpy.run_path(app, run_name="__main__")
 '''
 
 
@@ -97,16 +102,18 @@ class _NetH(BaseHTTPRequestHandler):
 
 
 class Server:
-    """One running server process."""
-    def __init__(self, world, root, at, env):
-        self.world, self.dir, self.log = world, tempfile.mkdtemp(prefix="sb-outside-"), []
+    """One running server process. own: the folder of a self-hosted one, else it's the hosted server."""
+    def __init__(self, world, root, at, env, own=None):
+        self.world, self.dir, self.log, self.own = world, tempfile.mkdtemp(prefix="sb-outside-"), [], own
         clean = {k: v for k, v in os.environ.items() if not k.startswith(
-            ("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "WHATSAPP_", "POSTHOG_", "SB_", "SIGNIN_", "MANAGER_", "PORT", "PYTHONPATH"))}
-        clean.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{world.tg.server_address[1]}", WHATSAPP_API_BASE=world.wa.base, MANAGER_BOT_TOKEN=MGR,
-                     CLOUD_STATE_DIR=self.dir, CLOUD_PUBLIC_URL=PUBLIC, DATABASE_URL="postgresql://db.test/made-up", CLOUD_KEY_SECRET=SECRET,
+            ("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "WHATSAPP_", "POSTHOG_", "SB_", "SIGNIN_", "MANAGER_", "PORT", "PYTHONPATH", "SWITCHBOARD_"))}
+        clean.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{world.tg.server_address[1]}",
                      CLOUD_EVENTS_ALLOW_PRIVATE="1", CLOUD_WEBHOOK_HOSTS="grok.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
                      RELAY_TIME_SCALE="0.05", PYTHONDONTWRITEBYTECODE="1", **env)
-        self.p = subprocess.Popen([sys.executable, "-u", "-c", CHILD, root, f"http://127.0.0.1:{world.net.server_address[1]}", str(at or 0)],
+        clean.update({"SWITCHBOARD_HOME": own} if own else dict(
+            WHATSAPP_API_BASE=world.wa.base, MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=self.dir, CLOUD_PUBLIC_URL=PUBLIC,
+            DATABASE_URL="postgresql://db.test/made-up", CLOUD_KEY_SECRET=SECRET))
+        self.p = subprocess.Popen([sys.executable, "-u", "-c", CHILD, root, f"http://127.0.0.1:{world.net.server_address[1]}", str(at or 0), *(["own"] if own else [])],
                                   env=clean, cwd=self.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.ahead, port = (at - time.time() if at else 0), queue.Queue()
         self.reader = threading.Thread(target=self._read, args=(port,), daemon=True); self.reader.start()
@@ -139,6 +146,7 @@ class World:
     def __init__(self):
         self.tg, self.wa = FakeTG(), FakeWhatsApp(hold=0.3, rate_limits=False)
         self.rows, self.posts, self.up, self.servers, self.n = {}, [], None, [], 0   # posts: what Grok Bot, ChatGPT and PostHog were sent
+        self.home = tempfile.mkdtemp(prefix="sb-own-")   # the self-hosted server's folder (start_own)
         self.net = _Net(("127.0.0.1", 0), _NetH); self.net.world = self
         threading.Thread(target=self.net.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
@@ -152,6 +160,7 @@ class World:
                     if kind is None: raise   # else the test's own failure says more
         finally:
             for x in (self.net, self.tg, self.wa): x.shutdown(); x.server_close()
+            shutil.rmtree(self.home, ignore_errors=True)
 
     def start(self, root=ROOT, at=None, **env):
         """Start a server on the saved rows. One that is up already is replaced, as on a deploy: the new one asks it to
@@ -160,6 +169,19 @@ class World:
         self.servers.append(s); self.up = s
         if old: self.servers.remove(old); old.stop()
         return s
+
+    def start_own(self, name, user=60, **config):
+        """Start the self-hosted server for this agent, on the folder as setup leaves it, with what the last one kept there. One
+        that's up already is stopped first. Returns what sign_in does: "access" is the key."""
+        if self.up: self.servers.remove(self.up); self.up.stop()
+        got = setups.own_folder(self.home, name, **config)
+        self.up = Server(self, ROOT, None, {}, self.home); self.servers.append(self.up)
+        return {"platform": name, "access": got["key"], "user": user, "bot": got["token"].split(":")[0], "claim": got["claim"],
+                "agent": DOTS if name == "dot" else CODEX}
+
+    def claim(self, me):
+        """The owner of a self-hosted bot opens its claim link."""
+        self.say(me["bot"], me["user"], "/start claim_" + me["claim"]); until(lambda: self.told(me["bot"], me["user"]), "the bot to answer its owner")
 
     def sql(self, query, params):
         """The snapshots table."""
@@ -173,7 +195,8 @@ class World:
 
     # ------------------------------------------------------------ Telegram
     def update(self, bot, **u):
-        """Telegram delivers an update to the address the bot's last setWebhook gave it."""
+        """Telegram delivers an update to the address the bot's last setWebhook gave it. The self-hosted server's bot asks for it."""
+        if self.up.own: self.n += 1; self.tg.push(bot, dict(u, update_id=self.n)); return
         hook = until(lambda: self.tg.by(bot, "setWebhook"), f"bot {bot}'s webhook")[-1]; self.n += 1
         code, _, _ = http(self.up.base + hook["url"][len(PUBLIC):], dict(u, update_id=self.n), {"X-Telegram-Bot-Api-Secret-Token": hook["secret_token"]})
         if code != 200: raise AssertionError(f"the server answered {code} to an update for bot {bot}")
@@ -217,9 +240,9 @@ class World:
 
     # ------------------------------------------------------------ the agent
     def mcp(self, token, method, agent=CODEX, **params):
-        """One MCP request -> its JSON-RPC message. agent: the User-Agent."""
-        code, _, body = http(self.up.base + "/mcp", {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
-                             {"Authorization": f"Bearer {token}", "User-Agent": agent})
+        """One MCP request -> its JSON-RPC message. agent: the User-Agent. The self-hosted server's key is in the address."""
+        at, sent = ("/mcp/" + token, {}) if self.up.own else ("/mcp", {"Authorization": f"Bearer {token}"})
+        code, _, body = http(self.up.base + at, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, dict(sent, **{"User-Agent": agent}))
         text = body.decode()
         if code != 200: raise AssertionError(f"/mcp answered {code} to {method}: {text}")
         return json.loads(text if text.startswith("{") else [ln for ln in text.splitlines() if ln.startswith("data: ")][-1][6:])
