@@ -227,6 +227,7 @@ def start_telegram_bot(bot_id, token=None):
         if not persist.restore(d, f"bot:{bot_id}"): return None   # its sealed snapshot doesn't open: left as it is
         t = TelegramBot(bot_id, token, d, log)
         t.on_ready = on_ready
+        t.keep_state = lambda b=bot_id: persist.save_now(f"bot:{b}")
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
         t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
         with _bots_lock: BOTS[bot_id] = t
@@ -318,6 +319,7 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
         os.makedirs(d, exist_ok=True)
         t = WhatsAppBot(tid, keys, d, log, since=since)
         t.on_ready = on_ready
+        t.keep_state = lambda: persist.save_now(f"bot:{tid}")
         t.on_code = _wa_code
         t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
         t.on_unlink = _wa_unlink
