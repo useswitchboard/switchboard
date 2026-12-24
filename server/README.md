@@ -95,7 +95,7 @@ The tests never use a real token. They run against a fake Telegram HTTP server (
 - `test_monitoring.py` does the same with a fake PostHog: every event that's sent, from the sign-in to the bot's removal, is what `tests/data/monitoring.json` records, and none holds a message, a name or a token.
 - `test_bot_tools.py` starts a bot with nothing handed in: it lists its own tools, and no `bots`, `add_bot` or `bot`.
 - `test_border.py` reads the server's code: the core uses the hosted parts (`account/`, `analytics.py`, `storage/persist.py`) only in the places that `tests/data/border.json` lists, and that list only gets shorter.
-- `test_reports.py` covers `reports.py`: a listener that fails is logged and skipped, and the message still reaches the agent; and no core file imports `analytics.py` or `plugins.py`.
+- `test_reports.py` covers `reports.py`: a listener that fails is logged and skipped, and the message still reaches the agent; and no core file imports `analytics.py` or `plugins.py`. `test_reports_outbound.py`: every request a bot makes to Telegram or WhatsApp is reported with its answer, also one that's refused or gets none.
 - `browser.py` opens the sign-in page in a real browser and goes through each way to sign in, on a desktop and a phone size. It isn't part of `run.py`: it needs Playwright, and CI runs it as a job of its own ([CONTRIBUTING.md](../CONTRIBUTING.md#the-sign-in-page-in-a-browser)).
 
 # Reference
