@@ -176,7 +176,7 @@ class TestCloudGrokBuild(unittest.TestCase):
         """Its person says yes to the limit first. Then it listens like a cloud chat, without a timer, and every notice says
         where it runs."""
         self.tok = self.sign_in(); mac = "0a1b2c3d-1111-2222-3333-444455556666"
-        ask = "This chat runs on your computer, so your bot will answer only while the computer is on and awake."
+        ask = "This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Grok Build open."
         for args in ({}, {"chat_id": mac}, {"chat_id": mac, "take_over": True}, {"on_computer": True}):
             out = self.call("listen", **args)[0]
             self.assertTrue(out.startswith("ON_COMPUTER")); self.assertIn(ask, out)
@@ -188,7 +188,7 @@ class TestCloudGrokBuild(unittest.TestCase):
         self.assertEqual((q["name"], json.loads(base64.b64decode(q["config"][0]))), (["Switchboard Local"], {"url": "https://cloud.test/grok-build"}))
 
         out = self.call("listen", chat_id=mac, on_computer=True)[0]
-        self.assertIn("while your computer is on and awake", out); self.assertIn("Always Run", out)
+        self.assertIn("while your computer is on and awake, with Grok Build open", out); self.assertIn("Always Run", out)
         out, cmd = self.listen(chat_id=mac, on_computer=True)
         self.assertNotIn("subscribe_timer", out); self.assertNotIn("timer", out); self.assertIn("full_network", out); self.assertNotIn("{", out.split("The loop")[0])
         self.assertTrue(self.call("listen", chat_id=mac)[0].startswith("LISTENING"))   # again, after "continue": it isn't asked twice

@@ -9,7 +9,7 @@ session (router_setup, next_events), with what Grok Build needs done its own way
 * The bell says only whether to wake: no message text, no credentials. The messages come through the connector's
   `messages` tool. A chat that takes the bot over gets a new bell, and the old one says stop.
 * If a cloud chat's turn ends anyway, a timer that the chat sets for itself starts it again (its subscribe_timer tool).
-* A chat on the person's computer has no such timer, and answers while the computer is on and awake: the person chooses that
+* A chat on the person's computer has no such timer, and answers while the computer is on and awake, with Grok Build open: the person chooses that
   knowingly (ON_COMPUTER). The app there asks the person before it runs a command, each time and with no "always", so the
   chat runs one command that never ends, and waits for its next numbered line ("WAKE 7") after each batch.
 * Its own connector address, <public>/grok-build. Grok Build and Grok Bot sign in with the same OAuth callback, so the
@@ -51,7 +51,7 @@ def lasting_command(url):
 # A chat on the person's computer (its id has no bc-) stops when the computer does: its person says yes to that first.
 ON_COMPUTER = ("ON_COMPUTER: nothing was changed. If you have cursor-cloud tools, call listen again with this chat's own id (bc-…), as "
                "run-info gives it. If you have none, this chat runs on the person's computer. Unless they already chose that, ask them: "
-               "\"This chat runs on your computer, so your bot will answer only while the computer is on and awake. Should I set it up here anyway? "
+               "\"This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Grok Build open. Should I set it up here anyway? "
                "To have it answer all the time, start a new chat with Cloud selected (Premium plan or above), and paste the setup link there.\" On any kind of yes (yes, go, sure), "
                "call listen again with \"on_computer\": true and \"chat_id\": what `echo $CURSOR_CONVERSATION_ID` prints in your Shell tool.")
 
@@ -63,7 +63,7 @@ CLOUD = {"KEEP": "First, the timer that restarts you if your turn ever ends: cal
 1. Start this command with your Shell tool, in the background (block_until_ms 0), exactly as written: `{command}`
 2. Wait for it with AwaitShell, block_until_ms {await_ms}. Still running when that ends: wait again. Don't check on it in between.
 3. It printed WAKE: call Switchboard messages, answer everything it returns (below), then go back to 1 at once. It printed STOP: this chat no longer runs {bot}. Unsubscribe the timer, tell me so in one line, and end your turn. Anything else: go back to 1."""}
-COMPUTER = {"KEEP": "You run on the person's computer, so you answer while it's on and awake.", "BACK": "2", "LOOP": """\
+COMPUTER = {"KEEP": "You run on the person's computer, so you answer while it's on and awake, with Grok Build open.", "BACK": "2", "LOOP": """\
 1. Once: start this command with your Shell tool, in the background (block_until_ms 0) and with required_permissions ["full_network"], exactly as written: `{command}` It keeps running for as long as you run the bot, and the person approves it by hand, so never start it again while it runs.
 2. Wait for it with AwaitShell: its shell id, block_until_ms {await_ms} and "pattern": "^(WAKE {wake}|STOP)$". The number goes up each time: the first line of what messages returns, NEXT WAKE <number>, is the one to wait for from then on. Still running without that line when the wait ends: wait again. Don't check on it in between.
 3. It printed that WAKE: call Switchboard messages, answer everything it returns (below), then go back to 2 at once, with the new number. It printed STOP: this chat no longer runs {bot}. Tell me so in one line, and end your turn. The command ended without STOP: call Switchboard listen again."""}
@@ -109,7 +109,7 @@ class GrokBuild:
         if not same and self.told != sid:   # once it listens it writes nothing there, so its person is told before that
             self.told = sid
             return (f"TELL_FIRST: not listening yet. Write the person this message now, outside any tool call: \"{t.handle()} is "
-                    "ready, and this chat answers it from now on" + ("" if cloud else ", while your computer is on and awake") +
+                    "ready, and this chat answers it from now on" + ("" if cloud else ", while your computer is on and awake, with Grok Build open") +
                     ". What you write here waits while it listens, so use a new chat for anything else." +
                     ("" if cloud else " If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you.") + "\" Then, in this same turn, call listen again with the same arguments: until you do, "
                     "nobody answers the bot.")

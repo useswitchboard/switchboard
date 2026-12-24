@@ -11,7 +11,7 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser signe
 ## Things to know
 
 - One Grok Build chat answers the bot: the chat Switchboard was set up in. It shows as working while it listens, and "Triggers 1" is a cloud chat's restart timer.
-- What matters is where the chat runs. A cloud chat shows the same in the browser and in the desktop app, but each signs in its own way: the desktop app gets the sign-in back on the computer (`http://localhost:8787/callback`). A chat on the computer answers only while the computer is on and awake.
+- What matters is where the chat runs. A cloud chat shows the same in the browser and in the desktop app, but each signs in its own way: the desktop app gets the sign-in back on the computer (`http://localhost:8787/callback`). A chat on the computer answers only while the computer is on and awake, with Grok Build open.
 - The MCP server's address is `<server>/grok-build`. GrokBot's connector (`/mcp`) works too. A cloud chat sees the MCP servers added on the website, and none that were added only on the computer.
 - Grok Build can remember a sign-in by address. If the Sign In card doesn't show, remove every MCP server with that address and start a new chat.
 
@@ -46,7 +46,7 @@ Run S1 and S2 in each. For the cases in the browser, start with only the connect
 | Cloud | Browser | GrokBot's | the same. The new bot has Grok Build's name and picture, and GrokBot's own bot still answers as before |
 | Cloud | Browser | only one added on the computer | the chat doesn't see it, and goes on as with none |
 | Cloud | Desktop app | none, or one of the above | the same as in the browser. With none, click Sign In in the desktop app: once you connected, the chat there goes on by itself |
-| Computer | Desktop app | none on this computer | first it says that the bot will answer only while the computer is on and awake, and asks whether to go on or use a cloud chat. On yes, it opens the screen that adds the MCP server: click Install, then Sign In. The bot answers, and `/status` says the chat is on your computer |
+| Computer | Desktop app | none on this computer | first it says that the bot will answer only while the computer is on and awake, with Grok Build open, and asks whether to go on or use a cloud chat. On yes, it opens the screen that adds the MCP server: click Install, then Sign In. The bot answers, and `/status` says the chat is on your computer |
 | Computer | Desktop app | any | the same question. Answer that you'd rather use the cloud: it sets up nothing |
 
 ### The running bot
