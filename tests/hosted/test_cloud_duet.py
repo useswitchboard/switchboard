@@ -72,6 +72,13 @@ class TestDuet(unittest.TestCase):
         self.assertEqual(t.agent, "Claude")
         self.assertTrue(self.call(tok, "wake_duet", {}).startswith("NOT_DUET "))   # and Duet's waker is told to stop
 
+    def test_duet_gets_no_menu_to_move_its_own_bot(self):
+        tok = self.login(); t = self.app.BOTS["4001"]
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"}).startswith("RUNNING @bot4001"))
+        t.waker_poll = time.time()   # that chat's waker is waiting for messages
+        self.assertEqual(self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"}), "DUET_RUNNING @bot4001")
+        self.assertNotIn("CHOOSE", self.call(tok, "router_setup", {"agent": "duet"}))   # also when it leaves session_id out
+
     def test_duet_chooses_its_bot_in_telegram_too(self):
         tok = self.login()
         self.call(tok, "router_setup", {"session_id": "session_A"})   # a Claude Code session runs the bot

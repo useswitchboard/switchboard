@@ -169,10 +169,13 @@ class OwnBot:
 
     def dm(self, uid, text, **chat):
         """Someone writes to the bot, in a DM or in a group (chat). Returns once the bot is done with it."""
-        self.n += 1; t = self.app.BOTS[BOT]
-        self.tg.push(BOT, {"update_id": self.n, "message": {"message_id": self.n, "date": int(time.time()), "text": text,
-                           "chat": {"id": uid, "type": "private", **chat}, "from": {"id": uid, "first_name": "U"}}})
-        _until(lambda: t.poller._next > self.n, "the bot to take the message")
+        self.arrives(message={"message_id": self.n + 1, "date": int(time.time()), "text": text,
+                              "chat": {"id": uid, "type": "private", **chat}, "from": {"id": uid, "first_name": "U"}})
+
+    def arrives(self, **update):
+        """Telegram has an update for the bot, of any kind. Returns once the bot is done with it."""
+        self.n += 1; t = self.app.BOTS[BOT]; self.tg.push(BOT, {"update_id": self.n, **update})
+        _until(lambda: t.poller._next > self.n, "the bot to take the update")
 
     def set_up(self):
         self.dm(OWNER, "/start claim_" + CLAIM); self.call("router_setup", session_id="session_A")

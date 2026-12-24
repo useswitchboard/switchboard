@@ -16,14 +16,9 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         """The bot, once its owner opened the claim link."""
         self.writes(0, "/start claim_" + CLAIM); return self.app.BOTS[BOT]
 
-    def update(self, **u):
-        """The bot gets an update, and is done with it."""
-        t = self.app.BOTS[BOT]; self.n += 1; self.tg.push(BOT, {"update_id": self.n, **u})
-        T._until(lambda: t.poller._next > self.n, "the bot to take the update")
-
     def writes(self, n, text, **more):
         """The owner's message, n its id."""
-        self.update(message={"message_id": n, "date": int(time.time()), "chat": {"id": U, "type": "private"},
+        self.arrives(message={"message_id": n, "date": int(time.time()), "chat": {"id": U, "type": "private"},
                              "from": {"id": U, "first_name": "Ann"}, "text": text, **more})
 
     def test_duet_answers_the_owner_itself_with_history(self):
@@ -247,7 +242,7 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         self.assertEqual(t.status(), "Claude Duet connected, ⚠️ its waker isn't running")
         # someone the owner didn't let in gets no note
         self.tg.calls.clear(); t.away_told.clear()
-        self.update(message={"message_id": 9, "date": int(time.time()),
+        self.arrives(message={"message_id": 9, "date": int(time.time()),
                 "chat": {"id": 77, "type": "private"}, "from": {"id": 77, "first_name": "Eve"}, "text": "hey"})
         self.assertEqual(self.said(note), [])
         # nothing was lost, and Duet, reading because the person wrote to it, is asked to offer the card again
@@ -299,7 +294,7 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
     def test_after_one_reply_to_two_group_messages_the_next_quotes_its_own(self):
         self.set_up(); self.waker_calls(); self.call("next_events")   # CHECK_TIMEOUT
         def says(n, text):
-            self.update(message={"message_id": n, "date": int(time.time()),
+            self.arrives(message={"message_id": n, "date": int(time.time()),
                     "chat": {"id": -57, "type": "group", "title": "Fam"}, "from": {"id": U, "first_name": "Ann"}, "text": f"@bot3001 {text}"})
         def reply(text):
             self.assertTrue(self.call("send", chat="-57", text=text).startswith("sent"))
@@ -355,7 +350,7 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
     def test_joining_a_group_without_a_waker_doesnt_claim_to_be_ready(self):
         self.set_up()
         def join(gid):
-            self.update(my_chat_member={"date": int(time.time()),
+            self.arrives(my_chat_member={"date": int(time.time()),
                     "chat": {"id": gid, "type": "group", "title": "Fam"}, "from": {"id": U, "first_name": "Ann"},
                     "old_chat_member": {"status": "left", "user": {"id": 3001}}, "new_chat_member": {"status": "member", "user": {"id": 3001}}})
             T._until(lambda: len(self.said("✅ You added me")) == (1 if gid == -55 else 2))
