@@ -1,9 +1,10 @@
 """The self-hosted server (python3 -m server, server/selfhosted/): one person's one bot, with a key instead of a sign-in, whose
 messages come by polling. Each agent sets the bot up and answers in it as on the hosted server. Only the key gets in, only the
 claim link makes an owner, and no log line, report or page says the key or the bot's token."""
-import contextlib, io, json, os, re, socket, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, io, json, os, re, signal, socket, subprocess, sys, tempfile, threading, time, unittest
+from unittest import mock
 
-import setups
+import outside, setups
 from inside import http
 from outside import EVENT, PUBLIC, ROOT, World, addresses, said, take, talk, told, until
 from setups import BOT, CLAIM, KEY, OWNER
@@ -14,6 +15,15 @@ CLAIMS = "/start claim_" + CLAIM   # what the claim link sends
 AS = {"codex": "chatgpt", "dot": "dots"}   # outside.py's name for how the agent gets a message, where it isn't its own
 CALLBACK = {"chatgpt": "chatgpt.test", "codex": "chatgpt.test", "dot": "dots.test"}
 TEAM = {"chat": -1001, "title": "Made-up team"}
+# Before a server's own code (outside.py CHILD): every signal reaches it while Python clears an object away, which drops an exception
+DROPS = '''
+import signal
+class Gone:
+    def __init__(self, *a): self.a = a
+    def __del__(self): self.a[0](*self.a[1:])
+def drops(n, handler, real=signal.signal): return real(n, lambda *a: Gone(handler, *a) and None)
+signal.signal = drops
+'''
 
 
 def set_up(w, me):
@@ -290,6 +300,26 @@ class TestTheStart(Quiet):
             w.tg.meanwhile.update(sendMessage=slow, sendRichMessage=slow)
             w.say(BOT, me["user"], "/help"); self.assertTrue(begun.wait(20)); w.start_own("claude")
             talk(w, "claude", me, "and now?", "here"); self.assertEqual(sum("Commands" in t for t in told(w, me)), 1)
+
+    def test_a_stop_whose_exit_python_drops(self):
+        """It stops all the same, at Ctrl-C as at SIGTERM, and a second signal doesn't cut the message in hand short."""
+        with mock.patch.object(outside, "CHILD", DROPS + outside.CHILD): self.stops_twice_told(dropped=True)
+
+    def test_a_second_signal(self): self.stops_twice_told(dropped=False)
+
+    def stops_twice_told(self, dropped):
+        with self.world() as w:
+            for n, sig in enumerate((signal.SIGINT, signal.SIGTERM), 1):
+                me = w.start_own("claude"); up = w.up; begun = threading.Event()
+                if n == 1: w.claim(me); set_up(w, me)
+                def slow(bot, p):
+                    if "Commands" in str(p): begun.set(); time.sleep(2)
+                w.tg.meanwhile.update(sendMessage=slow, sendRichMessage=slow)
+                w.say(BOT, me["user"], "/help"); self.assertTrue(begun.wait(20))
+                up.p.send_signal(sig); time.sleep(1); self.assertIsNone(up.p.poll(), "it didn't finish the message"); up.p.send_signal(sig)
+                self.assertEqual(up.p.wait(15), 0); up.reader.join(5); self.assertEqual("SystemExit" in "".join(up.log), dropped)
+                w.start_own("claude"); talk(w, "claude", me, f"and now {n}?", f"here {n}")
+                self.assertEqual(sum("Commands" in t for t in told(w, me)), n)   # the next start doesn't answer it again
 
     def test_another_agent(self):
         """Setup names another agent: the last one is let go, and the owner stays."""
