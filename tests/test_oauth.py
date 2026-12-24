@@ -71,6 +71,10 @@ class TestBotCreated(unittest.TestCase):
         a.forget_bot("4003"); self.create(a, 80, 4004); self.create(a, 90, 4005)
         self.assertEqual(self.events(), [("sb_bot_added", "tg:80", "4004", 1), ("sb_owner_new", "tg:90", "4005", None)])
 
+    def test_a_sign_in_with_no_bots(self):
+        """It can't come about by itself (the last bot takes the sign-in with it), but the list has an answer for it."""
+        self.assertEqual(bots.list_bots(self.auth(), {"id": "g", "user": "70", "bots": [], "platform": "claude"}, {}), "NO_BOT")
+
     def test_no_state_file_is_written_at_start(self):
         a = self.auth()
         self.assertFalse(os.path.exists(a.file))
