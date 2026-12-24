@@ -136,7 +136,6 @@ It is stdlib only. It holds connections open for minutes, so it needs a long-run
 | `DATABASE_URL` | Postgres (Neon) for the snapshots. Without it, state lives on the local disk only. |
 | `CLOUD_KEY_SECRET` | 32+ random characters (16 at least) that seal WhatsApp keys and every state snapshot. Unset = WhatsApp is off and snapshots are stored unsealed. Never change it once set: sealed keys and snapshots would no longer open. |
 | `CLOUD_STATE_DIR` | Where tenant state lives on disk. Default `/tmp/switchboard-state`. |
-| `TELEGRAM_BOT_TOKEN` | Optional: one extra bot, not created through the manager bot, also run as a tenant. |
 | `CLOUD_LIST_TOKEN` | Optional: a fixed Bearer token that can only initialize and list the tools, for connector directories that health-check the server. |
 | `CLOUD_FORGET` | Optional: comma-separated tenant ids to delete at boot. |
 | `CLOUD_PLUGINS` | Optional: comma-separated Python modules to load at boot (`server/plugins.py`). Each gets every update a bot receives, every API request it makes (its fields, never a token, key or webhook secret), the manager bot's too (as bot `manager`: its updates and its chats' requests, never `getManagedBotToken`) and the server's events (messages delivered or skipped, tool calls, ChatGPT wakes, log lines), on its own thread, and may answer HTTP under a prefix of its own. A module that isn't installed or fails is logged and skipped. Unset = nothing loads. |
