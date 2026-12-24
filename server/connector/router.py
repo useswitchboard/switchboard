@@ -88,7 +88,7 @@ def status_text(R):
     if str(sid).startswith("antigravity:"):
         pc = str(sid).startswith("antigravity:pc-")   # a chat on the person's computer
         return ("**Sessions**\n\nOne Antigravity chat" + (" on your computer" if pc else "") + " answers every chat with this bot" +
-                (", while the computer is on and awake" if pc else "") + ".\n\n"
+                (", while the computer is on and awake, with Antigravity open" if pc else "") + ".\n\n"
                 "If it doesn't answer, open it and send: continue")
     if str(sid).startswith("grokbuild:"):
         chat = str(sid)[10:]
