@@ -1,5 +1,5 @@
-"""The core (the web server, messaging, the agents, the connector) and the hosted parts (HOSTED below, and whatever names
-PostHog, Neon or Render) are to come apart. The hosted parts use the core, never the other way round. tests/data/border.json
+"""The core (the web server, messaging, the agents, the connector) and the hosted parts (server/hosted/, and whatever
+names PostHog, Neon or Render) are to come apart. The hosted parts use the core, never the other way round. tests/data/border.json
 lists the places in the core's code that still do, and this compares it with the code: no new place slips in, and the list
 only gets shorter. It's kept by hand.
 
@@ -9,15 +9,14 @@ import ast, collections, glob, json, os, re, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECORD = "tests/data/border.json"
-HOSTED = ("hosted", "account", "analytics", "plugins", "storage.persist")   # under server/
 SERVICE = re.compile(r"(?i:posthog|neon)|RENDER_|\bRender\b|onrender|DATABASE_URL")   # not "render", which the prompts do
 DEF = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 Place = collections.namedtuple("Place", "file line text")
 
 
 def hosted(name):
-    """Whether "server.account.oauth.OAuth" is in a hosted part."""
-    return any((name + ".").startswith(f"server.{m}.") for m in HOSTED)
+    """Whether "server.hosted.account.oauth.OAuth" is in a hosted part: anything in server/hosted/."""
+    return (name + ".").startswith("server.hosted.")
 
 
 def module(file): return re.sub(r"(/__init__)?\.py$", "", file).replace("/", ".")
@@ -66,12 +65,12 @@ class Code:
             for n in tree.body + [x for n in tree.body if isinstance(n, (ast.If, ast.Try)) for x in ast.walk(n)]:
                 if not isinstance(n, ast.Assign): continue
                 got = [t.id for t in n.targets if isinstance(t, ast.Name)]
-                if file.startswith("server/hosted/"): self.made.update(got); continue
+                if file == "server/hosted/start.py": self.made.update(got); continue
                 full = self.full(file, dotted(n.value.func if isinstance(n.value, ast.Call) else n.value))
                 if hosted(full): self.names[module(file)].update(dict.fromkeys(got, full))   # what a file makes of a hosted part
 
     def full(self, file, name):
-        """What a name in a file stands for: "app.analytics.capture" -> "server.analytics.capture"."""
+        """What a name in a file stands for: "app.analytics.capture" -> "server.hosted.analytics.capture"."""
         full = f"{module(file)}.{name}"
         for _ in range(20):   # from file to file, until none of them has it from elsewhere
             step = None if hosted(full) else next((
@@ -147,9 +146,9 @@ class TestBorder(unittest.TestCase):
 
 class TestTheCheckItself(unittest.TestCase):
     """On a made-up server."""
-    FILES = {"app.py": "from server import analytics\n", "account/oauth.py": "class OAuth: pass\n", "storage/persist.py": "from server import analytics\ndef save(): analytics.capture()\n",
-             "analytics.py": "HOST = 'https://posthog.test'\n",
-             "hosted/start.py": "from server import analytics\nfrom server.account.oauth import OAuth\nfrom server.bot import Bot\n\nAUTH = OAuth()\n\n"
+    FILES = {"app.py": "from server.hosted import analytics\n", "hosted/account/oauth.py": "class OAuth: pass\n",
+             "hosted/persist.py": "from server.hosted import analytics\ndef save(): analytics.capture()\n", "hosted/analytics.py": "HOST = 'https://posthog.test'\n",
+             "hosted/start.py": "from server.hosted import analytics\nfrom server.hosted.account.oauth import OAuth\nfrom server.bot import Bot\n\nAUTH = OAuth()\n\n"
                                 "def go():\n    AUTH.a()\n    analytics.capture()\n"}
 
     def places(self, bot, **more):
@@ -162,36 +161,36 @@ class TestTheCheckItself(unittest.TestCase):
     def bot(self, bot, **more): return [(line, text) for file, line, text in self.places(bot, **more) if file == "bot.py"]
 
     def test_the_hosted_parts_may_use_each_other_and_the_web_server_none(self):
-        self.assertEqual(self.places(""), [("app.py", 1, "(top): import server.analytics")])
+        self.assertEqual(self.places(""), [("app.py", 1, "(top): import server.hosted.analytics")])
 
     def test_each_way_to_reach_a_hosted_part(self):
         for bot, want in {
-            "from server import analytics as a\nclass Bot:\n  def f(self):\n    a.capture(); a.capture()":
-                [(1, "(top): import server.analytics"), (4, "Bot.f: a.capture"), (4, "Bot.f: a.capture #2")],
-            "import server.storage.persist\nserver.storage.persist.save()": [(1, "(top): import server.storage.persist"), (2, "(top): server.storage.persist.save")],
-            "from .storage.persist import save\nx = [lambda: save()]": [(1, "(top): import server.storage.persist.save"), (2, "(top): save")],
+            "from server.hosted import analytics as a\nclass Bot:\n  def f(self):\n    a.capture(); a.capture()":
+                [(1, "(top): import server.hosted.analytics"), (4, "Bot.f: a.capture"), (4, "Bot.f: a.capture #2")],
+            "import server.hosted.persist\nserver.hosted.persist.save()": [(1, "(top): import server.hosted.persist"), (2, "(top): server.hosted.persist.save")],
+            "from .hosted.persist import save\nx = [lambda: save()]": [(1, "(top): import server.hosted.persist.save"), (2, "(top): save")],
             "def f():\n  from .hosted import start\n  start.go()": [(2, "f: import server.hosted.start"), (3, "f: start.go")],
-            "from server.hosted.start import AUTH\nfrom server import plugins\nAUTH.a()": [
-                (1, "(top): import server.hosted.start.AUTH"), (2, "(top): import server.plugins"), (3, "(top): AUTH.a")],
+            "from server.hosted.start import AUTH\nfrom server.hosted import plugins\nAUTH.a()": [
+                (1, "(top): import server.hosted.start.AUTH"), (2, "(top): import server.hosted.plugins"), (3, "(top): AUTH.a")],
             "from server import app\napp.analytics.capture()": [(2, "(top): app.analytics.capture")],   # through another file of the core
             "def f(x): x.y().AUTH.a()": [(1, "f: AUTH")],
-            "from server import analytics\ndef f():\n  g = lambda analytics: analytics.x()\n  analytics.capture()": [
-                (1, "(top): import server.analytics"), (4, "f: analytics.capture")],
-            "import importlib\nimportlib.import_module('server.account.oauth')": [(2, "(top): server.account.oauth")],
+            "from server.hosted import analytics\ndef f():\n  g = lambda analytics: analytics.x()\n  analytics.capture()": [
+                (1, "(top): import server.hosted.analytics"), (4, "f: analytics.capture")],
+            "import importlib\nimportlib.import_module('server.hosted.account.oauth')": [(2, "(top): server.hosted.account.oauth")],
             "import os\nos.environ['DATABASE_URL']; send_to_posthog = f'to PostHog {1}'": [
                 (2, "(top): DATABASE_URL"), (2, "(top): send_to_posthog"), (2, "(top): PostHog")],
         }.items():
             with self.subTest(bot): self.assertEqual(self.bot(bot), want)
 
     def test_what_isnt_a_use(self):
-        self.assertEqual(self.bot('"""PostHog, and server/account/oauth.py."""\nfrom server import other, analytics2   # Neon\nother.analytics(); prompts.render()\n'
-                                  'def f(analytics): analytics.capture()\ndef g():\n  persist = 1\n  return persist', other="", analytics2=""), [])
+        self.assertEqual(self.bot('"""PostHog, and server/hosted/account/oauth.py."""\nfrom server import other, hosted2   # Neon\nother.analytics(); prompts.render()\n'
+                                  'def f(analytics): analytics.capture()\ndef g():\n  persist = 1\n  return persist', other="", hosted2=""), [])
 
     def test_new_and_gone(self):
         with tempfile.TemporaryDirectory() as root:
             os.makedirs(os.path.join(root, "server"))
-            with open(os.path.join(root, "server", "bot.py"), "w", encoding="utf-8") as f: f.write("from server import analytics\n\ndef f(): analytics.capture()\n")
-            self.assertEqual(check(root, {"server/bot.py": ["(top): import server.analytics", "f: analytics.flush"]}),
+            with open(os.path.join(root, "server", "bot.py"), "w", encoding="utf-8") as f: f.write("from server.hosted import analytics\n\ndef f(): analytics.capture()\n")
+            self.assertEqual(check(root, {"server/bot.py": ["(top): import server.hosted.analytics", "f: analytics.flush"]}),
                              ["server/bot.py:3: new: f: analytics.capture", "server/bot.py: gone: f: analytics.flush"])
 
 

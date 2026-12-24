@@ -7,7 +7,7 @@ Stdlib only, like the rest: a stream cipher from HMAC-SHA256 in counter mode (a 
 nonce, then encrypt-then-MAC with a separate HMAC-SHA256 key over version, nonce and ciphertext. Both keys are derived
 from the secret. A box is "v1." + urlsafe base64(nonce | ciphertext | tag). Keys are never logged or returned by a tool.
 
-The same scheme seals the state snapshots in the database (server/storage/persist.py), with keys derived for that purpose, so a
+The same scheme seals the state snapshots in the database (server/hosted/persist.py), with keys derived for that purpose, so a
 snapshot box never opens as a key box or the other way round.
 """
 import base64, hashlib, hmac, os, secrets

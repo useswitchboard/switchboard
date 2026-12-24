@@ -59,7 +59,7 @@ class Onboarding:
     def __init__(self, attach, log, has_key, login=None):
         """attach(key, agent, since, login, writer) -> (tenant id, "connected" | "updated" | "other_agent");
         has_key(key) -> tenant id or None; login(tenant id, login) -> the agent a connector sign-in was approved for.
-        `login` is {"nonce", "page"} when the key was pasted on the connector's sign-in page (server/account/oauth.py)."""
+        `login` is {"nonce", "page"} when the key was pasted on the connector's sign-in page (server/hosted/account/oauth.py)."""
         self.attach, self.log, self.has_key, self.login = attach, log, has_key, login
         self.sessions = {}   # page secret -> {status, since, exp, tenant, agent, name}
         self._lock = threading.Lock()

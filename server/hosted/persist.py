@@ -174,7 +174,7 @@ def start():
     def on_term(*_):
         save_all(force=True)
         try:
-            from server import analytics
+            from server.hosted import analytics
             analytics.flush()
         except Exception: pass
         os._exit(0)   # after a handover save() is a no-op: the new server's state wins

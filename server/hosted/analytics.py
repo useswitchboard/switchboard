@@ -7,12 +7,12 @@ Events go to PostHog's capture API in batches from one background thread, so a r
 PostHog outage never changes what a user or an agent gets. Stdlib only, like the rest.
 
 It hears the reports (server/reports.py): message, ready_notice, onboard_step, telegram_unreachable, telegram_reachable,
-setup_fetched, connected and tool_called below. The hosted parts (server/hosted/start.py, server/account/oauth.py) call it themselves.
+setup_fetched, connected and tool_called below. The hosted parts (server/hosted/start.py, server/hosted/account/oauth.py) call it themselves.
 
 What is sent, and only this:
 * sb_onboard_step      a step of someone's onboarding (the manager bot's "onboard <user> [<bot>]: <step>" log lines),
                        as a fixed key such as "bot_created", plus the agent platform when the step names one.
-* sb_owner_new         someone created their first bot ever through the manager bot (server/account/oauth.py keeps
+* sb_owner_new         someone created their first bot ever through the manager bot (server/hosted/account/oauth.py keeps
                        everyone who ever did in oauth.json "owners", so deleting a bot doesn't make them new again).
                        The bot_id, and the agent platform the bot is for, when a sign-in or an agent's request was
                        waiting for it (someone who came to the manager bot by themselves has none yet). PostHog
@@ -35,7 +35,7 @@ What is sent, and only this:
                        "bot_loop_guard" (too many bot-to-bot messages in a row). All but the first are messages
                        someone meant for the bot.
 * sb_ready_notice      whether the bot could tell its creator "I'm ready" (they may never have started it).
-* sb_signin           a step of one sign-in (server/account/oauth.py _track): opened, page_asking(_again),
+* sb_signin           a step of one sign-in (server/hosted/account/oauth.py _track): opened, page_asking(_again),
                        at_manager_bot, approved, code_handed, code_traded, code_refused (a fixed reason), expired (how far
                        it got), code_never_traded. Its short random signin_id, the agent platform and seconds between
                        steps; at "opened", the browser's User-Agent as $raw_user_agent; at "code_handed", the browser's
@@ -96,7 +96,7 @@ _thread = [None]
 _lock = threading.Lock()
 sent = None                # tests: set to a list to keep a copy of every batch sent
 
-# onboarding step texts (server/account/oauth.py step, server/bot.py _first_steps, server/hosted/start.py on_ready) -> a fixed key
+# onboarding step texts (server/hosted/account/oauth.py step, server/bot.py _first_steps, server/hosted/start.py on_ready) -> a fixed key
 _STEPS = (("bot created", "bot_created"), ("picked an existing bot", "picked_existing_bot"),
           ("confirmed the existing bot", "confirmed_existing_bot"), ("opened /mybots", "opened_mybots"),
           ("opened a sign-in link that already went through", "signin_link_reused"),
@@ -266,7 +266,7 @@ def bot_removed(uid, bot, why, platform=None):
 
 
 def signin_picker(client_id, client, step, platform=None):
-    """The "Which AI are you connecting?" page: shown, or an AI picked on it (server/account/oauth.py authorize)."""
+    """The "Which AI are you connecting?" page: shown, or an AI picked on it (server/hosted/account/oauth.py authorize)."""
     hosts = sorted({urllib.parse.urlsplit(u).hostname or "" for u in (client or {}).get("redirect_uris", [])} - {""})
     p = {"step": step, "client_name": _clip((client or {}).get("name") or None, 80), "redirect_hosts": [_clip(h, 128) for h in hosts[:5]]}
     if platform: p["platform"] = platform
