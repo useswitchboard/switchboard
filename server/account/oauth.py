@@ -106,11 +106,10 @@ ASSET_V = hashlib.sha256(b"".join(open(os.path.join(_STATIC, f), "rb").read()   
 
 
 class OAuth:
-    def __init__(self, state_dir, public_url, bots_fn, log, manager_token=None, default_bot=None, on_new_bot=None, on_connected=None,
+    def __init__(self, state_dir, public_url, bots_fn, log, manager_token=None, on_new_bot=None, on_connected=None,
                  whatsapp=False, manage=None):
         self.file = os.path.join(state_dir, "oauth.json")
         self.public, self.bots_fn, self.log = public_url, bots_fn, log
-        self.default_bot = str(default_bot) if default_bot else None   # for tokens issued before tokens named a bot
         self.on_new_bot = on_new_bot
         self.on_connected = on_connected
         self.owner_tell = None   # the app sets it: (grant id, text) -> whether one of the grant's bots told its owner
@@ -147,7 +146,7 @@ class OAuth:
             d = self._load(); grants = d.setdefault("grants", {}); made = {}
             for t in d["tokens"].values():
                 if t.get("grant"): continue
-                bot = t.get("bot") or self.default_bot
+                bot = t.get("bot")
                 k = (t.get("client_id"), t.get("user"), bot, t.get("platform"))
                 if k not in made:
                     made[k] = "g_" + secrets.token_urlsafe(12)

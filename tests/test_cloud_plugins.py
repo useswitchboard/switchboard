@@ -117,9 +117,9 @@ class TestCloudPlugins(unittest.TestCase):
 
     def test_a_delivered_event_names_its_message_for_the_plugins_only(self):
         import fake_plugin, types
-        from server import plugins
+        from server import plugins, reports
         from server.apps import events
-        plugins.load("fake_plugin"); fake_plugin.EVENTS.clear()
+        reports.listen(plugins); plugins.load("fake_plugin"); fake_plugin.EVENTS.clear()
         try:
             seen = []
             R = types.SimpleNamespace(bot_id="3001", events=types.SimpleNamespace(OBSERVER=lambda k, d: seen.append(d)))
@@ -131,7 +131,7 @@ class TestCloudPlugins(unittest.TestCase):
             self.assertEqual(fake_plugin.EVENTS[0][2]["message_id"], 77)
             self.assertNotIn("message_id", d); self.assertNotIn("message_id", seen[0])   # the agent's event and analytics: as they were
         finally:
-            plugins.load(None)
+            plugins.load(None); reports.listen()
 
     def test_the_plugin_sees_updates_requests_and_events(self):
         import fake_plugin

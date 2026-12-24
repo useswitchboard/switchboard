@@ -130,13 +130,13 @@ class TestCloudDurable(unittest.TestCase):
         self.assertIn("CLOUD_KEY_SECRET", str(end.exception)); self.assertEqual(db.rows["cloud"], row)
 
     def test_every_bot_there_is_starts(self):
-        """One that only the database knows (the list of bots was saved before it), and the server's own (TELEGRAM_BOT_TOKEN)."""
+        """Also one that only the database knows: the list of bots was saved before it."""
         tg, db = FakeTG(), FakeDB(); self.servers.append(tg)
         app = self._boot("cloud_app_every_bot_1", tg, db, "http://127.0.0.1:9", []); app.persist.save_all(force=True); cloud = db.rows["cloud"]
         signin.create_bot(self._serve(app), tg, 52, "3001"); wait_for(lambda: "3001" in app.BOTS and app.BOTS["3001"].username, "the bot")
         app.persist.save_all(force=True); db.rows["cloud"] = cloud
-        app = self._boot("cloud_app_every_bot_2", tg, db, "http://127.0.0.1:9", [], TELEGRAM_BOT_TOKEN="9001:its-own")
-        self.assertEqual((set(app.BOTS), set(app._registry())), ({"3001", "9001"},) * 2)
+        app = self._boot("cloud_app_every_bot_2", tg, db, "http://127.0.0.1:9", [])
+        self.assertEqual((set(app.BOTS), set(app._registry())), ({"3001"},) * 2)
 
     def _deploy_with_a_slow_save(self, name, save_s, wait):
         """A deploy whose old server needs save_s seconds to save a change its throttle was holding back.

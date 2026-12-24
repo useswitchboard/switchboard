@@ -1,0 +1,115 @@
+"""Reports (server/reports.py): the core says what happened, and whoever started the server decides who listens. A listener
+that fails is logged and skipped: the message still reaches the agent, and the next listener still hears of it."""
+import ast, contextlib, glob, io, os, sys, types, unittest
+from unittest import mock
+
+import setups
+from inside import ROOT, http, wait_for
+from setups import BOT, OWNER
+
+sys.path.insert(0, ROOT)
+from server import analytics, reports  # noqa: E402
+from server.apps.telegram import reach  # noqa: E402
+
+CORE = ("server/bot.py", "server/relay.py", "server/apps/**/*.py", "server/connector/**/*.py", "server/agents/**/*.py")
+SAID = "a made-up question"
+
+
+class Hears:
+    """A listener that keeps what it hears: [(report, what it holds)]."""
+    def __init__(self): self.got = []
+
+    def __getattr__(self, name):
+        if name.startswith("_") or name == "enabled": raise AttributeError(name)
+        return lambda *a, **kw: self.got.append((name, a, kw))
+
+    def names(self): return {name for name, _, _ in self.got}
+
+
+class Fails(Hears):
+    """A listener where every report fails, with an error that quotes what it was told."""
+    def __getattr__(self, name):
+        heard = super().__getattr__(name)
+        def fail(*a, **kw): heard(*a, **kw); raise RuntimeError(f"it can't take {a} {kw}")
+        return fail
+
+
+class TestReports(unittest.TestCase):
+    def tearDown(self): reports.listen()
+
+    def test_with_no_listener_a_report_does_nothing(self):
+        self.assertFalse(reports.heard("message")); reports.event("1", "log", {}); reports.telegram_reachable(5, 2)
+
+    def test_a_listener_hears_what_it_has_a_function_for_while_its_on(self):
+        got = []; on = types.SimpleNamespace(event=lambda *a: got.append(a), enabled=lambda: True)
+        reports.listen(on); reports.event("1", "log", {}); reports.telegram_unreachable("made-up reason")
+        self.assertEqual(got, [("1", "log", {})]); self.assertEqual((reports.heard("event"), reports.heard("message")), (True, False))
+        on.enabled = lambda: False; reports.event("2", "log", {}); self.assertEqual(len(got), 1); self.assertFalse(reports.heard("event"))
+
+    def test_one_that_cant_say_whether_its_on_is_skipped(self):
+        hears = Hears(); broken = types.SimpleNamespace(event=lambda *a: None, enabled=lambda: 1 / 0); reports.listen(broken, hears)
+        with contextlib.redirect_stderr(io.StringIO()) as err: reports.event("1", "log", {})
+        self.assertEqual(hears.got, [("event", ("1", "log", {}), {})]); self.assertIn("SimpleNamespace.enabled failed: ZeroDivisionError (test_reports.py:", err.getvalue())
+
+    def test_analytics_hears_of_an_outage_of_telegram_once(self):
+        """No person's event, whichever bot's calls failed. (test_monitoring.py has what else analytics sends.)"""
+        reports.listen(analytics)
+        with mock.patch.object(analytics, "TOKEN", "phc_test"), mock.patch.object(analytics, "capture") as sent, contextlib.redirect_stderr(io.StringIO()):
+            for _ in range(3): reach.failed(OSError(101, "Network is unreachable"))
+            reach.ok(); reach.ok()
+        self.assertEqual(sent.call_args_list, [
+            mock.call("sb_telegram_unreachable", "switchboard-server", {"reason": "[Errno 101] Network is unreachable"}, person_profile=False),
+            mock.call("sb_telegram_reachable", "switchboard-server", {"seconds": 0, "failed_calls": 3}, person_profile=False)])
+
+    def test_the_core_knows_no_listener(self):
+        """test_border.py holds the analytics to it; this, the plugins too."""
+        found = []
+        for p in (p for where in CORE for p in glob.glob(os.path.join(ROOT, where), recursive=True)):
+            with open(p, encoding="utf-8") as f: tree = ast.parse(f.read())
+            for n in ast.walk(tree):
+                names = [a.name for a in n.names] if isinstance(n, ast.Import) else \
+                    [n.module or ""] + [f"{n.module}.{a.name}" for a in n.names] if isinstance(n, ast.ImportFrom) else []
+                found += [f"{os.path.relpath(p, ROOT)}:{n.lineno}" for x in names if x.startswith(("server.analytics", "server.plugins"))]
+        self.assertEqual(found, [], "the core reports what happened with server/reports.py")
+
+
+class TestAFailingListener(setups.OneBot, unittest.TestCase):
+    def test_it_never_stops_a_message(self):
+        t, tok = self.set_up(); fails, hears = Fails(), Hears(); self.app.reports.listen(fails, hears)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.dm(OWNER, SAID)
+            wait_for(lambda: SAID in self.call(tok, "next_events", mcp_tool_timeout="2400000", wait_s=5), "their message, at the agent")
+            self.assertTrue(self.call(tok, "send", chat=str(OWNER), text="a made-up answer").startswith("sent"))
+        self.assertTrue(any("a made-up answer" in str(p) for p in self.tg.by(BOT, "reply")), "the answer didn't reach Telegram")
+        for who in (fails, hears): self.assertLessEqual({"inbound", "outbound", "event", "bot_event", "message"}, who.names())
+        said = [ln for ln in err.getvalue().splitlines() if ln.startswith("[reports] ")]
+        self.assertTrue(any(ln.startswith("[reports] Fails.message failed: RuntimeError (test_reports.py:") for ln in said), said[:5])
+        self.assertNotIn(SAID, "".join(said)); self.assertNotIn("a made-up answer", "".join(said))
+
+    def test_nor_a_setup_page_an_app_that_connects_or_a_tool_call(self):
+        """And these reports hold fields of their own: nothing else of the request, which can hold a key or what someone wrote."""
+        t, tok = self.set_up(); fails, hears = Fails(), Hears(); self.app.reports.listen(fails, hears)
+        app = {"User-Agent": "made-up-app/1", "X-Anthropic-Client": "MadeUp", "Mcp-Session-Id": "s1", "MCP-Protocol-Version": "2025-06-18",
+               "Authorization": f"Bearer {tok}", "Cookie": "a=not-for-reports", "Referer": "https://Site.test/not-for-reports?q=not-for-reports"}
+        def ask(method, **params):
+            code, sent, body = http(self.base + "/mcp", {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, app); self.assertEqual(code, 200); return sent, body
+        with contextlib.redirect_stderr(io.StringIO()):
+            for page, referer in (("setup.md?utm_source=somewhere&key=not-for-reports", app["Referer"]), ("setup-muse.md", ""), ("setup.md?utm_source=x", "http://[not-an-address")):
+                self.assertEqual(http(f"{self.base}/{page}", headers={"User-Agent": "made-up-app/1", "Referer": referer})[0], 200)
+            sid = ask("initialize", protocolVersion="2025-06-18", clientInfo={"name": "MadeUp", "version": "1", "title": "not-for-reports"}, capabilities={"x": "not-for-reports"})[0]["Mcp-Session-Id"]
+            self.assertIn(b"@bot3001", ask("tools/call", name="bots", arguments={"llm_model": "made-up-model", "session_id": "not-for-reports"})[1])
+            self.assertIn(b"isError", ask("tools/call", name="react", arguments={"chat": "not-for-reports", "message_id": 1, "emoji": "x"})[1])
+            ask("tools/call", name="not-for-reports", arguments={})   # not a tool: its name is something an agent wrote
+        client = {"platform": "claude", "protocol": "2025-06-18", "version": self.app.VERSION, "user_agent": "made-up-app/1", "vendor": "MadeUp"}
+        got = [r for r in hears.got if r[0] in ("setup_fetched", "connected", "tool_called")]; self.assertEqual(got, [r for r in fails.got if r in got])
+        self.assertEqual(got[:4], [("setup_fetched", ("short", "made-up-app/1", "site.test", "somewhere"), {}), ("setup_fetched", ("muse", "made-up-app/1", None, None), {}),
+                                   ("setup_fetched", ("short", "made-up-app/1", None, None), {}), ("connected", (str(OWNER), BOT, "MadeUp", "1"), {**client, "session": sid})])
+        told = {x["name"]: x["description"] for x in t.tools("claude")}
+        for (what, (user, bot, tool, description, started, error, model), said), want in zip(got[4:], [("bots", None, None, ("made-up-model", "self_reported")), ("react", BOT, "internal", (None, None))], strict=True):
+            self.assertEqual((what, user, tool, bot, error, model, said), ("tool_called", str(OWNER), *want, {**client, "session": "s1"}))
+            self.assertIn(description[:200], told[tool]); self.assertIsInstance(started, float)
+        for secret in (tok, "not-for-reports"): self.assertNotIn(secret, str(got))
+
+
+if __name__ == "__main__":
+    unittest.main()

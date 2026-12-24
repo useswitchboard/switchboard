@@ -253,7 +253,7 @@ TOOLS = [
      "inputSchema": dict(_S(url=_str), required=["url"])},
 ]
 
-# The account's tools (server/account/bots.py), described for Grok Bot: what to do with their results is in the setup prompt.
+# `bots` and `add_bot` (server/connector/bot_tools.py), described for Grok Bot: what to do with their results is in the setup prompt.
 ACCOUNT_TOOLS = [
     {"name": "bots", "description": "Your Telegram bots on this connector: BOT {\"bot\", \"state\", \"connected\"} lines "
      "(state \"live\": a Grok Bot's routine answers it; \"free\": none yet), or NO_BOT.", "inputSchema": _S(),

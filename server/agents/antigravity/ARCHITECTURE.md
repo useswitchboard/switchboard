@@ -172,4 +172,4 @@ Not tested with Antigravity: WhatsApp (its texts here come from the code), the f
 | A helper on the chat's model | 7% |
 | A helper on `flash_lite` | 1% or less |
 
-The chat doing it itself for 10.6 real hours used about 3% of the weekly limit, so about half of it in a quiet week. With the helper and a real bot, 65 quiet minutes didn't change either number on the usage page (it shows whole percents). On the computer waiting makes no model calls at all.
+The chat doing it itself for 10.6 real hours used about 3% of the weekly limit, so about half of it in a quiet week. With the helper and a real bot, 65 quiet minutes didn't change either number on the usage page (it shows whole percents). Nor did about four quiet hours with the final version, one bot in the cloud and one on a Mac (2026-12-24): 77% of the weekly limit was left at the start, and 79% an hour later and at the end. The limits refill as time passes, so this shows only that waiting costs too little to see there, not how much. On the computer waiting makes no model calls at all.

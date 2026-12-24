@@ -3,6 +3,7 @@ token), which server/relay.py keeps as R.config."""
 import os, ssl
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repo
+HOSTED = "https://mcp.useswitchboard.chat"   # the hosted server's address. A server's own texts take CLOUD_PUBLIC_URL, never this
 MESSENGERS = {"telegram": "Telegram", "whatsapp": "WhatsApp"}   # each messenger's id -> its name
 CA = os.environ.get("RELAY_CA_BUNDLE", "/root/.ccr/ca-bundle.crt")
 CTX = ssl.create_default_context(cafile=CA) if os.path.exists(CA) else None

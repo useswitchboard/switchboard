@@ -19,6 +19,7 @@ class FakeTG(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), FakeH); self.calls = []; self.mids = {}; self.mid = 1; self.lock = threading.Lock(); self.deleted = set()
         self.meanwhile = {}   # method -> what happens elsewhere while Telegram handles that call: f(bot, its parameters)
+        self.queue, self.polls, self.moved = {}, {}, threading.Condition()   # for a bot that polls: {bot: its updates}, {bot: its getUpdates calls}
         threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     def handle_error(self, *a): pass
@@ -34,6 +35,23 @@ class FakeTG(ThreadingHTTPServer):
             if b == str(bot) and p.get("chat_id") == str(chat) and m in ("sendMessage", "editMessageText"):
                 out[self.mids[id(p)] if m == "sendMessage" else int(p["message_id"])] = p
         return out
+
+    def push(self, bot, *updates):
+        """Updates for a bot that polls. Kept, as Telegram does, until it asks for a later one."""
+        with self.moved: self.queue.setdefault(str(bot), []).extend(updates); self.moved.notify_all()
+
+    def get_updates(self, bot, p):
+        """(the updates from offset on, None), waiting up to timeout seconds for one; the ones before it are gone. Or, as Telegram, (None, why not): while
+        a webhook is set, and when the next getUpdates or a setWebhook comes while this one is open."""
+        hooked = lambda: [m for b, m, _ in list(self.calls) if b == bot and m in ("setWebhook", "deleteWebhook")][-1:] == ["setWebhook"]
+        with self.moved:
+            if hooked(): return None, "Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first"
+            mine = self.polls[bot] = self.polls.get(bot, 0) + 1; self.moved.notify_all()
+            new = lambda: [u for u in self.queue.get(bot, []) if u["update_id"] >= int(p.get("offset") or 0)]
+            self.queue[bot] = new(); self.moved.wait_for(lambda: new() or self.polls[bot] != mine or hooked(), float(p.get("timeout") or 0))
+            if hooked(): return None, "Conflict: terminated by setWebhook request"
+            if self.polls[bot] != mine: return None, "Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"
+            return new()[:100], None
 
 
 class FakeH(BaseHTTPRequestHandler):
@@ -54,6 +72,13 @@ class FakeH(BaseHTTPRequestHandler):
         if method == "getManagedBotToken" and p["user_id"] in self.server.deleted:
             out = json.dumps({"ok": False, "error_code": 403, "description": "Forbidden: user is deactivated"}).encode()
             self.send_response(403); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
+        if method == "setWebhook":
+            with self.server.moved: self.server.moved.notify_all()
+        if method == "getUpdates":
+            res, why = self.server.get_updates(bot, p)
+            if why:
+                out = json.dumps({"ok": False, "error_code": 409, "description": why}).encode()
+                self.send_response(409); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
         if method == "getMe": res = {"id": int(bot), "is_bot": True, "username": f"bot{bot}", "first_name": "Claude",
                                      "can_read_all_group_messages": any(m == "setMySettings" for b, m, _ in self.server.calls if b == bot)}
         elif method == "getManagedBotToken": res = f"{p['user_id']}:token-of-{p['user_id']}"

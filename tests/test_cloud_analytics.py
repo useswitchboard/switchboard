@@ -206,11 +206,29 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         self.assertEqual(got, [("claude-opus-5-5", "self_reported"), ("gpt-5.5-codex", "client_metadata"), (None, None)])
 
     def test_long_polls_are_reported_only_when_they_fail(self):
+        client = dict.fromkeys(("platform", "session", "protocol", "version", "user_agent", "vendor"))
         for tool in ("next_events", "wake_duet"):
-            for err in (None, "cancelled", "internal"):
-                self.an.tool_call("tg:1", {}, tool, None, time.time(), err)
+            for err in (None, "cancelled", "internal", "validation"):
+                self.an.tool_called(1, None, tool, None, time.time(), err, None, **client)
+        T._until(lambda: len(self.events("$mcp_tool_call")) >= 4)   # the sending thread may still hold the first
         calls = [(e["properties"]["$mcp_tool_name"], e["properties"]["$mcp_error_type"]) for e in self.events("$mcp_tool_call")]
-        self.assertEqual(sorted(calls), [("next_events", "internal"), ("wake_duet", "internal")])
+        self.assertEqual(sorted(calls), [(t, e) for t in ("next_events", "wake_duet") for e in ("internal", "validation")])
+
+    def test_a_call_with_wrong_arguments_is_the_agents_mistake_and_any_other_failure_is_ours(self):
+        t, tok = self.set_up(); chat = str(OWNER)
+        def call(args):
+            n = len(self.events("$mcp_tool_call"))
+            r = T._mcp(self.base, tok, "tools/call", {"name": "send", "arguments": args})["result"]
+            self.assertTrue(r["isError"], r)
+            T._until(lambda: len(self.events("$mcp_tool_call")) > n)
+            p = self.events("$mcp_tool_call")[-1]["properties"]
+            self.assertTrue(p["$mcp_is_error"]); return p["$mcp_error_type"]
+        self.assertEqual(call({"chat": chat, "text": "hi", "reply_to": "5"}), "validation")   # not an argument of send
+        self.assertEqual(call({"chat": chat}), "validation")                                  # text is required
+        self.assertEqual(call({"chat": "999", "text": "hi"}), "internal")                     # it fits, and is refused
+        def broken(**args): raise TypeError("our own bug")
+        with mock.patch.dict(t.funcs, send=broken):
+            self.assertEqual(call({"chat": chat, "text": "hi"}), "internal")
 
     def test_setup_page_fetch_is_reported_without_a_person(self):
         req = urllib.request.Request(f"{self.base}/setup.md?utm_source=llms.txt", headers={

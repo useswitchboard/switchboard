@@ -46,6 +46,7 @@ class Antigravity(grokbuild.GrokBuild):
     AGENT, SESSION, FILE = "Antigravity", SESSION, "antigravity.json"
     BELL, PROMPTS = "/antigravity/bell/", "antigravity"
 
+    TIMER = False         # no timer of its own: RENEW_S below wakes it
     TELLS_FIRST = False   # its turn ends while it waits: the last line of its first one says that the bot is ready (loop_*.md)
     LASTING, APPROVE, OLD = False, "", "replaced"   # a helper may start the command twice: no reason for the chat to stop
 

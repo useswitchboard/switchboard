@@ -56,12 +56,14 @@ def ucall(base, tok, ua, tool, **args):
 
 class OneBot:
     """One Telegram bot, BOT: set_up() has it created and signed in by OWNER, claimed, and its router up."""
+    ENV = {}   # more settings for the server
+
     def setUp(self):
         self.saved = dict(os.environ)
         self.tg = RotatingTG(); d = tempfile.mkdtemp()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
         env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=d,
-                   CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
+                   CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0", **self.ENV)
         os.environ.clear(); os.environ.update(env)
         self.app = load_app("cloud_app_one_bot"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)

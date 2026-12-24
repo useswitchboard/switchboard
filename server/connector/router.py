@@ -14,6 +14,7 @@ import json, re
 from server.storage import state
 
 QUIET = ("owner_claimed", "pairing_request")   # the relay already handled these
+CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dots), as the server stores it
 
 
 class NotSetUp(RuntimeError):
@@ -48,6 +49,20 @@ def _sid(v, what="session id"):
     v = str(v or "").strip()
     if not v or re.search(r"\s", v): raise ValueError(f"not a {what}: {v!r}")
     return v
+
+
+def session_where(session_id, duet=False):
+    """Where a session that runs a bot is, as the person sees it: "Claude Duet", a ChatGPT chat, or its claude.ai/code or cursor.com/agents link."""
+    if duet: return "Claude Duet"
+    sid = str(session_id or "")
+    if sid.startswith(CHATGPT_SESSION): return f"a ChatGPT chat ({sid[len(CHATGPT_SESSION):]})"
+    if sid.startswith("antigravity:"):
+        from server.agents import antigravity
+        return "an Antigravity chat" + (" on your computer" if antigravity.on_computer(sid) else "")
+    if sid.startswith("grokbuild:"):
+        from server.agents import grokbuild
+        return grokbuild.chat_link(sid) or "a Grok Build chat on your computer"
+    return f"https://claude.ai/code/{sid}"
 
 
 def setup(R, session_id, duet=False):

@@ -103,7 +103,7 @@ class TestCloudChatGPT(unittest.TestCase):
             self.assertNotIn(other, plain)   # no Claude ways, and ChatGPT's own wording
 
         # a chat sets the bot up with the id it made up: no session title, and its session is a ChatGPT chat's
-        out, err = ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz", name="Not Codex")
+        out, err = ucall(base, tok, CODEX_UA, "router_setup", session_id="k7f3qz", name="Not Codex", agent="dot")   # which chat it is, its app says, never the model
         self.assertFalse(err, out)
         head, listen = out.split("\n")[:2]
         self.assertIn("\nAPP telegram: ", out)   # then the bot's app

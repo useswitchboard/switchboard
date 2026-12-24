@@ -97,6 +97,7 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
 
     def test_a_message_during_a_move_is_for_the_new_chat(self):
         """The person signed in from a new chat, and it doesn't listen yet: the old one, still waiting, isn't woken."""
+        self.app.grokbuild.HOLD = 60   # one open request throughout, as in real use: a move between two of them is told as STOP only after two minutes
         self.tok = self.sign_in(); _, cmd = self.listen(chat_id="otter7"); old = self.wait(cmd)
         self.tok = self.sign_in(LOCAL_CB); wait_for(self.t.reconnecting, "the move")
         self.message("hello"); time.sleep(2); self.assertIsNone(old.poll())

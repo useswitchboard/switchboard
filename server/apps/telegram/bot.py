@@ -1,13 +1,15 @@
 """A Telegram bot: one bot the person made in BotFather, in the shared Switchboard Cloud process (server/bot.py has
 what every app's bot shares). What only Telegram does:
-* Messages come by webhook (POST /tg/<bot>/<path>, checked against its secret token), one update at a time.
+* Messages come by webhook (POST /tg/<bot>/<path>, checked against its secret token), one update at a time. On a server
+  with no public address the bot polls Telegram for them instead (poll.py): whoever makes the bot says so (arrive).
 * The bot sets itself up through the Bot API: its commands, group privacy off, its name and picture for its agent.
 * It can write first only to someone who started it, so its notes to its creator retry for a while.
 * Its token can change (BotFather): set_token points the webhook at the new one.
 """
 import json, os, re, secrets, threading, time, traceback
 
-from server import analytics, plugins
+from server import reports
+from server.apps.telegram import poll
 from server.bot import (AGENT_PLATFORM, ANTIGRAVITY_AVATAR, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
@@ -38,7 +40,9 @@ def update_line(u, ready, now=None):
 class TelegramBot(Bot):
     APP = "telegram"
 
-    def __init__(self, bot_id, token, state_dir, log):
+    def __init__(self, bot_id, token, state_dir, log, arrive="webhook"):
+        """arrive: how its messages get here, "webhook" or "poll"."""
+        if arrive not in ("webhook", "poll"): raise ValueError(f"messages arrive by webhook or poll, not {arrive!r}")
         self._token = token
         self.webhook_path = secrets.token_urlsafe(24)
         self.webhook_secret = secrets.token_urlsafe(24)
@@ -48,6 +52,7 @@ class TelegramBot(Bot):
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
         self.setup_done = None   # start()'s thread for the setup after the webhook (_finish_start)
         super().__init__(bot_id, state_dir, log)
+        self.poller = poll.Poller(self) if arrive == "poll" else None
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
         self.R.handler.ALL_HANDED = self.all_handed   # a reply answers every message the agent was handed: typing stops
@@ -59,6 +64,7 @@ class TelegramBot(Bot):
     def start(self, public):
         R = self.R
         self.public = public
+        if self.poller: self.poller.claim()   # raises when another server on this computer polls this bot
         os.makedirs(R.config.TYP, exist_ok=True)
         # Telegram can fail any call here, and the server then runs start() again (server/app.py _start_again): the loops
         # begin only at the end, once.
@@ -72,9 +78,11 @@ class TelegramBot(Bot):
         self.username = (R.messenger.call("getMe").get("result") or {}).get("username")
         if self.username and not R.handler.BOT: R.handler.BOT = self.username.lower()   # init_bot's getMe failed: @mentions need it
         # then the webhook, before the slow setup below: a new bot's first /start comes seconds after it's created
-        r = R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
-                            allowed_updates="[]")
-        self.log("started @", self.username, "setWebhook:", r.get("ok"), r.get("description", ""))
+        if self.poller: self.poller.start(); self.log("started @", self.username, "polling")
+        else:
+            r = R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
+                                allowed_updates="[]")
+            self.log("started @", self.username, "setWebhook:", r.get("ok"), r.get("description", ""))
         # the rest on its own thread: a deploy's server listens only once every bot has started, and until then the old
         # one answers 503. The menus alone are a call per owner per group.
         self.setup_done = threading.Thread(target=self._finish_start, daemon=True); self.setup_done.start()
@@ -120,6 +128,7 @@ class TelegramBot(Bot):
 
     def stop(self):
         self.stopped = True
+        if self.poller: self.poller.stop(); return
         try: self.R.messenger.call("deleteWebhook")
         except Exception: pass
 
@@ -129,6 +138,7 @@ class TelegramBot(Bot):
         C = self.R.config
         if not token or token == C.TOKEN: return False
         C.TOKEN, C.API = token, f"{C.BASE}/bot{token}/"   # the bot's settings: every relay call reads them there
+        if self.poller: self.poller.wake(); self.log("new token; polling goes on with it"); return True
         r = self.R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
                                  allowed_updates="[]")
         self.log("new token; setWebhook:", r.get("ok"), r.get("description", ""))
@@ -248,8 +258,7 @@ class TelegramBot(Bot):
             except Exception as e:   # mostly "bot can't initiate conversation": they never started it (the manager tells them)
                 self.log(f"ready notice to {chat} failed: {_tg_error(e)}")
             if creator and chat == str(creator):
-                analytics.capture("sb_ready_notice", analytics.person(creator), {"bot_id": str(self.id), "ok": chat in told,
-                                                                                 "platform": analytics.platform_of(self.agent)})
+                reports.ready_notice(creator, self.id, chat in told, self.agent)
         self.waiting.clear()
         if creator and str(creator) in told:
             with st.editing(READY_FILE) as r: r["told_creator"] = True
@@ -275,7 +284,7 @@ class TelegramBot(Bot):
             r[step] = int(time.time())
         what = "first message to the bot" if step == "first_dm" else "added the bot to a group"
         self._log(f"onboard {who} [{self.id}]: {what}")
-        analytics.onboard_step(who, what, self.id)
+        reports.onboard_step(who, what, self.id)
 
     def _private_dm(self, u):
         m = u.get("message") or {}
@@ -362,7 +371,12 @@ class TelegramBot(Bot):
         if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403
         try: u = json.loads(body)
         except ValueError: return 400
-        plugins.inbound(self.id, "telegram", u)
+        return self.take_update(u)
+
+    def take_update(self, u):
+        """One update, however it got here (the webhook, poll.py). Returns the webhook's HTTP status: a 500 says it couldn't
+        be delivered to the agent, so it has to come again."""
+        reports.inbound(self.id, "telegram", u)
         try: self.log(update_line(u, self.ready()))
         except Exception: pass   # a log line must never cost an update
         try: self._first_steps(u)

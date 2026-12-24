@@ -5,10 +5,11 @@ session (router_setup, next_events), with what Grok Build needs done its own way
 
 * The chat waits in its own computer (the cloud's, or the person's), not in a connector call. `listen` gives it a command that asks a bell,
   GET /grok-build/bell/<bell>, until messages come (`wake`), and the agent sleeps until the command ends (its AwaitShell
-  tool: up to 119 minutes a call). Waiting costs no model calls, and a message reaches the chat at once.
+  tool). In the cloud that wait ends after about 54 minutes, and each new one is a model call: about 27 a day for a quiet bot.
 * The bell says only whether to wake: no message text, no credentials. The messages come through the connector's
   `messages` tool. A chat that takes the bot over gets a new bell, and the old one says stop.
 * If a cloud chat's turn ends anyway, a timer that the chat sets for itself starts it again (its subscribe_timer tool).
+  Grok Build removes a timer after 7 days, so the server wakes the chat after 5 to set a new one (RENEW_TIMER).
 * A chat on the person's computer has no such timer, and answers while the computer is on and awake, with Grok Build open: the person chooses that
   knowingly (ON_COMPUTER). The app there asks the person before it runs a command, each time and with no "always", so the
   chat runs one command that never ends, and waits for its next numbered line ("WAKE 7") after each batch.
@@ -17,7 +18,7 @@ session (router_setup, next_events), with what Grok Build needs done its own way
 * Grok Bot's connector (/mcp) works too: both apps see one account's connectors, and their calls look the same. There Grok
   Build says who it is (agent "grok-build" in prompt and add_bot), and a bot becomes Grok Build's when its chat listens.
 
-State, in the tenant's state dir (saved with the rest of it): grokbuild.json = {"bell", "wake"}, and router.json's session_id,
+State, in the tenant's state dir (saved with the rest of it): grokbuild.json = {"bell", "wake", "timer"}, and router.json's session_id,
 "grokbuild:<chat id>" (a cloud chat's starts with bc-).
 """
 import base64, json, os, re, secrets, threading, time, urllib.parse
@@ -33,6 +34,7 @@ DOTS = b"." * 64   # curl counts whole bytes a second, over 5 seconds: a single 
 AWAIT_MS = 7_140_000   # AwaitShell's longest wait, 119 minutes (its own description, 2026-12-23)
 LATE = int(os.environ.get("CLOUD_GROKBUILD_LATE_S", "30"))   # how long a replaced command waits before it ends
 CHECK_S = 600          # the chat's timer: how often it checks that it still listens
+RENEW_S = int(os.environ.get("CLOUD_GROKBUILD_RENEW_S", "432000"))   # a new timer after 5 days: Grok Build removes one after 7 (the chat's Triggers list, 2026-12-24)
 
 
 def on_computer(session_id):
@@ -81,11 +83,15 @@ ON_COMPUTER = ("ON_COMPUTER: nothing was changed. If you have cursor-cloud tools
                "To have it answer all the time, start a new chat with Cloud selected (Premium plan or above), and paste the setup link there.\" On any kind of yes (yes, go, sure), "
                "call listen again with \"on_computer\": true and \"chat_id\": what `echo $CURSOR_CONVERSATION_ID` prints in your Shell tool.")
 
+# What `messages` starts with when the timer is due for a new one. {bot} is filled in there.
+RENEW_TIMER = ("RENEW_TIMER: your timer \"Switchboard {bot}\" is about to expire. First unsubscribe it (list_subscriptions shows it), then call "
+               "subscribe_timer again with the same name, delaySeconds and prompt. Tell nobody. Then go on with what follows:\n")
+
 # What keeps the chat listening, for each place it runs in (cloud_listen.md)
 CLOUD = {"KEEP": "First, the timer that restarts you if your turn ever ends: call subscribe_timer (cursor-subscriptions) with \"name\": "
                  "\"Switchboard {bot}\", \"delaySeconds\": " + str(CHECK_S) + " and \"prompt\": \"Switchboard check: call the Switchboard connector's "
-                 "listen tool for {bot} and do as it says. If it says LIVE_ELSEWHERE, unsubscribe this timer and stop.\" Skip it if "
-                 "list_subscriptions already shows that timer.", "BACK": "1", "LOOP": """\
+                 "listen tool for {bot} and do as it says. If it says LIVE_ELSEWHERE, unsubscribe this timer and stop.\" If "
+                 "list_subscriptions already shows that timer, unsubscribe it first: a timer lasts 7 days, and this starts them over.", "BACK": "1", "LOOP": """\
 1. Start this command with your Shell tool, in the background (block_until_ms 0), exactly as written: `{command}`
 2. Wait for it with AwaitShell, block_until_ms {await_ms}. Still running when that ends: wait again. Don't check on it in between.
 3. It printed WAKE: call Switchboard messages, answer everything it returns (below), then go back to 1 at once. It printed STOP: this chat no longer runs {bot}. Unsubscribe the timer, tell me so in one line, and end your turn. Anything else: go back to 1."""}
@@ -110,6 +116,7 @@ class GrokBuild:
     APPROVE = " If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you."
     TELLS_FIRST = True                                 # its turn never ends while it listens: its person is told before that
     OLD = "stop"                                       # what the bell tells a request that a newer one replaced
+    TIMER = True                                       # its cloud chat has a timer that restarts it
     RENEW_S = None                                     # after this long without a message, its chat is woken anyway (Antigravity)
 
     def __init__(self, tenant):
@@ -117,6 +124,7 @@ class GrokBuild:
         saved = tenant.R.state.read_json(self.FILE, {})
         self.bell = saved.get("bell")   # read on every bell request: kept here
         self.wake = int(saved.get("wake") or 1)   # the number of the next batch
+        self.timer = float(saved.get("timer") or 0)   # when the cloud chat last set its timer
         self.gen = 0   # the newest bell request: an older one that is still open ends
         self.asked = time.time()   # when its chat last asked for messages
         self.told = None   # the chat that was asked to tell its person it's about to listen (t_listen)
@@ -174,6 +182,7 @@ class GrokBuild:
         with t.R.state.editing(self.FILE) as b:
             if not same or not b.get("bell"): b["bell"] = secrets.token_urlsafe(24)
             self.bell = b["bell"]
+            b["timer"] = self.timer = time.time() if cloud and self.TIMER else 0
         with t.R.state.editing(t.R.state.ROUTER) as r: r.pop("down_alerted", None)   # it listens again: its next outage is told
         t.last_poll = time.time()
         t.t_router_setup(sid, take_over=True)
@@ -187,11 +196,18 @@ class GrokBuild:
         if not self._session(): return "STOP: this chat no longer runs " + self.t.handle() + "."
         self.asked = time.time()
         out = self.t._next_events(ping, 2)
-        if self.in_cloud(self._session()[len(self.SESSION):]): return out
+        if self.in_cloud(self._session()[len(self.SESSION):]):
+            if not self.timer_due(): return out
+            with self.t.R.state.editing(self.FILE) as b: b["timer"] = self.timer = time.time()
+            return RENEW_TIMER.replace("{bot}", self.t.handle()) + out
         with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r.pop("computer_told", None)   # the next ones that wait are told again
         if not self.LASTING: return out
         with self.t.R.state.editing(self.FILE) as b: b["wake"] = self.wake = self.wake + 1
         return f"NEXT WAKE {self.wake}\n{out}"
+
+    def timer_due(self):
+        """Whether a cloud chat's timer is due for a new one."""
+        return bool(self.timer) and time.time() - self.timer > RENEW_S
 
     def call(self, name, args, ping):
         if name == "prompt": return self.t_prompt(**args)
@@ -200,8 +216,8 @@ class GrokBuild:
 
     # ------------------------------------------------------------ the bell
     def ring(self, after=None, open_=lambda: True):
-        """"wake" once messages wait for this bot's chat (at once if some do), "wait" after HOLD seconds without any,
-        "stop" once the bot is no longer this chat's, or OLD once a newer request is open.
+        """"wake" once messages wait for this bot's chat (at once if some do) or its timer is due (timer_due), "wait" after HOLD
+        seconds without any, "stop" once the bot is no longer this chat's, or OLD once a newer request is open.
         open_: asked every second. False (the chat's command is gone, or a newer server runs the bots) ends it with "wait".
         after (lasting_command): the last number it printed. It gets "wake <number>", once for each batch. A batch it was
         told of and the chat doesn't take is no sign of life, though the command still asks: the owner hears of it."""
@@ -216,7 +232,7 @@ class GrokBuild:
             waits, told = not t.reconnecting() and t.batch_waits(), after == str(wake)   # moving to a new chat: that one gets them
             if not (waits and told): t.last_poll = time.time()
             if waits and not told: return "wake" if after is None else f"wake {wake}"
-            if self.RENEW_S and time.time() - self.asked > self.RENEW_S: return "wake"
+            if self.timer_due() or (self.RENEW_S and time.time() - self.asked > self.RENEW_S): return "wake"
             left = end - time.time()
             if left <= 0: return "wait"
             t.rs.wait_new(seen, min(left, 1))

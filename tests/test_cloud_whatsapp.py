@@ -27,7 +27,7 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         t = app.BOTS["wa777"]
         # with no agent connected yet, the next step names every agent WhatsApp can use (Muse is WhatsApp's own there)
         for text in (t._not_ready_text(), app.whatsapp_page().decode()):
-            for agent in ("Claude Code", "Claude Duet", "ChatGPT", "Codex", "Dots", "Grok Bot", "Grok Build"): self.assertIn(agent, text)
+            for agent in ("Claude Code", "Claude Duet", "ChatGPT", "Codex", "Dots", "Grok Bot", "Grok Build", "Antigravity"): self.assertIn(agent, text)
             self.assertIn("Set up https://cloud.test/setup.md", text); self.assertNotIn("Muse", text)
         # a WhatsApp agent has no Telegram webhook: /tg/ for it is a plain 404
         try: urllib.request.urlopen(urllib.request.Request(f"{self.base}/tg/wa777/x", b"{}", {"Content-Type": "application/json"}))
@@ -53,6 +53,8 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         self.assertTrue(out.startswith("RUNNING "), out); self.assertIn('\nTITLE "WhatsApp Ann"\n', out); self.assertIn("\nAPP whatsapp: ", out)
         # no Telegram to choose in: another session is asked in Claude, and take_over is the person's choice there
         self.assertTrue(self.tool(token, "router_setup", session_id="session_other").startswith("LIVE_ELSEWHERE "))
+        for sid in ("session_other", "session_router"):   # there, and back
+            self.assertTrue(self.tool(token, "router_setup", session_id=sid, take_over=True).startswith("RUNNING "))
         self.assertTrue(self.said(key, "🟢 I'm ready"))
         wa.say(key, "build me a site")
         out = self.tool(token, "next_events", wait_s=10)
@@ -85,6 +87,19 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         os.environ["CLOUD_KEY_SECRET"] = "another-secret-" + "y" * 32
         self.assertEqual(load_keys(t.dir), [])
 
+
+    def test_a_bots_own_save_reaches_the_database(self):
+        """What the bot itself says to keep (Bot.keep_state), past what app.py saves: here a rejected key, whose grace
+        period must outlive a restart."""
+        app, wa, db = self.app, self.wa, FakeDB().attach(self.app)
+        key = wa.agent(777, name="Ann"); self.connect(key)
+        t = app.BOTS["wa777"]; kid = t.Wa.key_id(key)
+        def saved():
+            got = db.files("bot:wa777", app.persist).get(t.Wa.KEYS) if "bot:wa777" in db.rows else None
+            return got and json.loads(base64.b64decode(got)).get(kid, {}).get("rejected_at")
+        self.assertFalse(saved())
+        wa.rotate(key)
+        self.assertTrue(wait(saved, timeout=10))
 
     def test_dot_gets_events_for_a_whatsapp_agent(self):
         """MCP events aren't Telegram's: Dots subscribes to a WhatsApp agent's messages, and a message is an event."""

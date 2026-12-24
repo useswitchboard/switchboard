@@ -9,7 +9,7 @@ identity: who subscribed, the callback URL, the event name and its arguments."""
 import base64, hashlib, hmac, ipaddress, json, os, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
-from server import plugins
+from server import reports
 
 NAME = "bot.inbox"         # carries the messages
 OLD_NAME = "bot.message"   # a preview: chats that subscribed before bot.inbox
@@ -229,7 +229,7 @@ class Events:
         for i, wait in enumerate((0,) + RETRIES):
             time.sleep(wait)
             code, _ = self.post(s["url"], s["secret"], sid, ev, body)
-            plugins.event(s["bot"], "wake", {"event": ev, "try": i + 1, "status": code})
+            reports.event(s["bot"], "wake", {"event": ev, "try": i + 1, "status": code})
             if 200 <= code < 300: return self.log(f"[{s['bot']}] events: delivered {ev} ({code})")
             if code in (410, 413) or 400 <= code < 500 and code != 429:
                 if code == 410:

@@ -138,7 +138,9 @@ def _bot_id(R):
     return getattr(R, "bot_id", None)
 
 
-# ---------------------------------------------------------------- the hooks (the server calls these)
+# ---------------------------------------------------------------- the hooks (the core's reports, server/reports.py, come here)
+
+def enabled(): return ACTIVE
 
 def inbound(bot_id, app, update):
     if ACTIVE: _put(_inbound, (str(bot_id), app, update))

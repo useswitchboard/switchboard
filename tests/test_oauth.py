@@ -71,6 +71,10 @@ class TestBotCreated(unittest.TestCase):
         a.forget_bot("4003"); self.create(a, 80, 4004); self.create(a, 90, 4005)
         self.assertEqual(self.events(), [("sb_bot_added", "tg:80", "4004", 1), ("sb_owner_new", "tg:90", "4005", None)])
 
+    def test_a_sign_in_with_no_bots(self):
+        """It can't come about by itself (the last bot takes the sign-in with it), but the list has an answer for it."""
+        self.assertEqual(bots.list_bots(self.auth(), {"id": "g", "user": "70", "bots": [], "platform": "claude"}, {}), "NO_BOT")
+
     def test_no_state_file_is_written_at_start(self):
         a = self.auth()
         self.assertFalse(os.path.exists(a.file))
@@ -102,14 +106,14 @@ class TestNoDefaults(unittest.TestCase):
     def test_old_records_get_their_agent_and_app_once(self):
         d = tempfile.mkdtemp()
         with open(os.path.join(d, "oauth.json"), "w") as f:
-            json.dump({"clients": {}, "creators": {}, "tokens": {"h": {"kind": "access", "user": "5", "grant": "g1", "exp": 9e9}, "older": {"kind": "access", "user": "6", "exp": 9e9}},
+            json.dump({"clients": {}, "creators": {}, "tokens": {"h": {"kind": "access", "user": "5", "grant": "g1", "exp": 9e9}, "older": {"kind": "access", "user": "6", "bot": "9001", "exp": 9e9}},
                        "grants": {"g1": {"user": "5", "bots": ["123"]}, "g2": {"user": "user:9", "platform": "chatgpt", "bots": ["wa77"]}}}, f)
-        oauth.OAuth(d, "https://cloud.test", lambda: {}, lambda *a: None, default_bot="9001")   # loading the records migrates them
+        oauth.OAuth(d, "https://cloud.test", lambda: {}, lambda *a: None)   # loading the records migrates them
         stored = json.load(open(os.path.join(d, "oauth.json")))
         self.assertEqual(stored["tokens"]["h"]["platform"], "claude")
         self.assertEqual((stored["grants"]["g1"]["platform"], stored["grants"]["g1"]["app"]), ("claude", "telegram"))
         self.assertEqual((stored["grants"]["g2"]["platform"], stored["grants"]["g2"]["app"]), ("chatgpt", "whatsapp"))
-        self.assertEqual(stored["grants"][stored["tokens"]["older"]["grant"]]["bots"], ["9001"])   # from when the server had one bot
+        self.assertEqual(stored["grants"][stored["tokens"]["older"]["grant"]]["bots"], ["9001"])   # from before grants: the token named its bot
 
 
 class TestChatGPTPieces(unittest.TestCase):
