@@ -15,7 +15,6 @@
   "H.do_POST: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
   "H.call: args.pop(\"name\", None)": "harmless: only Dots' setup reads a name",
   "H.call: args.pop(\"bot\", None)": "harmless: Picker drops it itself",
-  "H.call: args.pop(\"take_over\", None)": "harmless: a bot that no session runs right now isn't taken over",
   "H.call: SESSIONS.clear()": "not worth it: it takes 20,000 sessions in one run of the server, and only forgets a hint",
   "H.muse_call: t.agent_seen = time.time()": "harmless: nothing reads it",
   "H.tool_call: self.close_connection = True": "harmless: the Connection header does it",
