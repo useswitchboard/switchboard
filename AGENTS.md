@@ -14,7 +14,7 @@ Everything is in `server/`. `python3 -m server` starts a server of your own ([do
 - `server/agents/<id>/`: one folder per agent (Claude, Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Grok Build, Muse), each with its `ARCHITECTURE.md` and its lines for the setup page. [server/agents/README.md](server/agents/README.md) shows how to add one.
 - `server/storage/`: state files and sealed WhatsApp keys.
 - `docs/`: how to run your own server ([docs/self-hosting.md](docs/self-hosting.md)), the guides for each messaging app ([docs/messaging-apps/](docs/messaging-apps)) and the manual end-to-end tests ([docs/e2e/](docs/e2e)).
-- `tests/`: tests against a fake Telegram API and a fake WhatsApp, so they never need a real bot. What they share is in `tests/inside.py`, `tests/signin.py` and `tests/setups.py` ([CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test)). `tests/hosted/`: the tests, helpers and records of what only the hosted server has (`server/hosted/`). `tests/hosted/ai/`: the AI decision tests, with a real Claude (never started by `tests/run.py` or CI). A guide change also updates `tests/data/guides/` (`python3 tests/test_guide_layers.py --update`).
+- `tests/`: tests against a fake Telegram API and a fake WhatsApp, so they never need a real bot. They start a server with a key and one bot (`OwnBot` in `tests/setups.py`; [CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test)). `tests/hosted/`: the tests, helpers and records of what only the hosted server has (`server/hosted/`): signing in, several bots or people, the database, analytics. `tests/hosted/ai/`: the AI decision tests, with a real Claude (never started by `tests/run.py` or CI). A guide change also updates `tests/data/guides/` (`python3 tests/test_guide_layers.py --update`).
 
 ## Running the tests
 
@@ -23,11 +23,11 @@ python -m pip install -r tests/requirements-dev.txt
 env -u TELEGRAM_BOT_TOKEN python tests/run.py
 ```
 
-`tests/run.py` runs the test files of `tests/` and `tests/hosted/` in parallel; pass file names to run only those. CI runs the same tests on Python 3.10 to 3.13.
+`tests/run.py` runs the test files of `tests/` and `tests/hosted/` in parallel; pass file names to run only those. CI runs the same tests on Python 3.10 to 3.13, and once more without `server/hosted/`, `tests/hosted/` and `review/`.
 
 After a change to the sign-in page (`server/static/`, or its HTML in `server/hosted/account/oauth.py`), also run `python tests/hosted/browser.py`: each way to sign in, in a real browser, in about two minutes. It needs `tests/hosted/requirements-browser.txt` and `python -m playwright install --only-shell chromium`; CI runs it as a job of its own, and `tests/run.py` never does ([CONTRIBUTING.md](CONTRIBUTING.md#the-sign-in-page-in-a-browser)).
 
-A test signs people in with `tests/signin.py`, never with `app.AUTH` or `server.hosted.account`: `tests/test_sign_in_apart.py` fails otherwise, and lists the sign-in's own tests, which may.
+A test of an agent, Telegram, the connector or the tools uses a key and goes in `tests/`, where nothing may import from `tests/hosted/` or `server/hosted/`. A test in `tests/hosted/` signs people in with `tests/hosted/signin.py`, never with `app.AUTH` or `server.hosted.account`. `tests/test_sign_in_apart.py` fails otherwise, and lists the sign-in's own tests, which may.
 
 After moving code between files, also run `python3 tests/lost_code.py <the server files>`: it deletes one statement at a time in a temporary copy and lists those no test notices ([CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test)). It takes about 5 minutes for a small file, one to two hours for all of them.
 

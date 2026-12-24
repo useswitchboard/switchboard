@@ -118,7 +118,7 @@ def own_whatsapp(home, wa_key, agent="claude", **config):
 
 
 class OwnBot:
-    """The self-hosted server (server/selfhosted/), which has a key where OneBot has a sign-in, in the test's own process:
+    """The self-hosted server (server/selfhosted/), in the test's own process: a key where the hosted one has a sign-in.
     set_up() has the owner, OWNER, claim the bot, BOT, and the agent, AGENT, set itself up as its router."""
     AGENT, ENV, CONFIG, TG = "claude", {}, {}, FakeTG   # CONFIG: what config.json has otherwise
 

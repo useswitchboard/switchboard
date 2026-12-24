@@ -1,5 +1,5 @@
 """Which bot a call is for, by itself (server/connector/bot_tools.py resolve): no server, no sign-in. What a person sees of it
-is in test_cloud_bots.py."""
+is in hosted/test_cloud_bots.py."""
 import json, types, unittest
 
 import inside
