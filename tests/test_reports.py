@@ -4,7 +4,7 @@ import ast, contextlib, glob, io, os, sys, types, unittest
 from unittest import mock
 
 import setups
-from inside import ROOT, wait_for
+from inside import ROOT, http, wait_for
 from setups import BOT, OWNER
 
 sys.path.insert(0, ROOT)
@@ -85,6 +85,30 @@ class TestAFailingListener(setups.OneBot, unittest.TestCase):
         said = [ln for ln in err.getvalue().splitlines() if ln.startswith("[reports] ")]
         self.assertTrue(any(ln.startswith("[reports] Fails.message failed: RuntimeError (test_reports.py:") for ln in said), said[:5])
         self.assertNotIn(SAID, "".join(said)); self.assertNotIn("a made-up answer", "".join(said))
+
+    def test_nor_a_setup_page_an_app_that_connects_or_a_tool_call(self):
+        """And these reports hold fields of their own: nothing else of the request, which can hold a key or what someone wrote."""
+        t, tok = self.set_up(); fails, hears = Fails(), Hears(); self.app.reports.listen(fails, hears)
+        app = {"User-Agent": "made-up-app/1", "X-Anthropic-Client": "MadeUp", "Mcp-Session-Id": "s1", "MCP-Protocol-Version": "2025-06-18",
+               "Authorization": f"Bearer {tok}", "Cookie": "a=not-for-reports", "Referer": "https://Site.test/not-for-reports?q=not-for-reports"}
+        def ask(method, **params):
+            code, sent, body = http(self.base + "/mcp", {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, app); self.assertEqual(code, 200); return sent, body
+        with contextlib.redirect_stderr(io.StringIO()):
+            for page, referer in (("setup.md?utm_source=somewhere&key=not-for-reports", app["Referer"]), ("setup-muse.md", ""), ("setup.md?utm_source=x", "http://[not-an-address")):
+                self.assertEqual(http(f"{self.base}/{page}", headers={"User-Agent": "made-up-app/1", "Referer": referer})[0], 200)
+            sid = ask("initialize", protocolVersion="2025-06-18", clientInfo={"name": "MadeUp", "version": "1", "title": "not-for-reports"}, capabilities={"x": "not-for-reports"})[0]["Mcp-Session-Id"]
+            self.assertIn(b"@bot3001", ask("tools/call", name="bots", arguments={"llm_model": "made-up-model", "session_id": "not-for-reports"})[1])
+            self.assertIn(b"isError", ask("tools/call", name="react", arguments={"chat": "not-for-reports", "message_id": 1, "emoji": "x"})[1])
+            ask("tools/call", name="not-for-reports", arguments={})   # not a tool: its name is something an agent wrote
+        client = {"platform": "claude", "protocol": "2025-06-18", "version": self.app.VERSION, "user_agent": "made-up-app/1", "vendor": "MadeUp"}
+        got = [r for r in hears.got if r[0] in ("setup_fetched", "connected", "tool_called")]; self.assertEqual(got, [r for r in fails.got if r in got])
+        self.assertEqual(got[:4], [("setup_fetched", ("short", "made-up-app/1", "site.test", "somewhere"), {}), ("setup_fetched", ("muse", "made-up-app/1", None, None), {}),
+                                   ("setup_fetched", ("short", "made-up-app/1", None, None), {}), ("connected", (str(OWNER), BOT, "MadeUp", "1"), {**client, "session": sid})])
+        told = {x["name"]: x["description"] for x in t.tools("claude")}
+        for (what, (user, bot, tool, description, started, error, model), said), want in zip(got[4:], [("bots", None, None, ("made-up-model", "self_reported")), ("react", BOT, "internal", (None, None))], strict=True):
+            self.assertEqual((what, user, tool, bot, error, model, said), ("tool_called", str(OWNER), *want, {**client, "session": "s1"}))
+            self.assertIn(description[:200], told[tool]); self.assertIsInstance(started, float)
+        for secret in (tok, "not-for-reports"): self.assertNotIn(secret, str(got))
 
 
 if __name__ == "__main__":

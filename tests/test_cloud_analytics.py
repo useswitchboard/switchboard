@@ -206,9 +206,10 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         self.assertEqual(got, [("claude-opus-5-5", "self_reported"), ("gpt-5.5-codex", "client_metadata"), (None, None)])
 
     def test_long_polls_are_reported_only_when_they_fail(self):
+        client = dict.fromkeys(("platform", "session", "protocol", "version", "user_agent", "vendor"))
         for tool in ("next_events", "wake_duet"):
             for err in (None, "cancelled", "internal", "validation"):
-                self.an.tool_call("tg:1", {}, tool, None, time.time(), err)
+                self.an.tool_called(1, None, tool, None, time.time(), err, None, **client)
         calls = [(e["properties"]["$mcp_tool_name"], e["properties"]["$mcp_error_type"]) for e in self.events("$mcp_tool_call")]
         self.assertEqual(sorted(calls), [(t, e) for t in ("next_events", "wake_duet") for e in ("internal", "validation")])
 
