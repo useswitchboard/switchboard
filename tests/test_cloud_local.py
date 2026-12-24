@@ -23,7 +23,7 @@ class TestLocal(unittest.TestCase):
         self.assertEqual(init["protocolVersion"], "2025-06-18")
         self.assertEqual(init["serverInfo"]["name"], "switchboard")
         self.assertEqual(init["serverInfo"]["icons"][0]["src"], "https://mcp.useswitchboard.chat/icon.png")
-        from server import app
+        from server.hosted import start as app
         self.assertEqual(init["instructions"], app.INSTRUCTIONS.replace(app.PUBLIC + "/setup.md", app.HOSTED + "/setup.md"))
         tools = {t["name"]: t["inputSchema"]["properties"] for t in out[2]["result"]["tools"]}; names = list(tools)
         self.assertIn("next_events", names)

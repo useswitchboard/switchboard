@@ -12,10 +12,11 @@ Switchboard connects agents to messaging apps. The docs follow the same split:
 
 ```
 server/             the server: every bot runs here, one process (see server/ARCHITECTURE.md)
-  app.py            the HTTP and MCP endpoint, sign-in pages, boot
+  app.py            the web server: the HTTP and MCP endpoint, the bots' start (run as a program, it runs hosted/start.py)
+  hosted/start.py   the hosted server's start: accounts, the sign-in's and WhatsApp's pages, the list of bots, the handover
   bot.py            one bot: its agent's tools, the watchdog, setup
   relay.py          R, one bot's relay: each module for this bot, with its own settings and state
-  reports.py        what happened, for whoever listens (analytics.py and plugins.py, set by app.py)
+  reports.py        what happened, for whoever listens (analytics.py and plugins.py, set by hosted/start.py)
   plugins.py        CLOUD_PLUGINS: private modules' hooks (updates in, requests out, events) and routes; off when unset
   config.py · analytics.py · static/
   apps/             the messaging apps (see server/README.md)

@@ -5,7 +5,7 @@ import ast, glob, os, re, unittest
 TESTS = os.path.dirname(os.path.abspath(__file__))
 OWN = {"test_oauth.py", "test_cloud_register.py", "test_cloud_links.py", "test_cloud_managed_changes.py", "test_cloud_mybots.py",
        "test_cloud_onboarding_log.py", "test_cloud_manager_profile.py", "test_cloud_bots.py", "test_review_sandbox.py", "test_outside_sign_in.py"}
-INSIDE = re.compile(r"AUTH|server[./]account\b.*")   # its object in server/app.py, and its code
+INSIDE = re.compile(r"AUTH|server[./]account\b.*")   # its object in server/hosted/start.py, and its code
 # the one import of a test file from another that's left: Proc, the relay in a process of its own
 LEFT = {("test_whatsapp.py", "test_relay_mcp")}
 
@@ -31,7 +31,7 @@ def reaches_in(node):
     if isinstance(node, ast.Attribute):
         names.append(node.attr)
         app = getattr(node.value, "attr", getattr(node.value, "id", ""))
-        if (app, node.attr) == ("app", "bots"): return True   # server.account.bots, as server/app.py imports it
+        if (app, node.attr) == ("app", "bots"): return True   # server.account.bots, as server/hosted/start.py imports it
     return any(INSIDE.fullmatch(n) for n in names)
 
 

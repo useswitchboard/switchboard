@@ -47,7 +47,7 @@ def _say(*a):
 
 
 class Api:
-    """What a plugin's setup(api) gets. bots and fetch_file come from the server (app.py)."""
+    """What a plugin's setup(api) gets. bots and fetch_file come from the server (hosted/start.py)."""
 
     def __init__(self, bots=None, fetch_file=None, bot_profile=None, chat_info=None, bot_groups=None):
         self._bots, self._fetch, self._profile, self._chat, self._groups = bots, fetch_file, bot_profile, chat_info, bot_groups
