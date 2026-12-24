@@ -1,6 +1,6 @@
 """Switchboard Cloud's request limits, offline: a request can't make the server read an unbounded or oversized body, and
 idle, stalled or too many connections can't hold its threads (see server/app.py: Server, H._body)."""
-import json, os, shutil, socket, socketserver, struct, sys, tempfile, threading, time, unittest
+import json, os, shutil, socket, socketserver, struct, sys, tempfile, threading, time, types, unittest
 from unittest import mock
 
 from inside import MGR, FakeTG, _post, load_app
@@ -72,7 +72,7 @@ class TestCloudLimits(unittest.TestCase):
         self.srv.handle_error = lambda *a: errors.append(sys.exc_info()[0])   # where a traceback is printed
         self.app.log = lambda *a: logs.append(" ".join(map(str, a)))
         reached, left = threading.Event(), threading.Event()
-        self.app.analytics.setup_fetched = lambda *a: (reached.set(), left.wait(5))   # the answer is ready once it left
+        self.app.reports.listen(types.SimpleNamespace(setup_fetched=lambda *a: (reached.set(), left.wait(5))))   # the answer is ready once it left
         s = socket.create_connection(("127.0.0.1", self.port))
         s.sendall(b"GET /setup.md?key=secret HTTP/1.1\r\nHost: x\r\n\r\n"); self.assertTrue(reached.wait(5))
         s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); s.close(); time.sleep(0.1); left.set()
@@ -81,8 +81,8 @@ class TestCloudLimits(unittest.TestCase):
         self.assertEqual((errors, logs), ([], ["GET /setup.md: client went away before the answer"]))
         # an error of ours keeps its traceback, also a lost connection to someone else (Telegram)
         def lost(*a): raise ConnectionResetError("Telegram")
-        self.app.analytics.setup_fetched = lost
-        self.assertEqual(raw(self.port, b"GET /setup.md HTTP/1.1\r\nHost: x\r\n\r\n"), b"")
+        self.app.muse_prompt = lost
+        self.assertEqual(raw(self.port, b"GET /setup-muse.md HTTP/1.1\r\nHost: x\r\n\r\n"), b"")
         self.assertEqual((errors, len(logs)), ([ConnectionResetError], 1))
 
     def test_large_bodies_need_a_signed_in_muse(self):

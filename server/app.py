@@ -40,7 +40,8 @@ from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.config import HOSTED, no_network  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
-from server.connector import guides, mcp_events as events, prompts, setup_page  # noqa: E402
+from server.connector import mcp_events as events, prompts, setup_page  # noqa: E402
+from server.connector.router import CHATGPT_SESSION  # noqa: E402
 from server.storage import keybox, persist  # noqa: E402
 
 BASE = os.environ.get("CLOUD_STATE_DIR", "/tmp/switchboard-state")
@@ -58,6 +59,9 @@ def _bot_dir(bot_id):
 # list the tools Claude sees, and nothing else. No bot, no messages. Unset = off.
 LIST_TOKEN = os.environ.get("CLOUD_LIST_TOKEN", "").strip()
 PUBLIC = os.environ.get("CLOUD_PUBLIC_URL", "").strip().rstrip("/")
+# This server's address if its Muse connection has the plain name, "switchboard-cloud", else "". Only the hosted one's does:
+# every setup used that name before there were others (muse_provider).
+MUSE_PLAIN = PUBLIC if PUBLIC == HOSTED else ""
 TELEGRAM = "webhook"   # how a Telegram bot's messages arrive: "webhook", or "poll" on a server with no public address (apps/telegram/poll.py)
 NAME, VERSION = "switchboard", "0.2.0"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
@@ -108,30 +112,29 @@ MAX_CONNECTIONS = int(os.environ.get("CLOUD_MAX_CONNECTIONS", "200"))  # open co
 BELL_WAITS = threading.BoundedSemaphore(max(1, MAX_CONNECTIONS // 4))   # Muse bells waiting for an event at once; the rest answer right away
 
 
-def muse_sb(public):
-    """server/agents/muse/sb.py as this server serves it at /muse/sb. The hosted server writes its address into it: that
-    one's Muse connection has the plain name (muse_provider). Another server's copy holds no address."""
+def muse_sb(plain):
+    """server/agents/muse/sb.py as this server serves it at /muse/sb, with the address whose Muse connection has the plain
+    name (MUSE_PLAIN) written into it. "" leaves the file as it is: it holds no address."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "agents", "muse", "sb.py"), "rb") as f: script = f.read()
-    if public != HOSTED: return script
     empty = b'\nHOSTED = ""'
     if script.count(empty) != 1: raise RuntimeError('server/agents/muse/sb.py must have one line starting HOSTED = ""')
-    return script.replace(empty, f'\nHOSTED = "{HOSTED}"'.encode())
+    return script.replace(empty, f'\nHOSTED = "{plain}"'.encode())
 
 
-MUSE_SB = muse_sb(PUBLIC)
+MUSE_SB = muse_sb(MUSE_PLAIN)
 
 
 def muse_prompt():
     """The Muse's setup steps (server/agents/muse/prompts/cloud_setup.md), for this server: the page /setup-muse.md. Its
     hook prompt and the Muse chat's answering rules (prompts/relay.md, handling.md) come with `SB hooks`."""
     host = urllib.parse.urlsplit(PUBLIC).hostname or ""
-    return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=host, PROVIDER=muse_provider(PUBLIC))
+    return prompts.render("muse/cloud_setup", CLOUD=PUBLIC, HOST=host, PROVIDER=muse_provider(PUBLIC, MUSE_PLAIN))
 
 
-def muse_provider(public):
-    """The Muse connection's name for this server: "switchboard-cloud" on the hosted one (what every setup used
-    before), else one of its own, so one Muse can hold bots on several servers (a test server next to the hosted one)."""
-    if public == HOSTED: return "switchboard-cloud"
+def muse_provider(public, plain):
+    """The Muse connection's name for the server at this address: "switchboard-cloud" for the one with the plain name
+    (MUSE_PLAIN), else one of its own, so one Muse can hold bots on several servers (a test server next to the hosted one)."""
+    if public == plain: return "switchboard-cloud"
     host = re.sub(r"[^a-z0-9]+", "-", (urllib.parse.urlsplit(public).hostname or "").lower()).strip("-")
     return ("switchboard-cloud-" + host)[:63].rstrip("-")
 
@@ -349,9 +352,6 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
     except Exception:
         log(f"[{tid}] start failed:", traceback.format_exc(limit=3))
     return t
-
-
-APP_NAMES = guides.APP_NAMES   # each messaging app's name (/add's apps come in the order AUTH.add_page offers them)
 
 
 def add_page(rid, wa_page=None):
@@ -878,6 +878,15 @@ class H(BaseHTTPRequestHandler):
     def _json(self, obj, extra=None):
         self._send(200, json.dumps(obj).encode(), extra=extra)
 
+    # What a report says of a request: these fields, never the headers or an address as they came (they can hold a key).
+    def _setup_fetched(self, page, query):
+        try: site, utm = urllib.parse.urlsplit(self.headers.get("Referer") or "").hostname, urllib.parse.parse_qs(query).get("utm_source", [None])[0]
+        except ValueError: site = utm = None   # that Referer is no address
+        reports.setup_fetched(page, self.headers.get("User-Agent"), site, utm)
+
+    def _client(self, platform, session, protocol):
+        return {"platform": platform, "session": session, "protocol": protocol, "version": VERSION,
+                "user_agent": self.headers.get("User-Agent"), "vendor": self.headers.get("X-Anthropic-Client")}
 
     def do_HEAD(self):
         """The connector icon's headers, for directories that check an icon URL with HEAD before showing it."""
@@ -913,12 +922,12 @@ class H(BaseHTTPRequestHandler):
             add = f"{PUBLIC}/claude"
             text = SETUP_MD.replace("{{CONNECTOR}}", f"{PUBLIC}/mcp").replace("{{CLAUDE_ADD_LINK}}", add).replace(
                 "{{MANAGER}}", f"@{AUTH.manager_username}" if AUTH.manager_username else "the Switchboard manager bot").replace("{{PUBLIC}}", PUBLIC)
-            analytics.setup_fetched(self.headers, query, "short")
+            self._setup_fetched("short", query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other
             # agents reading /setup.md never take Muse's script and hooks for steps of their own)
             text = "# Switchboard setup for Muse (Meta's agent)\n\n" + muse_prompt()
-            analytics.setup_fetched(self.headers, query, "muse")
+            self._setup_fetched("muse", query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/muse/sb": return self._send(200, MUSE_SB, "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         parts = path.split("/")
@@ -1053,9 +1062,8 @@ class H(BaseHTTPRequestHandler):
             pv = p.get("protocolVersion")
             sid = secrets.token_hex(8)
             pv_out = pv if pv in PROTOCOLS else PROTOCOLS[-1]
-            analytics.capture("$mcp_initialize", analytics.person(grant["user"]), {
-                **analytics.mcp_props(analytics.session_id(sid), platform, self.headers, VERSION, p.get("clientInfo"), pv_out),
-                "bot_id": str((grant["bots"] or [""])[0])})
+            app = p.get("clientInfo") or {}
+            reports.connected(grant["user"], (grant["bots"] or [""])[0], app.get("name"), app.get("version"), **self._client(platform, sid, pv_out))
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": pv_out, "capabilities": {"tools": {}, **({"events": {}} if platform == "chatgpt" else {})},
                 "serverInfo": server_info(),
@@ -1066,7 +1074,7 @@ class H(BaseHTTPRequestHandler):
             t = _any_bot()
             if not t: return self._send(503, b'{"error":"no bot running"}')
             tools = t.tools(platform, agent_of(platform), bots.grant_app(AUTH, grant))
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": analytics.with_model_arg(tools)}})
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": self.list_step(tools)}})
         if method == "tools/call": return self.call(grant, mid, p, platform)
         if platform == "chatgpt" and method in ("events/list", "events/subscribe", "events/unsubscribe"):
             try: result = getattr(EVENTS, method.split("/")[1])(grant, p) if method != "events/list" else EVENTS.list(p)
@@ -1080,7 +1088,7 @@ class H(BaseHTTPRequestHandler):
     def call(self, grant, mid, p, platform):
         """A tool call: the account's own tools (bots, add_bot), or one bot's, picked by server/account/bots.py resolve."""
         p = dict(p, arguments=dict(p.get("arguments") or {}))
-        self.model = analytics.take_model(p)   # llm_model leaves the arguments here, before any tool sees them
+        self.model = self.call_step(p)   # before any tool sees the arguments
         name, args = p.get("name"), p["arguments"]
         key = (grant["id"], self.headers.get("Mcp-Session-Id") or "")
         if platform == "chatgpt" and ("session_id" in args or name == "router_setup"):
@@ -1142,7 +1150,7 @@ class H(BaseHTTPRequestHandler):
         if method == "tools/list":
             t = _any_bot()
             if not t: return self._send(503, b'{"error":"no bot running"}')
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": analytics.with_model_arg(t.tools("claude"))}})
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": self.list_step(t.tools("claude"))}})
         return self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": -32001, "message": "this token can only list tools"}})
 
     def muse_call(self, cmd, body):
@@ -1197,16 +1205,12 @@ class H(BaseHTTPRequestHandler):
     def tool_call(self, tenant, mid, p, platform, who=None):
         """Answer as an SSE stream: comments keep a long call alive, then one result event."""
         name, args = p.get("name"), p.get("arguments") or {}
-        def report(error_type=None):   # MCP Analytics: name, timing and error type only, for tools we have
-            if not analytics.enabled() or not who: return
-            try:
-                tool = next((x for x in tenant.tools(platform) if x["name"] == name), None)
-                if not tool: return
-                props = analytics.mcp_props(analytics.session_id(self.headers.get("Mcp-Session-Id")), platform,
-                                            self.headers, VERSION, protocol=self.headers.get("MCP-Protocol-Version"))
-                analytics.tool_call(analytics.person(who[0]), props, name, tool.get("description"), t0, error_type, who[1],
-                                   getattr(self, "model", None))
-            except Exception: pass
+        def report(error=None):   # only for a tool we have: another name is something an agent wrote
+            if not reports.heard("tool_called") or not who: return
+            try: tool = next((x for x in tenant.tools(platform) if x["name"] == name), None)
+            except Exception: return
+            if tool: reports.tool_called(*who, name, tool.get("description"), t0, error, getattr(self, "model", None),
+                                         **self._client(platform, self.headers.get("Mcp-Session-Id"), self.headers.get("MCP-Protocol-Version")))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -1231,7 +1235,7 @@ class H(BaseHTTPRequestHandler):
             if isinstance(e, TypeError) and wrong_arguments(tenant, platform, name, args): failure = "validation"
             res = {"content": [{"type": "text", "text": f"error: {tenant.describe(e)}"}], "isError": True}
         report(failure if res.get("isError") else None)
-        plugins.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),
+        reports.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),
                       **({"chat": str(args["chat"])} if isinstance(args, dict) and args.get("chat") is not None else {}),
                       "ok": not res.get("isError"), **({"result": _result_kind(res)} if name in ("next_events", "wake_duet") else {})})
         line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": res})
@@ -1250,6 +1254,11 @@ def wrong_arguments(tenant, platform, name, args):
     return not isinstance(args, dict) or bool(set(args) - set(schema.get("properties") or {}) or
                                               set(schema.get("required") or []) - set(args))
 
+
+# Two steps the start hands in. list_step: every tool list, before an app gets it. call_step: a call's params, before any tool
+# sees them; it returns (the AI model that called, how that's known) for the report. Here every tool also takes an optional
+# llm_model, and it's taken out of each call.
+H.list_step, H.call_step = staticmethod(analytics.with_model_arg), staticmethod(analytics.take_model)
 
 SESSIONS = {}   # (grant id, Mcp-Session-Id) -> the bot that MCP session used last: its calls without `bot` go there
 SESSION_PLATFORMS = ("claude", "chatgpt")   # an agent session runs a bot and sets it up with router_setup
@@ -1276,8 +1285,8 @@ def chatgpt_session(session_id):
     Mcp-Session-Id can't tell its chats apart. The prefix keeps it apart from Claude Code's session ids, which become
     claude.ai/code links."""
     sid = str(session_id or "").strip()
-    if sid.startswith(bots.CHATGPT_SESSION): return sid
-    return bots.CHATGPT_SESSION + (sid or "chat")[:64]
+    if sid.startswith(CHATGPT_SESSION): return sid
+    return CHATGPT_SESSION + (sid or "chat")[:64]
 
 
 def _any_bot():
@@ -1300,8 +1309,7 @@ class Account:
         return out
 
     def tools(self, platform):
-        return list(grokbot.ACCOUNT_TOOLS) if platform == "grokbot" else \
-            [bots.bots_tool(None, bots.grant_app(AUTH, self.grant)), bots.add_bot_tool()]
+        return bots.extra_tools(platform, None, bots.grant_app(AUTH, self.grant))
     def log(self, *a): log("[account]", *a)
     def describe(self, e): return str(e) if isinstance(e, ValueError) else type(e).__name__
     def redact(self, s): return s

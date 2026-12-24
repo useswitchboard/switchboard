@@ -8,8 +8,9 @@ one, says whether it listens right now.
 A message never waits for a listener and never fails because of one. So a listener returns at once (it puts what it heard on
 a queue of its own, as analytics.py and plugins.py do), and one that raises is logged and skipped.
 
-What a report holds: ids, flags and counts. Never a token, a name or anything someone wrote. The first four are older than that
-rule: they hold what plugins get (plugins.py), the update or the request itself, and plugins.py takes the secrets out."""
+What a report holds: ids, flags and counts, and what an app says of itself (its name, version and AI model). Never a token, a
+person's name or anything someone wrote, so never a request's headers or address as they came. The first four are older than
+that rule: they hold what plugins get (plugins.py), the update or the request itself, and plugins.py takes the secrets out."""
 import os, sys, traceback
 
 _listeners = ()
@@ -61,7 +62,7 @@ def outbound(R, app, method, params, result):
     _tell("outbound", R, app, method, params, result)
 
 def event(bot_id, kind, data):
-    """The server did something for a bot: "wake" or "log"."""
+    """The server did something for a bot: "wake", "log" or "tool" (a tool call was answered)."""
     _tell("event", bot_id, kind, data)
 
 def bot_event(R, kind, data):
@@ -91,3 +92,22 @@ def telegram_unreachable(reason):
 def telegram_reachable(seconds, failed_calls):
     """They get through again: after how long, and how many failed."""
     _tell("telegram_reachable", seconds, failed_calls)
+
+
+# ---------------------------------------------------------------- what the web server was asked
+
+def setup_fetched(page, user_agent, referrer_host, utm_source):
+    """Someone, or their agent, read a setup page: "short" (/setup.md) or "muse" (/setup-muse.md)."""
+    _tell("setup_fetched", page, user_agent, referrer_host, utm_source)
+
+def connected(user, bot, app, app_version, **client):
+    """An app connected to the connector (MCP's initialize), for this user and their first bot ("" if none). client, here and
+    in tool_called: platform, session (the MCP session's id), protocol, version (this server's), user_agent and vendor (its
+    X-Anthropic-Client)."""
+    _tell("connected", user, bot, app, app_version, **client)
+
+def tool_called(user, bot, tool, description, started, error, model, **client):
+    """A tool call ended. bot: None for the account's own tools. error: None; "validation" when the agent sent
+    arguments the tool doesn't have, or left out a required one; "internal" for any other failure; "cancelled" when the app went
+    away. model: (the AI model that called, how that's known), or None."""
+    _tell("tool_called", user, bot, tool, description, started, error, model, **client)

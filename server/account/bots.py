@@ -20,7 +20,7 @@ import json, time
 
 from server.agents import grokbot
 from server.connector import guides
-from server.connector.router import CHATGPT_SESSION, session_where   # CHATGPT_SESSION: for server/app.py
+from server.connector.router import session_where
 
 AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/account/oauth.py AGENTS); no default
 

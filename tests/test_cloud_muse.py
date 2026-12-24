@@ -84,7 +84,7 @@ class TestCloudMuse(unittest.TestCase):
         prompt = urllib.request.urlopen(f"{base}/setup-muse.md").read().decode()
         self.assertIn("SB cloud https://cloud.test switchboard-cloud-cloud-test .", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
         self.assertIn('request_api_access with provider "switchboard-cloud-cloud-test"', prompt)   # a server of its own: its own connection
-        self.assertEqual(app.muse_provider(app.HOSTED), "switchboard-cloud")   # the hosted one keeps the name every setup used
+        self.assertEqual(app.muse_provider(app.HOSTED, app.HOSTED), "switchboard-cloud")   # the hosted one keeps the name every setup used
         self.assertTrue(prompt.rstrip().endswith("don't post here about Telegram messages, unless one needs me here."))
         self.assertIn("right away, without waiting for my reply, run  SB new-bot <request>", prompt)   # setup goes on after the tap by itself
         self.assertIn('If SB hooks said "told": true', prompt)
@@ -100,7 +100,10 @@ class TestCloudMuse(unittest.TestCase):
         self.assertIn("From here on, SB means  ~/switchboard-cloud/sb BOT", prompt); self.assertNotIn("~/switchboard/cloud/muse/sb", prompt)
         self.assertNotIn("POLLER DOWN", prompt); self.assertNotIn("switchboard-telegram-requests", prompt)
         self.assertEqual(urllib.request.urlopen(f"{base}/muse/sb").read(), open(CLI, "rb").read())
-        # only the hosted server writes its address into the script it serves
+        # only the hosted server writes its address into the script it serves, and names its connection as every setup did
+        with unittest.mock.patch.dict(os.environ, CLOUD_PUBLIC_URL=app.HOSTED), unittest.mock.patch.dict(sys.modules):
+            theirs = load_app("cloud_app_muse_hosted"); self.assertEqual(theirs.MUSE_SB, app.muse_sb(app.HOSTED))
+            self.assertIn("SB cloud https://mcp.useswitchboard.chat switchboard-cloud .", theirs.muse_prompt())
         served, disk = app.muse_sb(app.HOSTED).decode().split("\n"), open(CLI, encoding="utf-8").read().split("\n")
         self.assertEqual(len(served), len(disk))
         changed = [(a, b) for a, b in zip(disk, served) if a != b]
