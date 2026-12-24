@@ -21,7 +21,8 @@ import base64, collections, hashlib, hmac, json, os, re, subprocess, sys, tempfi
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # tests/
 import signin  # noqa: E402
-from outside import DOTS, EVENT, ROOT, SECRET, SENT, World, as_json, chat_of, http, lines, said, take, talk, told, until, write  # noqa: E402
+from outside import DOTS, EVENT, ROOT, SENT, as_json, chat_of, http, lines, said, take, talk, told, until, write  # noqa: E402
+from hosted_outside import SECRET, World  # noqa: E402
 
 FILE = os.path.join(ROOT, "tests", "hosted", "data", "made-up-saved-state.json")
 GROUP, TEAM = -1001, "Made-up team"

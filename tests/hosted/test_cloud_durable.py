@@ -8,7 +8,9 @@ from http.server import ThreadingHTTPServer
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import signin  # noqa: E402
-from inside import MGR, Clock, FakeDB, FakeTG, Routine, _post, call, load_app, wait_for  # noqa: E402
+from inside import Clock, FakeTG, Routine, _post, call, wait_for  # noqa: E402
+from hosted_setups import FakeDB, load_app  # noqa: E402
+from signin import MGR  # noqa: E402
 
 
 class TestCloudDurable(unittest.TestCase):

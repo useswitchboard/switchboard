@@ -4,9 +4,9 @@ import io, json, os, re, sys, tempfile, threading, time
 from http.server import ThreadingHTTPServer
 
 TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, TESTS)
+sys.path[:0] = [TESTS, os.path.join(TESTS, "hosted")]
 import inside as T   # noqa: E402 (its fake Telegram and HTTP helpers)
-import signin   # noqa: E402
+import hosted_setups, signin   # noqa: E402
 from fake_telegram import reply_text   # noqa: E402
 from session_stub import SESSION   # noqa: E402
 
@@ -61,10 +61,10 @@ class World:
         # nothing of the person's own environment reaches the server: no token, database or analytics key
         keep = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "SYSTEMROOT") if k in os.environ}
         os.environ.clear()
-        os.environ.update(keep, TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=T.MGR,
+        os.environ.update(keep, TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=signin.MGR,
                           CLOUD_STATE_DIR=tempfile.mkdtemp(prefix="switchboard-ai-state-"), CLOUD_PUBLIC_URL=signin.PUBLIC,
                           RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
-        self.app = T.load_app("cloud_app_ai")
+        self.app = hosted_setups.load_app("cloud_app_ai")
         os.makedirs(self.app.CLOUD_DIR, exist_ok=True)
         self.app.boot()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._front())

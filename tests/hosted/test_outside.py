@@ -5,7 +5,8 @@ test_outside_sign_in.py. The guides inside the descriptions are recorded in test
 here they have only their name."""
 import unittest
 
-from outside import GREETING, MORE, PUBLIC, World, addresses, agent, answer, as_hosted, as_json, check_record, guide_names, http, lines, probe
+from outside import GREETING, MORE, PUBLIC, addresses, agent, answer, as_hosted, as_json, check_record, guide_names, http, lines, probe
+from hosted_outside import World
 
 SIGN_IN = ("/.well-known", "/authorize", "/register", "/token")   # in the other file's record
 LIST_TOKEN = "made-up-list-token"

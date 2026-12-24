@@ -1,14 +1,14 @@
 """Switchboard Cloud, offline: the server log tells how far each person got through onboarding, and whether each
 manager-bot message reached them. Every step is one "onboard <user> [<bot>]: <step>" line; every manager message is
 "manager → <chat> <what>: sent" or "failed: <Telegram's reason>". Ids and labels only, never what anyone wrote.
-Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
+Its set-up is hosted_setups.OneBot: a bot created, signed in, claimed, router up."""
 import io, json, os, re, secrets, sys, time, unittest
 from unittest import mock
 from urllib.parse import parse_qs
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
-import setups, signin   # noqa: E402
+import hosted_setups, setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402
 
 SECRET = "my bank PIN is 4321"
@@ -30,7 +30,7 @@ class RefusingH(setups.RotatingH):
         super().do_POST()
 
 
-class TestOnboardingLog(setups.OneBot, unittest.TestCase):
+class TestOnboardingLog(hosted_setups.OneBot, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.tg.RequestHandlerClass = RefusingH; self.tg.refuse = {}

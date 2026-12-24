@@ -19,8 +19,9 @@ import json, os, re, shutil, socketserver, sys, threading, unittest, urllib.pars
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # tests/
 import signin  # noqa: E402
-from inside import MGR, wait_for  # noqa: E402
-from setups import WhatsApp  # noqa: E402
+from inside import wait_for  # noqa: E402
+from signin import MGR  # noqa: E402
+from hosted_setups import WhatsApp  # noqa: E402
 
 try: from playwright.sync_api import Error, expect, sync_playwright
 except ImportError: sys.exit("This test needs Playwright and its browser:\n  python -m pip install -r tests/hosted/requirements-browser.txt\n"

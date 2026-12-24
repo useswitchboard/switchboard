@@ -1,11 +1,12 @@
 """Bot.keep_state: the nine places in the core where a change must outlive a crash call it, and what that means is the
-start's choice (server/app.py: a copy to the database). A bot whose start sets nothing does the same work and saves
+start's choice (the hosted server's: a copy to the database). A bot whose start sets nothing does the same work and saves
 nowhere. Uses the fakes; never a real token."""
 import os, sys, tempfile, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_whatsapp import FakeWhatsApp  # noqa: E402
-from inside import FakeDB, FakeTG, load_app  # noqa: E402
+from inside import FakeTG, load_app  # noqa: E402
+import setups  # noqa: E402
 
 
 class TestKeepState(unittest.TestCase):
@@ -29,7 +30,7 @@ class TestKeepState(unittest.TestCase):
         w = app.WhatsAppBot("wa777", [key], tempfile.mkdtemp(), lambda *a: None)
         for bot in (t, w):
             if keep: bot.keep_state = keep(bot)
-        self.db = FakeDB().attach(app)   # a database is there: only a start that asks for it saves to it
+        self.saving = setups.Saving(); app.hand_in(setups.Accounts(), self.saving)   # there's somewhere to save: only a bot whose start asks for it does
         w.H.say = lambda *a: None   # nothing has reached it through WhatsApp, so there is nowhere to send to
         st, kid = t.R.state, w.Wa.key_id(key)
         router = lambda: st.read_json(st.ROUTER, {})
@@ -63,7 +64,7 @@ class TestKeepState(unittest.TestCase):
         for name, bot, do, done in self.places():
             with self.subTest(name):
                 do(); self.assertTrue(done())
-        self.assertEqual(self.db.writes, [])
+        self.assertEqual(self.saving.asked, [])
 
     def test_each_asks_the_start_once_its_change_is_on_disk(self):
         kept = []

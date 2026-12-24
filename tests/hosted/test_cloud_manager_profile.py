@@ -5,7 +5,8 @@ import json, os, sys, tempfile, time, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tests")); sys.path.insert(0, ROOT)
 import inside   # noqa: E402
-from inside import FakeTG, MGR   # noqa: E402
+from inside import FakeTG   # noqa: E402
+from signin import MGR   # noqa: E402
 from server.hosted.account import oauth   # noqa: E402
 
 MGR_ID = MGR.split(":")[0]

@@ -44,7 +44,6 @@ class TempState(unittest.TestCase):
         json.dump({"owner": str(OWNER), "allowFrom": [str(OWNER)]}, open(os.path.join(self.dir, "access.json"), "w"))
 
 
-
 # ---------------------------------------------------------------- the reply formatter
 
 class TestFormat(unittest.TestCase):
@@ -339,7 +338,7 @@ class TestSnapshotKeys(unittest.TestCase):
     def test_the_service_snapshot_key_stays_cloud(self):
         """Postgres holds the sign-ins and the bot list under the key "cloud" (each bot's under "bot:<id>"): renaming it
         would boot without them, so it stays "cloud" whatever the folders are called."""
-        app = read("server", "app.py") + read("server", "hosted", "start.py")
+        app = read("server", "app.py")   # hosted/test_cloud_snapshots.py: the hosted start's
         keys = re.findall(r'(?:persist|saving)\.(?:save|save_now|restore)\((?:[^,()]+,\s*)?(f?"[^"]*")', app)
         self.assertIn('"cloud"', keys)
         self.assertEqual([k for k in keys if k != '"cloud"' and not k.startswith('f"bot:')], [])
@@ -416,7 +415,6 @@ class TestWait(unittest.TestCase):
         self.inbox({"chat_id": OWNER, "text": "hi"})
         self.assertEqual(self.wait().stdout.strip(), "ROUTER_NOT_SET_UP")
         self.assertFalse(os.path.exists(f"{self.dir}/done") and open(f"{self.dir}/done").read().strip() == "1")
-
 
 
 if __name__ == "__main__":

@@ -7,7 +7,9 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_telegram import reply_text  # noqa: E402
 import signin  # noqa: E402
-from inside import MGR, FakeTG, Routine, _mcp, _post, call, load_app, wait_for  # noqa: E402
+from inside import FakeTG, Routine, _mcp, _post, call, wait_for  # noqa: E402
+from hosted_setups import load_app  # noqa: E402
+from signin import MGR  # noqa: E402
 
 
 def _rgba_png(w, h, rows):

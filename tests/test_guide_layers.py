@@ -7,8 +7,9 @@ import json, os, sys, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tests"))
-import setups, signin  # noqa: E402
-from inside import _mcp, _post, wait, wait_for  # noqa: E402
+import setups  # noqa: E402
+from setups import BOT, KEY, OWNER  # noqa: E402
+from inside import _post  # noqa: E402
 from server.config import HOSTED  # noqa: E402
 from server.connector import guides as g  # noqa: E402
 
@@ -139,7 +140,6 @@ class TestLayered(unittest.TestCase):
         self.assertIn('On WhatsApp: "Create another agent in WhatsApp', wa)
 
 
-
 def layered_hashes():
     """sha256 (first 16 hex) of every layered guide: next_events' per agent, the bots guide per agent and app, each
     app's rules and reminder, and the environment card. `python3 -I tests/test_guide_layers.py --update` rewrites
@@ -163,17 +163,12 @@ class TestLayeredSnapshot(unittest.TestCase):
         self.assertEqual(changed, [], "these guides changed: if that's meant, run python3 -I tests/test_guide_layers.py --update")
 
 
-class TestLayeredConnector(setups.OneBot, unittest.TestCase):
+class TestLayeredConnector(setups.OwnBot, unittest.TestCase):
     """The connector itself: tools/list per agent, router_setup's APP block and the ANSWER reminder."""
-    def setUp(self):
-        super().setUp(); signin.wait_for_taps(self.app, 2)
-        self.tok = signin.sign_in(self.base, self.tg, 61, "5001")["access"]
-        wait_for(lambda: "5001" in self.app.BOTS and self.app.BOTS["5001"].username)
-
     def tools(self, client=None):
-        h = {"Authorization": f"Bearer {self.tok}", "Content-Type": "application/json"}
+        h = {"Content-Type": "application/json"}
         if client: h["X-Anthropic-Client"] = client
-        _, _, body = _post(f"{self.base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(), h)
+        _, _, body = _post(f"{self.base}/mcp/{KEY}", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(), h)
         text = body.decode()
         msg = json.loads(text) if text.startswith("{") else json.loads([l for l in text.splitlines() if l.startswith("data: ")][-1][6:])
         return {t["name"]: t for t in msg["result"]["tools"]}
@@ -189,21 +184,21 @@ class TestLayeredConnector(setups.OneBot, unittest.TestCase):
         for other in ("Loop (Dots)", "Loop (Codex)", "Setup (ChatGPT", "WhatsApp"): self.assertNotIn(other, d)
         self.assertNotIn("WhatsApp", own_app(cc["bots"]["description"])); self.assertIn("- CHOOSE", cc["bots"]["description"])
 
-        out = self.call(self.tok, "router_setup", session_id="session_A")
-        self.assertTrue(out.startswith("RUNNING @bot5001\nTITLE "), out)
+        out = self.call("router_setup", session_id="session_A")
+        self.assertTrue(out.startswith("RUNNING @bot3001\nTITLE "), out)
         self.assertIn("\nAPP telegram: this bot is in Telegram.", out); self.assertIn("/mybots", out)
-        self.assertIn("APP telegram: ", self.call(self.tok, "router_setup", session_id="session_A"))   # ALREADY_RUNNING
+        self.assertIn("APP telegram: ", self.call("router_setup", session_id="session_A"))   # ALREADY_RUNNING
 
-        bot = self.app.BOTS["5001"]
-        with open(bot.W.INBOX, "a") as f: f.write(json.dumps({"chat_id": 61, "from": "Ann", "text": "hi", "message_id": 5,
-                                                                   "chat_type": "private", "user_id": 61}) + "\n")   # a DM arrives
-        out = self.call(self.tok, "next_events", wait_s=3, mcp_tool_timeout="600000")
+        bot = self.app.BOTS[BOT]
+        with open(bot.W.INBOX, "a") as f: f.write(json.dumps({"chat_id": OWNER, "from": "Ann", "text": "hi", "message_id": 5,
+                                                                   "chat_type": "private", "user_id": OWNER}) + "\n")   # a DM arrives
+        out = self.call("next_events", wait_s=3, mcp_tool_timeout="600000")
         self.assertTrue(out.startswith(g.app_reminder("telegram") + "\nANSWER"), out[:300])
 
     def test_short_setup_page(self):
         import urllib.request
         short = urllib.request.urlopen(f"{self.base}/setup.md").read().decode()
-        self.assertNotIn("{{", short); self.assertIn("`https://cloud.test/mcp`", short); self.assertIn("(https://cloud.test/claude)", short)
+        self.assertNotIn("{{", short); self.assertIn("`https://cloud.test/mcp/<key>`", short); self.assertIn("(https://claude.ai/settings/connectors)", short)
         head = short
         self.assertLess(len(head.splitlines()), 45)
         self.assertNotIn("MCP_TOOL_TIMEOUT", head)   # the environment card is in router_setup's result now
@@ -225,10 +220,10 @@ class TestLayeredConnector(setups.OneBot, unittest.TestCase):
         self.assertNotIn("Muse:", page.split("## Rules", 1)[1])   # Muse's steps are /setup-muse.md, not this page
 
     def test_environment_card_moves_to_router_setup(self):
-        out = self.call(self.tok, "router_setup", session_id="session_A")
+        out = self.call("router_setup", session_id="session_A")
         self.assertIn("\nENVIRONMENT once in this chat", out); self.assertIn('"MCP_TOOL_TIMEOUT": "2400000"', out)
-        self.assertNotIn("ENVIRONMENT", self.call(self.tok, "router_setup", session_id="session_A"))   # once
-        duet = self.call(self.tok, "router_setup", session_id="duet", agent="duet")
+        self.assertNotIn("ENVIRONMENT", self.call("router_setup", session_id="session_A"))   # once
+        duet = self.call("router_setup", session_id="duet", agent="duet")
         self.assertNotIn("ENVIRONMENT", duet)
 
     def test_instructions_per_platform(self):
@@ -236,33 +231,6 @@ class TestLayeredConnector(setups.OneBot, unittest.TestCase):
         self.assertNotIn("If you are ChatGPT", app.instructions("claude"))
         on = app.instructions("chatgpt")
         self.assertIn("If you are ChatGPT", on); self.assertNotIn("Claude Duet", on); self.assertNotIn("WAKER", on)
-
-
-class TestLayeredWhatsApp(setups.WhatsApp, unittest.TestCase):
-    """A WhatsApp agent: its APP block, the reminder, the bots guide for a WhatsApp sign-in, and the
-    clear error for what WhatsApp can't do."""
-    def test_whatsapp_agent(self):
-        h, wa = self, self.wa
-        key = wa.agent(778, name="Bo")
-        _, j = h.paste(key); time.sleep(0.3); wa.say(key, "hi")
-        wait(lambda: h.status(j["page"]) if h.status(j["page"]) != "waiting" else None)
-        token = h.sign_in(key)
-        self.assertEqual(signin.grant_of(h.app, token)["app"], "whatsapp")   # recorded with the sign-in
-
-        tools = {t["name"]: t for t in _mcp(h.base, token, "tools/list")["result"]["tools"]}
-        bots = tools["bots"]["description"]
-        self.assertIn("- LIVE_ELSEWHERE", bots); self.assertNotIn("Telegram bot", own_app(bots))
-        self.assertNotIn("WhatsApp", tools["next_events"]["description"])
-
-        out = h.tool(token, "router_setup", session_id="session_router")
-        self.assertTrue(out.startswith("RUNNING "), out)
-        self.assertIn("\nAPP whatsapp: this bot is in WhatsApp.", out); self.assertNotIn("/mybots", out)
-        wa.say(key, "build me a site")
-        out = h.tool(token, "next_events", wait_s=10)
-        self.assertTrue(out.startswith(g.app_reminder("whatsapp") + "\nANSWER\nCHAT 778 "), out[:200])
-        r = _mcp(h.base, token, "tools/call", {"name": "edit", "arguments": {"chat": "778", "message_id": "wamid.x", "text": "x"}})
-        text = "".join(c.get("text", "") for c in r["result"]["content"])
-        self.assertIn("WhatsApp", text); self.assertIn("can't be edited", text)
 
 
 class TestCommandMenuRetries(unittest.TestCase):
@@ -332,10 +300,6 @@ class TestNoDefaults(unittest.TestCase):
         from server.apps.whatsapp.bot import WhatsAppBot
         self.assertIsNone(Bot.APP)   # the shared base is no app's
         self.assertEqual((TelegramBot.APP, WhatsAppBot.APP), ("telegram", "whatsapp"))
-
-    def test_analytics_names_each_app(self):
-        from server.hosted import analytics
-        self.assertEqual(analytics.person("42"), "tg:42"); self.assertEqual(analytics.person("user:7"), "wa:user:7")
 
     def test_the_relay_names_its_app_and_agent(self):
         import subprocess

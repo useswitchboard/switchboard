@@ -4,12 +4,14 @@ second agent, and a restart that opens the sealed keys again."""
 import base64, json, os, tempfile, threading, time, unittest, urllib.error, urllib.request
 from http.server import ThreadingHTTPServer
 
-import setups, signin
+import hosted_setups, signin
 from fake_whatsapp import FakeWhatsApp
-from inside import MGR, FakeDB, FakeTG, _mcp, _post, http, load_app, wait
+from hosted_setups import FakeDB, load_app
+from inside import FakeTG, _mcp, _post, http, wait
+from signin import MGR
 
 
-class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
+class TestCloudWhatsApp(hosted_setups.WhatsApp, unittest.TestCase):
     def test_onboarding_sign_in_rotation_and_a_second_agent(self):
         app, wa = self.app, self.wa
         page = urllib.request.urlopen(f"{self.base}/whatsapp").read().decode()
@@ -322,7 +324,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
 
         # the first server: connect the agent from the sign-in page, and set the router up
         app1, base = boot("cloud_app_wa_restart_1")
-        T = setups.WhatsApp(); T.base, T.wa, T.app = base, wa, app1
+        T = hosted_setups.WhatsApp(); T.base, T.wa, T.app = base, wa, app1
         lg = signin.open_page(base)
         key = wa.agent(555, name="Ann")
         signin.with_key(base, lg, key)
@@ -352,7 +354,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
     def test_chatgpt_renews_its_events_under_the_bots_old_name(self):
         """An agent goes by its id until a restart, then by the person's WhatsApp name, which they can change. ChatGPT renews
         its subscription with the name it first got: refused, the bot would go quiet when the subscription ends."""
-        wa, posts, T = self.wa, [], setups.WhatsApp()
+        wa, posts, T = self.wa, [], hosted_setups.WhatsApp()
 
         def boot(name):
             app, base = self.boot(name); T.base, T.wa, T.app = base, wa, app

@@ -1,14 +1,14 @@
 """Switchboard Cloud, offline: product analytics (server/hosted/analytics.py). With a PostHog token set, onboarding steps,
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
-Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
+Its set-up is hosted_setups.OneBot: a bot created, signed in, claimed, router up."""
 import json, os, signal, sys, threading, time, unittest, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
-import setups, signin   # noqa: E402
+import hosted_setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402
 from server.hosted import analytics   # noqa: E402
 
@@ -85,7 +85,7 @@ class TestStepKeys(unittest.TestCase):
         finally: analytics.TOKEN = saved
 
 
-class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
+class TestAnalyticsEvents(hosted_setups.OneBot, unittest.TestCase):
     def setUp(self):
         super().setUp()
         os.environ["SB_ANALYTICS_DRY_RUN"] = "1"
@@ -395,7 +395,7 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         self.app.forget_bot(BOT, "named in CLOUD_FORGET"); self.assertEqual(len(removed()), 2, "it was gone already")
 
 
-class TestAnalyticsOnWhatsApp(setups.WhatsApp, unittest.TestCase):
+class TestAnalyticsOnWhatsApp(hosted_setups.WhatsApp, unittest.TestCase):
     """One person is one person, whichever of their bots an event is about, and whatever the sign-in is kept under."""
     def setUp(self):
         super().setUp(); os.environ["SB_ANALYTICS_DRY_RUN"] = "1"

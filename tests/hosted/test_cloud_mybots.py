@@ -1,17 +1,17 @@
 """Switchboard Cloud, offline: the manager bot's /mybots. An owner sees each bot's status and can disconnect its
 agent (every sign-in for it stops working), make it private in Telegram, or delete what Switchboard keeps for it.
-Nobody else can do any of it. Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
+Nobody else can do any of it. Its set-up is hosted_setups.OneBot: a bot created, signed in, claimed, router up."""
 import json, os, sys, threading, time, unittest
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
-import setups, signin   # noqa: E402
+import hosted_setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402
 
 STRANGER = 70
 
 
-class TestMyBots(setups.OneBot, unittest.TestCase):
+class TestMyBots(hosted_setups.OneBot, unittest.TestCase):
     def tap(self, uid, data): return signin.tap(self.base, self.tg, uid, data)
 
     def edits(self, uid): return [p for p in self.tg.by("1000", "editMessageText") if p["chat_id"] == str(uid)]

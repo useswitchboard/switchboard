@@ -1,12 +1,12 @@
 """Switchboard Cloud, offline: a bot that already worked with Claude, reconnected through a new sign-in that picks it
 (the connector was removed and added again, the old router is gone), then a new router session. Also the watchdog
-around it: a new router isn't reported down before its first poll, and a restart isn't reported as "back"."""
+around it: a new router isn't reported down before its first poll. (test_watchdog.py has the rest of it.)"""
 import json, os, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
-import signin   # noqa: E402
+import hosted_setups, signin   # noqa: E402
 
 U = 50
 
@@ -16,10 +16,10 @@ class TestReconnect(unittest.TestCase):
         self.saved = dict(os.environ)
         self.tg = T.FakeTG(); d = tempfile.mkdtemp()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
-        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=T.MGR, CLOUD_STATE_DIR=d,
+        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=signin.MGR, CLOUD_STATE_DIR=d,
                    CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
         os.environ.clear(); os.environ.update(env)
-        self.app = T.load_app("cloud_app_reconnect"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
+        self.app = hosted_setups.load_app("cloud_app_reconnect"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)
         threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
@@ -108,27 +108,6 @@ class TestReconnect(unittest.TestCase):
         t._watchdog_tick()
         self.assertFalse(any(m.startswith("⚠️") for m in self.bot_says()), self.bot_says())
 
-    def test_restart_is_not_back(self):
-        t = self.set_up_day_one()
-        t.last_poll = time.time() - 3600; t._watchdog_tick()
-        self.assertTrue(self.bot_says()[-1].startswith("⚠️"))
-        t.last_poll = 0.0; t.watch = {"since": time.time()}   # a deploy: nothing has polled this server yet
-        t._watchdog_tick()
-        self.assertFalse(self.bot_says()[-1].startswith("✅"), self.bot_says()[-1])
-        t.last_poll = time.time(); t._watchdog_tick()           # the router really polls
-        self.assertEqual(self.bot_says()[-1], "✅ Your Claude agent is back and listening again.")
-
-    def test_each_outage_is_told(self):
-        """Once per outage, not once per session: back, then down again, the owner hears it again."""
-        t = self.set_up_day_one()
-        def alerts(): return ["down" if m.startswith("⚠️") else "back" for m in self.bot_says() if m.startswith(("⚠️", "✅"))]
-        t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
-        self.assertEqual(alerts(), ["down"])   # one outage: told once
-        t.last_poll = time.time(); t._watchdog_tick()
-        self.assertEqual(alerts()[-1], "back")
-        t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
-        self.assertEqual(alerts(), ["down", "back", "down"])   # the same session down again: told again
-
     def test_told_down_and_replaced_there_is_no_back(self):
         """The router that stopped never comes back: another one took over, or the same session after a new sign-in. The
         new one isn't down before its first poll either, however long the server has been up."""
@@ -146,15 +125,6 @@ class TestReconnect(unittest.TestCase):
         for n in (1, 2):   # the second one before the first was set up
             self.login(pick="3001"); T._until(lambda: t.reconnecting())
             T._until(lambda: (self.dm("hi"), sum(m.startswith("⏳ Reconnecting") for m in self.bot_says()) == n)[1])
-
-    def test_failed_alert_is_not_retried(self):
-        t = self.set_up_day_one()
-        tries = []
-        def fail(text): tries.append(text); raise RuntimeError("WhatsApp 400: Invalid or missing Authorization Bearer token")
-        t._owner_alert = fail
-        t.last_poll = time.time() - 3600
-        t._watchdog_tick(); t._watchdog_tick(); t._watchdog_tick()
-        self.assertEqual(len(tries), 1)
 
 
 if __name__ == "__main__":

@@ -7,10 +7,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import signin  # noqa: E402
-from inside import MGR, FakeTG, _mcp, _post, call, load_app, wait_for  # noqa: E402
+from inside import FakeTG, _mcp, _post, call, wait_for  # noqa: E402
+from hosted_setups import load_app  # noqa: E402
+from signin import MGR  # noqa: E402
 from setups import CODEX_UA, DOT_UA, ucall  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 from server.connector import guides  # noqa: E402
 

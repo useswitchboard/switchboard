@@ -7,7 +7,7 @@ import json, os, re, sys, threading, time, unittest, urllib.request
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T        # noqa: E402
-import setups, signin     # noqa: E402
+import hosted_setups, signin     # noqa: E402
 
 A, B, C, D = 70, 71, 72, 79   # the sign-in's Telegram account, the person's second one, and two strangers (D: no @username)
 
@@ -15,7 +15,7 @@ A, B, C, D = 70, 71, 72, 79   # the sign-in's Telegram account, the person's sec
 class Adding:
     """The server with WhatsApp on (self.h), and the steps of adding bots to a sign-in."""
     def setUp(self):
-        self.h = setups.WhatsApp(); self.h.setUp()
+        self.h = hosted_setups.WhatsApp(); self.h.setUp()
         self.h.app.bots.WAIT = 2
 
     def tearDown(self):
@@ -406,7 +406,7 @@ class LinkedWhatsApp(TestLinkedAccounts):
         self.assertIn('"bot": "wa797", "state": "free"', h.tool(tok, "bots"))
 
         # /unlink from the number undoes it, saved before it says so
-        db = T.FakeDB().attach(h.app); wa.say(key, "/unlink")
+        db = hosted_setups.FakeDB().attach(h.app); wa.say(key, "/unlink")
         self.assertTrue(h.said(key, "Unlinked"))
         self.assertNotIn(f"wa:{owner}", auth.people(grant)); self.assertTrue(db.has_all(h.app, "cloud"))
 
@@ -418,7 +418,7 @@ class LinkedWhatsApp(TestLinkedAccounts):
         rid, key = self.add(tok)["request"], h.wa.agent(794, user=user, name="Hal")
         self.connect_wa(key, {"add": rid}, expect=("code",), first=self.a_code())
         self.assertEqual(self.status(rid), {"status": "ask"})
-        db = T.FakeDB().attach(h.app); h.wa.say(key, "hi")
+        db = hosted_setups.FakeDB().attach(h.app); h.wa.say(key, "hi")
         self.assertTrue(T.wait(lambda: self.status(rid) == {"status": "done"}))
         self.assertEqual(_edits(h, A), ["✅ Added: it came from one of your own linked accounts."])
         T.wait_for(lambda: db.has_all(h.app, "cloud"), "the sign-in to be saved with its new bot")
@@ -429,7 +429,7 @@ class LinkedWhatsApp(TestLinkedAccounts):
         rid, key = self.add(tok)["request"], h.wa.agent(796, user=user, name="Hal")
         self.connect_wa(key, first="/unlink"); self.assertTrue(h.said(key, "Unlinked"))   # its number is out again, and linked anew:
         auth.link(auth.grant(f"Bearer {tok}")["id"], f"wa:{user}")
-        db = T.FakeDB().attach(h.app)
+        db = hosted_setups.FakeDB().attach(h.app)
         self.assertEqual(self.paste_for(key, rid), "connected")
         T.wait_for(lambda: db.has_all(h.app, "cloud"), "the sign-in to be saved with its new bot")
 

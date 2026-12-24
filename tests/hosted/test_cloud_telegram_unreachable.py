@@ -3,7 +3,9 @@ instead of waiting for every bot's call to time out and logging a traceback for 
 import contextlib, io, os, tempfile, unittest, urllib.error
 
 import signin
-from inside import MGR, FakeTG, load_app
+from inside import FakeTG
+from hosted_setups import load_app
+from signin import MGR
 
 
 class TestDeletedBotCheckOffline(unittest.TestCase):
