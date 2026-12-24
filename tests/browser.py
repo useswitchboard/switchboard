@@ -111,9 +111,6 @@ class Person:
 
     def _answer(self, r):
         path = urllib.parse.urlsplit(r.url).path
-        # Known, and allowed until it's fixed: signin.js has two functions named track, so the one that should move the cord
-        # with the pointer reports an event instead, named by a number (the time), and the server turns that down.
-        if (r.status, path) == (400, "/authorize/event") and re.search(r'"e":[\d.]+,', r.request.post_data or ""): return
         if r.status >= 400 and (r.status, path) not in self.expected: self.wrong.append(f"the server answered {r.status} for {path}")
 
     def __enter__(self): return self
@@ -191,6 +188,11 @@ class Person:
                 const inside = document.createRange(); inside.selectNodeContents(e);   // its text can be wider than its box
                 return [e, inside].map(x => x.getBoundingClientRect()).some(r => r.width && (r.left < Math.max(m.left, 0) - 1 || r.right > right)); }).map(e => e.innerText || e.id || e.tagName); }"""
         self.until(lambda: not self.page.evaluate(cut), "everything to fit in the page's width")
+
+    def expired(self, agent):
+        """The page says so and where to start again, and nothing is left on it to press."""
+        self.sees(f"Start again from {agent}.", heading="This sign-in expired"); self.fits()
+        expect(self.page.locator("main :is(a[href], button, input):visible")).to_have_count(0)
 
     def connected(self, line, heading=None):
         """The page says so, and its board lights up: both cords are plugged in and the current runs. The page leaves soon after,
@@ -336,11 +338,28 @@ class Ways(WhatsApp):
     def test_an_expired_page(self):
         with Person(self) as p:
             p.open(); url = p.to_telegram(lambda: p.press(p.link("Telegram"))); p.sees(heading="Finish in Telegram")
-            signin.clock(self.app).ahead = signin.module(self.app).LOGIN_TTL + 1
-            p.sees("This sign-in expired. Start again from Claude.")
-            self.start(url)   # Telegram says it, too
+            self.expires()
+            p.expired("Claude"); self.start(url)   # Telegram says it, too
             self.assertIn("This sign-in link has expired", signin.manager_chat(self.tg, USER)[-1])
             self.assertEqual(p.back, [], "an expired page stays where it is")
+
+    def test_expired_before_they_chose(self):
+        with Person(self) as p: p.open(); p.sees(heading="Where do you want to chat?"); self.expires(); p.expired("Claude")
+
+    def test_expired_in_the_whatsapp_guide(self):
+        with Person(self) as p:
+            p.open(); p.press(p.button("WhatsApp")); p.sees(p.page.get_by_label("Agent API key"), heading="Connect WhatsApp")
+            self.expires(); p.expired("Claude")
+
+    def test_expired_with_telegram_alone(self):
+        """The board's Telegram is the button there: it doesn't open Telegram any more, and there's no plug to pull."""
+        with Person(self) as p:
+            p.open("muse"); p.sees(heading="Log in with Telegram"); self.expires(); p.expired("Muse")
+            scene = p.page.locator("#scene"); expect(scene.locator(".grab")).to_have_count(0)
+            box = scene.bounding_box(); p.page.mouse.click(box["x"] + box["width"] * 336 / 380, box["y"] + box["height"] * 56 / 180)
+            p.page.wait_for_timeout(300); self.assertEqual(len(p.context.pages), 1, "Telegram opened from an expired page")
+
+    def expires(self): signin.clock(self.app).ahead = signin.module(self.app).LOGIN_TTL + 1
 
     def test_an_app_we_cant_tell(self):
         """The app's address doesn't say which AI it is: the person does, then signs in as always."""
@@ -377,6 +396,20 @@ class Desktop(Ways, unittest.TestCase):
             self.assertTrue(web.startswith("https://web.telegram.org/a/"), web)
             self.assertIn(urllib.parse.urlsplit(url).query.split("=")[1], web, "the same sign-in")
             self.start(url); p.sees("Creating the bot didn't work?", p.page.get_by_role("link", name="Open again", exact=True))
+
+    def test_the_cord_follows_the_mouse(self):
+        """While they choose, the loose cord comes along with the mouse, and leans into a card's jack when it's over the card."""
+        with Person(self) as p:
+            p.open(); p.sees(p.link("Telegram")); p.page.wait_for_timeout(1500)   # the first cord has gone in
+            scene = p.page.locator("#scene").bounding_box()
+            plug = lambda: p.page.evaluate("() => { const r = [...document.querySelectorAll('#scene rect')].pop().getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }")
+            near = lambda x, y, by: (lambda at: abs(at[0] - x) < by and abs(at[1] - y) < by)(plug())
+            for part in (0.3, 0.8):
+                x = scene["x"] + scene["width"] * part; p.page.mouse.move(x, scene["y"] + scene["height"] * 0.95)
+                p.until(lambda: abs(plug()[0] - x) < 12, "the cord to come to the mouse")
+            for card in (p.link("Telegram"), p.button("WhatsApp")):
+                card.hover(); jack = card.locator(".jack").bounding_box()
+                p.until(lambda: near(jack["x"] + jack["width"] / 2, jack["y"] + jack["height"] / 2, 25), "the cord to lean into the card's jack")
 
     def test_the_guide_plays_by_itself(self):
         """Nothing touched, the drawn phone acts out how to add an agent and copy its key, and the steps go along."""
