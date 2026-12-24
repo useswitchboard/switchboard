@@ -26,6 +26,15 @@ python tests/run.py
 
 CI runs the same tests on Python 3.10 to 3.13 on each pull request.
 
+### Writing a test
+
+A test file never imports from another one. What they share is in modules without tests:
+
+- `tests/inside.py`: the server loaded into the test's own process, the fakes (Telegram, the database, a Grok Bot routine) and the HTTP calls.
+- `tests/signin.py`: signs a person in, as the app and the person do it, and says what the server knows about a sign-in. The sign-in is a part of its own, so only its own tests reach into `app.AUTH` and `server/account/`. `tests/test_sign_in_apart.py` lists them, and fails when another file does.
+- `tests/setups.py`: whole set-ups that several files start from.
+- `tests/outside.py`: the server as a process of its own, used over HTTP only.
+
 Did you change something the AI reads (a guide, a tool description, a tool's result)? Then also run the AI decision tests: a real Claude uses your version against the same fake Telegram, and each scenario checks what it did.
 
 ```sh

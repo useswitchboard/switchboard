@@ -2,7 +2,7 @@
 idle, stalled or too many connections can't hold its threads (see server/app.py: Server, H._body)."""
 import json, os, shutil, socket, struct, sys, tempfile, threading, time, unittest
 
-from test_cloud import MGR, FakeTG, _post, load_app
+from inside import MGR, FakeTG, _post, load_app
 
 
 def raw(port, data, wait=5.0):

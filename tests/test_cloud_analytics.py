@@ -1,15 +1,14 @@
 """Switchboard Cloud, offline: product analytics (server/analytics.py). With a PostHog token set, onboarding steps,
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
-Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
-import base64, hashlib, json, os, secrets, sys, tempfile, time, unittest, urllib.parse, urllib.request
-from urllib.parse import parse_qs
+Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
+import json, os, sys, time, unittest, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T   # noqa: E402
-import test_cloud_managed_changes as MC   # noqa: E402
+import inside as T   # noqa: E402
+import setups, signin   # noqa: E402
+from setups import BOT, OWNER   # noqa: E402
 from server import analytics   # noqa: E402
-BOT, OWNER = MC.BOT, MC.OWNER
 
 SECRET = "my bank PIN is 4321"
 GROUP = -100777
@@ -70,85 +69,11 @@ class TestStepKeys(unittest.TestCase):
         finally: analytics.TOKEN = saved
 
 
-class TestBotCreated(unittest.TestCase):
-    """A bot created through the manager bot is sb_owner_new (their first ever) or sb_bot_added (another one), on
-    OAuth itself: no app, no Telegram calls on this path."""
-    def setUp(self):
-        from server.account import oauth
-        self.oauth, self.an = oauth, oauth.analytics   # the analytics copy oauth uses
-        os.environ["SB_ANALYTICS_DRY_RUN"] = "1"
-        self.saved_token, self.an.TOKEN = self.an.TOKEN, "phc_test"; self.an.flush(); self.an.sent = []
-        self.dir = tempfile.mkdtemp(); self.running = {}
-
-    def tearDown(self):
-        self.an.TOKEN, self.an.sent = self.saved_token, None
-
-    def auth(self):
-        a = self.oauth.OAuth(self.dir, "https://cloud.test", lambda: dict(self.running), lambda *x: None)
-        return a
-
-    def create(self, a, user, bot):
-        a._manager_update({"managed_bot": {"user": {"id": user}, "bot": {"id": bot, "username": f"b{bot}"}}})
-
-    def events(self):
-        self.an.flush()
-        return [(e["event"], e["distinct_id"], e["properties"].get("bot_id"), e["properties"].get("bots"))
-                for e in self.an.sent if e["event"] in ("sb_owner_new", "sb_bot_added")]
-
-    def test_first_bot_then_another(self):
-        a = self.auth()
-        self.create(a, 70, 4001); self.create(a, 70, 4002)
-        self.assertEqual(self.events(), [("sb_owner_new", "tg:70", "4001", None), ("sb_bot_added", "tg:70", "4002", 2)])
-        self.assertEqual(json.load(open(a.file))["owners"], ["70"])
-
-    def test_the_platform_of_a_waiting_sign_in(self):
-        """Created while a sign-in waits for the bot: both events say which agent it is for, and the person keeps the
-        first one. Created at the manager bot by themselves: no platform."""
-        a = self.auth()
-        a.logins["n1"] = {"status": "waiting_bot", "user": "70", "exp": time.time() + 60, "platform": "muse"}
-        self.create(a, 70, 4001)
-        a.logins["n1"]["platform"] = "claude"; self.create(a, 70, 4002)
-        a.logins["n1"]["exp"] = time.time() - 1; self.create(a, 70, 4003)   # that sign-in expired
-        self.create(a, 80, 4004)
-        self.an.flush()
-        got = [(e["event"], e["distinct_id"], e["properties"].get("platform"), e["properties"].get("$set_once"))
-               for e in self.an.sent if e["event"] in ("sb_owner_new", "sb_bot_added")]
-        self.assertEqual(got, [("sb_owner_new", "tg:70", "muse", {"first_platform": "muse"}),
-                               ("sb_bot_added", "tg:70", "claude", {"first_platform": "claude"}),
-                               ("sb_bot_added", "tg:70", None, None), ("sb_owner_new", "tg:80", None, None)])
-
-    def test_a_deleted_only_bot_still_makes_them_an_owner(self):
-        a = self.auth()
-        self.create(a, 70, 4001); a.forget_bot("4001"); self.create(a, 70, 4002)
-        self.assertEqual(self.events(), [("sb_owner_new", "tg:70", "4001", None), ("sb_bot_added", "tg:70", "4002", 1)])
-
-    def test_a_change_to_a_known_bot_is_neither(self):
-        """Telegram sends managed_bot again for a new token or a transfer: neither event."""
-        a = self.auth()
-        self.create(a, 70, 4001); self.create(a, 70, 4001); self.create(a, 80, 4001)
-        self.running["4002"] = object(); self.create(a, 90, 4002)   # running, no creator on record (from before creators)
-        self.assertEqual(self.events(), [("sb_owner_new", "tg:70", "4001", None)])
-
-    def test_owners_are_seeded_from_the_creators_on_record(self):
-        with open(os.path.join(self.dir, "oauth.json"), "w") as f:
-            json.dump({"clients": {}, "tokens": {}, "grants": {}, "creators": {"4001": "70", "4002": "70", "4003": "80"}}, f)
-        a = self.auth()
-        self.assertEqual(json.load(open(a.file))["owners"], ["70", "80"])
-        a.forget_bot("4003"); self.create(a, 80, 4004); self.create(a, 90, 4005)
-        self.assertEqual(self.events(), [("sb_bot_added", "tg:80", "4004", 1), ("sb_owner_new", "tg:90", "4005", None)])
-
-    def test_no_state_file_is_written_at_start(self):
-        a = self.auth()
-        self.assertFalse(os.path.exists(a.file))
-
-
-class TestAnalyticsEvents(MC.TestManagedBotChanges):
-    test_new_bot_is_onboarded_once = test_new_token = test_new_owner = None   # those run in their own module
-
+class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
     def setUp(self):
         super().setUp()
         os.environ["SB_ANALYTICS_DRY_RUN"] = "1"
-        self.an = self.app.analytics   # the copy this test's app loaded (test_cloud.load_app imports cloud.* afresh)
+        self.an = self.app.analytics   # the copy this test's app loaded (load_app imports server.* afresh)
         self.an.TOKEN = "phc_test"; self.an.flush(); self.an.sent = []
 
     def tearDown(self):
@@ -250,6 +175,10 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         self.assertFalse(e["properties"]["$process_person_profile"])
         self.assertTrue(e["distinct_id"].startswith("setup_"))
 
+    def replay(self, page):
+        """What a page's session replay starts with."""
+        return json.loads(page.split("var SB_PH=")[1].split(";</script>")[0])
+
     def page_event(self, nonce, pg, e, **x):
         st, _, _ = T._post(f"{self.base}/authorize/event", json.dumps(dict(nonce=nonce, page=pg, e=e, **x)).encode(),
                            {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)"})
@@ -261,21 +190,14 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         the sign-in is its own id, with no person profile."""
         self.managed_bot(OWNER)
         T._until(lambda: BOT in self.app.BOTS and self.app.BOTS[BOT].username)
-        _, _, reg = T._post(f"{self.base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]; v = secrets.token_urlsafe(40)
-        ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": T.CB, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "the-apps-state"})
         visitor = "01a2945e-be33-7036-9439-09fb1f5befe7"   # the website's posthog-js id for this browser, in its cookie
         site_cookie = "sb_region=open; ph_phc_test_posthog=" + urllib.parse.quote(json.dumps({"distinct_id": visitor, "$device_id": visitor}))
-        req = urllib.request.Request(f"{self.base}/authorize?{q}", headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)",
-                                                                           "Cookie": site_cookie})
-        page = urllib.request.urlopen(req).read().decode()
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        sid = self.app.AUTH.logins[nonce]["sid"]
+        lg = signin.open_page(self.base, state="the-apps-state", headers={
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)", "Cookie": site_cookie})
+        nonce, pg = lg["nonce"], lg["page"]
+        sid = self.replay(lg["html"])["sid"]
         browser = {"X-Forwarded-For": "8.8.4.4, 10.1.2.3"}   # the person's browser, as the proxy in front says
-        poll = lambda: json.loads(urllib.request.urlopen(urllib.request.Request(
-            f"{self.base}/authorize/poll?nonce={nonce}&page={pg}", headers=browser)).read())
+        poll = lambda: signin.poll(self.base, lg, browser)
 
         self.assertEqual(self.page_event(nonce, pg, "viewed", t=0.2, status=None), 204)
         poll()
@@ -283,16 +205,12 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         self.assertEqual(self.page_event(nonce, pg, "hidden", t=3.4), 204)
         # Telegram opened without the bot's chat: they tap the hint's "Open Telegram again", and the link gets there
         self.assertEqual(self.page_event(nonce, pg, "open_again_app_clicked", t=9.0), 204)
-        self.mgr({"message": {"chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER}, "text": f"/start login_{nonce}"}})
-        for verb in ("ok", "go"):
-            self.mgr({"callback_query": {"id": "c", "data": f"{verb}:{nonce}:{BOT}", "from": {"id": OWNER},
-                                         "message": {"chat": {"id": OWNER}, "message_id": 9}}})
+        signin.say(self.base, self.tg, OWNER, f"/start login_{nonce}")
+        for verb in ("ok", "go"): signin.tap(self.base, self.tg, OWNER, f"{verb}:{nonce}:{BOT}")
         self.assertEqual(self.page_event(nonce, pg, "visible", t=41.0, status="waiting_bot"), 204)
-        code = parse_qs(urllib.parse.urlsplit(poll()["go"]).query)["code"][0]
+        code = urllib.parse.parse_qs(urllib.parse.urlsplit(poll()["go"]).query)["code"][0]
         self.assertEqual(self.page_event(nonce, pg, "going_back", t=44.0, status="approved"), 204)   # after its sign-in ended
-        st, _, _ = T._post(f"{self.base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,
-                           "redirect_uri": T.CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        self.assertEqual(st, 200)
+        self.assertEqual(signin.trade(self.base, lg, code)[0], 200)
 
         # the page may say only its own events, by its own secrets, and only so many
         self.assertEqual(self.page_event(nonce, "not-its-page", "viewed"), 404)
@@ -301,22 +219,22 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         for _ in range(60): self.page_event(nonce, pg, "hidden")
         self.assertEqual(self.page_event(nonce, pg, "hidden"), 429)
 
-        signin = [e for e in self.events("sb_signin") if e["properties"]["signin_id"] == sid]
-        self.assertEqual([e["properties"]["step"] for e in signin],
+        steps = [e for e in self.events("sb_signin") if e["properties"]["signin_id"] == sid]
+        self.assertEqual([e["properties"]["step"] for e in steps],
                          ["opened", "page_asking", "at_manager_bot", "approved", "code_handed", "code_traded"])
-        self.assertEqual({e["properties"]["platform"] for e in signin}, {"claude"})
-        self.assertEqual(signin[0]["distinct_id"], f"signin_{sid}"); self.assertFalse(signin[0]["properties"]["$process_person_profile"])
-        self.assertIn("iPhone", signin[0]["properties"]["$raw_user_agent"])
-        self.assertIs(signin[0]["properties"]["site_cookie"], True)
+        self.assertEqual({e["properties"]["platform"] for e in steps}, {"claude"})
+        self.assertEqual(steps[0]["distinct_id"], f"signin_{sid}"); self.assertFalse(steps[0]["properties"]["$process_person_profile"])
+        self.assertIn("iPhone", steps[0]["properties"]["$raw_user_agent"])
+        self.assertIs(steps[0]["properties"]["site_cookie"], True)
         # once Telegram names them, the sign-in and the browser's website visits join them, once
         self.assertEqual([(e["distinct_id"], e["properties"]["$anon_distinct_id"]) for e in self.events("$identify")],
                          [(f"tg:{OWNER}", f"signin_{sid}"), (f"tg:{OWNER}", visitor)])
-        self.assertTrue(all(e["distinct_id"] == f"tg:{OWNER}" for e in signin[2:]))
-        self.assertGreaterEqual(signin[3]["properties"]["page_last_asked_s"], 0)
+        self.assertTrue(all(e["distinct_id"] == f"tg:{OWNER}" for e in steps[2:]))
+        self.assertGreaterEqual(steps[3]["properties"]["page_last_asked_s"], 0)
         # only "code_handed" places anyone: the person's browser, once the sign-in knows who they are
-        self.assertEqual((signin[4]["properties"]["$ip"], signin[4]["distinct_id"]), ("8.8.4.4", f"tg:{OWNER}"))
-        self.assertNotIn("$geoip_disable", signin[4]["properties"])
-        others = [e for e in self.events() if e is not signin[4]]
+        self.assertEqual((steps[4]["properties"]["$ip"], steps[4]["distinct_id"]), ("8.8.4.4", f"tg:{OWNER}"))
+        self.assertNotIn("$geoip_disable", steps[4]["properties"])
+        others = [e for e in self.events() if e is not steps[4]]
         self.assertTrue(others and all(e["properties"].get("$geoip_disable") is True and "$ip" not in e["properties"] for e in others))
 
         pages = [e for e in self.events("sb_signin_page") if e["properties"]["signin_id"] == sid]
@@ -328,18 +246,13 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
         self.assertIn("iPhone", pages[0]["properties"]["$raw_user_agent"])
 
         everything = json.dumps(self.events())
-        for leak in (nonce, pg, code, "the-apps-state", v, cid):
+        for leak in (nonce, pg, code, "the-apps-state", lg["verifier"], lg["client"]):
             self.assertNotIn(leak, everything)
 
     def test_every_page_has_session_replay_only_with_posthog_on(self):
-        _, _, reg = T._post(f"{self.base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": json.loads(reg)["client_id"], "redirect_uri": T.CB,
-                                    "code_challenge": "x" * 43, "code_challenge_method": "S256", "state": "s"})
-        open_page = lambda: urllib.request.urlopen(f"{self.base}/authorize?{q}").read().decode()
-        page = open_page()
-        cfg = json.loads(page.split("var SB_PH=")[1].split(";</script>")[0])
-        sid = next(lg["sid"] for lg in self.app.AUTH.logins.values() if lg["sid"] == cfg["sid"])
-        self.assertEqual(cfg, {"token": "phc_test", "api": "https://e.useswitchboard.chat", "sid": sid, "platform": "claude"})
+        page = signin.open_page(self.base)["html"]
+        sid = self.events("sb_signin")[-1]["properties"]["signin_id"]   # the page's sign-in, as the server reports it
+        self.assertEqual(self.replay(page), {"token": "phc_test", "api": "https://e.useswitchboard.chat", "sid": sid, "platform": "claude"})
         self.assertIn('src="/assets/replay.js?v=', page)
         js = urllib.request.urlopen(f"{self.base}/assets/replay.js").read().decode()
         self.assertIn("posthog.init(c.token", js); self.assertIn("persistence: 'memory'", js)
@@ -348,23 +261,22 @@ class TestAnalyticsEvents(MC.TestManagedBotChanges):
             try: other = urllib.request.urlopen(f"{self.base}{path}").read().decode()
             except urllib.error.HTTPError as e: other = e.read().decode()
             self.assertIn('src="/assets/replay.js?v=', other, path)
-            self.assertEqual(json.loads(other.split("var SB_PH=")[1].split(";</script>")[0]),
+            self.assertEqual(self.replay(other),
                              {"token": "phc_test", "api": "https://e.useswitchboard.chat"}, path)
         self.an.TOKEN = ""   # PostHog off: no replay either
-        self.assertNotIn("replay.js", open_page())
+        self.assertNotIn("replay.js", signin.open_page(self.base)["html"])
 
     def test_the_which_ai_picker_is_reported(self):
-        A = self.app.AUTH
-        cid = A.register(json.dumps({"client_name": "Some App", "redirect_uris": ["https://app.example.org/cb", "https://b.example.org/x"]}).encode())[1]["client_id"]
-        q = urllib.parse.urlencode({"client_id": cid, "redirect_uri": "https://app.example.org/cb", "response_type": "code",
-                                    "code_challenge_method": "S256", "code_challenge": "x" * 43, "state": "s"})
-        A.authorize(q); A.authorize(q + "&agent=chatgpt")
+        app = {"client_name": "Some App", "redirect_uris": ["https://app.example.org/cb", "https://b.example.org/x"]}
+        cid = json.loads(T.http(f"{self.base}/register", app)[2])["client_id"]
+        ask = lambda host="app", **q: signin.open_page(self.base, client=cid, redirect_uri=f"https://{host}.example.org/cb", **q)
+        ask(); ask(agent="chatgpt")
         got = self.events("sb_signin_picker")
         self.assertEqual([(e["properties"]["step"], e["properties"].get("platform")) for e in got], [("shown", None), ("picked", "chatgpt")])
         self.assertEqual(got[0]["properties"]["client_name"], "Some App")
         self.assertEqual(got[0]["properties"]["redirect_hosts"], ["app.example.org", "b.example.org"])
         self.assertTrue(all(e["distinct_id"] == f"client_{cid}" and e["properties"]["$process_person_profile"] is False for e in got))
-        A.authorize(q.replace("app.example.org", "evil.example.org"))   # not its callback: no page, no event
+        ask("evil")   # not its callback: no page, no event
         self.assertEqual(len(self.events("sb_signin_picker")), 2)
 
     def test_ready_notice_is_reported(self):

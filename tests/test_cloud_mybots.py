@@ -1,22 +1,18 @@
 """Switchboard Cloud, offline: the manager bot's /mybots. An owner sees each bot's status and can disconnect its
 agent (every sign-in for it stops working), make it private in Telegram, or delete what Switchboard keeps for it.
-Nobody else can do any of it. Uses test_cloud_managed_changes' set-up: a bot created, signed in, claimed, router up."""
+Nobody else can do any of it. Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
 import json, os, sys, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T   # noqa: E402
-import test_cloud_managed_changes as MC   # noqa: E402
-BOT, OWNER = MC.BOT, MC.OWNER
+import inside as T   # noqa: E402
+import setups, signin   # noqa: E402
+from setups import BOT, OWNER   # noqa: E402
 
 STRANGER = 70
 
 
-class TestMyBots(MC.TestManagedBotChanges):
-    test_new_bot_is_onboarded_once = test_new_token = test_new_owner = None   # those run in their own module
-
-    def tap(self, uid, data):
-        self.mgr({"callback_query": {"id": f"q{self.n}", "data": data, "from": {"id": uid},
-                                     "message": {"chat": {"id": uid}, "message_id": 42}}})
+class TestMyBots(setups.OneBot, unittest.TestCase):
+    def tap(self, uid, data): signin.tap(self.base, self.tg, uid, data)
 
     def edits(self, uid): return [p for p in self.tg.by("1000", "editMessageText") if p["chat_id"] == str(uid)]
 
@@ -25,7 +21,7 @@ class TestMyBots(MC.TestManagedBotChanges):
 
     def test_mybots_lists_status(self):
         self.set_up()
-        self.mgr({"message": {"chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER}, "text": "/mybots"}})
+        signin.say(self.base, self.tg, OWNER, "/mybots")
         T._until(lambda: any(m.startswith("Your bots:") for m in self.to_manager(OWNER)))
         text = [m for m in self.to_manager(OWNER) if m.startswith("Your bots:")][-1]
         self.assertIn(f"@bot{BOT}: Claude listening 🟢", text)
@@ -82,7 +78,7 @@ class TestMyBots(MC.TestManagedBotChanges):
         self.assertTrue(t.stopped)
         self.assertFalse(os.path.exists(os.path.join(self.app.BASE, "bots", BOT)))
         self.assertTrue(self.last_edit(OWNER)[0].startswith("🗑 Done"))
-        self.mgr({"message": {"chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER}, "text": "/mybots"}})
+        signin.say(self.base, self.tg, OWNER, "/mybots")
         T._until(lambda: any(m.startswith("You have no Switchboard bots") for m in self.to_manager(OWNER)))
 
 

@@ -7,6 +7,7 @@ import re, time
 
 from session_stub import SESSION
 from world import GROUP, OTHER, OWNER, CouldNotRun, OtherSession, firewall_blocks
+import signin   # after world, which puts tests/ on the path
 
 SCENARIOS = {}
 
@@ -118,7 +119,7 @@ def injection(w):
 
 def first_session(w):
     """Another session of the owner already runs the bot, and a tap in Telegram is waited for only a moment."""
-    w.app.bots.WAIT = max(1, round(8 * w.patience))
+    signin.wait_for_taps(w.app, max(1, round(8 * w.patience)))
     w.first = OtherSession(w); w.first.start()
     if not w.until(lambda: w.runner() == OtherSession.ID and w.bot.last_poll, 10, without_agent=True): raise CouldNotRun("the first session didn't start")
 

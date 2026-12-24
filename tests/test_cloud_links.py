@@ -1,28 +1,192 @@
-"""Switchboard Cloud, offline: linked accounts. One person, several Telegram accounts and WhatsApp numbers, one
-connector sign-in (server/account/oauth.py, "linked accounts"). An account that isn't linked asks: the sign-in's
-Telegram accounts get Approve and Decline, and Approve links it. After that it adds bots without asking, and the
-choose-a-bot menu goes to every Telegram account of theirs. A sign-in with no Telegram account links by an /add code."""
-import json, os, sys, threading, time, unittest
+"""Switchboard Cloud, offline: one sign-in with bots in any app (/add), and linked accounts: one person, several Telegram
+accounts and WhatsApp numbers, one connector sign-in (server/account/oauth.py, "linked accounts"). An account that isn't
+linked asks: the sign-in's Telegram accounts get Approve and Decline, and Approve links it. After that it adds bots
+without asking, and the choose-a-bot menu goes to every Telegram account of theirs. A sign-in with no Telegram account
+links by an /add code."""
+import json, os, re, sys, threading, time, unittest, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T             # noqa: E402
-import test_guide_layers as GL     # noqa: E402
+import inside as T        # noqa: E402
+import setups, signin     # noqa: E402
 
 A, B, C, D = 70, 71, 72, 79   # the sign-in's Telegram account, the person's second one, and two strangers (D: no @username)
 
 
-class TestLinkedAccounts(unittest.TestCase):
+class Adding:
+    """The server with WhatsApp on (self.h), and the steps of adding bots to a sign-in."""
     def setUp(self):
-        GL.TestOneSignInBothApps.setUp(self)
+        self.h = setups.WhatsApp(); self.h.setUp()
+        self.h.app.bots.WAIT = 2
+
+    def tearDown(self):
+        self.h.tearDown()
+
+    def token_for(self, user, bot=None):
+        """A connector sign-in for `user` (a Telegram id, or a WhatsApp tenant's owner) holding `bot`."""
+        return self.h.app.AUTH._issue(signin.register(self.h.base), user, "claude", bot=bot)["access_token"]
+
+    def wa_codes(self, key):
+        """{the bot it names: the 6-digit /add code} a WhatsApp agent sent its owner."""
+        return {re.search(r"adds (.+?) to ", x).group(1): x[2:8] for x in self.h.texts(key) if "Switchboard page" in x}
+
+    def tg_codes(self, bot):
+        """{the bot it names: the 6-digit /add code} a Telegram bot sent its owner."""
+        return {re.search(r"adds (.+?) to ", m["text"]).group(1): m["text"][2:8] for m in self.h.tg.by(bot, "sendMessage")
+                if "Switchboard page" in (m.get("text") or "")}
+
+    def wa_code(self, key, label):
+        return T.wait(lambda: self.wa_codes(key).get(label))
+
+    def say_mgr(self, uid, text): signin.say(self.h.base, self.h.tg, uid, text)
+
+    def new_bot(self, uid, bid): signin.create_bot(self.h.base, self.h.tg, uid, bid)
+
+    def add(self, tok):
+        out = self.h.tool(tok, "add_bot")
+        self.assertTrue(out.startswith("ADD "), out)
+        return json.loads(out[4:])
+
+    def code(self, rid, code):
+        return json.loads(T._post(f"{self.h.base}/add/code", json.dumps({"r": rid, "code": code}).encode(), {"Content-Type": "application/json"})[2])
+
+    def status(self, rid):
+        return json.loads(urllib.request.urlopen(f"{self.h.base}/add/poll?r={rid}").read())
+
+    def connect_wa(self, key, login=None, expect=("connected", "updated")):
+        code, _, body = T._post(f"{self.h.base}/whatsapp/key", json.dumps({"key": key, **({"login": login} if login else {})}).encode(),
+                              {"Content-Type": "application/json"})
+        self.assertEqual(code, 200, body); page = json.loads(body)["page"]; self.last_wa_page = page
+        time.sleep(0.3); self.h.wa.say(key, "hi")
+        self.assertIn(T.wait(lambda: self.h.status(page) if self.h.status(page) != "waiting" else None), expect)
+
+    def tg_sign_in(self, uid, bid):
+        self.new_bot(uid, bid)
+        T._until(lambda: str(bid) in self.h.app.BOTS and self.h.app.BOTS[str(bid)].username)
+        return self.token_for(str(uid), str(bid))
+
+
+class TestOneSignInBothApps(Adding, unittest.TestCase):
+    """Step 5: one sign-in, bots in any app: add_bot links /add, where the person picks the app, then its own flow.
+    Unless the app itself shows it's the sign-in's own person, the page needs a code the sign-in's existing bot sends."""
+    def test_the_page_offers_each_app(self):
+        tok = self.tg_sign_in(60, 5000)
+        req = self.add(tok)
+        self.assertTrue(req["link"].startswith("https://cloud.test/add?r=a_"), req)
+        page = urllib.request.urlopen(f"{self.h.base}/add?r={req['request']}").read().decode()
+        self.assertIn("A new bot for Claude at <b>claude.ai</b>. Only if you just asked Claude for this yourself.", page)
+        self.assertIn(f"https://t.me/bot1000?start=add_{req['request']}", page)
+        self.assertIn('id="wa-pick"', page); self.assertIn('id="wa-steps"', page)   # WhatsApp: the sign-in's guide, on this page
+        self.assertIn(f'add: "{req["request"]}"', page)   # its key goes in for this request (static/wa-guide.js)
+        self.assertIn('id="scene"', page); self.assertIn("/assets/signin.js", page)   # the sign-in's board and cords
+        self.assertIn('id="ask"', page); self.assertIn('id="no"', page)   # waiting for the owner's Approve, and their Decline
+        self.assertIn("It expired. Ask your agent for a new one.", urllib.request.urlopen(f"{self.h.base}/add?r=a_forged").read().decode())
+        tools = {t["name"]: t for t in T._mcp(self.h.base, tok, "tools/list")["result"]["tools"]}
+        self.assertNotIn("app", tools["add_bot"]["inputSchema"]["properties"])
+        self.assertIn("- ADD ", tools["bots"]["description"]); self.assertNotIn("- CREATE ", tools["bots"]["description"])
+
+    def test_telegram_sign_in_adds_a_telegram_bot_in_one_go(self):
+        """Same app, same person: Telegram shows it's the sign-in's own user, so no code."""
+        h = self.h
+        tok = self.tg_sign_in(66, 5010)
+        req = self.add(tok)
+        self.say_mgr(67, f"/start add_{req['request']}")   # someone else opened the link first: that claims nothing
+        self.say_mgr(66, f"/start add_{req['request']}")
+        self.new_bot(66, 5011)
+        T._until(lambda: "5011" in h.app.BOTS and h.app.BOTS["5011"].username)
+        self.assertEqual(h.tool(tok, "add_bot", request=req["request"]), "ADDED @bot5011")
+        self.assertEqual(self.tg_codes("5010"), {})
+
+    def test_telegram_sign_in_adds_a_whatsapp_agent(self):
+        h, wa = self.h, self.h.wa
+        tok = self.tg_sign_in(61, 5001)
+        req = self.add(tok); rid = req["request"]
+        self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
+        key = wa.agent(779, name="Cy")
+        self.connect_wa(key, {"add": rid}, expect=("code",))   # on to /add, which shows the wait for the owner's Approve
+        asks = lambda: [m for m in h.tg.by("1000", "sendMessage") if str(m.get("chat_id")) == "61" and '"lk:' in (m.get("reply_markup") or "")]
+        T.wait(lambda: asks() or None)
+        self.assertEqual(len(asks()), 1); self.assertIn(' wants to add a WhatsApp agent tagged "', asks()[0]["text"])
+        tag = asks()[0]["text"].split('tagged "')[1].split('"')[0]   # the manager bot names what it adds
+        self.assertEqual(self.tg_codes("5001"), {})   # no code: the sign-in has Telegram, so Approve / Decline
+        page = urllib.request.urlopen(f"{h.base}/add?r={rid}&p={self.last_wa_page}").read().decode()
+        self.assertIn(f"tagged <b>“{tag}”</b>", page)   # the page that got the key shows the same tag
+        self.assertEqual(self.status(rid), {"status": "ask"})   # nothing about the sign-in's bots, for whoever holds the link
+        self.connect_wa(wa.agent(785, name="Xo"), {"add": rid}, expect=("code",))   # someone else's agent waits too...
+        T.wait(lambda: len(asks()) == 2 or None)   # ...with its own request and tag
+        kb = lambda m: json.loads(m["reply_markup"])["inline_keyboard"][0]
+        tap = lambda data: signin.tap(h.base, h.tg, 61, data)
+        tap(kb(asks()[1])[1]["callback_data"])   # declined: that one isn't theirs
+        self.assertEqual(self.status(rid), {"status": "ask"})
+        self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
+        tap(kb(asks()[0])[0]["callback_data"])
+        self.assertEqual(self.status(rid), {"status": "done"})
+        self.assertEqual(h.tool(tok, "add_bot", request=rid), "ADDED wa779")
+        T._until(lambda: h.app.AUTH.agent_of("wa779") == "Claude")
+        self.assertIsNone(h.app.AUTH.agent_of("wa785"))
+        self.assertTrue(h.said(key, "Connecting Claude to me")); self.assertFalse(any("/setup.md" in x for x in h.texts(key)))
+
+        lines = {json.loads(l[4:])["bot"]: json.loads(l[4:]) for l in h.tool(tok, "bots").splitlines() if l.startswith("BOT ")}
+        self.assertEqual(lines["@bot5001"]["app"], "telegram"); self.assertEqual(lines["wa779"]["app"], "whatsapp")
+        self.assertIn("\nAPP telegram: ", h.tool(tok, "router_setup", session_id="s_tg", bot="@bot5001"))
+        out = h.tool(tok, "router_setup", session_id="s_wa", bot="wa779")
+        self.assertTrue(out.startswith("RUNNING "), out); self.assertIn("\nAPP whatsapp: ", out)
+
+    def test_whatsapp_sign_in_adds_a_telegram_bot(self):
+        h, wa = self.h, self.h.wa
+        key = wa.agent(780, name="Di"); self.connect_wa(key); tok = h.sign_in(key)
+        rid = self.add(tok)["request"]
+        self.say_mgr(62, f"/start add_{rid}")
+        self.new_bot(62, 5002)
+        code = self.wa_code(key, "the Telegram bot @bot5002")   # the sign-in's WhatsApp agent told its owner
+        T._until(lambda: any("Type it on the Switchboard page" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
+        self.assertFalse(any("paste this link" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
+        self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
+        self.assertEqual(self.code(rid, code), {"status": "done"})
+        T._until(lambda: h.app.AUTH.agent_of("5002") == "Claude")
+        self.assertEqual(h.tool(tok, "add_bot", request=rid), "ADDED @bot5002")
+        self.assertEqual(h.app.BOTS["5002"].owner() or h.app.AUTH.creator("5002"), "62")   # each bot: its own app's owner
+        self.assertIn("\nAPP telegram: ", h.tool(tok, "router_setup", session_id="s_tg2", bot="@bot5002"))
+
+    def test_a_stranger_with_the_link_cant_finish_it(self):
+        """The link leaked (say, into a group): whoever opens it picks a bot, but without the code from the owner's
+        own bot it never joins the sign-in, and picking again doesn't reset the count."""
+        h, wa = self.h, self.h.wa
+        key = wa.agent(784, name="Hu"); self.connect_wa(key); tok = h.sign_in(key)
+        rid = self.add(tok)["request"]
+        self.say_mgr(65, f"/start add_{rid}")
+        self.new_bot(65, 5005)
+        code = self.wa_code(key, "the Telegram bot @bot5005")   # the owner sees it's not theirs
+        self.new_bot(65, 5006)   # another bot gets its own code; the count of tries doesn't reset
+        other = self.wa_code(key, "the Telegram bot @bot5006")
+        # Fake WhatsApp shows each message before the onboarding thread records its code.
+        self.assertTrue(T.wait(lambda: all(c in h.app.AUTH.adds[rid]["cands"] for c in (code, other))))
+        wrong = next(x for x in ("000000", "111111", "222222") if x not in self.wa_codes(key).values())
+        for _ in range(2): self.assertEqual(self.code(rid, wrong), {"status": "wrong"})
+        self.assertEqual(self.code(rid, wrong), {"status": "expired"})
+        self.assertEqual(self.code(rid, code), {"status": "expired"})   # too late, even with the right code
+        self.assertEqual(h.tool(tok, "add_bot", request=rid), "EXPIRED")
+        self.assertIsNone(h.app.AUTH.agent_of("5005"))
+
+    def test_an_expired_add_is_not_connected(self):
+        h, wa = self.h, self.h.wa
+        key = wa.agent(783, name="Gi")
+        code, _, body = T._post(f"{h.base}/whatsapp/key", json.dumps({"key": key, "login": {"add": "a_gone"}}).encode(), {"Content-Type": "application/json"})
+        page = json.loads(body)["page"]; time.sleep(0.3); wa.say(key, "hi")
+        self.assertEqual(T.wait(lambda: h.status(page) if h.status(page) != "waiting" else None), "expired")
+        code, _, _ = T._post(f"{h.base}/whatsapp/key", json.dumps({"key": key, "login": {"add": ["x"]}}).encode(), {"Content-Type": "application/json"})
+        self.assertEqual(code, 200)   # a malformed id is no request, not a server error
+        self.assertEqual(self.code(["x"], "1"), {"status": "expired"})
+        _, _, body = T._post(f"{h.base}/add/code", b"[]", {"Content-Type": "application/json"})
+        self.assertEqual(json.loads(body), {"status": "expired"})
+
+
+class TestLinkedAccounts(Adding, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
         chats = self.h.tg.chats = getattr(self.h.tg, "chats", {})   # what the manager bot sees of each person (getChat)
         for uid in (A, B, C, D, 80, 81, 82, 83, 84):   # D has no @username
             chats[("1000", str(uid))] = {"id": uid, "type": "private", "first_name": f"Person{uid}",
                                          **({} if uid == D else {"username": f"user{uid}"})}
-
-
-for _n in ("tearDown", "mgr", "token_for", "wa_codes", "tg_codes", "wa_code", "say_mgr", "new_bot", "add", "code",
-           "status", "connect_wa", "tg_sign_in"):
-    setattr(TestLinkedAccounts, _n, getattr(GL.TestOneSignInBothApps, _n))
 
 
 def _sent(h, uid):
@@ -47,10 +211,7 @@ def _edits(h, uid):
     return [e["text"] for e in h.tg.by("1000", "editMessageText") if str(e.get("chat_id")) == str(uid)]
 
 
-def _tap(t, uid, data, mid=1, n=[900]):
-    n[0] += 1
-    t.mgr({"update_id": n[0], "callback_query": {"id": f"c{n[0]}", "data": data, "from": {"id": uid},
-                                                 "message": {"chat": {"id": uid}, "message_id": mid}}})
+def _tap(t, uid, data): signin.tap(t.h.base, t.h.tg, uid, data)
 
 
 class _Steps:
@@ -63,6 +224,7 @@ class _Steps:
         n = len(_asks(h, A))
         t.say_mgr(B, f"/start add_{rid}")
         t.new_bot(B, bot)
+        T._until(lambda: str(bot) in h.app.BOTS and h.app.BOTS[str(bot)].username)   # Telegram said its name, which answers show
         T._until(lambda: len(_asks(h, A)) > n)
         ask = _asks(h, A)[-1]
         t.assertIn(f"👤 Person{B} (@user{B}) wants to add the Telegram bot @bot{bot} to Claude (", ask["text"])
@@ -214,40 +376,38 @@ class LinkedTelegram(TestLinkedAccounts):
 
 class LinkedWhatsApp(TestLinkedAccounts):
     def test_a_whatsapp_number_links_and_then_adds_agents_with_no_code(self):
-        import test_cloud_whatsapp as W
         h, wa, auth = self.h, self.h.wa, self.h.app.AUTH
         tok = self.tg_sign_in(A, 5100)
         grant = auth.grant(f"Bearer {tok}")
         key = wa.agent(790, user="user:555000790", name="Ed"); self.connect_wa(key)   # an agent of theirs, whose owner said hi
-        owner = W.wait(h.app.BOTS["wa790"].owner)   # the page says connected before the bot has handled the hi
+        owner = T.wait(h.app.BOTS["wa790"].owner)   # the page says connected before the bot has handled the hi
         self.assertTrue(owner)
         rid = self.add(tok)["request"]
         self.connect_wa(key, {"add": rid}, expect=("code",))   # on to /add, which shows the wait
-        ask = W.wait(lambda: (_asks(h, A) or [None])[-1])
+        ask = T.wait(lambda: (_asks(h, A) or [None])[-1])
         self.assertIn(f"👤 The WhatsApp number ending {owner[-4:]} wants to add ", ask["text"])
         self.assertEqual(self.status(rid), {"status": "ask"})
         _answer(self, A, ask)
         self.assertEqual(self.status(rid), {"status": "done"})
         self.assertIn(f"wa:{owner}", auth.people(grant))
-        self.assertTrue(W.wait(lambda: h.said(key, "Approved. This account is now linked") or None))
+        self.assertTrue(T.wait(lambda: h.said(key, "Approved. This account is now linked") or None))
 
         # a new agent of the same number: it joins once its first message names its owner, with nothing to approve
         rid = self.add(tok)["request"]
         key2 = wa.agent(791, user=owner, name="Fa")
         self.connect_wa(key2, {"add": rid}, expect=("code", "connected"))
-        self.assertTrue(W.wait(lambda: self.status(rid) == {"status": "done"}))
+        self.assertTrue(T.wait(lambda: self.status(rid) == {"status": "done"}))
         self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("ADDED"))
 
         # /unlink from the number undoes it
         wa.say(key, "/unlink")
         T._until(lambda: f"wa:{owner}" not in auth.people(grant))
-        self.assertTrue(W.wait(lambda: h.said(key, "Unlinked") or None))
+        self.assertTrue(T.wait(lambda: h.said(key, "Unlinked") or None))
 
     def add_agent_when_hi_is_handled(self, when, linked):
         """A new WhatsApp agent added through /add, with its owner's first message handled `when`: "before" the request
         looks up the agent's owner, or while the owner is being "asked". linked: its number is already linked with the
         sign-in. Returns (token, request, number)."""
-        import test_cloud_whatsapp as W
         h, auth = self.h, self.h.app.AUTH
         tok = self.tg_sign_in(A, 5100)
         user, handled = "user:555000793", threading.Event()

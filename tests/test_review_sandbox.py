@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from test_cloud import _mcp, load_app
+from inside import _mcp, load_app
 
 ROOT = Path(__file__).resolve().parents[1]
 CMD = [sys.executable, "-B", "review/run.py"]
