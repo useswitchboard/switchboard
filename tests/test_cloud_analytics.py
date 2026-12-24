@@ -210,6 +210,7 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         for tool in ("next_events", "wake_duet"):
             for err in (None, "cancelled", "internal", "validation"):
                 self.an.tool_called(1, None, tool, None, time.time(), err, None, **client)
+        T._until(lambda: len(self.events("$mcp_tool_call")) >= 2)   # the sending thread may still hold the first
         calls = [(e["properties"]["$mcp_tool_name"], e["properties"]["$mcp_error_type"]) for e in self.events("$mcp_tool_call")]
         self.assertEqual(sorted(calls), [(t, e) for t in ("next_events", "wake_duet") for e in ("internal", "validation")])
 

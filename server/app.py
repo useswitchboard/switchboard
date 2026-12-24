@@ -40,7 +40,7 @@ from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.config import HOSTED, no_network  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
-from server.connector import guides, mcp_events as events, prompts, setup_page  # noqa: E402
+from server.connector import mcp_events as events, prompts, setup_page  # noqa: E402
 from server.connector.router import CHATGPT_SESSION  # noqa: E402
 from server.storage import keybox, persist  # noqa: E402
 
