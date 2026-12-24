@@ -58,13 +58,15 @@ def main(argv, ask=input, secret=getpass.getpass, say=print):
     say(f"""
 Saved in {folder.home()}, for you only.{" The server has a new key, so its last agent can't get in once you start it again." if had.get("key", own["key"]) != own["key"] else ""} Now:
 
-1. Open this link and tap Start. It makes the bot yours, and it answers nobody before that{" (skip this if it's yours already)" if own["claim"] == had.get("claim") else ""}:
+1. Open this link, and tap Start if Telegram shows it. It makes the bot yours, and it answers nobody before that{" (skip this if it's yours already)" if own["claim"] == had.get("claim") else ""}:
      https://t.me/{bot}?start=claim_{own["claim"]}
 
 2. Start the server, and leave it running (if it runs already, stop it first):
      python3 -m server
 
-3. {connect(own)}""")
+3. {connect(own)}
+
+The bot tells you in Telegram when it's ready. Write to it after that: what you send before doesn't reach your agent.""")
 
 
 def answers(had, ask, secret, say):

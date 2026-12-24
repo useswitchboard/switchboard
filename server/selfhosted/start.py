@@ -72,6 +72,8 @@ class Accounts:
         before = folder.AGENTS.get(t.R.access.load().get("identity_platform"))
         if before not in (None, PLATFORM): t.disconnect()   # setup named another agent since: the last one is let go
         t.agent_fn, t.creator_fn, t.claim_code = lambda: AGENT, t.owner, OWN["claim"]
+        t.connect_note = (f"⏳ Almost there: now connect {folder.NAMES[OWN['agent']]} to me, as the last step in your terminal says. "
+                          "I'll message you here when I'm ready.")
         if not t.owner(): log("the bot has no owner yet: open the claim link that setup gave you")
 
 

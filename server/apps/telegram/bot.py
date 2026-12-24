@@ -53,6 +53,7 @@ class TelegramBot(Bot):
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
         self.setup_done = None   # start()'s thread for the setup after the webhook (_finish_start)
         self.claim_code = ""   # the start sets one where only its claim link makes an owner (_claimed)
+        self.connect_note = ""   # and one where "go back to your agent" isn't the way to finish the setup (_not_ready_text)
         super().__init__(bot_id, state_dir, log)
         self.poller = poll.Poller(self) if arrive == "poll" else None
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
@@ -330,6 +331,7 @@ class TelegramBot(Bot):
 
     def _not_ready_text(self):
         if self.waiting_for_waker(): return DUET_WAKER_NOTE
+        if self.connect_note: return self.connect_note
         if self.agent == "Grok Bot":
             return "⏳ Grok Bot is setting me up. It takes about a minute: I'll message you here when I'm ready."
         if self.agent == "Grok Build":

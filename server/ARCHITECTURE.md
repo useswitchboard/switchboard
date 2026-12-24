@@ -167,6 +167,7 @@ The web server knows the connector's address as `/mcp`. The self-hosted start's 
 |---|---|---|
 | Who made it, so only they can claim it (`creator_fn`) | `AUTH.creator` | The bot's own owner, whoever that is by now. Until there is one, the bot has a `claim_code`, and takes and answers nothing but `/start claim_<the code>` in a DM, which the claim link sends (`TelegramBot._claimed`). So "nobody known" never makes the first person who writes its owner |
 | Its agent (`agent_fn`) | `AUTH.agent_of` | The one named at setup |
+| What it says until its agent is set up (`connect_note`) | Nothing: the bot's own words, which send the person back to the agent they signed in from | To do the setup command's last step, which is where the person comes from |
 | What to do once it's ready (`on_ready`) | `AUTH.step`, and `AUTH.tell` when the bot couldn't tell its owner itself | Nothing: the bot tells its owner itself |
 | WhatsApp: codes, `/unlink`, the owner's first message | `check_code`, `approve_code`, `ident`, `linked`, `unlink`, `wa_owner_known`, `step` | None: the bot already works without them |
 

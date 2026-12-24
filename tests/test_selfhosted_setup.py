@@ -62,6 +62,7 @@ class TestSetup(Setup):
         self.assertEqual(os.listdir(self.home), ["config.json"]); self.assertEqual(self.hidden, 1)   # the token isn't shown as it's typed
         for part in (f"That's @bot{BOT}.", f"https://t.me/bot{BOT}?start=claim_{got['claim']}\n", f"switchboard http://localhost:8765/mcp/{got['key']}\n", "Set up http://localhost:8765/setup.md"): self.assertIn(part, text)
         self.assertLess(text.index("claim_"), text.index("     python3 -m server")); self.assertEqual(text.count(got["key"]), 1); self.assertNotIn("skip this", text)
+        self.assertTrue(text.endswith("what you send before doesn't reach your agent."))
         os.remove(os.path.join(self.home, "config.json")); self.run_setup(TOKEN, "1", ""); self.assertFalse({got["key"], got["claim"]} & set(self.config().values()))   # made anew each time
 
     def test_the_last_step_of_each_agent(self):
@@ -143,7 +144,8 @@ class TestFromSetupToAnAnswer(Setup):
             w.tg.push(BOT, *({"update_id": n, "message": {"message_id": n, "date": 1, "text": text, "chat": {"id": who, "type": "private"}, "from": {"id": who, "first_name": "Ann"}}}
                              for n, who, text in ((1, 99, "hi"), (2, 99, "/start claim_" + CLAIM), (3, OWNER, "/start " + link), (4, 98, "/start " + link), (5, 97, "hi"))))   # before the first start
             w.n = 10; me = self.start(w); until(lambda: w.told(BOT, OWNER), "the bot to answer its owner")
-            said(w.call(me, "router_setup", session_id="madeup1"), "RUNNING "); w.call(me, "next_events", mcp_tool_timeout="2400000", wait_s=1); talk(w, "claude", me, "remember 7", "noted")
+            self.assertEqual(w.told(BOT, OWNER), ["⏳ Almost there: now connect Claude Code to me, as the last step in your terminal says. I'll message you here when I'm ready."])
+            said(w.call(me, "router_setup", session_id="madeup1"), "RUNNING "); w.call(me, "next_events", mcp_tool_timeout="2400000", wait_s=1); until(lambda: any("I'm ready" in x for x in w.told(BOT, OWNER)), "the bot to say it's ready"); talk(w, "claude", me, "remember 7", "noted")
             self.assertEqual((w.told(BOT, 99), w.told(BOT, 98)), ([], w.told(BOT, 97)))   # nothing for a stranger before the owner. After that, the link is a message like any other
 
             old = me["access"]; self.run_setup(argv=["--new-key"]); self.assertEqual(http(f"{w.up.base}/mcp/{old}", {})[0], 202)   # until the server starts again
