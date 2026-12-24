@@ -12,7 +12,7 @@ Switchboard puts your agent on Telegram as a bot of its own. You create the bot 
 
 ## Set it up
 
-1. Paste this into a Claude Code cloud session (claude.ai/code), a ChatGPT Work chat, Codex thread or Dots, Grok Bot, a Grok Build chat, or a new Muse chat:
+1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT Work chat, Codex thread or Dots, Grok Bot, a Grok Build chat, or a new Muse chat:
 
    ```
    Set up https://mcp.useswitchboard.chat/setup.md

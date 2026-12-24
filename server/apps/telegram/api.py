@@ -600,6 +600,7 @@ def activity_tick(R, key, now=None):
     now = now or time.time(); fp = f"{R.config.TYP}/{key}"
     idle = now - os.path.getmtime(fp)
     if idle > _ttl(): R.messenger.clear_activity(key); return
+    if R.handler.AWAY_NOTE(): return   # nothing hands the agent its messages now, so nobody is typing
     chat, th = (key.split(":", 1) + [None])[:2]; last = R.messenger._REFRESHED.setdefault(key, [0, 0])
     if now - last[0] >= TYPING_EVERY:
         last[0] = now
@@ -642,6 +643,7 @@ def mark_typing(R, chat, thread=None):
     R.replies.clear_stopped(key)   # a new request: the agent's answers count again
     n = R.replies._pending(key) + 1
     open(f"{R.config.TYP}/{key}", "w").write(str(n))
+    if R.handler.AWAY_NOTE(): return   # counted, but nothing hands it to the agent now: no typing (activity_tick)
     last = R.messenger._REFRESHED.setdefault(key, [0, 0])
     if time.time() - last[0] >= TYPING_EVERY:   # show typing at once, with the Thinking… bubble, not on the loop's next tick
         last[0] = time.time()
@@ -650,15 +652,17 @@ def mark_typing(R, chat, thread=None):
     if not thread: R.messenger.start_thinking(chat)
 
 def answered(R, key):
-    """An agent reply was sent: one request fewer. If more are pending, a fresh Thinking… appears under
-    the reply (the old placeholder became the reply); otherwise the indicators stop."""
+    """An agent reply was sent. It answers every message the agent was handed (ALL_HANDED), else one request. If more are
+    pending, a fresh Thinking… appears under the reply (the old placeholder became the reply); otherwise the indicators stop."""
     key = str(key); chat, th = (key.split(":", 1) + [None])[:2]
     n = R.replies._pending(key) - 1
-    if n <= 0: R.messenger.clear_activity(key); return
+    if n <= 0 or R.handler.ALL_HANDED(key): R.messenger.clear_activity(key); return
     open(f"{R.config.TYP}/{key}", "w").write(str(n))
     if not th:
         text = R.messenger._draft_text(chat)   # the remaining request's progress carries over to the new placeholder
-        R.messenger.stop_thinking(chat); R.messenger.start_thinking(chat)
+        R.messenger.stop_thinking(chat)
+        if R.handler.AWAY_NOTE(): return   # nobody is on the rest now
+        R.messenger.start_thinking(chat)
         if text:
             R.messenger._set_draft_text(chat, text)
             try: R.messenger.call("sendMessageDraft", chat_id=chat, draft_id=R.messenger.thinking_id(chat), text=text, can_stop="true")

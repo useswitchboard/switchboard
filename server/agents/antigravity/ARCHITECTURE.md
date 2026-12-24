@@ -2,7 +2,7 @@
 
 ## Architecture
 
-Switchboard Cloud holds the bot and receives its messages. One Antigravity **chat**, the one the person set Switchboard up in, listens for them and answers. A cloud chat (Antigravity calls it a remote conversation) answers with every app and tab closed. A chat on the person's computer answers while the computer is on and awake. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
+Switchboard Cloud holds the bot and receives its messages. One Antigravity **chat**, the one the person set Switchboard up in, listens for them and answers. A cloud chat (Antigravity calls it a remote conversation) answers with every app and tab closed. A chat on the person's computer answers while the computer is on and awake, with Antigravity open. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 It works like [Grok Build](../grokbuild/ARCHITECTURE.md), and shares its code: the same `listen` and `messages`, and the same bell. Two things differ.
 

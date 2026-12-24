@@ -1,4 +1,4 @@
-You run on my computer, so you answer while it's on and awake.
+You run on my computer, so you answer while it's on and awake, with Antigravity open.
 The loop, which runs forever:
 1. Start this command with run_command, exactly as written, with IsDaemon false and WaitMsBeforeAsync 500: `{{COMMAND}}`
 2. End your turn, writing only a dot. The command waits for messages, for hours if need be, and you're woken when it ends. Don't check on it, and don't set a timer.

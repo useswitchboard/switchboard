@@ -425,7 +425,7 @@ def mark_typing(R, chat, thread=None, message_id=None):
     R.messenger._write("progress", key, p)
     R.messenger._REFRESHED[key] = time.time()
     wid = message_id or R.messenger._last_in(key)
-    if wid: R.messenger.mark_read(key, wid, typing=True)
+    if wid: R.messenger.mark_read(key, wid, typing=not R.handler.AWAY_NOTE())   # no typing when nothing hands it to the agent
 
 
 def typing_loop(R):
@@ -442,7 +442,7 @@ def activity_tick(R, key, now=None):
     now = now or time.time(); fp = f"{R.config.TYP}/{key}"
     changed = os.path.getmtime(fp); idle = now - changed
     if idle > _ttl(): R.messenger.clear_activity(key); return
-    if idle >= STILL_WORKING_AFTER: return
+    if idle >= STILL_WORKING_AFTER or R.handler.AWAY_NOTE(): return
     after = R.messenger._read("progress", key, {}).get("after_reply")
     if after and changed <= after + 1 and now - after >= AFTER_REPLY: return   # nothing new since the last reply
     if now - R.messenger._REFRESHED.get(key, 0) >= TYPING_EVERY:

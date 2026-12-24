@@ -9,7 +9,7 @@ runs in the background, and its end wakes the chat, with every tab and app close
 * The helper's own context grows with every start, so after RENEW_S without a message the bell wakes the chat anyway, which
   starts a new one.
 * On the person's computer a command isn't stopped: the chat waits with one, and no helper.
-* A chat in the cloud answers all the time. One on the person's computer answers while the computer is on and awake: the
+* A chat in the cloud answers all the time. One on the person's computer answers while the computer is on and awake, with Antigravity open: the
   person chooses that knowingly (ON_COMPUTER). Its id gets a "pc-" (chat ids here are made up by the chats themselves).
 * A chat can't add a connector by itself: a cloud chat not at all, and one on the computer ends with a code to paste. So the
   setup saves a script, sb.py, in the chat's computer. It signs in (server/account/oauth.py hold_code) and calls the
@@ -40,6 +40,8 @@ class Antigravity(grokbuild.GrokBuild):
     """One tenant's Antigravity side."""
     AGENT, SESSION, FILE = "Antigravity", bots.ANTIGRAVITY_SESSION, "antigravity.json"
     BELL, PROMPTS = "/antigravity/bell/", "antigravity"
+
+    LASTING, APPROVE = False, ""
 
     @property
     def RENEW_S(self):

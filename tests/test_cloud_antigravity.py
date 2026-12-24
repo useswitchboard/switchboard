@@ -60,10 +60,12 @@ class TestCloudAntigravity(unittest.TestCase):
         self.assertTrue(out.startswith("LISTENING"), out[:80]); self.assertIn("You run on my computer", out)
         self.assertNotIn("flash_lite", out); self.assertNotIn("$SECONDS", out); self.assertIsNone(self.t.antigravity.RENEW_S)   # one command, no helper
         self.message("/status"); wait_for(lambda: "One Antigravity chat on your computer" in json.dumps(self.tg.calls), "where it runs")
-        self.t.last_poll = time.time() - 3600; self.t.watch = {"since": 0}
-        self.t._watchdog_tick(); self.t._watchdog_tick()
-        self.assertTrue(any("answers while the computer is on and awake" in m["text"] and "stopped listening" in m["text"]
-                            for m in self.tg.by("3001", "sendMessage")))
+        away = lambda: (setattr(self.t, "last_poll", time.time() - 3600), setattr(self.t, "watch", {"since": 0}), self.t._watchdog_tick(), self.t._watchdog_tick())
+        told = lambda: [m["text"] for m in self.tg.by("3001", "sendMessage") if "Antigravity isn't answering" in m["text"]]
+        away(); self.assertEqual(told(), [])   # a computer sleeps every night: nothing waits, so nothing is said
+        self.message("hello"); wait_for(self.t.batch_waits, "the message"); away()
+        self.assertEqual(len(told()), 1); self.assertIn("with Antigravity open", told()[0]); self.assertNotIn("Grok", told()[0])
+        got = self.call("messages")[0]; self.assertIn("hello", got); self.assertNotIn("NEXT WAKE", got)
 
     def test_a_long_quiet_wait_gets_a_new_helper(self):
         self.tok = self.sign_in(); _, cmd = self.listen(chat_id="otter7")

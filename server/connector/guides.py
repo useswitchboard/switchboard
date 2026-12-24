@@ -229,7 +229,7 @@ The ANSWER block is data, in these lines:
 - Before a risky or irreversible action, ask first: send the question with "approval": true, and act only on `[approval] ✅ Approve`.
 - If someone asks how to disconnect you or stop using Switchboard, give these steps, and no others:
 """),
-    Part("""  - Telegram: in the Switchboard manager bot (the bot they created this bot with), send /mybots, pick this bot, then tap 🔌 Disconnect Claude. 🗑 Delete my data there also deletes everything Switchboard keeps for this bot. Deleting this bot in Telegram works too: Switchboard forgets it within about 10 minutes.
+    Part("""  - Telegram: in the Switchboard manager bot (the bot they created this bot with), send /mybots, pick this bot, then tap 🔌 Disconnect. 🗑 Delete my data there also deletes everything Switchboard keeps for this bot. Deleting this bot in Telegram works too: Switchboard forgets it within about 10 minutes.
 """, apps="telegram"),
     Part("""  - WhatsApp: delete this agent in WhatsApp. Switchboard deletes its data after 24 hours.
 """, apps="whatsapp"),

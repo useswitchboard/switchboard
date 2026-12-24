@@ -9,14 +9,15 @@ session (router_setup, next_events), with what Grok Build needs done its own way
 * The bell says only whether to wake: no message text, no credentials. The messages come through the connector's
   `messages` tool. A chat that takes the bot over gets a new bell, and the old one says stop.
 * If a cloud chat's turn ends anyway, a timer that the chat sets for itself starts it again (its subscribe_timer tool).
-* A chat on the person's computer listens the same way, without that timer: it answers while the computer is on and
-  awake. The person chooses that knowingly (ON_COMPUTER).
+* A chat on the person's computer has no such timer, and answers while the computer is on and awake, with Grok Build open: the person chooses that
+  knowingly (ON_COMPUTER). The app there asks the person before it runs a command, each time and with no "always", so the
+  chat runs one command that never ends, and waits for its next numbered line ("WAKE 7") after each batch.
 * Its own connector address, <public>/grok-build. Grok Build and Grok Bot sign in with the same OAuth callback, so the
   address is what tells them apart at sign-in (as Muse's does).
 * Grok Bot's connector (/mcp) works too: both apps see one account's connectors, and their calls look the same. There Grok
   Build says who it is (agent "grok-build" in prompt and add_bot), and a bot becomes Grok Build's when its chat listens.
 
-State, in the tenant's state dir (saved with the rest of it): grokbuild.json = {"bell"}, and router.json's session_id,
+State, in the tenant's state dir (saved with the rest of it): grokbuild.json = {"bell", "wake"}, and router.json's session_id,
 "grokbuild:<chat id>" (a cloud chat's starts with bc-).
 """
 import base64, json, os, re, secrets, threading, time, urllib.parse
@@ -42,38 +43,55 @@ def command(url, limit=None):
             ("; echo AGAIN" if limit else "") + "'")
 
 
+def lasting_command(url):
+    """The same for a chat on the person's computer, which approves it once: it prints WAKE and a number for each batch, and
+    ends only on STOP. It tells the bell the last number it printed, so each batch is printed once."""
+    return ("bash -c 's=0; n=0; while :; do r=$(curl -sS -m " + str(HOLD + 20) + " -w \" %{http_code}\" \"" + url + "?after=$s\" 2>/dev/null); "
+            "case \"$r\" in wake*) s=${r#wake }; s=${s%%[!0-9]*}; echo \"WAKE $s\"; n=0;; stop*) echo STOP; exit;; wait*) n=0;; "
+            "*\" 404\") n=$((n+1)); [ $n -ge 8 ] && { echo STOP; exit; }; sleep 15;; *) sleep 5;; esac; done'")
+
+
 # A chat on the person's computer (its id has no bc-) stops when the computer does: its person says yes to that first.
 ON_COMPUTER = ("ON_COMPUTER: nothing was changed. If you have cursor-cloud tools, call listen again with this chat's own id (bc-…), as "
                "run-info gives it. If you have none, this chat runs on the person's computer. Unless they already chose that, ask them: "
-               "\"This chat runs on your computer, so your bot will answer only while the computer is on and awake. Should I set it up here anyway? "
-               "To have it answer all the time, start a new chat with Cloud selected (Premium plan or above), and paste the setup link there.\" On yes, "
+               "\"This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Grok Build open. Should I set it up here anyway? "
+               "To have it answer all the time, start a new chat with Cloud selected (Premium plan or above), and paste the setup link there.\" On any kind of yes (yes, go, sure), "
                "call listen again with \"on_computer\": true and \"chat_id\": what `echo $CURSOR_CONVERSATION_ID` prints in your Shell tool.")
 
 # What keeps the chat listening, for each place it runs in (cloud_listen.md)
 CLOUD = {"KEEP": "First, the timer that restarts you if your turn ever ends: call subscribe_timer (cursor-subscriptions) with \"name\": "
                  "\"Switchboard {bot}\", \"delaySeconds\": " + str(CHECK_S) + " and \"prompt\": \"Switchboard check: call the Switchboard connector's "
                  "listen tool for {bot} and do as it says. If it says LIVE_ELSEWHERE, unsubscribe this timer and stop.\" Skip it if "
-                 "list_subscriptions already shows that timer.", "SHELL": "", "STOPPED": "Unsubscribe the timer, tell"}
-COMPUTER = {"KEEP": "You run on the person's computer, so you answer while it's on and awake. If you're told that the command below "
-                    "finished after your turn ended, go on with step 3.",
-            "SHELL": ", and with required_permissions [\"full_network\"]", "STOPPED": "Tell"}
+                 "list_subscriptions already shows that timer.", "BACK": "1", "LOOP": """\
+1. Start this command with your Shell tool, in the background (block_until_ms 0), exactly as written: `{command}`
+2. Wait for it with AwaitShell, block_until_ms {await_ms}. Still running when that ends: wait again. Don't check on it in between.
+3. It printed WAKE: call Switchboard messages, answer everything it returns (below), then go back to 1 at once. It printed STOP: this chat no longer runs {bot}. Unsubscribe the timer, tell me so in one line, and end your turn. Anything else: go back to 1."""}
+COMPUTER = {"KEEP": "You run on the person's computer, so you answer while it's on and awake, with Grok Build open.", "BACK": "2", "LOOP": """\
+1. Once: start this command with your Shell tool, in the background (block_until_ms 0) and with required_permissions ["full_network"], exactly as written: `{command}` It keeps running for as long as you run the bot, and the person approves it by hand, so never start it again while it runs.
+2. Wait for it with AwaitShell: its shell id, block_until_ms {await_ms} and "pattern": "^(WAKE {wake}|STOP)$". The number goes up each time: the first line of what messages returns, NEXT WAKE <number>, is the one to wait for from then on. Still running without that line when the wait ends: wait again. Don't check on it in between.
+3. It printed that WAKE: call Switchboard messages, answer everything it returns (below), then go back to 2 at once, with the new number. It printed STOP: this chat no longer runs {bot}. Tell me so in one line, and end your turn. The command ended without STOP: call Switchboard listen again."""}
 
 
 def install_link(public):
-    """Adds the connector to the Grok Build app on this computer, for its chats there (cloud chats don't see it)."""
+    """Adds the connector to the Grok Build app on this computer, for its chats there. Those don't see the account's connectors,
+    and the app drops an install, without a word, when the account has one of that name: so it has a name of its own."""
     config = base64.b64encode(json.dumps({"url": f"{public}/grok-build"}).encode()).decode()
-    return "cursor://anysphere.cursor-deeplink/mcp/install?" + urllib.parse.urlencode({"name": "Switchboard", "config": config})
+    return "cursor://anysphere.cursor-deeplink/mcp/install?" + urllib.parse.urlencode({"name": "Switchboard Local", "config": config}, quote_via=urllib.parse.quote)
 
 
 class GrokBuild:
     """One tenant's Grok Build side. Antigravity's (server/agents/antigravity/) is this too, with its own values here."""
     AGENT, SESSION, FILE = "Grok Build", bots.GROKBUILD_SESSION, BUILD_FILE
     BELL, PROMPTS = "/grok-build/bell/", "grokbuild"   # its bell's address, and its prompts' folder
+    LASTING = True                                     # on the computer, one command prints every wake (lasting_command)
+    APPROVE = " If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you."
     RENEW_S = None                                     # after this long without a message, its chat is woken anyway (Antigravity)
 
     def __init__(self, tenant):
         self.t = tenant
-        self.bell = tenant.R.state.read_json(self.FILE, {}).get("bell")   # read on every bell request: kept here
+        saved = tenant.R.state.read_json(self.FILE, {})
+        self.bell = saved.get("bell")   # read on every bell request: kept here
+        self.wake = int(saved.get("wake") or 1)   # the number of the next batch
         self.gen = 0   # the newest bell request: an older one that is still open ends
         self.asked = time.time()   # when its chat last asked for messages
         self.told = None   # the chat that was asked to tell its person it's about to listen (t_listen)
@@ -94,7 +112,11 @@ class GrokBuild:
 
     def waiting(self, cloud, bell):
         """What its listen prompt says about waiting, in the cloud or on the person's computer."""
-        return {"COMMAND": command(bell), "AWAIT_MS": str(AWAIT_MS), **{k: v.replace("{bot}", self.t.handle()) for k, v in (CLOUD if cloud else COMPUTER).items()}}
+        fill = {"{command}": (command if cloud else lasting_command)(bell), "{await_ms}": str(AWAIT_MS), "{wake}": str(self.wake), "{bot}": self.t.handle()}
+        def filled(v):
+            for a, b in fill.items(): v = v.replace(a, b)
+            return v
+        return {k: filled(v) for k, v in (CLOUD if cloud else COMPUTER).items()}
 
     def in_cloud(self, chat):
         """Whether this chat runs in the agent's cloud, and not on the person's computer."""
@@ -118,8 +140,9 @@ class GrokBuild:
         if not same and self.told != sid:   # once it listens it writes nothing there, so its person is told before that
             self.told = sid
             return (f"TELL_FIRST: not listening yet. Write the person this message now, outside any tool call: \"{t.handle()} is "
-                    "ready, and this chat answers it from now on" + ("" if cloud else ", while your computer is on and awake") +
-                    ". What you write here waits while it listens, so use a new chat for anything else.\" Then, in this same turn, call listen again with the same arguments: until you do, "
+                    "ready, and this chat answers it from now on" + ("" if cloud else f", while your computer is on and awake, with {self.AGENT} open") +
+                    ". What you write here waits while it listens, so use a new chat for anything else." +
+                    ("" if cloud else self.APPROVE) + "\" Then, in this same turn, call listen again with the same arguments: until you do, "
                     "nobody answers the bot.")
         t.grok.stand_down()
         t.grok.answers_for(self.AGENT)
@@ -138,7 +161,12 @@ class GrokBuild:
         """What woke the chat: the ANSWER block, or NO ACTIONS."""
         if not self._session(): return "STOP: this chat no longer runs " + self.t.handle() + "."
         self.asked = time.time()
-        return self.t._next_events(ping, 2)
+        out = self.t._next_events(ping, 2)
+        if not bots.on_computer(self._session()): return out
+        with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r.pop("computer_told", None)   # the next ones that wait are told again
+        if not self.LASTING: return out
+        with self.t.R.state.editing(self.FILE) as b: b["wake"] = self.wake = self.wake + 1
+        return f"NEXT WAKE {self.wake}\n{out}"
 
     def call(self, name, args, ping):
         if name == "prompt": return self.t_prompt(**args)
@@ -146,16 +174,21 @@ class GrokBuild:
         return self.t_messages(ping, **args)
 
     # ------------------------------------------------------------ the bell
-    def ring(self):
+    def ring(self, after=None):
         """"wake" once messages wait for this bot's chat (at once if some do), "wait" after HOLD seconds without any,
-        or "stop": a newer request is open, or the bot is no longer this chat's."""
+        or "stop": a newer request is open, or the bot is no longer this chat's.
+        after (lasting_command): the last number it printed. It gets "wake <number>", once for each batch. A batch it was
+        told of and the chat doesn't take is no sign of life, though the command still asks: the owner hears of it."""
         t = self.t
         with self.lock: self.gen += 1; me = self.gen
         end = time.time() + HOLD
         while True:
             if self.gen != me or not self._session(): return "stop"
-            t.last_poll = time.time(); seen = t.rs.ARRIVALS
-            if t.batch_waits() or self.RENEW_S and time.time() - self.asked > self.RENEW_S: return "wake"
+            seen, wake = t.rs.ARRIVALS, self.wake
+            waits, told = t.batch_waits(), after == str(wake)
+            if not (waits and told): t.last_poll = time.time()
+            if waits and not told: return "wake" if after is None else f"wake {wake}"
+            if self.RENEW_S and time.time() - self.asked > self.RENEW_S: return "wake"
             left = end - time.time()
             if left <= 0: return "wait"
             t.rs.wait_new(seen, min(left, 1))
