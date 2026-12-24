@@ -4,6 +4,7 @@ First, check where you run. If you have no cursor-cloud tools, this chat runs on
 
 1. Pick the bot, called BOT below (its @username). Call Switchboard bots: it prints BOT {"bot", "state", "connected"} lines.
    - If I named one of them, that one.
+   - If I signed in to the connector during this setup, the "free" bot is the one I just made or picked there: that one, also when I asked for a new bot.
    - Otherwise, a bot with "connected": true and "state": "free" (nothing answers it yet): that one.
    - Otherwise (every connected bot is "live": something already answers it), a new one. Never take over a live bot unless I ask for it. Call Switchboard add_bot with "agent": "grok-build": it returns ADD {"link", "request"}. I can't see that result, so first write me a message with the link: "[Create your bot](<link>), then come back here." Only after that message, in this same turn, call add_bot with that request to wait, until it returns ADDED @<bot> (SHOW_LINK: write me that message, then call it again; WAITING: call it again right away, for as long as it takes, without ending your turn or asking me to say when I'm done; EXPIRED: tell me, and start this step over).
    From here on, pass "bot": BOT in every Switchboard call.
