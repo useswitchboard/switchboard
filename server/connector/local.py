@@ -26,7 +26,9 @@ CALL_TEXT = (f"Switchboard Chat runs as a hosted service, so this local copy onl
 
 def tools():
     """The tools Claude sees on the hosted connector: one offline bot's, as every bot lists the same ones."""
-    return app.analytics.with_model_arg(TelegramBot("0", "0:local", os.path.join(STATE, "bot"), lambda *a: None).tools("claude"))
+    t = TelegramBot("0", "0:local", os.path.join(STATE, "bot"), lambda *a: None)
+    t.extra_tools, t.extra_args = app.ACCOUNT_EXTRAS   # as server/app.py hands every bot it starts
+    return app.analytics.with_model_arg(t.tools("claude"))
 
 
 def handle(msg, listed):

@@ -18,9 +18,10 @@ Results are keywords and JSON, like next_events': code decides, and the guide sa
 """
 import json, time
 
+from server.agents import grokbot
 from server.connector import guides
+from server.connector.router import CHATGPT_SESSION, session_where   # CHATGPT_SESSION: for server/app.py
 
-CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dots), as the server stores it
 AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/account/oauth.py AGENTS); no default
 
 
@@ -28,13 +29,6 @@ def agent_of_grant(grant):
     """The agent a grant's sign-in was for: "Claude" unless its platform says otherwise."""
     return AGENT_OF_PLATFORM.get((grant or {}).get("platform"))
 
-
-def session_where(session_id, duet=False):
-    """Where a session that runs a bot is, as the person sees it: "Claude Duet", a ChatGPT chat, or its claude.ai/code link."""
-    if duet: return "Claude Duet"
-    sid = str(session_id or "")
-    if sid.startswith(CHATGPT_SESSION): return f"a ChatGPT chat ({sid[len(CHATGPT_SESSION):]})"
-    return f"https://claude.ai/code/{sid}"
 
 WAIT = 50   # an add_bot wait: under Claude Code's 60 s cut for a session without MCP_TOOL_TIMEOUT
 PING = 15
@@ -76,6 +70,11 @@ def add_bot_tool():
 
 
 ACCOUNT_TOOLS = ("bots", "add_bot")
+
+
+def extra_tools(platform, agent=None, app=None):
+    """What a bot lists after its own tools (Bot.extra_tools, set by server/app.py): bots and add_bot, for this platform."""
+    return list(grokbot.ACCOUNT_TOOLS) if platform == "grokbot" else [bots_tool(agent, app), add_bot_tool()]
 
 
 def _name(t, bid):

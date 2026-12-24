@@ -61,6 +61,9 @@ PUBLIC = os.environ.get("CLOUD_PUBLIC_URL", "").strip().rstrip("/")
 NAME, VERSION = "switchboard", "0.2.0"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 BOTS = {}          # bot_id -> Bot
+# What every bot here is handed, as its extra_tools and extra_args (server/bot.py): the account's bots and add_bot, and the
+# `bot` argument, which says which of the account's bots a call is for.
+ACCOUNT_EXTRAS = (bots.extra_tools, {"bot": bots.BOT_ARG})
 # Deploy handover (see take_over): a key both servers derive from the same environment, and whether this server has
 # handed its state to a newer one (then it answers 503, so Telegram and clients retry against the new server).
 _HKEY = os.environ.get("MANAGER_BOT_TOKEN", "").strip()
@@ -229,6 +232,7 @@ def start_telegram_bot(bot_id, token=None):
         t.on_ready = on_ready
         t.keep_state = lambda b=bot_id: persist.save_now(f"bot:{b}")
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
+        t.extra_tools, t.extra_args = ACCOUNT_EXTRAS
         t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
         with _bots_lock: BOTS[bot_id] = t
     try: _bring_up(t)
@@ -320,6 +324,7 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
         t = WhatsAppBot(tid, keys, d, log, since=since)
         t.on_ready = on_ready
         t.keep_state = lambda: persist.save_now(f"bot:{tid}")
+        t.extra_tools, t.extra_args = ACCOUNT_EXTRAS
         t.on_code = _wa_code
         t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
         t.on_unlink = _wa_unlink
