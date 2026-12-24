@@ -72,7 +72,7 @@ class TestEachAgent(Quiet):
                     w.say(BOT, 67, f"@bot{BOT} hello all", name="Bob", **TEAM); self.assertIn("hello all", w.call(me, "next_events", wait_s=15))
                 w.say(BOT, 99, "let me in", name="Eve"); w.say(BOT, me["user"], "/help"); until(lambda: any("Commands" in t for t in told(w, me)), "the help")
                 self.assertEqual(w.told(BOT, 99), [])
-                self.assertEqual((w.posts, w.rows, w.wa.log), ([], {}, []))   # nobody else was called: the test took what the agent was sent
+                self.assertEqual((w.posts, w.wa.log), ([], []))   # nobody else was called: the test took what the agent was sent
 
 
 class TestTheKey(Quiet):

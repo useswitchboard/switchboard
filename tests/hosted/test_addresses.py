@@ -4,7 +4,7 @@ tests/data/outside/."""
 import sys, unittest
 from unittest import mock
 
-import setups, signin
+import hosted_setups, signin
 from inside import http
 
 BROWSER = {"Accept": "text/html"}
@@ -24,7 +24,7 @@ STAY = {"GET /healthz": 200, "HEAD /icon.png": 200, "HEAD /favicon.ico": 200, "H
         "DELETE /mcp": 200, "DELETE /mcp/x": 404, "DELETE /nowhere": 404, "POST /_handover": 404}
 
 
-class Addresses(setups.OneBot):
+class Addresses(hosted_setups.OneBot):
     def codes(self, requests, headers=None):
         """{"GET /x": the status of its answer}."""
         return {r: http(self.base + r.split()[1], b"{}" if r.startswith("POST") else None, headers, method=r.split()[0])[0] for r in requests}

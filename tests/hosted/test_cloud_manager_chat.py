@@ -1,19 +1,19 @@
 """Switchboard Cloud, offline: a person's chat with the manager bot, as they see it: each message as last edited, its buttons,
 and what pops up when they tap. What expired, or isn't theirs, is refused and says so. And the log has each step they took,
-which is how support sees where someone got stuck. Its set-up is setups.OneBot, plus the log."""
+which is how support sees where someone got stuck. Its set-up is hosted_setups.OneBot, plus the log."""
 import json, os, sys, unittest
 from unittest import mock
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
-import setups, signin   # noqa: E402
+import hosted_setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402
 
 SECOND, THIRD = "3002", "3003"
 OTHER, STRANGER = 71, 70   # another account of the owner's, and someone else
 
 
-class ManagerChat(setups.OneBot):
+class ManagerChat(hosted_setups.OneBot):
     def setUp(self):
         super().setUp()
         self.logs = []; signin.log_to(self.app, lambda *a: self.logs.append(" ".join(str(x) for x in a)))

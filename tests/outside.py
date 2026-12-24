@@ -1,15 +1,14 @@
-"""The server as its users meet it: server/app.py runs as its own process, and a test talks to it over HTTP only. So does the
-self-hosted one, python3 -m server, with one owner and one bot (w.start_own).
+"""The server as its users meet it: python3 -m server, with one owner and one bot, runs as its own process, and a test talks to
+it over HTTP only. (hosted/hosted_outside.py runs the hosted server the same way.)
 
     with World() as w:
-        s = w.start()                                   # this checkout's server; w.start(root=...) runs another one's
-        me = w.sign_in("claude", user=60, bot=4001)     # a whole sign-in, as the app and the person do it
+        me = w.start_own("claude")                      # this agent's server; me["access"] is the key
+        w.claim(me)                                     # its owner opens the claim link
         w.call(me, "router_setup", session_id="cse_1")
 
 Nothing here imports the server or knows its modules, so the same test runs any version of it. What the server reaches
-is fake and local: Telegram and WhatsApp (their API addresses), and every https://<name>.test address: the database
-(db.test), its own public address (cloud.test, which reaches whichever server is up, as on a deploy), a Grok Bot
-routine and ChatGPT's callback.
+is fake and local: Telegram and WhatsApp (their API addresses), and every https://<name>.test address: its own public
+address (cloud.test, which reaches whichever server is up, as on a deploy), a Grok Bot routine and ChatGPT's callback.
 
 It also keeps the record of what the outside gets (tests/data/outside), which the test_outside*.py files compare with
 the server. After a change that's meant, this rewrites it, and the pull request shows what changed:
@@ -23,12 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from fake_telegram import reply_text
 from fake_whatsapp import FakeWhatsApp
-from inside import MGR, FakeTG, http
-from signin import PUBLIC
-import setups, signin
+from inside import PUBLIC, FakeTG, http
+import setups
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SECRET = "made-up-key-secret-for-tests-only"   # CLOUD_KEY_SECRET: seals the made-up saved state
 CODEX, DOTS = "openai-mcp/1.0.0 (Codex)", "openai-mcp/1.0.0"   # the MCP client of a ChatGPT Work chat, and Dots'
 EVENT = {"name": "bot.inbox", "arguments": {"bot": "@bot4003"}, "delivery": {"mode": "webhook", "url": "https://chatgpt.test/callback",
          "secret": "whsec_" + "made/up/" * 4}}
@@ -64,7 +61,7 @@ if sys.argv[4:] == ["own"]:   # python3 -m server, which has one port unless $PO
     def anywhere(self): self.server_address = (self.server_address[0], 0); bind(self)
     socketserver.TCPServer.server_bind, sys.argv, sys.path[0] = anywhere, ["server"], root
     runpy.run_module("server", run_name="__main__", alter_sys=True)
-else:
+else:   # the hosted server
     app = os.path.join(root, "server", "app.py")
     sys.argv, sys.path[0] = [app, "0"], os.path.dirname(app)
     runpy.run_path(app, run_name="__main__")
@@ -92,19 +89,14 @@ class _NetH(BaseHTTPRequestHandler):
 
     def do_POST(self):
         w, host = self.server.world, self.headers.get("X-Test-Host")
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)); code, out = 200, b"{}"
-        if host == "db.test": out = json.dumps(w.sql(**json.loads(body))).encode()
-        elif host == "cloud.test":
-            if w.up: code, _, out = http(w.up.base + self.path, body, {k: v for k, v in self.headers.items() if k.startswith(("X-S", "Content-T"))})
-            else: code = 502
-        else:
-            if json.loads(body).get("type") == "verification": out = body   # ChatGPT's callback echoes the challenge
-            else: w.posts.append((host, self.headers, body))
+        code, out = w.reached(host, self.path, self.headers, self.rfile.read(int(self.headers.get("Content-Length") or 0)))
         self.send_response(code); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
 
 
 class Server:
-    """One running server process. own: the folder of a self-hosted one, else it's the hosted server."""
+    """One running server process: python3 -m server. own: its folder."""
+    RUN = ["own"]   # CHILD's
+
     def __init__(self, world, root, at, env, own=None):
         self.world, self.dir, self.log, self.own = world, tempfile.mkdtemp(prefix="sb-outside-"), [], own
         clean = {k: v for k, v in os.environ.items() if not k.startswith(
@@ -112,11 +104,8 @@ class Server:
         clean.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{world.tg.server_address[1]}",
                      CLOUD_EVENTS_ALLOW_PRIVATE="1", CLOUD_WEBHOOK_HOSTS="grok.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
                      RELAY_TIME_SCALE="0.05", PYTHONDONTWRITEBYTECODE="1", **env)
-        clean["WHATSAPP_API_BASE"] = world.wa.base
-        clean.update({"SWITCHBOARD_HOME": own} if own else dict(
-            MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=self.dir, CLOUD_PUBLIC_URL=PUBLIC,
-            DATABASE_URL="postgresql://db.test/made-up", CLOUD_KEY_SECRET=SECRET))
-        self.p = subprocess.Popen([sys.executable, "-u", "-c", CHILD, root, f"http://127.0.0.1:{world.net.server_address[1]}", str(at or 0), *(["own"] if own else [])],
+        clean.update(self.settings())
+        self.p = subprocess.Popen([sys.executable, "-u", "-c", CHILD, root, f"http://127.0.0.1:{world.net.server_address[1]}", str(at or 0), *self.RUN],
                                   env=clean, cwd=self.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.ahead, port = (at - time.time() if at else 0), queue.Queue()
         self.reader = threading.Thread(target=self._read, args=(port,), daemon=True); self.reader.start()
@@ -124,6 +113,8 @@ class Server:
         except queue.Empty: self.p.kill(); got = None
         if not got: raise AssertionError("the server didn't start:\n" + "".join(self.log[-30:]))
         self.base = f"http://127.0.0.1:{got}"
+
+    def settings(self): return {"SWITCHBOARD_HOME": self.own, "WHATSAPP_API_BASE": self.world.wa.base}
 
     def _read(self, port):
         for line in self.p.stdout:
@@ -157,7 +148,7 @@ class World:
     """Everything around the server, and the people and apps that use it."""
     def __init__(self):
         self.tg, self.wa = FakeTG(), FakeWhatsApp(hold=0.3, rate_limits=False)
-        self.rows, self.posts, self.up, self.servers, self.n = {}, [], None, [], 0   # posts: what Grok Bot, ChatGPT and PostHog were sent
+        self.posts, self.up, self.servers, self.n = [], None, [], 0   # posts: what other https://<name>.test addresses (Grok Bot, ChatGPT) were sent
         self.home = tempfile.mkdtemp(prefix="sb-own-")   # the self-hosted server's folder (start_own)
         self.net = _Net(("127.0.0.1", 0), _NetH); self.net.world = self
         threading.Thread(target=self.net.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -174,13 +165,15 @@ class World:
             for x in (self.net, self.tg, self.wa): x.shutdown(); x.server_close()
             shutil.rmtree(self.home, ignore_errors=True)
 
-    def start(self, root=ROOT, at=None, **env):
-        """Start a server on the saved rows. One that is up already is replaced, as on a deploy: the new one asks it to
-        save and stop taking requests, and only then is it ended."""
-        old, s = self.up, Server(self, root, at, env)
-        self.servers.append(s); self.up = s
-        if old: self.servers.remove(old); old.stop()
-        return s
+    def reached(self, host, path, headers, body):
+        """The server calls https://<host>.test: what answers there, (status, body)."""
+        if host == "cloud.test":
+            if not self.up: return 502, b"{}"
+            code, _, out = http(self.up.base + path, body, {k: v for k, v in headers.items() if k.startswith(("X-S", "Content-T"))}); return code, out
+        try: asked = json.loads(body).get("type") == "verification"
+        except ValueError: asked = False
+        if asked: return 200, body   # ChatGPT's callback echoes the challenge
+        self.posts.append((host, headers, body)); return 200, b"{}"
 
     def start_own(self, name, user=60, **config):
         """Start the self-hosted server for this agent, on the folder as setup leaves it, with what the last one kept there. One
@@ -198,16 +191,6 @@ class World:
     def claim(self, me):
         """The owner of a self-hosted bot opens its claim link."""
         self.say(me["bot"], me["user"], "/start claim_" + me["claim"]); until(lambda: self.told(me["bot"], me["user"]), "the bot to answer its owner")
-
-    def sql(self, query, params):
-        """The snapshots table."""
-        verb = query.split()[0]
-        if verb == "INSERT": self.rows[params[0]] = params[1]
-        elif verb == "DELETE": self.rows.pop(params[0], None)
-        elif query.startswith("SELECT id"): return {"rows": [{"id": k} for k in self.rows if k.startswith(params[0].rstrip("%"))]}
-        elif query.startswith("SELECT data"): return {"rows": [{"data": self.rows[k]} for k in params if k in self.rows]}
-        elif verb != "CREATE": raise AssertionError(f"unexpected query {query}")
-        return {}
 
     # ------------------------------------------------------------ Telegram
     def update(self, bot, **u):
@@ -228,26 +211,6 @@ class World:
         """The texts a bot sent to a chat."""
         return [reply_text(p) or p.get("text", "") for b, m, p in list(self.tg.calls)
                 if b == str(bot) and m.startswith("send") and m != "sendChatAction" and p.get("chat_id") == str(chat) and m != "sendMessageDraft"]
-
-    # ------------------------------------------------------------ an app signs in (signin.py has the steps)
-    def sign_in(self, platform, user, bot):
-        """A sign-in on Telegram: the person opens the manager bot from the page and creates the bot there."""
-        lg = signin.open_page(self.up.base, platform, signin.register(self.up.base, platform, platform))
-        self.say(1000, user, f"/start login_{lg['nonce']}")
-        self.update(1000, managed_bot={"user": {"id": user, "first_name": "Ann"}, "bot": {"id": bot, "username": f"bot{bot}"}})
-        me = dict(signin.finish(self.up.base, lg), user=user, bot=str(bot))
-        until(lambda: f'"@bot{bot}"' in self.bots(me), f"bot {bot} to start")   # Telegram has said its name
-        return me
-
-    def sign_in_whatsapp(self, platform, key):
-        """A sign-in on WhatsApp: the person pastes their agent's key and says hi, then sends the page's code and "yes"."""
-        page = json.loads(http(self.up.base + "/whatsapp/key", {"key": key})[2])["page"]
-        self.write(key, "hi")
-        until(lambda: json.loads(http(self.up.base + f"/whatsapp/poll?page={page}")[2])["status"] == "connected", "the WhatsApp agent")
-        lg = signin.open_page(self.up.base, platform, signin.register(self.up.base, platform, platform))
-        self.write(key, lg["code"]); until(lambda: any("This code connects" in t for t in self.wrote(key)), "the question about the code")
-        self.write(key, "yes")
-        return dict(signin.finish(self.up.base, lg), key=key, bot="wa" + self.wa.keys[key].id)
 
     # ------------------------------------------------------------ WhatsApp
     def write(self, key, text): self.wa.say(key, text, ts=self.up.now() + 1)   # whole seconds: never before the key was pasted
@@ -353,14 +316,14 @@ def lines(text):
     return text.split("\n") if "\n" in text else text
 
 
-def check_record(test, got):
-    """got ({file: text}) is what tests/data/outside holds."""
+def check_record(test, got, record=RECORD):
+    """got ({file: text}) is what tests/data/outside holds, or another folder."""
     for name, text in got.items():
-        path = os.path.join(RECORD, name)
+        path = os.path.join(record, name)
         want = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
         with test.subTest(name):
             diff = "\n".join(ln[:300] for ln in list(difflib.unified_diff(want.split("\n"), text.split("\n"), "recorded", "now", lineterm="", n=2))[:60])
-            if diff: test.fail(f"what the outside gets changed (tests/data/outside/{name}). If that's meant: python3 tests/outside.py --update\n{diff}")
+            if diff: test.fail(f"what the outside gets changed ({os.path.relpath(path, ROOT)}). If that's meant: python3 tests/outside.py --update\n{diff}")
 
 
 def addresses():
@@ -423,12 +386,13 @@ def probe(base, paths):
 
 def main():
     if sys.argv[1:] != ["--update"]: sys.exit("usage: python3 tests/outside.py --update")
-    os.makedirs(RECORD, exist_ok=True)
     sys.path.append(os.path.join(ROOT, "tests", "hosted"))
     for f in sorted(glob.glob(os.path.join(ROOT, "tests", "**", "test_outside*.py"), recursive=True), key=os.path.basename):
-        for name, text in importlib.import_module(os.path.basename(f)[:-3]).record().items():
-            with open(os.path.join(RECORD, name), "w", encoding="utf-8") as out: out.write(text)
-            print("wrote", os.path.join("tests", "data", "outside", name))
+        test = importlib.import_module(os.path.basename(f)[:-3])
+        for name, text in test.record().items():
+            path = os.path.join(getattr(test, "RECORD", RECORD), name)
+            with open(path, "w", encoding="utf-8") as out: out.write(text)
+            print("wrote", os.path.relpath(path, ROOT))
 
 
 if __name__ == "__main__": main()

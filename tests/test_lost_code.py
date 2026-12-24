@@ -38,8 +38,8 @@ class TestLostCode(unittest.TestCase):
         lost_code.write(self.root, {"server/app.py": SERVER.encode(), "tests/test_app.py": (TEST % self.left).encode(), lost_code.RECORD: json.dumps({
             "server/app.py": {"forget: told.clear()": "harmless: made up"}, "server/old.py": {"save: told.append(k) #2": "harmless: made up"}}).encode()})
 
-    def check(self, *wanted):
-        lost, gone, moved = lost_code.check(self.root, wanted, 2, os.path.join(self.root, "kept"), lambda x: None)
+    def check(self, *wanted, **how):
+        lost, gone, moved = lost_code.check(self.root, wanted, 2, os.path.join(self.root, "kept"), lambda x: None, **how)
         return [(s.line, s.text, n) for s, n in lost], gone, moved
 
     def test_what_no_test_notices(self):
@@ -63,6 +63,7 @@ class Test(unittest.TestCase):
     def test_forget(self): app.kept["a"] = 1; app.forget("a"); self.assertEqual(app.kept, {})
 """})
         self.assertEqual(self.check(("server/app.py", 12, 12))[0], [])
+        self.assertEqual(self.check(("server/app.py", 12, 12), public=True)[0], [(12, "forget: del kept[k]", 0)])   # but not without that folder
 
     @staticmethod
     def ended(pid):

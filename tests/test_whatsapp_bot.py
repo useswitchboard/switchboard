@@ -1,0 +1,26 @@
+"""A WhatsApp bot on the web server (server/app.py) and what the start hands in. test_selfhosted_whatsapp.py has a whole server on
+WhatsApp, test_whatsapp.py what the bot does with messages, hosted/test_cloud_whatsapp.py how people connect one on the hosted server."""
+import unittest
+
+import setups
+from fake_whatsapp import FakeWhatsApp
+
+
+class TestWhatsAppBot(setups.WebServer, unittest.TestCase):
+    def setUp(self):
+        self.wa = FakeWhatsApp(hold=0.3); self.addCleanup(self.wa.shutdown)
+        self.ENV = {"WHATSAPP_API_BASE": self.wa.base, "CLOUD_KEY_SECRET": "a-test-secret-of-32-characters!!"}
+        super().setUp(); self.key = self.wa.agent(777, name="Ann")
+
+    def test_it_gets_what_every_bot_of_this_server_gets(self):
+        """What the start hands in, and who made it: the start says that too, and names its agent."""
+        t = self.app.start_whatsapp_bot("wa777", keys=[self.key]); self.assertIs(self.app.start_whatsapp_bot("wa777"), t)
+        self.assertEqual((t.agent, t.creator_fn()), ("Claude", setups.OWNER)); self.assertTrue({"bots", "add_bot"} <= {x["name"] for x in t.tools("claude", "claude")})
+
+    def test_a_muse_is_only_for_telegram(self):
+        """WhatsApp has a Muse of its own built in, so its messages don't offer one."""
+        for app, offered in (("telegram", True), ("whatsapp", False)): self.assertEqual("a new Muse chat" in self.app.bot_mod.connect_steps("https://cloud.test", app), offered, app)
+
+
+if __name__ == "__main__":
+    unittest.main()

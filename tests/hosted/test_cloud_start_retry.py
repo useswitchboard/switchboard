@@ -1,9 +1,11 @@
-"""A bot whose start meets a network failure (a deploy's boot, a blip on the way to Telegram) is started again until it's
-up. Each start gives it a new webhook address, so one left half started would get no messages until the next deploy."""
+"""A network failure while the server boots, when it asks the manager bot for each bot's token: that bot is started again until
+it's up (test_start_retry.py has what happens after that), and one that's gone from Telegram, or forgotten here, isn't."""
 import os, tempfile, threading, time, unittest, urllib.error
 
 import signin
-from inside import MGR, Clock, FakeTG, load_app
+from inside import FakeTG
+from hosted_setups import load_app
+from signin import MGR
 
 DOWN = urllib.error.URLError(OSError(101, "Network is unreachable"))
 
@@ -52,24 +54,6 @@ class TestStartRetry(unittest.TestCase):
 
     def hooks(self, bid): return self.tg.by(bid, "setWebhook")
 
-    def test_a_blip_before_the_webhook(self):
-        app = self.app; self.fail_calls("setWebhook", 3)
-        loops = []; real = app.TelegramBot._joins_loop
-        app.TelegramBot._joins_loop = lambda t: (loops.append(t.id), real(t))
-        t = app.start_bot("5001")
-        self.assertIs(app.BOTS["5001"], t); self.assertEqual(self.hooks("5001"), [])
-        until(lambda: t.setup_done)
-        self.assertTrue(self.hooks("5001")[-1]["url"].endswith(t.webhook_path))   # the address this server answers at
-        until(lambda: any("done after 3 more tries" in l for l in self.lines))
-        time.sleep(0.2); self.assertEqual((len(self.hooks("5001")), loops), (1, ["5001"]))   # up once, its loops once
-        self.assertFalse([l for l in self.lines if "Traceback" in l], self.lines)
-
-    def test_it_waits_before_each_try(self):
-        clock = Clock(self.app, by_hand=7); self.app.START_RETRY_S = (7,); left = self.fail_calls("setWebhook", 2)
-        self.app.start_bot("5001"); time.sleep(0.1); self.assertEqual(left, [1])
-        clock.turn(); until(lambda: left == [0]); time.sleep(0.1); self.assertEqual(self.hooks("5001"), [])
-        clock.turn(); until(lambda: self.hooks("5001"))
-
     def test_no_token_at_boot_is_that_bots_trouble_only(self):
         app, left = self.app, [2]
         def token(bid, ask):
@@ -89,15 +73,6 @@ class TestStartRetry(unittest.TestCase):
             return ask(bid)
         signin.on_bot_token(app, token); self.tg.deleted = {"5001"}; app._register("5001")
         app.boot(); until(lambda: "5001" not in app._registry()); self.assertNotIn("5001", app.BOTS)
-
-    def test_the_first_getme_failing_keeps_group_mentions(self):
-        self.fail_calls("getMe", 1)
-        t = self.app.start_bot("5001"); self.assertEqual(t.R.handler.BOT, "bot5001")
-
-    def test_a_refusal_is_not_retried(self):
-        self.fail_calls("setWebhook", 99, urllib.error.HTTPError("u", 401, "Unauthorized", {}, None))
-        self.app.start_bot("5001"); time.sleep(0.3)
-        self.assertEqual(len([l for l in self.lines if "start failed" in l]), 1, self.lines); self.assertEqual(self.hooks("5001"), [])
 
     def test_no_retry_after_the_handover_or_once_forgotten(self):
         app = self.app; left = self.fail_calls("setWebhook", 10**6)

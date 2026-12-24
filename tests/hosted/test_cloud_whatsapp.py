@@ -4,12 +4,14 @@ second agent, and a restart that opens the sealed keys again."""
 import base64, json, os, tempfile, threading, time, unittest, urllib.error, urllib.request
 from http.server import ThreadingHTTPServer
 
-import setups, signin
+import hosted_setups, signin
 from fake_whatsapp import FakeWhatsApp
-from inside import MGR, FakeDB, FakeTG, _mcp, _post, http, load_app, wait
+from hosted_setups import FakeDB, load_app
+from inside import FakeTG, _mcp, _post, http, wait
+from signin import MGR
 
 
-class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
+class TestCloudWhatsApp(hosted_setups.WhatsApp, unittest.TestCase):
     def test_onboarding_sign_in_rotation_and_a_second_agent(self):
         app, wa = self.app, self.wa
         page = urllib.request.urlopen(f"{self.base}/whatsapp").read().decode()
@@ -166,7 +168,7 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         from server.apps.whatsapp import bot as whatsapp_bot
         app, wa = self.app, self.wa
         key = wa.agent(777, name="Ann"); self.connect(key)
-        t = app.BOTS["wa777"]
+        t, owner = app.BOTS["wa777"], app.BOTS["wa777"].owner(); self.assertTrue(owner)
 
         # nothing rejected: nothing goes, however late it is
         app.forget_gone(time.time() + 10 * whatsapp_bot.FORGET_AFTER_S)
@@ -183,6 +185,7 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         self.assertEqual(app._wa_agents(), {})
         self.assertNotIn("wa777", app._registry())
         self.assertIsNone(signin.agent_of(app, "wa777"))
+        self.assertNotEqual(app.analytics.wa_owner("wa777"), owner)   # nor who wrote to it, for the reports
 
     def test_one_of_an_older_bots_two_agents_is_deleted(self):
         """Older bots hold several agents: the deleted one goes, from the database too, or a deploy would bring it back."""
@@ -322,7 +325,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
 
         # the first server: connect the agent from the sign-in page, and set the router up
         app1, base = boot("cloud_app_wa_restart_1")
-        T = setups.WhatsApp(); T.base, T.wa, T.app = base, wa, app1
+        T = hosted_setups.WhatsApp(); T.base, T.wa, T.app = base, wa, app1
         lg = signin.open_page(base)
         key = wa.agent(555, name="Ann")
         signin.with_key(base, lg, key)
@@ -352,7 +355,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
     def test_chatgpt_renews_its_events_under_the_bots_old_name(self):
         """An agent goes by its id until a restart, then by the person's WhatsApp name, which they can change. ChatGPT renews
         its subscription with the name it first got: refused, the bot would go quiet when the subscription ends."""
-        wa, posts, T = self.wa, [], setups.WhatsApp()
+        wa, posts, T = self.wa, [], hosted_setups.WhatsApp()
 
         def boot(name):
             app, base = self.boot(name); T.base, T.wa, T.app = base, wa, app

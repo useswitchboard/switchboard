@@ -1,10 +1,12 @@
 """State snapshots in the database (server/hosted/persist.py): sealed with CLOUD_KEY_SECRET, older unsealed ones still read and
 then sealed, a snapshot that doesn't open never overwritten, a restored file never written outside its dir, a deleted bot's
 snapshot gone for good, and what changed saved by itself."""
-import base64, json, os, shutil, sys, tempfile, types, unittest, zlib
+import base64, json, os, re, shutil, sys, tempfile, types, unittest, zlib
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
-from inside import Clock, FakeDB, load_app, wait_for  # noqa: E402
+import inside  # noqa: E402
+from inside import Clock, wait_for  # noqa: E402
+from hosted_setups import FakeDB, load_app  # noqa: E402
 
 SECRET, OTHER = "a-test-secret-of-32-characters!!", "another-secret-of-32-characters!"
 NOTE = "my bank PIN is 4321"
@@ -113,6 +115,14 @@ class TestSnapshots(unittest.TestCase):
         clock = Clock(self.P, by_hand=30); self.P.signal = types.SimpleNamespace(signal=lambda *a: None, SIGTERM=15)
         self.P.start(); self.assertEqual(self.db.rows, {})
         clock.turn(); wait_for(lambda: "bot:1" in self.db.rows, "the save")
+
+    def test_the_service_snapshot_key_stays_cloud(self):
+        """Postgres holds the sign-ins and the bot list under the key "cloud" (each bot's under "bot:<id>"): renaming it
+        would boot without them. (test_codified.py: the web server's part.)"""
+        with open(os.path.join(inside.ROOT, "server", "hosted", "start.py"), encoding="utf-8") as f:
+            keys = re.findall(r'(?:persist|saving)\.(?:save|save_now|restore)\((?:[^,()]+,\s*)?(f?"[^"]*")', f.read())
+        self.assertIn('"cloud"', keys)
+        self.assertEqual([k for k in keys if k != '"cloud"' and not k.startswith('f"bot:')], [])
 
     def test_without_a_secret_snapshots_stay_unsealed(self):
         del os.environ["CLOUD_KEY_SECRET"]

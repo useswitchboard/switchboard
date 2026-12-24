@@ -2,7 +2,7 @@
 
     python tests/run.py                  # every test_*.py in tests/ and tests/hosted/, 8 at a time
     python tests/run.py -j 4             # 4 at a time
-    python tests/run.py test_cloud_chatgpt test_cloud_duet
+    python tests/run.py test_chatgpt test_duet
 
 Most of the time is end-to-end tests waiting on the server's real clocks (1 s ticks, settle and quiet periods),
 so files in parallel cut the suite from about 4 minutes to under 1. Each file still runs its own tests in order,

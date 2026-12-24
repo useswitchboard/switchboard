@@ -12,16 +12,14 @@ class TestOwnAddress(unittest.TestCase):
     def test_what_agents_and_people_read_names_this_server(self):
         read = {}
         with World() as w:
-            s = w.start()
-            for i, p in enumerate(("claude", "chatgpt", "grokbot")):
-                me = w.sign_in(p, 60 + i, 4001 + i)
+            for p in ("claude", "chatgpt", "grokbot", "muse"):
+                me = w.start_own(p)
+                if p == "muse": read["greeting, Muse"] = w.muse(me, "hooks")["prompts"]["handling"]; continue
                 read[p + " instructions"] = w.mcp(me["access"], "initialize", protocolVersion="2025-06-18")["result"]["instructions"]
                 read[p + " tools"] = json.dumps(w.mcp(me["access"], "tools/list")["result"]["tools"], ensure_ascii=False)
                 if p == "claude": read["router_setup"] = w.call(me, "router_setup", session_id="cse_1")
                 if p == "grokbot": read["greeting, Grok Bot"] = w.call(me, "prompt", name="routine")
-            muse = w.sign_in("muse", 63, 4004)
-            read["greeting, Muse"] = w.muse(muse, "hooks")["prompts"]["handling"]
-            for page in ("setup.md", "setup-muse.md", "muse/sb"): read[page] = http(f"{s.base}/{page}")[2].decode()
+            for page in ("setup.md", "setup-muse.md", "muse/sb"): read[page] = http(f"{w.up.base}/{page}")[2].decode()
 
         for what, text in read.items():
             with self.subTest(what): self.assertNotIn(OURS, text)

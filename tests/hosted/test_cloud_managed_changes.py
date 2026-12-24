@@ -5,13 +5,13 @@ import json, os, sys, threading, time, unittest
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
-import setups, signin   # noqa: E402
+import hosted_setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402
 
 NEW_OWNER = 60
 
 
-class TestManagedBotChanges(setups.OneBot, unittest.TestCase):
+class TestManagedBotChanges(hosted_setups.OneBot, unittest.TestCase):
     def test_new_bot_is_onboarded_once(self):
         self.managed_bot(OWNER)
         T._until(lambda: any("is created" in m for m in self.to_manager(OWNER)))

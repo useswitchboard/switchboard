@@ -1,13 +1,15 @@
 """Same from the outside, the sign-in: the addresses an app finds and uses to sign someone in, and what each answers, are
-what tests/data/outside/sign-in.json says. Apps that are signed in now keep using these addresses and their tokens, so
+what tests/hosted/data/outside/sign-in.json says. Apps that are signed in now keep using these addresses and their tokens, so
 a change there has to be meant: `python3 tests/outside.py --update` rewrites the record. This file is apart from
 test_outside.py because the sign-in is a part of its own."""
-import json, re, unittest, urllib.parse
+import json, os, re, unittest, urllib.parse
 
 import signin
 from signin import CALLBACKS
-from outside import World, addresses, answer, as_json, check_record, http, probe
+from hosted_outside import World
+from outside import addresses, answer, as_json, check_record, http, probe
 
+RECORD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "outside")
 FORM = {"Content-Type": "application/x-www-form-urlencoded"}
 
 
@@ -107,4 +109,4 @@ def record():
 
 class TestOutsideSignIn(unittest.TestCase):
     def test_the_sign_in_is_as_recorded(self):
-        check_record(self, record())
+        check_record(self, record(), RECORD)

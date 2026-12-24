@@ -1,8 +1,7 @@
 """What the web server (server/app.py) asks `accounts` and `saving`, with answers of this file's own instead of the hosted ones:
 the web server needs nothing else to know who calls, which bot a call is for, and what to keep."""
-import json, threading, unittest
+import json, os, subprocess, sys, tempfile, unittest
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from unittest import mock
 
 import inside, setups
@@ -46,22 +45,11 @@ class Accounts:
     def fit_out(self, t): t.agent_fn, t.creator_fn, t.on_ready = lambda: "Claude", lambda: OWNER, lambda t, told: None
 
 
-class Saving:
-    """The files on disk are all there is: nothing to bring back, and nothing more to keep."""
-    def __init__(self): self.asked, self.usable = [], True
-    def restore(self, folder, name): self.asked.append(("restore", name)); return self.usable
-    def save_now(self, name): self.asked.append(("save_now", name))
-
-
-class TestTheWebServer(setups.OneBot, unittest.TestCase):
+class TestTheWebServer(setups.WebServer, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.accounts, self.saving = Accounts(self.app.bot_tools, self.app.BOTS), Saving()
-        for name in ("accounts", "saving"): p = mock.patch.object(self.app, name, getattr(self, name)); p.start(); self.addCleanup(p.stop)
+        self.accounts = Accounts(self.app.bot_tools, self.app.BOTS); self.app.hand_in(self.accounts, self.saving)
         self.app.start_telegram_bot(BOT, f"{BOT}:made-up")
-        web = ThreadingHTTPServer(("127.0.0.1", 0), self.app.WebHandler); self.addCleanup(web.shutdown)   # not H, the hosted server's
-        threading.Thread(target=web.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-        self.base = f"http://127.0.0.1:{web.server_address[1]}"
 
     def ask(self, path, body=None, headers=KEY):
         code, _, got = inside.http(self.base + path, body, headers=headers)
@@ -73,10 +61,11 @@ class TestTheWebServer(setups.OneBot, unittest.TestCase):
         return json.loads(got if got.startswith("{") else got.split("data: ")[1])["result"]["content"][0]["text"]
 
     def test_starting_and_stopping(self):
-        t = self.app.BOTS[BOT]
+        t = self.app.BOTS[BOT]; self.assertEqual(self.app.TELEGRAM, "webhook")   # for a start that says nothing
         self.assertEqual((t.username, t.agent, t.owner()), (f"bot{BOT}", "Claude", str(OWNER)))   # what fit_out gave it, from the start
         self.assertIs(self.app.start_telegram_bot(BOT, lambda: self.fail("it runs: nobody needs its token")), t)
-        self.app.stop_bot(BOT); self.assertEqual((t.stopped, self.app.BOTS), (True, {}))
+        self.assertEqual(t.R.identity.platform(), "claude"); self.assertEqual(len(self.tg.by(BOT, "setWebhook")), 1)
+        self.app.stop_bot(BOT); self.assertEqual((t.stopped, self.app.BOTS), (True, {})); self.assertTrue(self.tg.by(BOT, "deleteWebhook"))   # Telegram keeps what comes
         self.app.start_telegram_bot(BOT, lambda: f"{BOT}:made-up"); self.assertEqual(self.app.BOTS[BOT].owner(), str(OWNER))   # its state is still there
         self.app.bring_back(); self.assertEqual(self.accounts.starts, 1)   # which bots a server starts, it asks too
 
@@ -94,6 +83,21 @@ class TestTheWebServer(setups.OneBot, unittest.TestCase):
         self.assertIsNone(self.app.start_telegram_bot(BOT, f"{BOT}:made-up")); self.assertEqual(self.app.BOTS, {})
         self.assertIsNone(self.app.start_whatsapp_bot("wa1", keys=["made-up"])); self.assertEqual(self.app.BOTS, {})
         self.assertRaises(SystemExit, self.app.bring_back); self.assertEqual(self.accounts.starts, 0)
+
+    def test_what_is_brought_back_is_used(self):
+        """ChatGPT's subscriptions are read once the saved state is back, not only when the server's code is loaded."""
+        sub = {"grant": "one", "bot": BOT, "url": "https://8.8.8.8/hook", "exp": None}
+        def restore(folder, name):
+            if name == "cloud":
+                with open(self.app.EVENTS.path, "w") as f: json.dump({"sub_kept": sub}, f)
+            return True
+        self.saving.restore = restore; self.app.bring_back(); self.assertEqual(self.app.EVENTS.subs, {"sub_kept": sub})
+
+    def test_it_loads_from_any_folder(self):
+        """As a program (python3 server/app.py) only the file's own folder is on Python's path: it adds the one above."""
+        code = f"import runpy, sys; sys.path[:] = [p for p in sys.path if p not in ('', {inside.ROOT!r})]; runpy.run_path({os.path.join(inside.ROOT, 'server', 'app.py')!r})"
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        p = subprocess.run([sys.executable, "-c", code], cwd=tempfile.gettempdir(), env=env, capture_output=True, text=True, timeout=60); self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_who_calls(self):
         for path in ("/mcp", "/muse/status"):

@@ -1,4 +1,4 @@
-"""One way to sign a person in, for every test: the app and the person do it over HTTP and the fake Telegram, as in life.
+"""One way to sign a person in, for every test of the hosted server: the app and the person do it over HTTP and the fake Telegram, as in life.
 
     me = signin.sign_in(base, tg, user=60, bot="4001")              # Claude's sign-in; the person creates the bot
     me = signin.sign_in(base, tg, 60, "4001", "grokbot", pick=True)  # Grok Bot's; they pick a bot they have
@@ -9,9 +9,9 @@ trade. The last part answers what tests ask about sign-ins. Besides the sign-in'
 them), only this file touches the server's sign-in object, app.AUTH: when that changes, no other test has to."""
 import base64, hashlib, itertools, json, re, secrets, sys, time, urllib.parse
 
-from inside import MGR, Clock, _post, http, wait_for
+from inside import PUBLIC, Clock, _post, http, wait_for
 
-PUBLIC = "https://cloud.test"   # the server's own address in links: it doesn't exist
+MGR = "1000:manager-token"   # the manager bot's token
 CALLBACKS = {"claude": "https://claude.ai/api/mcp/auth_callback", "chatgpt": "https://chatgpt.com/connector/oauth/made-up",
              "grokbot": "https://www.cursor.com/agents/mcp/oauth/callback",   # Grok Bot's connector registers Cursor's
              "grokbuild": "https://www.cursor.com/agents/mcp/oauth/callback",   # and so does Grok Build's: the resource marks it

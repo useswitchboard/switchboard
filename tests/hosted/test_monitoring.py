@@ -9,8 +9,10 @@ import collections, difflib, json, os, re, sys, unittest, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # tests/
 import signin  # noqa: E402
-from inside import MGR, http  # noqa: E402
-from outside import ROOT, World, as_json, until  # noqa: E402
+from inside import http  # noqa: E402
+from signin import MGR  # noqa: E402
+from outside import ROOT, as_json, until  # noqa: E402
+from hosted_outside import World  # noqa: E402
 
 RECORD = os.path.join(ROOT, "tests", "hosted", "data", "monitoring.json")
 PROJECT, VISITOR = "phc_made_up", "00000000-0000-4000-8000-000000000001"   # and the website's id for this browser

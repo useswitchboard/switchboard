@@ -5,7 +5,9 @@ from http.server import ThreadingHTTPServer
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import signin  # noqa: E402
-from inside import MGR, FakeTG, _mcp, _post, _until, http, load_app  # noqa: E402
+from inside import FakeTG, _mcp, _post, _until, http  # noqa: E402
+from hosted_setups import load_app  # noqa: E402
+from signin import MGR  # noqa: E402
 
 
 class TestCloud(unittest.TestCase):   # a TestCase, so `unittest discover` (CI) runs it
@@ -450,7 +452,6 @@ def _run_forget():
         assert not os.path.exists(os.path.join(app.BASE, "bots", "3001")) and not os.path.exists(os.path.join(app.BASE, "bots", "wa77"))
     finally:
         for t in app.BOTS.values(): t.stop()
-
 
 
 def _run_parallel_boot():

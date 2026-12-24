@@ -7,7 +7,7 @@ from unittest import mock
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
-import signin   # noqa: E402
+import hosted_setups, signin   # noqa: E402
 
 U = 61
 
@@ -17,10 +17,10 @@ class TestBots(unittest.TestCase):
         self.saved = dict(os.environ)
         self.tg = T.FakeTG(); d = tempfile.mkdtemp()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_"))}
-        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=T.MGR, CLOUD_STATE_DIR=d,
+        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", MANAGER_BOT_TOKEN=signin.MGR, CLOUD_STATE_DIR=d,
                    CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
         os.environ.clear(); os.environ.update(env)
-        self.app = T.load_app("cloud_app_bots"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
+        self.app = hosted_setups.load_app("cloud_app_bots"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
         self.app.bots.WAIT = 2
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)
         threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -109,7 +109,7 @@ class TestBots(unittest.TestCase):
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_B"}).splitlines()[0], "ALREADY_RUNNING @bot5002")
         # session C: both bots are live, so both can be moved; the person moves @bot5001 there
         out = self.call(tok, "router_setup", {"session_id": "session_C"})
-        req, db = json.loads(out[7:]), T.FakeDB().attach(self.app)
+        req, db = json.loads(out[7:]), hosted_setups.FakeDB().attach(self.app)
         rows = [r[0] for r in json.loads(self.tg.by("1000", "sendMessage")[-1]["reply_markup"])["inline_keyboard"]]
         self.assertEqual([r["text"] for r in rows], ["↪️ Move @bot5001 here", "↪️ Move @bot5002 here", "🤖 Create a new bot"])
         self.tap(U, rows[0]["callback_data"])
