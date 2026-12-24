@@ -5,6 +5,7 @@ Switchboard's messaging core, shared by every platform: each messaging app's log
 | Module | What it does |
 |---|---|
 | `relay.py` | One bot's relay, `R`: each module for this bot (`R.access`, `R.handler`…), with the bot's own settings and state. The relay's functions that need the bot take `R` first. |
+| `selfhosted/start.py`, `selfhosted/folder.py` | The self-hosted server, `python3 -m server`: its start, and the folder it reads. [How it works](#the-self-hosted-server-selfhosted). |
 | `config.py` | Settings: the relay's own from the environment, and each bot's (`settings()`: its state dir, messaging app and token). `HOSTED` is the hosted server's address, written only here: a server's own links and texts take `CLOUD_PUBLIC_URL`. |
 | `reports.py` | What happened, said in one place: the core calls it (a message came in or went out, a bot's log line, a step of someone's onboarding, Telegram can't be reached), and so does the web server, `app.py` (a setup page was read, an app connected, a tool call ended). Neither calls the analytics or the plugins for these. A report holds named fields, never a request's headers. Whoever starts the server says who listens; with nobody, a report does nothing. |
 | `apps/telegram/api.py` | The Telegram Bot API: replies (Rich Markdown with HTML and plain-text fallbacks, `BUTTONS:`, `APPROVAL`, `EFFECT:`, `FILE:`), edits, reactions, images, forum topics, the typing indicator and Thinking…, and the outbox for replies that can't reach Telegram. |
@@ -72,6 +73,37 @@ Telegram calls the hosted server for each message (a webhook), and that is the d
 - `stop()` waits for the update being handled (10 s at most) and begins no other. Then the next server can have the bot. A call still open at Telegram ends by itself within 15 s, and what it brings stays with Telegram.
 - The token is in every address of the Bot API, so the log gets only what Telegram answered or the kind of error, never the error's own text.
 
+## The self-hosted server (`selfhosted/`)
+
+```bash
+python3 -m server [port]   # 8765 without one
+```
+
+One person's one Telegram bot, on their own computer or server. There is no sign-in, database or analytics: whoever has the key may call, messages come by polling, and everything is kept in one folder. The rest is the hosted server's code, so the tools, the guides and the messages are the same ([ARCHITECTURE.md](ARCHITECTURE.md#the-web-server-and-the-hosted-side)). It doesn't run WhatsApp.
+
+**The folder** is `~/.switchboard`, or `SWITCHBOARD_HOME`:
+
+| File | What it holds |
+|---|---|
+| `config.json` | What setup writes. It holds secrets, so its mode is 600: the server doesn't use one that other people on the computer can read. |
+| `state/` | What the server keeps while it runs, for its owner only: the bot's [state files](#state-files) in `bots/<bot id>/`, ChatGPT's subscriptions in `_cloud/`. The server makes it. A restart goes on from there. |
+
+| In `config.json` | |
+|---|---|
+| `agent` | Which agent runs the bot: `claude`, `duet`, `chatgpt`, `codex`, `dot`, `grokbot` or `muse`. When it's changed to an agent of another app, the next start lets the last one go. The bot's owner stays. |
+| `token` | The bot's token from @BotFather. |
+| `key` | The key: letters, digits, `-` and `_`, 32 or more. A new one ends what the old one had, ChatGPT's events too. |
+| `claim` | The claim code: 16 to 58 of the same characters. |
+| `address` | The server's public address, `https://…` with nothing after the host, or `""`. |
+
+Without a folder that it can use, the server says why in one line and stops. It also stops when another server on the computer already runs the bot.
+
+**The key.** An agent's connector is at `<address>/mcp/<key>`. Any other key, and `/mcp` without one, answer like an address that doesn't exist (404). A Muse calls `/muse/<command>` with the key as its Bearer token, and gets a 401 without it. The key is taken out of the address before anything else sees the request, so no log line, error or report holds it. The setup pages are open to everyone and only say where it goes.
+
+**The owner.** A new bot belongs to nobody, and answers nobody. Whoever opens `https://t.me/<bot>?start=claim_<claim>` first owns it, and the code does nothing after that. Then the owner decides who else may use the bot, as always.
+
+**The address.** The server listens on this computer only (`127.0.0.1`). When `$PORT` is set, as hosting services do, it listens on that port for everyone. An agent on the same computer reaches it at `http://localhost:<port>`. An agent that runs somewhere else needs a public address, such as a tunnel's, in `address`: the links that the server gives out are made from it. What the server sends out, ChatGPT's events and the wake-ups of a Grok Bot routine, works without one.
+
 ## Plugins (`hosted/plugins.py`)
 
 A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>…]`; the hosted service uses it for a private support viewer. Unset, nothing loads and every hook returns at once. Each module has `setup(api)`:
@@ -110,6 +142,7 @@ The tests never use a real token. They run against a fake Telegram HTTP server (
 - `test_addresses.py` covers who answers each address, with everything the server can have switched on (WhatsApp, the reviewer demo, a plugin), and how each answers once the server has handed over to a newer one. `/mcp/<anything>` is a 404.
 - `test_bot_tools.py` starts a bot with nothing handed in: it lists its own tools, and no `bots`, `add_bot` or `bot`. `test_which_bot.py` covers which bot a call is for.
 - `test_accounts.py` runs the web server (`app.py`) with small stand-ins for `accounts` and `saving`: one caller, one bot, no sign-in, no database.
+- `test_selfhosted.py` covers the self-hosted server: each agent sets its bot up and answers, before and after a restart; who gets in; who becomes the owner; and that nothing says the key or the token. `test_outside_selfhosted.py` compares what its agents get with the hosted server's record. Both write its folder with `own_folder` in `setups.py`, which also has `OwnBot`, the server in the test's own process with a key where `OneBot` has a sign-in.
 - `test_border.py` reads the server's code: the core, with the web server (`app.py`), uses the hosted parts (everything in `hosted/`) only in the places that `tests/data/border.json` lists, and that list only gets shorter. It also loads the web server by itself, and no hosted part may come with it.
 - `test_reports.py` covers `reports.py`: a listener that fails is logged and skipped, and the message still reaches the agent, a setup page is still served, an app still connects and a tool still answers; what those last three reports hold; and no core file imports `hosted/analytics.py` or `hosted/plugins.py`. `test_reports_outbound.py`: every request a bot makes to Telegram or WhatsApp is reported with its answer, also one that's refused or gets none.
 - `browser.py` opens the sign-in page in a real browser and goes through each way to sign in, on a desktop and a phone size. It isn't part of `run.py`: it needs Playwright, and CI runs it as a job of its own ([CONTRIBUTING.md](../CONTRIBUTING.md#the-sign-in-page-in-a-browser)).
@@ -120,7 +153,7 @@ The relay's files, settings and formats. What the owner sees on each app: [docs/
 
 ## State files
 
-The runtime state lives in the repo folder, or in `RELAY_STATE_DIR` (on Switchboard Cloud, each bot's own folder on the server), and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `migrated.json` (basic groups that became supergroups: old chat id → new), `router.json` (the session that runs the bot, whether it's Claude Duet, or that Grok Bot's routine does), `history/` (each chat's recent conversation, handed to the bot's agent), `state.lock`, `muse/` (Muse's event spool: the lanes, the waiting events per lane, the last ones taken, each chat's recent history, and its on/off marker; see [server/agents/muse/ARCHITECTURE.md](agents/muse/ARCHITECTURE.md)), `inbox.jsonl`, `done`, `context.json`, `share.json` (whether the profile text was set, and which strangers were told how to get their own bot this week), `media/`, `avatar.png` (your own bot picture, if you saved one), `name.txt` (your own bot name, if you saved one: Muse saves its own), `typing/`, `thinking/`, `stopped/`, `quote/`, `thread/`, `maybemsg/` and `progress/`. The per-conversation ones are keyed `<chat_id>` or `<chat_id>:<thread_id>`: `typing/` (how many requests are waiting), `quote/` (the waiting group messages to quote, oldest first) `progress/` (the ⏳ message) and `stopped/` (when `/stop` or Stop last dropped that conversation's work). Per chat: `thinking/` (a DM's placeholder), `maybemsg/` (smart-mode messages not yet claimed, with their topic) and `thread/` (the topic of the latest forwarded message, the fallback described under [Replies](#reply-format-the-send-tool)).
+The runtime state lives in the repo folder, or in `RELAY_STATE_DIR` (on a server, each bot's own folder), and is git-ignored: `access.json`, `routes.json` (route key → `{"id", "name"}`), `migrated.json` (basic groups that became supergroups: old chat id → new), `router.json` (the session that runs the bot, whether it's Claude Duet, or that Grok Bot's routine does), `history/` (each chat's recent conversation, handed to the bot's agent), `state.lock`, `muse/` (Muse's event spool: the lanes, the waiting events per lane, the last ones taken, each chat's recent history, and its on/off marker; see [server/agents/muse/ARCHITECTURE.md](agents/muse/ARCHITECTURE.md)), `inbox.jsonl`, `done`, `context.json`, `share.json` (whether the profile text was set, and which strangers were told how to get their own bot this week), `media/`, `avatar.png` (your own bot picture, if you saved one), `name.txt` (your own bot name, if you saved one: Muse saves its own), `typing/`, `thinking/`, `stopped/`, `quote/`, `thread/`, `maybemsg/` and `progress/`. The per-conversation ones are keyed `<chat_id>` or `<chat_id>:<thread_id>`: `typing/` (how many requests are waiting), `quote/` (the waiting group messages to quote, oldest first) `progress/` (the ⏳ message) and `stopped/` (when `/stop` or Stop last dropped that conversation's work). Per chat: `thinking/` (a DM's placeholder), `maybemsg/` (smart-mode messages not yet claimed, with their topic) and `thread/` (the topic of the latest forwarded message, the fallback described under [Replies](#reply-format-the-send-tool)).
 
 ## access.json (auto-created)
 

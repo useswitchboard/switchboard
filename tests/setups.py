@@ -1,7 +1,8 @@
 """Set-ups that several test files share: a class to put next to unittest.TestCase, which starts the server in setUp and
 brings the steps those tests take. No tests here."""
-import io, json, os, shutil, tempfile, threading, time, urllib.request
+import io, json, os, shutil, sys, tempfile, threading, time, urllib.request
 from http.server import ThreadingHTTPServer
+from unittest import mock
 from urllib.parse import parse_qs
 
 import signin
@@ -105,6 +106,60 @@ class OneBot:
         t = self.app.BOTS[BOT]
         self.assertEqual(t.owner(), str(OWNER)); self.assertTrue(t.ready())
         return t, tok
+
+
+KEY, CLAIM = "made-up-key-for-tests-only-0123456789abcdef", "made-up-claim-code"   # the self-hosted server's
+
+
+def own_folder(home, agent="claude", mode=0o600, **config):
+    """The self-hosted server's folder, as its setup leaves it (server/selfhosted/folder.py). config: what config.json has
+    otherwise. Returns what it holds."""
+    os.makedirs(home, mode=0o700, exist_ok=True)
+    got = {"agent": agent, "token": f"{BOT}:token-of-{BOT}", "key": KEY, "claim": CLAIM, "address": "https://cloud.test", **config}
+    path = os.path.join(home, "config.json")
+    with open(path, "w") as f: os.chmod(path, mode); json.dump(got, f)
+    return got
+
+
+class OwnBot:
+    """The self-hosted server (server/selfhosted/), which has a key where OneBot has a sign-in, in the test's own process:
+    set_up() has the owner, OWNER, claim the bot, BOT, and the agent, AGENT, set itself up as its router."""
+    AGENT, ENV, CONFIG = "claude", {}, {}   # CONFIG: what config.json has otherwise
+
+    def setUp(self):
+        self.saved = dict(os.environ)
+        self.tg, self.home, self.n = FakeTG(), tempfile.mkdtemp(), 100
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "MANAGER_", "SWITCHBOARD_"))}
+        env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{self.tg.server_address[1]}", SWITCHBOARD_HOME=self.home, RELAY_CA_BUNDLE="/nonexistent",
+                   RELAY_SHARE="0", **self.ENV)
+        os.environ.clear(); os.environ.update(env)
+        own_folder(self.home, self.AGENT, **self.CONFIG)
+        with mock.patch.object(sys, "argv", ["server"]): self.app = load_app("self_hosted", start="server.selfhosted.start")   # it takes a port there
+        os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.bring_back()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def tearDown(self):
+        for t in list(self.app.BOTS.values()): t.stop()
+        self.srv.shutdown(); self.tg.shutdown(); os.environ.clear(); os.environ.update(self.saved)
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def call(self, name, **a):
+        return _mcp(self.base, KEY, "tools/call", {"name": name, "arguments": a}, at="/mcp/" + KEY)["result"]["content"][0]["text"]
+
+    def dm(self, uid, text, **chat):
+        """Someone writes to the bot, in a DM or in a group (chat). Returns once the bot is done with it."""
+        self.n += 1; t = self.app.BOTS[BOT]
+        self.tg.push(BOT, {"update_id": self.n, "message": {"message_id": self.n, "date": int(time.time()), "text": text,
+                           "chat": {"id": uid, "type": "private", **chat}, "from": {"id": uid, "first_name": "U"}}})
+        _until(lambda: t.poller._next > self.n, "the bot to take the message")
+
+    def set_up(self):
+        self.dm(OWNER, "/start claim_" + CLAIM); self.call("router_setup", session_id="session_A")
+        t = self.app.BOTS[BOT]
+        self.assertEqual(t.owner(), str(OWNER)); self.assertTrue(t.ready())
+        return t
 
 
 class WhatsApp:

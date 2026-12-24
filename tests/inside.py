@@ -148,7 +148,7 @@ class FakeDB:
 
 # ---------------------------------------------------------------- the server, and calling it
 class App:
-    """The hosted server, its two files as one: the start (server/hosted/start.py) and the web server it starts
+    """The server, its two files as one: the start (server/hosted/start.py, or another) and the web server it starts
     (server/app.py). A name is the start's, else the web server's; setting it sets it in each file that has it."""
     __slots__ = ("name", "files")
     def __init__(self, name, *files): object.__setattr__(self, "name", name); object.__setattr__(self, "files", files)
@@ -164,14 +164,13 @@ class App:
     def __dict__(self): return {k: v for m in reversed(self.files) for k, v in vars(m).items()}   # where mock.patch.object looks
 
 
-def load_app(name):
-    """The hosted server, freshly imported. server.* modules read the environment when imported (e.g. the Telegram API
+def load_app(name, start="server.hosted.start"):
+    """The hosted server, or the one of another start, freshly imported. server.* modules read the environment when imported (e.g. the Telegram API
     address), so drop any copy an earlier test in this process loaded, or it would still use that test's fake API."""
     sys.path.insert(0, ROOT)
     for m in [m for m in sys.modules if m == "server" or m.startswith("server.")]:
         del sys.modules[m]
-    start = importlib.import_module("server.hosted.start")
-    return App(name, start, sys.modules["server.app"])
+    return App(name, importlib.import_module(start), sys.modules["server.app"])
 
 
 class Clock:
@@ -193,8 +192,8 @@ def _post(url, data=b"", headers=None, method="POST"):
     except urllib.error.HTTPError as e: return e.code, dict(e.headers), e.read()
 
 
-def _mcp(base, token, method, params=None):
-    code, _, body = _post(f"{base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode(),
+def _mcp(base, token, method, params=None, at="/mcp"):
+    code, _, body = _post(base + at, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode(),
                           {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     assert code == 200, (code, body)
     text = body.decode()

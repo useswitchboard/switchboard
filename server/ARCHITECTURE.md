@@ -2,7 +2,7 @@
 
 Switchboard Cloud is the hosted relay. A person gets their own Telegram bot (or WhatsApp agent) answered by Claude, ChatGPT, Grok Bot or Muse, without cloning a repo, pasting a bot token or opening network access. One server runs every bot; each user's agent runs on that user's own subscription, and the server never sees an Anthropic (or other agent) credential.
 
-Switchboard is hosted only. Self-hosting (the relay in your own Claude Code session, Grok Bot box or Muse computer) was removed; the last version with it is the git tag `last-self-hosted`. Every bot shares `server/`, each with its own state (`R`).
+This page is about the hosted server. The same code also runs as a server for one person with one bot ([below](#the-web-server-and-the-hosted-side)). An older kind of self-hosting (the relay in your own Claude Code session, Grok Bot box or Muse computer) was removed; the last version with it is the git tag `last-self-hosted`. Every bot shares `server/`, each with its own state (`R`).
 
 ## How it fits together
 
@@ -47,6 +47,7 @@ Paths are under `server/`.
 |---|---|
 | `app.py` | The web server: each bot's webhook, `/mcp`, Muse's endpoints, `/setup.md` (and Muse's `/setup-muse.md`), `/healthz`, the one-time picture uploads (`/grok-avatar/…`, `/dot-avatar/…`), the connector icon (`/icon.png`, `/favicon.ico`). It starts and stops the bots. What it doesn't know itself, it asks what the start hands in ([below](#the-web-server-and-the-hosted-side)). |
 | `hosted/start.py` | The hosted server's start, which `python3 -u server/app.py` runs. It hands the web server its accounts, the saving, the two `llm_model` steps and who hears the reports. It answers the addresses of the sign-in (OAuth), the manager bot (`/tg-manager/<hook>`), `/add` (adding a bot), `/claude` and `/duet` (links to the Switchboard Chat plugin in Claude and in Claude Duet), `/whatsapp` and `/assets/…`, keeps the list of bots, and hands state over on a deploy. |
+| `selfhosted/start.py`, `selfhosted/folder.py` | The self-hosted server's start, `python3 -m server`: one owner, one bot, and a key instead of a sign-in ([README.md](README.md#the-self-hosted-server-selfhosted)). |
 | `bot.py` | One bot, in any messaging app: its relay (`R`), the `next_events` long poll, the tools, the watchdog. Each app's side is a subclass in its own file. |
 | `relay.py`, `config.py` | One bot's relay, `R` (below), and its settings. The relay's modules are listed in [README.md](README.md). |
 | `reports.py` | What happened, said in one place. The core (`bot.py`, `apps/`, `connector/`, `agents/`) calls it and never `hosted/analytics.py` or `hosted/plugins.py`. So does the web server, `app.py`: a setup page was read, an app connected, a tool call ended. The hosted start (`hosted/start.py`) has those two listen (`reports.listen`). A listener returns at once, so no message waits for one, and one that fails is logged and skipped. With no listener, a report does nothing. |
@@ -54,7 +55,7 @@ Paths are under `server/`.
 | `hosted/plugins.py` | Plugins: private modules a deployment adds with `CLOUD_PLUGINS` (below). Off when unset. |
 | `apps/telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
 | `apps/telegram/api.py`, `apps/telegram/handler.py` | Telegram's side of the relay (a bot's `R.messenger` and `R.handler`): the Bot API, and one update in, events out. |
-| `apps/telegram/poll.py` | Telegram messages by polling instead of the webhook, for a server with no public address: the loop, its place, and the lock that lets one server on a computer poll a bot ([README.md](README.md#telegram-by-polling-appstelegrampollpy)). Off on the hosted server (`TELEGRAM` in `app.py`). |
+| `apps/telegram/poll.py` | Telegram messages by polling instead of the webhook, for a server with no public address: the loop, its place, and the lock that lets one server on a computer poll a bot ([README.md](README.md#telegram-by-polling-appstelegrampollpy)). Off on the hosted server, on in the self-hosted one (`TELEGRAM` in `app.py`). |
 | `apps/telegram/reach.py` | Whether the server reaches Telegram right now (one state for every bot): logs when calls stop and start getting through. |
 | `apps/whatsapp/bot.py`, `apps/whatsapp/onboard.py`, `storage/keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; what's behind the page where a key is pasted (the page is `whatsapp_page` in `hosted/start.py`); the keys sealed at rest. |
 | `static/` | The server's pages, in the look of useswitchboard.chat: `signin.css`; the sign-in's board and cords (`signin.js`, also the `/add` page's steps); the WhatsApp guide with its phone (`wa-guide.js`, also all of `/whatsapp`); the wordmark at the bottom of every page (`mark.js`); and the error pages, after the website's 404: an unplugged jack whose plug follows the mouse (`unplugged.js`, `OAuth.error_page`, also the 404 a browser gets). |
@@ -127,32 +128,32 @@ A bot deleted in Telegram is forgotten within about 10 minutes, and one whose ow
 
 ## The web server and the hosted side
 
-`app.py` is the web server every Switchboard needs. What only the hosted service needs is around it, all in `server/hosted/`: its start (`start.py`), the sign-in (`account/`), `analytics.py`, `plugins.py` and `persist.py`. The hosted side uses the web server, and the web server uses nothing of the hosted side but in the one line [below](#why-the-start-command-names-the-web-server): `tests/test_border.py` checks that. Built: all of this for the hosted server. Planned: the second start below.
+`app.py` is the web server every Switchboard needs. What only the hosted service needs is around it, all in `server/hosted/`: its start (`start.py`), the sign-in (`account/`), `analytics.py`, `plugins.py` and `persist.py`. The hosted side uses the web server, and the web server uses nothing of the hosted side but in the one line [below](#why-the-start-command-names-the-web-server): `tests/test_border.py` checks that. Planned: a setup command for the second start below.
 
 The same web server has two starts:
 
-- **Hosted**: many people, who sign in. This is today's server.
-- **One owner, one key** (planned): a server someone runs for themselves, with one bot. Whoever has the key may call. There is no sign-in.
+- **Hosted**, `hosted/start.py`: many people, who sign in.
+- **One owner, one key**, `selfhosted/start.py`: a server someone runs for themselves, with one bot. Whoever has the key may call. There is no sign-in. `python3 -m server` starts it, and [README.md](README.md#the-self-hosted-server-selfhosted) says what it reads and keeps.
 
 The start hands the web server three things: **accounts** (who may call, and which bot), **saving** (what to do when a change must be kept) and **reports** (who hears what happened). The first two go in with `hand_in(accounts, saving)`, the third with `reports.listen(…)`. Then the start calls `run(handler, start)`, which runs `start`, then listens and answers requests. `start` is `bring_back`: the saved state, ChatGPT's subscriptions, the bots. The hosted one loads the plugins and does the handover first. The code never asks "am I the hosted one?": a difference lives in what the start hands in. And the two starts differ only where they must: the tool list, the guides and the setup texts for Muse and Grok Bot are the same in both, apart from `llm_model` (below).
 
 ### What the web server asks accounts
 
-Nine questions, each a method of `accounts`. The hosted answers are the class `Accounts` in `hosted/start.py`, and `tests/test_accounts.py` runs the web server with answers of its own. With what stays inside the hosted side, below, they cover all 53 members of `AUTH` that `hosted/start.py` uses. None of them needs a sign-in to be answered.
+Nine questions, each a method of `accounts`. The hosted answers are the class `Accounts` in `hosted/start.py`, the others the class `Accounts` in `selfhosted/start.py`, and `tests/test_accounts.py` runs the web server with answers of its own. With what stays inside the hosted side, below, they cover all 53 members of `AUTH` that `hosted/start.py` uses. None of them needs a sign-in to be answered.
 
 **On a request**
 
 | Question | Goes in | Comes back | Hosted answers with | One owner, one key |
 |---|---|---|---|---|
 | 1. `caller`: who is calling? | The door (`/mcp` or `/muse`) and the request's headers | The caller (`id`, `user`, `bots`, `platform`, `app`), or nobody. Asking changes nothing: it's also asked before a large Muse upload is read | `AUTH.grant`, `check`, `platform` | The owner, if the key is right. **Awkward:** a key doesn't say which agent calls (`platform`), so setup asks for the agent and keeps it |
-| 2. `refuse`: what do I answer someone who isn't a caller? | The request | A whole answer | 401 and where to sign in (`www_authenticate`, `muse_refused`); the tool list for the list-only token (`list_only`); the reviewer demo's proxy; 403 for a Muse sign-in on `/mcp` | On `/mcp`, nothing to ask: a wrong key is an address that doesn't exist, so 404. For Muse, 401, as the hosted server answers a Muse today |
-| 3. `which_bot`: which bot is this call for? | The caller, the tool or Muse command, its arguments, the MCP session | A bot; or a ready answer; or "accounts answer this call themselves" | The `bot` argument, the session's last bot, the only bot, or a choice in Telegram: `bots.resolve`, `choose`, `picked`, `lines`, `_find`, `list_bots`, `add_bot`, `Account`, `Picker`, `SESSIONS`, `AUTH.done_pick`, `use_pick`, `tg_accounts` | The one bot. The `bot` argument is taken out and must name it, else `NOT_CONNECTED`. The `bots` and `add_bot` tools are here too: `bots` lists the one bot, and `add_bot` answers that this server runs one bot. So do Muse's `bots` and `new-bot` |
+| 2. `refuse`: what do I answer someone who isn't a caller? | The request | A whole answer | 401 and where to sign in (`www_authenticate`, `muse_refused`); the tool list for the list-only token (`list_only`); the reviewer demo's proxy; 403 for a Muse sign-in on `/mcp` | On `/mcp`, nothing to ask: a wrong key is an address that doesn't exist, so 404 (`H.parse_request` sees to that). With the right key but a Muse's server, 403. For Muse, 401, as the hosted server answers a Muse |
+| 3. `which_bot`: which bot is this call for? | The caller, the tool or Muse command, its arguments, the MCP session | A bot; or a ready answer; or "accounts answer this call themselves" | The `bot` argument, the session's last bot, the only bot, or a choice in Telegram: `bots.resolve`, `choose`, `picked`, `lines`, `_find`, `list_bots`, `add_bot`, `Account`, `Picker`, `SESSIONS`, `AUTH.done_pick`, `use_pick`, `tg_accounts` | The one bot. The `bot` argument is taken out and must name it, else `NOT_CONNECTED`. The `bots` and `add_bot` tools are here too: `bots` lists the one bot, and `add_bot` answers that this server runs one bot. So do Muse's `bots` and `new-bot`. When another session runs the bot, there's no manager bot to choose in, so the session asks the person itself (`LIVE_ELSEWHERE`, `take_over`), as with WhatsApp |
 | 4. `still_theirs`: may this caller still use this bot? (before each ChatGPT event) | The caller's `id`, a bot | Yes or no | `AUTH.grant_bots` | Yes, while the key is the same: the `id` is made from the key, so a new key ends old subscriptions |
 | 5. `look_first`: do you answer this request before I look at it? | The request | Answered, or not | The handover (`/_handover`, then 503 to everything but `/healthz`), then the reviewer demo | Never |
 | 6. `other_address`: I don't have this address. Do you? | The request | Answered, or not | The sign-in: `authorize`, `poll`, `page_event`, `register`, `token`, `resource_metadata`, `server_metadata`. Adding a bot: `add_page`, `add_status`, `add_tag`, `add_code`, `choices`, `guide`, `_page`. WhatsApp's key page: `ONBOARD`, `wa_add_open`, `finish_wa_add`, `approve_bot`. The manager bot: `mhook`, `manager_update`. Then `/claude`, `/duet`, `/assets`, the plugins, and the 404 page | Never: a plain 404 |
 | 7. `setup_words`: what do the setup pages say about connecting? | Nothing | The texts for the pages' blanks | The connector's address, the `/claude` link, `AUTH.manager_username`, and Muse's sign-in card with its connection name | The page is open to everyone, as on the hosted server, so the key is never on it. The setup command prints the connector's address with the key, and the person adds the connector themselves. Muse's card asks them for the key |
 
-With question 1 comes one value: the connector's address, `/mcp` or `/mcp/<key>`.
+The web server knows the connector's address as `/mcp`. The self-hosted start's handler makes `/mcp/<key>` that address, with the key as its Bearer token, before the web server looks at a request (`H` in `selfhosted/start.py`). So nothing there can log, report or repeat the key.
 
 **When the server starts, and for each bot**
 
@@ -163,7 +164,7 @@ With question 1 comes one value: the connector's address, `/mcp` or `/mcp/<key>`
 
 | What a bot is given | Hosted | One owner, one key |
 |---|---|---|
-| Who made it, so only they can claim it (`creator_fn`) | `AUTH.creator` | Whoever opened the claim link: until then the bot waits, and the first person who writes doesn't own it. **Awkward:** today "nobody known" means just that, so before the claim it has to mean "nobody yet" |
+| Who made it, so only they can claim it (`creator_fn`) | `AUTH.creator` | The bot's own owner, whoever that is by now. Until there is one, the bot has a `claim_code`, and takes and answers nothing but `/start claim_<the code>` in a DM, which the claim link sends (`TelegramBot._claimed`). So "nobody known" never makes the first person who writes its owner |
 | Its agent (`agent_fn`) | `AUTH.agent_of` | The one named at setup |
 | What to do once it's ready (`on_ready`) | `AUTH.step`, and `AUTH.tell` when the bot couldn't tell its owner itself | Nothing: the bot tells its owner itself |
 | WhatsApp: codes, `/unlink`, the owner's first message | `check_code`, `approve_code`, `ident`, `linked`, `unlink`, `wa_owner_known`, `step` | None: the bot already works without them |
@@ -182,7 +183,7 @@ The hosted side also tells the web server things: start this bot, stop it (`stop
 
 ### Saving and reports
 
-**Saving** is two calls: `restore(folder, name)`, bring this folder back (it may say no), and `save_now(name)`, keep it now. Hosted, that's `hosted/persist.py` as it is. With one key the files on disk are the state, so the first makes the folder and the second does nothing. The other uses of `persist`, the handover and the save on SIGTERM are hosted.
+**Saving** is two calls: `restore(folder, name)`, bring this folder back (it may say no), and `save_now(name)`, keep it now. Hosted, that's `hosted/persist.py` as it is. With one key the files on disk are the state, so the first has nothing to bring back and the second does nothing. The other uses of `persist`, the handover and the save on SIGTERM are hosted.
 
 **Reports** has three new ones, already in use: `setup_fetched` (a setup page was read), `connected` (an app connected) and `tool_called` (a tool call ended). They hold fields of their own, never a request's headers or whole address: with one key, those hold the key. `llm_model` isn't a report: it adds an argument to each tool in the list and takes it out of each call. So the start hands in two steps, `list_step` and `call_step`: the hosted one sets them on its handler (`H`). As `WebHandler` has them, they leave the list and the calls as they are. Session replay is only on hosted pages: the web server has none of its own.
 

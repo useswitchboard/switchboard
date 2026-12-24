@@ -3,52 +3,14 @@ are what tests/data/outside says. A change there is a change every connected age
 `python3 tests/outside.py --update` rewrites the record, and the pull request shows it. The sign-in's addresses are in
 test_outside_sign_in.py. The guides inside the descriptions are recorded in tests/data/guides (test_guide_layers.py):
 here they have only their name."""
-import hashlib, json, os, unittest
+import unittest
 
-from outside import PUBLIC, ROOT, World, addresses, answer, as_json, check_record, http, lines, probe
+from outside import GREETING, MORE, PUBLIC, World, addresses, agent, answer, as_hosted, as_json, check_record, guide_names, http, lines, probe
 
 SIGN_IN = ("/.well-known", "/authorize", "/register", "/token")   # in the other file's record
 LIST_TOKEN = "made-up-list-token"
-GREETING = "in about 5 minutes: paste `Set up "   # the greeting's setup link (connector/templates/greeting.md)
-GUIDES = os.path.join(ROOT, "tests", "data", "guides")
-# Addresses that hold an id or a secret, and other methods: recorded whatever they answer
-MORE = ("GET /nowhere", "POST /nowhere", "GET /assets/signin.js", "GET /muse-bell/x/telegram", "POST /muse/take", "POST /tg/4001/x", "POST /tg-manager/x",
-        "POST /grok-avatar/4001/x", "POST /dot-avatar/4001/x", "POST /_handover", "HEAD /icon.png", "HEAD /setup.md", "DELETE /mcp",
-        "DELETE /nowhere", "PUT /mcp", "OPTIONS /mcp")
 DEMO = {"CLOUD_DEMO_ENABLED": "1", "CLOUD_DEMO_URL": "https://demo.test", "CLOUD_DEMO_PASSWORD": "made-up-demo-password-for-tests",
         "CLOUD_DEMO_KEY": "made-up-demo-key-for-tests-only-0000"}
-
-
-def as_hosted(text, before):
-    """text with the hosted server's setup link where the test server put its own after `before`: the record holds what
-    the hosted server says (test_own_address.py checks that another server says its own)."""
-    return text.replace(before + PUBLIC + "/setup.md", before + "https://mcp.useswitchboard.chat/setup.md")
-
-
-def guide_names():
-    """{hash: name} of the guides tests/data/guides holds."""
-    with open(os.path.join(GUIDES, "layered.json"), encoding="utf-8") as f: out = {h: k for k, h in sorted(json.load(f).items(), reverse=True)}
-    for name in ("duet", "waker"):
-        with open(os.path.join(GUIDES, name + ".txt"), encoding="utf-8") as f: out[hashlib.sha256(f.read().encode()).hexdigest()[:16]] = name + ".txt"
-    return out
-
-
-def tool(t, guides):
-    """A tool as the record holds it: all of it, with the guide in its description by name."""
-    what, _, guide = t["description"].partition("\n\n")
-    if not guide: return t
-    h = hashlib.sha256(guide.replace(PUBLIC + "/setup.md", "https://mcp.useswitchboard.chat/setup.md").encode()).hexdigest()[:16]
-    if h not in guides: raise AssertionError(f"{t['name']}'s guide isn't in tests/data/guides. If it changed on purpose, update that first: "
-                                             "python3 -I tests/test_guide_layers.py --update (duet.txt and waker.txt: by hand)")
-    return dict(t, description=what, guide=guides[h])
-
-
-def agent(w, token, guides):
-    """What an agent on /mcp is told when it connects, and its tools."""
-    hello = w.mcp(token, "initialize", protocolVersion="2025-06-18")["result"]
-    if not hello["serverInfo"].pop("version"): raise AssertionError("the server names no version")   # a release changes it
-    return {"initialize": dict(hello, instructions=lines(as_hosted(hello["instructions"], "Setting it up: "))),
-            "tools": {t["name"]: tool(t, guides) for t in w.mcp(token, "tools/list")["result"]["tools"]}}
 
 
 def differs(a, b):
