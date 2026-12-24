@@ -76,21 +76,10 @@
  ],
  "server/bot.py": [
   "(top): import server.analytics",
-  "(top): import server.account.bots",
   "Bot._observe: analytics.enabled",
   "Bot._observe: analytics.platform_of",
   "Bot._observe: analytics.capture",
-  "Bot._observe: analytics.person",
-  "Bot.router_state: bots.session_where",
-  "Bot.chatgpt_seen: bots.CHATGPT_SESSION",
-  "Bot.t_router_setup: bots.session_where",
-  "Bot.t_router_setup: bots.CHATGPT_SESSION",
-  "Bot.tools: bots.bots_tool",
-  "Bot.tools: bots.add_bot_tool",
-  "Bot._watchdog_tick: bots.CHATGPT_SESSION",
-  "Bot._watchdog_tick: bots.CHATGPT_SESSION #2",
-  "Bot._watchdog_tick: bots.CHATGPT_SESSION #3",
-  "_with_bot: bots.BOT_ARG"
+  "Bot._observe: analytics.person"
  ],
  "server/connector/local.py": [
   "tools: app.analytics.with_model_arg"

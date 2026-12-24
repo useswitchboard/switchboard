@@ -25,11 +25,12 @@ class TestLocal(unittest.TestCase):
         self.assertEqual(init["serverInfo"]["icons"][0]["src"], "https://mcp.useswitchboard.chat/icon.png")
         from server import app
         self.assertEqual(init["instructions"], app.INSTRUCTIONS)
-        names = [t["name"] for t in out[2]["result"]["tools"]]
+        tools = {t["name"]: t["inputSchema"]["properties"] for t in out[2]["result"]["tools"]}; names = list(tools)
         self.assertIn("next_events", names)
         self.assertIn("skip", names); self.assertNotIn("forward_worker_message", names)
         for hidden in ("send_file", "start_polling"):
             self.assertNotIn(hidden, names)
+        self.assertEqual(names[-2:], ["bots", "add_bot"]); self.assertIn("bot", tools["send"])   # the account's, as on the hosted one
 
     def test_tool_calls_point_to_the_hosted_connector(self):
         out = run({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "send", "arguments": {}}},
