@@ -518,6 +518,54 @@ class LinkedWhatsApp(TestLinkedAccounts):
         self.assertTrue(out.startswith("CHOOSE "), out)   # not WHICH_BOT: B has Telegram
         self.assertTrue(any("needs a bot for this session" in m["text"] for m in _sent(h, B)))
 
+    def test_a_code_typed_the_moment_it_arrives_counts(self):
+        """The owner has the code while the server is still busy sending it."""
+        h, auth = self.h, self.h.app.AUTH
+        key = h.wa.agent(792, name="Gu"); self.connect_wa(key); tok = h.sign_in(key)
+        rid, tell, typed = self.add(tok)["request"], auth.owner_tell, []
+
+        def owner_tell(*a):
+            auth.owner_tell = tell   # only this one message
+            went = tell(*a)
+            typed.append(self.code(rid, self.wa_code(key, "the Telegram bot @bot5105")))
+            return went
+        auth.owner_tell = owner_tell
+        self.say_mgr(B, f"/start add_{rid}"); self.new_bot(B, 5105)
+        self.assertEqual(T.wait(lambda: typed), [{"status": "done"}])
+        self.assertEqual(auth.tg_accounts(auth.grant(f"Bearer {tok}")), [str(B)])
+        self.assertFalse([m["text"] for m in _sent(h, B) if m["text"].startswith("Last step")])   # it's done already
+        self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("ADDED"))
+
+    def test_a_code_that_couldnt_be_sent_isnt_waited_for(self):
+        h, auth = self.h, self.h.app.AUTH
+        key = h.wa.agent(792, name="Gu"); self.connect_wa(key); tok = h.sign_in(key)
+        rid, tried = self.add(tok)["request"], []
+        auth.owner_tell = lambda grant, text: tried.append(text)   # None: none of its bots could tell the owner
+        self.say_mgr(B, f"/start add_{rid}"); self.new_bot(B, 5105)
+        text = T.wait(lambda: tried)[0]
+        T.wait_for(lambda: self.status(rid) == {"status": "waiting"}, "the page to stop waiting for a code")
+        self.assertFalse(auth.add_waiting("5105"))
+        self.assertEqual(self.code(rid, text[2:8]), {"status": "expired"})   # the code nobody got adds nothing
+        self.assertEqual(auth.tg_accounts(auth.grant(f"Bearer {tok}")), [])
+
+    def test_an_approve_counts_while_the_other_account_is_still_being_asked(self):
+        h, auth = self.h, self.h.app.AUTH
+        tok = self.tg_sign_in(A, 5100); auth.link(auth.grant(f"Bearer {tok}")["id"], f"tg:{B}")
+        rid, tell, asked = self.add(tok)["request"], auth.tell, []
+
+        def tell_slowly(uid, text, what="message", **kw):
+            if what == "link request":
+                asked.append(str(uid))
+                if len(asked) == 2: _answer(self, A, _asks(h, A)[-1])   # A approves before B's copy is out
+            return tell(uid, text, what=what, **kw)
+        auth.tell = tell_slowly
+        self.say_mgr(C, f"/start add_{rid}"); self.new_bot(C, 5106)
+        T.wait_for(lambda: self.status(rid) == {"status": "done"}, "the approved bot to be added")
+        self.assertEqual(asked, [str(A), str(B)])
+        self.assertTrue(_edits(h, A)[-1].startswith("✅ Approved: the Telegram bot @bot5106 is added"), _edits(h, A))
+        self.assertNotIn(auth.ASKED, [m["text"] for m in _sent(h, C)])   # answered already
+        self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("ADDED"))
+
 
 if __name__ == "__main__":
     unittest.main()
