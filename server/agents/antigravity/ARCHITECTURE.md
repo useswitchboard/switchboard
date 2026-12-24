@@ -62,7 +62,7 @@ When a turn of the chat ends, Antigravity folds everything it did into a line su
 3. The chat goes on by itself: they don't have to say "done". It writes: "@your_bot is ready, and this chat answers it from now on. Use a new chat for anything else."
 4. The bot says "🟢 I'm ready. Antigravity is listening: say hi!" That comes about 30 to 50 seconds after they picked or created the bot.
 
-If nobody uses the link for about 25 minutes, the chat writes: "The sign-in link expired. Send me any message for a new one."
+If nobody uses the link for about 25 minutes, the chat writes: "The sign-in link expired. Send me any message for a new one." It then gives a new link (22 seconds in the test).
 
 ### Remote chat, in the desktop app
 
@@ -117,7 +117,7 @@ A setup here takes a few minutes. Antigravity checks each step before it runs it
 | **Stop** pressed in the chat | "User cancelled agent execution." The bot stops | The same |
 | To restart it | Open the chat, and send "continue". It answers the messages that waited (35 seconds) | The same |
 
-Other work goes in another chat.
+Other work goes in another chat. What the person types while a command of ours waits is queued ("Queued Messages", "Waiting on 1 background task"), until the command ends or they click **Send Now**. Seen while the sign-in waited, in a Remote chat.
 
 **What the owner is told when it stops**, in Telegram or WhatsApp:
 
