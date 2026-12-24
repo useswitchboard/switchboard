@@ -12,29 +12,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLI = os.path.join(ROOT, "server", "agents", "muse", "sb.py")   # the Muse-side SB the server has at /muse/sb
 
 
-class TestMuse(setups.OwnBot, unittest.TestCase):
-    AGENT = "muse"
-
-    def loaded(self): self.logs = []; self.app.log = lambda *a: self.logs.append(" ".join(str(x) for x in a))
-
-    def test_muse_end_to_end(self):
-        home, hooks, logs = tempfile.mkdtemp(), tempfile.mkdtemp(), self.logs
-        env = {k: v for k, v in os.environ.items() if not k.startswith("SB_")}
-        muse_mod = sys.modules["server.agents.muse"]
-        self.addCleanup(setattr, muse_mod, "HOLD", muse_mod.HOLD); muse_mod.HOLD = 0.2   # a bell with nothing new waits 15 s
-        self.assertNotIn("PLATFORM", "".join(k for k in os.environ if k == "RELAY_PLATFORM"))   # loading Muse's modules leaks no env
-        self.dm(OWNER, "/start claim_" + CLAIM); t = self.app.BOTS[BOT]
-        wait_for(t.muse.active, "the Muse on")
-        wait_for(lambda: any(p.get("can_communicate_with_bots") == "true" for p in self.tg.by(BOT, "setMySettings")), "bot-to-bot on")
-        self.assertFalse(t.ready())   # until the Muse's hooks are set up
-
+class TestSetupPages(setups.WebServer, unittest.TestCase):
+    """What a Muse reads to set itself up, as every server has it. (A self-hosted server's is test_selfhosted_setup.py's.)"""
+    def test_a_muse_has_a_page_and_a_script_of_its_own(self):
         # /setup.md, the link every agent gets, sends Muse to /setup-muse.md: its script and hooks stay off the shared page
         setup = urllib.request.urlopen(f"{self.base}/setup.md").read().decode()
         self.assertIn("**Muse** (Meta's agent): no connector. Fetch https://cloud.test/setup-muse.md and follow it.", setup)
         for muse_only in ("curl", "hooks.add", "You are my Muse", "Their own words"): self.assertNotIn(muse_only, setup)
         prompt = urllib.request.urlopen(f"{self.base}/setup-muse.md").read().decode()
-        self.assertIn("SB cloud https://cloud.test switchboard-cloud-cloud-test .", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
-        self.assertIn('request_api_access with provider "switchboard-cloud-cloud-test"', prompt)   # a server of its own: its own connection
+        self.assertIn("SB cloud https://cloud.test the-connection .", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
+        self.assertIn('request_api_access with provider "the-connection"', prompt)   # the start hands its name in
+        self.assertEqual(self.app.muse_provider("https://cloud.test", ""), "switchboard-cloud-cloud-test")   # a server of its own: its own connection
         self.assertEqual(self.app.muse_provider(HOSTED, HOSTED), "switchboard-cloud")   # the hosted one keeps the name every setup used
         self.assertTrue(prompt.rstrip().endswith("don't post here about Telegram messages, unless one needs me here."))
         self.assertIn("right away, without waiting for my reply, run  SB new-bot <request>", prompt)   # setup goes on after the tap by itself
@@ -62,6 +50,23 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         hosted = types.ModuleType("sb_hosted"); hosted.__file__ = CLI
         exec(compile("\n".join(served), "sb_hosted", "exec"), hosted.__dict__)   # the served copy runs
         self.assertEqual(hosted.connection_for("https://mcp.useswitchboard.chat"), "switchboard-cloud")
+
+
+class TestMuse(setups.OwnBot, unittest.TestCase):
+    AGENT = "muse"
+
+    def loaded(self): self.logs = []; self.app.log = lambda *a: self.logs.append(" ".join(str(x) for x in a))
+
+    def test_muse_end_to_end(self):
+        home, hooks, logs = tempfile.mkdtemp(), tempfile.mkdtemp(), self.logs
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SB_")}
+        muse_mod = sys.modules["server.agents.muse"]
+        self.addCleanup(setattr, muse_mod, "HOLD", muse_mod.HOLD); muse_mod.HOLD = 0.2   # a bell with nothing new waits 15 s
+        self.assertNotIn("PLATFORM", "".join(k for k in os.environ if k == "RELAY_PLATFORM"))   # loading Muse's modules leaks no env
+        self.dm(OWNER, "/start claim_" + CLAIM); t = self.app.BOTS[BOT]
+        wait_for(t.muse.active, "the Muse on")
+        wait_for(lambda: any(p.get("can_communicate_with_bots") == "true" for p in self.tg.by(BOT, "setMySettings")), "bot-to-bot on")
+        self.assertFalse(t.ready())   # until the Muse's hooks are set up
 
         sb_env = dict(env, SB_HOME=home, SB_CLOUD_TOKEN=KEY, RELAY_MUSE_HOOKS=hooks)
         def sb(*args, stdin="", **extra):

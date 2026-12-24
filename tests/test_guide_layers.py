@@ -3,7 +3,7 @@
 A session reads the guides for its own agent, and each bot's app rules come with its router_setup result. Claude
 Duet's guides are snapshots in tests/data/guides/, the rest hashes in layered.json: change them only on purpose, with
 the guide. Built for one agent and one app, a guide leaves the others out."""
-import json, os, sys, time, unittest
+import json, os, sys, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tests"))
@@ -163,6 +163,20 @@ class TestLayeredSnapshot(unittest.TestCase):
         self.assertEqual(changed, [], "these guides changed: if that's meant, run python3 -I tests/test_guide_layers.py --update")
 
 
+class TestSetupPage(setups.WebServer, unittest.TestCase):
+    """The page that every agent gets the link to. (A self-hosted server has one for its one agent: test_selfhosted_setup.py.)"""
+    def test_short_setup_page(self):
+        import urllib.request
+        short = urllib.request.urlopen(f"{self.base}/setup.md").read().decode()
+        self.assertNotIn("{{", short); self.assertIn("`<the address>`", short); self.assertIn("(<how to add it>)", short)   # what the start hands in
+        head = short
+        self.assertLess(len(head.splitlines()), 45)
+        self.assertNotIn("MCP_TOOL_TIMEOUT", head)   # the environment card is in router_setup's result now
+        for sid in ('"session_id": "duet", "agent": "duet"', '"dot"', "get_session"): self.assertIn(sid, head)
+        self.assertNotIn("SB cloud", short)   # Muse's steps are a page of their own: /setup-muse.md
+        self.assertNotIn("<!--", short)   # the files' notes for editors are never served
+
+
 class TestLayeredConnector(setups.OwnBot, unittest.TestCase):
     """The connector itself: tools/list per agent, router_setup's APP block and the ANSWER reminder."""
     def tools(self, client=None):
@@ -194,17 +208,6 @@ class TestLayeredConnector(setups.OwnBot, unittest.TestCase):
                                                                    "chat_type": "private", "user_id": OWNER}) + "\n")   # a DM arrives
         out = self.call("next_events", wait_s=3, mcp_tool_timeout="600000")
         self.assertTrue(out.startswith(g.app_reminder("telegram") + "\nANSWER"), out[:300])
-
-    def test_short_setup_page(self):
-        import urllib.request
-        short = urllib.request.urlopen(f"{self.base}/setup.md").read().decode()
-        self.assertNotIn("{{", short); self.assertIn("`https://cloud.test/mcp/<key>`", short); self.assertIn("(https://claude.ai/settings/connectors)", short)
-        head = short
-        self.assertLess(len(head.splitlines()), 45)
-        self.assertNotIn("MCP_TOOL_TIMEOUT", head)   # the environment card is in router_setup's result now
-        for sid in ('"session_id": "duet", "agent": "duet"', '"dot"', "get_session"): self.assertIn(sid, head)
-        self.assertNotIn("SB cloud", short)   # Muse's steps are a page of their own: /setup-muse.md
-        self.assertNotIn("<!--", short)   # the files' notes for editors are never served
 
     def test_setup_page_from_agent_files(self):
         from server.connector import setup_page

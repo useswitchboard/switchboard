@@ -81,6 +81,7 @@ class TestCloudMuse(unittest.TestCase):
 
         # only this server writes its address into the script it serves, and names its connection as every setup did
         prompt = urllib.request.urlopen(f"{base}/setup-muse.md").read().decode()
+        self.assertIn("SB cloud https://cloud.test switchboard-cloud-cloud-test .", prompt); self.assertIn('resource "https://cloud.test/muse"', prompt)
         self.assertIn('request_api_access with provider "switchboard-cloud-cloud-test"', prompt)   # a server of its own: its own connection
         self.assertEqual(urllib.request.urlopen(f"{base}/muse/sb").read(), open(CLI, "rb").read())
         with unittest.mock.patch.dict(os.environ, CLOUD_PUBLIC_URL=app.HOSTED), unittest.mock.patch.dict(sys.modules):
