@@ -11,7 +11,6 @@ import urllib.parse, urllib.request
 from server import analytics, plugins
 from server.account import bots
 from server.connector import guides
-from server.storage import persist
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
 from server.agents.muse import Muse
 from server.agents.claude import wait
@@ -150,6 +149,7 @@ class Bot:
         self.grok_funcs = self.grok.funcs()
         self.agent = None          # "Claude", "ChatGPT", "Grok Bot" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
+        self.keep_state = lambda: None   # called when a change must outlive a crash; the start says how (app.py: to the database)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
         self.away_told = {}        # chat -> when it was last told that no waker runs (away_due)
@@ -866,7 +866,7 @@ class Bot:
         if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
                 and platform != "grokbot":
             out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
-        if name in SAVE_NOW: persist.save_now(f"bot:{self.id}")   # routing state: saved before the tool returns
+        if name in SAVE_NOW: self.keep_state()   # routing state: saved before the tool returns
         if name in TURN_END_TOOLS and platform == "chatgpt" and isinstance(out, str) and self.events_on():
             b = self.handle()
             if self._held_answer():
@@ -1057,14 +1057,14 @@ class Bot:
             except Exception as e:   # e.g. a revoked WhatsApp key: marked as sent anyway, or it's retried every 30 s
                 self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = not never   # "I'm ready" follows a first start
-            persist.save_now(f"bot:{self.id}")
+            self.keep_state()
             self.log("watchdog: Duet's waker never started, owner told (once)" if never else "watchdog: router down, owner alerted (once)")
         elif not down and r.get("back_pending") and back:   # a real poll, not just a fresh start after a deploy
             who = "Claude Duet" if self.duet() else (self.chatgpt_name() if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
             try: self._owner_alert(f"✅ {who} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too
-            persist.save_now(f"bot:{self.id}"); self.log("watchdog: router back")
+            self.keep_state(); self.log("watchdog: router back")
 
 TURN_END_TOOLS = {"send", "skip"}   # a ChatGPT chat with events hears MORE_WAITING or NEXT after these (call_tool)
 BATCH_TOOLS = {"send", "progress", "claim", "skip", "next_events"}   # they name the event's batch they answer (take_event)
