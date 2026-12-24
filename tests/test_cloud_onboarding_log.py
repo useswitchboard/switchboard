@@ -12,6 +12,7 @@ import setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402
 
 SECRET = "my bank PIN is 4321"
+WORDS = "bank PIN"   # what the logs are searched for. Not the digits: a log line holds numbers of its own (an update's age in seconds was 179814321x once)
 
 
 class RefusingH(setups.RotatingH):
@@ -50,7 +51,7 @@ class TestOnboardingLog(setups.OneBot, unittest.TestCase):
         self.assertIn(f"onboard {OWNER} [{BOT}]: bot created", self.logs)
         self.assertTrue(any(s.startswith("Claude set up, bot ready") for s in steps), steps)
         self.assertIn(f"manager → {OWNER} next steps: sent", self.logs)
-        self.assertFalse(any("4321" in l or "again" in l for l in self.logs))
+        self.assertFalse(any(WORDS in l or "again" in l for l in self.logs))
 
     def test_a_refused_manager_message_says_why(self):
         self.tg.refuse[("1000", "77")] = "Forbidden: bot was blocked by the user"
@@ -82,7 +83,7 @@ class TestOnboardingLog(setups.OneBot, unittest.TestCase):
         T._until(lambda: any("added the bot to a group" in l for l in self.logs))
         self.assertEqual(self.lines(f"onboard {OWNER} [{BOT}]: added the bot to a group"),
                          [f"onboard {OWNER} [{BOT}]: added the bot to a group"])
-        self.assertFalse(any("4321" in l for l in self.logs))
+        self.assertFalse(any(WORDS in l for l in self.logs))
 
     # ------------------------------------------------------------ the sign-in's own steps
     def open_sign_in(self, uid):

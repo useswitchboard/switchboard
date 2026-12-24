@@ -415,6 +415,7 @@ class TestAnalyticsOnWhatsApp(setups.WhatsApp, unittest.TestCase):
         tok = signin.trade(self.base, lg, code)[1]["access_token"]
         self.assertEqual(signin.grant_of(self.app, tok)["user"], "wa777", "the sign-in itself is kept as it was")
         wait = lambda name, n=1: T._until(lambda: len(self.events(name)) >= n)
+        T._until(lambda: "wa777" in self.app.BOTS and self.app.BOTS["wa777"].owner())   # the sign-in is done a moment before its bot runs and has read "hi"
         self.tool(tok, "router_setup", session_id="session_A"); wait("$mcp_tool_call")
         steps = lambda: [e["properties"]["step"] for e in self.events("sb_onboard_step")]
         for text in ("one", "two"): self.wa.say(key, text)
