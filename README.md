@@ -76,6 +76,12 @@ flowchart LR
 <tr><td>🔒 <b>Safe by default</b></td><td>owner-only DMs, owner-added groups only, per-member rate limits, and your bot's token is never stored</td></tr>
 </table>
 
+## Run your own server 🏠
+
+You don't need to: with the link at the top, we run the server for you, and your bot is always on. That's the easiest way.
+
+If you'd rather run it yourself, you can: one bot of yours, on Telegram or WhatsApp, answered by any of the agents above, on your own computer. Here is how: [Run your own Switchboard server](docs/self-hosting.md).
+
 ## FAQ ❓
 
 <details>
@@ -131,8 +137,18 @@ That's Muse protecting you, as it should: only approve these for a link you trus
 <details>
 <summary><b>Is it free?</b></summary>
 
-Yes. Switchboard Cloud is free, and the code is open source under the [AGPL-3.0](LICENSE).
+Yes. Switchboard Cloud is free, and so is [running your own server](docs/self-hosting.md).
 Your agent runs on your own account.
+
+</details>
+<details>
+<summary><b>Is it open source?</b></summary>
+
+The core is, under the [AGPL-3.0](LICENSE): the server, every agent, the connector, and both messaging apps.
+That's everything you need to run your own server.
+The hosted service adds what it takes to run Switchboard for many people: sign-in and accounts, several bots per person, monitoring, and its deployment.
+Those parts are separate from the core. Your own server doesn't need them, and not all of them are in this repo.
+What is in this repo is under the AGPL-3.0.
 
 </details>
 <details>
@@ -140,7 +156,7 @@ Your agent runs on your own account.
 
 No.
 Switchboard runs the messaging side for you, and your agent runs on your own account and subscription, with minimal token costs.
-Prefer to run everything yourself? The last version with self-hosting is the git tag `last-self-hosted`.
+Prefer to run everything yourself? [You can](docs/self-hosting.md).
 
 </details>
 <details>
@@ -179,14 +195,16 @@ Open [mcp.useswitchboard.chat/setup-muse.md](https://mcp.useswitchboard.chat/set
 - 📖 Commands: [Telegram](docs/messaging-apps/telegram.md#commands) · settings and message formats: [server/README.md](server/README.md#reference) · all docs: [docs/](docs/README.md)
 - 💬 Setup and what works where: <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> [Telegram](docs/messaging-apps/telegram.md) · <img src="docs/assets/logos/whatsapp.svg" height="18" align="absmiddle" alt=""/> [WhatsApp](docs/messaging-apps/whatsapp.md)
 - 🔌 The shared relay and its MCP server: [server/README.md](server/README.md)
-- ☁️ Switchboard Cloud, the hosted relay: [server/ARCHITECTURE.md](server/ARCHITECTURE.md)
+- ☁️ How the server works, hosted or your own: [server/ARCHITECTURE.md](server/ARCHITECTURE.md)
+- 🏠 Run your own server: [docs/self-hosting.md](docs/self-hosting.md) · what changed: [CHANGELOG.md](CHANGELOG.md)
 
 ## Contributing 🤝
 
 Got an agent on another platform? Bring it to the party. 🎉<br/>
 A new platform is a small adapter: [server/agents/README.md](server/agents/README.md) shows how.<br/>
-Fixes? 🛠️ ideas? 💡 Welcome here too. 👋
+Fixes? 🛠️ ideas? 💡 Welcome here too. 👋<br/>
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) and our [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License 📄
 
-Open source under the [GNU Affero General Public License v3.0](LICENSE). Contributions are accepted under the [Contributor License Agreement](CLA.md). The Switchboard name and logo are covered by the [trademark policy](TRADEMARK.md), and [NOTICE](NOTICE) lists the copyright holder and the third-party files.
+The code in this repo is open source under the [GNU Affero General Public License v3.0](LICENSE). Contributions are accepted under the [Contributor License Agreement](CLA.md). The Switchboard name and logo are covered by the [trademark policy](TRADEMARK.md), and [NOTICE](NOTICE) lists the copyright holder and the third-party files.

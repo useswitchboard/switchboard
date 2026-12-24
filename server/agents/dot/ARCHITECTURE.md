@@ -4,7 +4,7 @@
 
 **Dots** is ChatGPT's personal assistant, which uses the account's connectors. It runs a bot through the **Switchboard connector**, a custom MCP server added in ChatGPT, and answers every chat of it itself. A message to the bot wakes Dots with an **MCP event**, in its own chat. The bot takes Dots' own name and picture.
 
-How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block's format and the reply tools: [What `next_events` returns](../claude/ARCHITECTURE.md#what-next_events-returns).
+How the server itself works, on the hosted service and [on your own](#on-a-server-of-your-own), is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block's format and the reply tools: [What `next_events` returns](../claude/ARCHITECTURE.md#what-next_events-returns).
 
 ```mermaid
 flowchart TB
@@ -43,10 +43,10 @@ The waiter task Dots used before events (`wait_dot`, removed 2026-12-16) is gone
 
 | Component | Where it runs | Role |
 |---|---|---|
-| `server/app.py` | the cloud | `chatgpt_kind`: plain `openai-mcp` is Dots; `POST /dot-avatar/<bot>/<token>`, the one-time picture upload. |
-| `server/bot.py` | the cloud | `router_setup` for Dots: its `name` and `picture` (`dot_picture`, `take_dot_avatar`, `framed`), the PICTURE step; `next_events` returns at once (`NOT_SUBSCRIBED`), or waits `LINGER_S` after a reply; `DOT_MISSED_S` and the owner's DM. |
-| `server/connector/guides.py` | the cloud | `Setup (ChatGPT)` (Dots' name and picture in the first call) and `Loop (Dots)` in the ANSWER guide (`next_events`' description). |
-| `server/static/dot-avatar.png` | the cloud | Blossie, the bot's picture until Dots gives its own. |
+| `server/app.py` | the server | `chatgpt_kind`: plain `openai-mcp` is Dots; `POST /dot-avatar/<bot>/<token>`, the one-time picture upload. |
+| `server/bot.py` | the server | `router_setup` for Dots: its `name` and `picture` (`dot_picture`, `take_dot_avatar`, `framed`), the PICTURE step; `next_events` returns at once (`NOT_SUBSCRIBED`), or waits `LINGER_S` after a reply; `DOT_MISSED_S` and the owner's DM. |
+| `server/connector/guides.py` | the server | `Setup (ChatGPT)` (Dots' name and picture in the first call) and `Loop (Dots)` in the ANSWER guide (`next_events`' description). |
+| `server/static/dot-avatar.png` | the server | Blossie, the bot's picture until Dots gives its own. |
 
 ## The loop
 
@@ -115,3 +115,7 @@ sequenceDiagram
 3. Dots calls `router_setup` with `session_id` "dot", its name and picture. `RUNNING @<bot>` means it runs the bot. Dots then subscribes to `bot.inbox` (the LISTEN line) and ends its turn.
 
 End-to-end test: [docs/e2e/dot.md](../../../docs/e2e/dot.md).
+
+### On a server of your own
+
+With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is no sign-in. The person adds the custom MCP server with the address that `python3 -m server setup` printed (`<address>/mcp/<key>`) and **No authentication**. The server needs a public address. The rest is the same: the events, and Dots' own name and picture.

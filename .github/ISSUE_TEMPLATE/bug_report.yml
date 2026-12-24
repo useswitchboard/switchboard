@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting! **Never paste a WhatsApp agent key, a bot token or chat IDs here.** For a security problem, use [Report a vulnerability](https://github.com/useswitchboard/switchboard/security/advisories/new) instead.
+        Thanks for reporting! **Never paste a bot token, a server's key or its connector address, a WhatsApp agent key or chat IDs here.** For a security problem, use [Report a vulnerability](https://github.com/useswitchboard/switchboard/security/advisories/new) instead.
   - type: dropdown
     id: platform
     attributes:
@@ -19,6 +19,15 @@ body:
         - Grok Build
         - Muse
         - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: server
+    attributes:
+      label: Which server?
+      options:
+        - The hosted service (mcp.useswitchboard.chat)
+        - My own (python3 -m server)
     validations:
       required: true
   - type: dropdown
@@ -53,5 +62,5 @@ body:
     id: logs
     attributes:
       label: Logs or screenshots
-      description: Remove tokens, chat IDs and names first.
+      description: Remove tokens, keys, chat IDs and names first.
       render: text

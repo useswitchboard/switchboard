@@ -66,6 +66,10 @@ sequenceDiagram
 
 The details are above (**Setup**, **The waker**).
 
+### On a server of your own
+
+With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is no sign-in. The person adds a custom connector at claude.ai/settings/connectors, with the address that `python3 -m server setup` printed (`<address>/mcp/<key>`). The server needs a public address. The rest is the same, the waker too.
+
 ## The loop
 
 How a message is answered, once it runs:
@@ -102,7 +106,7 @@ On a real Duet channel: `next_events` held its full 50 s; two owner DMs were ans
 | | Claude Duet |
 |---|---|
 | Runs the bot | Duet itself, woken by a Claude Code waker session |
-| Every chat | Duet answers every chat, with each chat's history from the cloud |
+| Every chat | Duet answers every chat, with each chat's history from the server |
 | Event in | waker: `wake_duet` → `send_message` (a wake signal only); Duet: `next_events` → `ANSWER` block |
 | Reply out | `send`, `progress`, `skip`, `claim` |
 | `/new` | clears the chat's history; the block says `NEW <key>` |

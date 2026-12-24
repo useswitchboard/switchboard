@@ -1,6 +1,6 @@
 # The relay
 
-Switchboard's messaging core, shared by every platform: each messaging app's logic (Telegram, WhatsApp), the reply tools, and the Claude router's planner. One copy serves every bot: each has its own `R` ([relay.py](relay.py)), and the server ([bot.py](bot.py), [ARCHITECTURE.md](ARCHITECTURE.md)) exposes its tools through the MCP connector. Stdlib only; never prints or logs the bot token. Paths below are under `server/`; each platform's event sink and helpers are in `agents/<id>/`.
+Switchboard's messaging core, shared by every platform, on the hosted service and on [a server of your own](../docs/self-hosting.md): each messaging app's logic (Telegram, WhatsApp), the reply tools, and the Claude router's planner. One copy serves every bot: each has its own `R` ([relay.py](relay.py)), and the server ([bot.py](bot.py), [ARCHITECTURE.md](ARCHITECTURE.md)) exposes its tools through the MCP connector. Stdlib only; never prints or logs the bot token. Paths below are under `server/`; each platform's event sink and helpers are in `agents/<id>/`.
 
 | Module | What it does |
 |---|---|
@@ -22,7 +22,7 @@ Switchboard's messaging core, shared by every platform: each messaging app's log
 | `apps/format.py` | Repairs a reply before it's rendered: a literal `\n`, and items joined with ` • `. `hard_breaks()` keeps single newlines as line breaks in Rich Markdown. |
 | `apps/whatsapp/format.py` | Markdown into WhatsApp's formatting, and a reply split into WhatsApp-sized messages. |
 | `connector/tools.py` | The tools: the reply tools for every platform, and the Claude router's tools. The server uses its tool functions and `TOOLS` list. |
-| `connector/bot_tools.py` | The tools about the bots themselves, `bots` and `add_bot`, the `bot` argument every other tool takes, and which bot a call is for: the one it names, else the one its session used last, else the only one. What the two tools answer is the server's own (`hosted/account/bots.py`). |
+| `connector/bot_tools.py` | The tools about the bots themselves, `bots` and `add_bot`, the `bot` argument every other tool takes, and which bot a call is for: the one it names, else the one its session used last, else the only one. What the two tools answer comes from the server's start: `hosted/account/bots.py` on the hosted server, `selfhosted/start.py` on one of your own. |
 | `connector/router.py` | The Claude session's view of a batch of events: the `ANSWER` block (each chat's `CHAT` line, history and events, and the commands), which chats the session may answer, and where that session is, in words. |
 | `connector/history.py` | Each chat's recent conversation, for the `ANSWER` block. |
 | `connector/prompts.py` | Renders the prompt templates (`{{VAR}}` and `{{> include}}`, strict). `python3 -I server/connector/prompts.py <name> [VAR=value …]`. Shared pieces are in `connector/templates/`, platform prompts in `agents/<id>/prompts/`. |
@@ -32,13 +32,13 @@ How each platform uses it: see [server/agents/README.md](agents/README.md).
 
 ## The tools (`connector/tools.py`)
 
-Each bot's `R.tools` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The cloud lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `server/bot.py`). It adds `next_events`, and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. `server/app.py` hands each bot it starts the account's side (`extra_tools` and `extra_args` in `server/bot.py`): the tools `bots` and `add_bot` (`server/hosted/account/bots.py`), and an optional `bot` argument on every tool of the bot (one connector may run several bots). A bot that is handed nothing lists only its own tools. A Grok Bot gets only the reply tools, plus its own routing tools (`server/agents/grokbot/__init__.py`); a Muse reaches the same code through `POST /muse/<command>` (`server/agents/muse/__init__.py`).
+Each bot's `R.tools` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The server lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `server/bot.py`). It adds `next_events`, and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. `server/app.py` hands each bot it starts the account's side (`extra_tools` and `extra_args` in `server/bot.py`): the tools `bots` and `add_bot`, and an optional `bot` argument on every tool of the bot (one connector may run several bots). A bot that is handed nothing lists only its own tools. A Grok Bot gets only the reply tools, plus its own routing tools (`server/agents/grokbot/__init__.py`); a Muse reaches the same code through `POST /muse/<command>` (`server/agents/muse/__init__.py`).
 
-Events reach the router through `inbox.jsonl`: `event_sink` appends each event as one JSON line, and the cloud's `next_events` turns new ones into the router's tool calls with `server/agents/claude/wait.py`.
+Events reach the router through `inbox.jsonl`: `event_sink` appends each event as one JSON line, and `next_events` turns new ones into the router's tool calls with `server/agents/claude/wait.py`.
 
 ### The test harness
 
-The tests run the relay as a stdio MCP server with its own Telegram poller (`tests/harness/mcp_server.py` and `poller.py`), against a fake Telegram API. Switchboard Cloud doesn't use it. In that harness:
+The tests run the relay as a stdio MCP server with its own Telegram poller (`tests/harness/mcp_server.py` and `poller.py`), against a fake Telegram API. No server uses it. In that harness:
 
 - It polls **only** after `start_polling`; otherwise it only replies and never calls `getUpdates`.
 - Every poller takes an exclusive `flock` on `$RELAY_STATE_DIR/poll.lock` for as long as it polls, so only one can poll a state dir. If another poller already serves the bot, the server hides the router tools and refuses to poll.
@@ -54,8 +54,8 @@ Settings: none are needed. All of them are [below](#environment-variables).
 - After `/stop` or the Stop button, `send`, `progress` and `send_file` send nothing to that chat or topic until its next message (or `RELAY_STOP_TTL`), and return `dropped: the user stopped this task …` instead of an error, so the agent doesn't retry. `claim` of a message from before the stop returns `nothing pending`. See **Stop** under [Reply format](#reply-format-the-send-tool).
 - `edit(chat, message_id, text, buttons?, approval?, parse_mode?)`
 - `react(chat, message_id, emoji)`: Telegram accepts only its fixed set of reaction emoji.
-- `send_file(chat, path, caption?, thread_id?)`: hidden in the cloud as a tool (a Muse's `send-file` uses it). Images are sent as photos and everything else as documents (50 MB max). Like `send`, it answers (and quotes) the oldest waiting request in its chat or topic. It refuses files in the state dir other than `media/`, such as `access.json`.
-- `set_group_photo(chat, path)`: sets a group's photo from a PNG or JPEG (SVG isn't accepted). It refuses relay state files. The cloud offers it as `set_group_photo(chat, png_base64)` (the picture itself: a session can't pass a path on the server), and calls it for a Muse's `group-photo`.
+- `send_file(chat, path, caption?, thread_id?)`: not listed as a tool (a Muse's `send-file` uses it). Images are sent as photos and everything else as documents (50 MB max). Like `send`, it answers (and quotes) the oldest waiting request in its chat or topic. It refuses files in the state dir other than `media/`, such as `access.json`.
+- `set_group_photo(chat, path)`: sets a group's photo from a PNG or JPEG (SVG isn't accepted). It refuses relay state files. The connector offers it as `set_group_photo(chat, png_base64)` (the picture itself: a session can't pass a path on the server), and calls it for a Muse's `group-photo`.
 - `set_group_description(chat, text)`: sets a group's description (255 characters max).
 - `progress(chat, text)`: in a private chat showing Thinking…, the placeholder's text; elsewhere one "⏳ …" message per chat or topic, edited in place, which the next `send` deletes.
 - The Claude session's tools: `skip(chat)` (no reply is coming: stops the typing indicator), `claim(chat, message_id)` (smart mode: 👀, typing, and the reply quotes the message) and `router_setup(session_id, agent?)`. A Claude session may answer only chats that reached its bot. See [server/agents/claude/ARCHITECTURE.md](agents/claude/ARCHITECTURE.md).
@@ -80,7 +80,7 @@ python3 -m server setup    # once: the messaging app, the bot's token or key, th
 python3 -m server          # at port 8765, or $PORT
 ```
 
-One person's one bot, on Telegram or WhatsApp, on their own computer or server. There is no sign-in, database or analytics: whoever has the key may call, messages come by polling, and everything is kept in one folder. The rest is the hosted server's code, so the tools, the guides and the messages are the same ([ARCHITECTURE.md](ARCHITECTURE.md#the-web-server-and-the-hosted-side)).
+One person's one bot, on Telegram or WhatsApp, on their own computer or server. The guide for that person is [docs/self-hosting.md](../docs/self-hosting.md); this is how it works. There is no sign-in, database or analytics: whoever has the key may call, messages come by polling, and everything is kept in one folder. The rest is the hosted server's code, so the tools, the guides and the messages are the same ([ARCHITECTURE.md](ARCHITECTURE.md#the-web-server-and-the-hosted-side)).
 
 **Setup** (`selfhosted/setup.py`) asks for the messaging app, the bot's token (it isn't shown, and Telegram is asked whose it is), the agent and the public address. Claude Code and Grok Build need no address when they run on the same computer; in the cloud they do, and so does every other agent. It makes the key and the claim code itself, writes `config.json`, and says what to do next: open the claim link, start the server, and connect the agent. Only that last step shows the key.
 
@@ -174,7 +174,7 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR` (on a server
 
 | key | default | meaning |
 |---|---|---|
-| `owner`, `allowFrom` | the bot's creator, set as soon as Switchboard Cloud starts the bot (no claim step) | Telegram user IDs allowed in DMs. |
+| `owner`, `allowFrom` | on the hosted server, the bot's creator, set as soon as the bot starts; on a server of your own, whoever opened the claim link | Telegram user IDs allowed in DMs. |
 | `coowners` | `[]` | Telegram user IDs with owner powers **in groups**: owner commands, settings, approvals, and no rate limit. DMs stay with the owner. |
 | `approvers` | `[]` | Extra Telegram user IDs whose taps on owner-only **APPROVAL** buttons count. Owner commands and DMs stay owner-only. |
 | `allowGroupMembers` | `true` | Anyone in an owner-added group can use the bot by mention or reply. |
@@ -184,13 +184,13 @@ The runtime state lives in the repo folder, or in `RELAY_STATE_DIR` (on a server
 
 ## Environment variables
 
-The relay's own settings. You don't set any of them. The server gives each bot its token or WhatsApp keys, its state dir, its app and its agent (`Relay(...)` in `server/relay.py`, from `server/bot.py`), so `TELEGRAM_BOT_TOKEN`, `RELAY_MESSENGER`, `WHATSAPP_AGENT_KEYS`, `RELAY_STATE_DIR` and `TELEGRAM_BOT_USERNAME` are read only when the relay runs on its own (`Relay.from_env()`, the test harness), and the server sets each bot's platform and picture on its `R` (`R.identity.platform`, `own_avatar`, `set_avatar` in `server/apps/telegram/bot.py`) rather than through `RELAY_PLATFORM` and `RELAY_AVATAR`; its name follows the platform, or `name.txt`. The others apply to every bot and keep their defaults. The service's own variables are in [ARCHITECTURE.md](ARCHITECTURE.md#running-it).
+The relay's own settings. You don't set any of them. The server gives each bot its token or WhatsApp keys, its state dir, its app and its agent (`Relay(...)` in `server/relay.py`, from `server/bot.py`), so `TELEGRAM_BOT_TOKEN`, `RELAY_MESSENGER`, `WHATSAPP_AGENT_KEYS`, `RELAY_STATE_DIR` and `TELEGRAM_BOT_USERNAME` are read only when the relay runs on its own (`Relay.from_env()`, the test harness), and the server sets each bot's platform and picture on its `R` (`R.identity.platform`, `own_avatar`, `set_avatar` in `server/apps/telegram/bot.py`) rather than through `RELAY_PLATFORM` and `RELAY_AVATAR`; its name follows the platform, or `name.txt`. The others apply to every bot and keep their defaults. The server's own variables are in [ARCHITECTURE.md](ARCHITECTURE.md#running-it).
 
 | variable | meaning |
 |---|---|
-| `TELEGRAM_BOT_TOKEN` | The bot's token. Switchboard Cloud fetches it from Telegram (`getManagedBotToken`) and never stores it. Never print or commit it. |
+| `TELEGRAM_BOT_TOKEN` | The bot's token. The hosted server fetches it from Telegram (`getManagedBotToken`) and never stores it; a server of your own has it in `config.json`. Never print or commit it. |
 | `RELAY_MESSENGER` | `telegram` or `whatsapp`, required (no default): the messenger the relay talks to. WhatsApp uses the [Agent Platform](../docs/messaging-apps/whatsapp.md), with `WHATSAPP_AGENT_KEYS` instead of `TELEGRAM_BOT_TOKEN`. |
-| `WHATSAPP_AGENT_KEYS`, `WHATSAPP_AGENT_KEY` | WhatsApp only. The API key of the WhatsApp agent (the one pasted on the sign-in page); on Switchboard Cloud a tenant holds one agent, comma-separated only while a new key replaces an old one. `WHATSAPP_AGENT_KEY` takes a single one. Never print or commit them. |
+| `WHATSAPP_AGENT_KEYS`, `WHATSAPP_AGENT_KEY` | WhatsApp only. The API key of the WhatsApp agent (the one pasted on the sign-in page); on the hosted server a tenant holds one agent, comma-separated only while a new key replaces an old one. `WHATSAPP_AGENT_KEY` takes a single one. Never print or commit them. |
 | `WHATSAPP_API_BASE` | WhatsApp only, tests: the API's base URL. Default `https://api.whatsapp.com`. |
 | `TELEGRAM_BOT_USERNAME` | Optional. The bot's username without `@`; if it's not set, it is looked up with `getMe`. |
 | `RELAY_PLATFORM` | `claude`, `grokbot` (`grok` also works), `grokbuild`, `muse`, `chatgpt`… No default: unset, the relay answers for no agent yet, and the bot's name is "Switchboard". The server sets each bot's on its `R` once an agent connects. Sets the first-setup name ("Claude", "GrokBot", "Muse"…) and which `server/agents/<id>/avatar.py` generates the avatar. |
@@ -205,12 +205,12 @@ The relay's own settings. You don't set any of them. The server gives each bot i
 | `RELAY_ALBUM_SECS` | Default 1. Agents that use `next_events` (Claude, Claude Duet, ChatGPT, Codex, Dots) get a message as soon as it arrives. Only when it's likely one of several the app sent together (an album's photo, a forwarded message, a long text Telegram split, a photo or video on WhatsApp) does `server/agents/claude/wait.py` first wait until this many seconds pass without another, 5 s at most. A message that comes within 5 s after that is answered together with it (`sent_together` in `server/bot.py`). |
 | `RELAY_TIME_SCALE` | Tests only. Default `1`. Multiplies the relay's fixed waits (a supergroup join's welcome hold, the typing refresh, delivery retries); the test suite sets `0.1`. |
 | `RELAY_BOT_MAX` | Most consecutive bot messages addressed to this bot per group before a human posts again. Default 5. |
-| `RELAY_STATE_DIR` | Where state files live. Default: the repo folder. Switchboard Cloud gives each bot its own. |
+| `RELAY_STATE_DIR` | Where state files live. Default: the repo folder. The server gives each bot its own. |
 | `RELAY_CA_BUNDLE` | CA file for proxied environments. Default: `/root/.ccr/ca-bundle.crt` if it exists. |
 | `CLOUD_DEMO_ENABLED` | Off by default. See [isolated demo configuration](../review/README.md) for the separate HTTPS service and credentials. The regular setup page stays unchanged. |
 | `TELEGRAM_API_BASE` | Bot API base URL. Default `https://api.telegram.org`. Only the tests change it, to point at a fake API. |
 
-Telegram sends each bot's updates to the server by webhook (`server/apps/telegram/bot.py`).
+Telegram sends each bot's updates to the hosted server by webhook (`server/apps/telegram/bot.py`). A server of your own [polls for them](#telegram-by-polling-appstelegrampollpy).
 
 Each Bot API call gives up after 20 s per step (`CALL_TIMEOUT` in `server/apps/telegram/api.py`; 120 s for file uploads). When a call never reaches Telegram (no route, refused, DNS, or a TLS handshake that times out: `server.config.no_network`), an agent's reply isn't lost and isn't retried as HTML and plain text: if nothing of it went out, it waits in the bot's outbox, and the `send` tool tells the agent it's queued and not to send it again. Replies sent while the outbox has some wait behind them, so they go out in order. The outbox tries every 15 s and sends them once Telegram answers; a reply for work the user stopped meanwhile is dropped, and so is one still waiting after an hour (logged). The outbox lives in memory, so a restart loses it. The relay's own notices aren't queued. `server/apps/telegram/reach.py` logs one `Telegram unreachable: …` line when calls stop getting through and one `Telegram reachable again after …` line when they do (PostHog: `sb_telegram_unreachable`, `sb_telegram_reachable`), and the 10-minute deleted-bot check stops at the first bot it can't check.
 
@@ -273,7 +273,7 @@ Right (and what `send` turns the wrong one into):
 
 ## Group photo and description
 
-What the owner sees: [docs/messaging-apps/telegram.md](../docs/messaging-apps/telegram.md#group-photo-and-description). These answers are **not** Telegram replies. On Claude, the task comes in the ANSWER block (`GROUP PHOTO TASK <chat>`, `GROUP DESCRIPTION TASK <chat>`), and the session sets the photo (`set_group_photo`, with the PNG base64-encoded) or the description itself, then tells the group. On GrokBot, the chat Bot follows the event's `brief` and sets the description itself; it can't set a group photo on Switchboard Cloud (it has no `set_group_photo` tool there), so it tells the group that instead.
+What the owner sees: [docs/messaging-apps/telegram.md](../docs/messaging-apps/telegram.md#group-photo-and-description). These answers are **not** Telegram replies. On Claude, the task comes in the ANSWER block (`GROUP PHOTO TASK <chat>`, `GROUP DESCRIPTION TASK <chat>`), and the session sets the photo (`set_group_photo`, with the PNG base64-encoded) or the description itself, then tells the group. On GrokBot, the chat Bot follows the event's `brief` and sets the description itself; it can't set a group photo (it has no `set_group_photo` tool), so it tells the group that instead.
 
 ## Group → supergroup migration
 

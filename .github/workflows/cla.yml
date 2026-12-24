@@ -2,6 +2,11 @@
 # by replying with a fixed sentence, and records the signature in signatures/cla.json on the cla-signatures
 # branch. Maintainers and bots are allowed without signing.
 #
+# Two things outside this file have to be there, or every check fails:
+# 1. An Actions policy that allows this workflow's events (Settings > Actions > Policies: this file's path, and the events
+#    pull_request_target and issue_comment). GitHub blocks pull_request_target in public repositories without one.
+# 2. The cla-signatures branch with signatures/cla.json, at first {"signedContributors": []}. The action doesn't make it.
+#
 # Safe only because it never runs pull request code: pull_request_target runs on main with a write-capable token.
 # Never add a checkout step. The action (archived upstream in March 2026) is pinned by commit, so its code can't change.
 name: cla
