@@ -5,6 +5,7 @@ what every app's bot shares). What only Telegram does:
 * The bot sets itself up through the Bot API: its commands, group privacy off, its name and picture for its agent.
 * It can write first only to someone who started it, so its notes to its creator retry for a while.
 * Its token can change (BotFather): set_token points the webhook at the new one.
+* Where nobody knows who made the bot, it can wait for whoever has its claim code (claim_code).
 """
 import json, os, re, secrets, threading, time, traceback
 
@@ -51,6 +52,7 @@ class TelegramBot(Bot):
         self._menu_retry = None   # the thread of the loop's last menu retry (_housekeeping): one at a time
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
         self.setup_done = None   # start()'s thread for the setup after the webhook (_finish_start)
+        self.claim_code = ""   # the start sets one where only its claim link makes an owner (_claimed)
         super().__init__(bot_id, state_dir, log)
         self.poller = poll.Poller(self) if arrive == "poll" else None
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
@@ -379,6 +381,7 @@ class TelegramBot(Bot):
         reports.inbound(self.id, "telegram", u)
         try: self.log(update_line(u, self.ready()))
         except Exception: pass   # a log line must never cost an update
+        if not self._claimed(u): return 200
         try: self._first_steps(u)
         except Exception: pass
         if not self.ready():
@@ -401,6 +404,16 @@ class TelegramBot(Bot):
         except Exception:
             self.log("update failed:", traceback.format_exc(limit=3))
         return 200
+
+    def _claimed(self, u):
+        """False while a bot with a claim_code waits for its owner: it takes nothing then and answers nobody. The owner is who
+        sends it /start claim_<code> in a DM, as the claim link does (t.me/<bot>?start=claim_<code>), and only the first one."""
+        if not self.claim_code or self.owner() or "my_chat_member" in u: return True   # a group that adds the bot: it leaves
+        m = self._private_dm(u) or {}
+        if not secrets.compare_digest(str(m.get("text")).encode(errors="replace"), f"/start claim_{self.claim_code}".encode()): return False
+        with self.update_lock: self.R.handler.make_owner(m["from"]["id"])
+        self.log("claimed: the bot has its owner")
+        return True
 
     def owner_chats(self):
         """[(session key, title)] of the owner's own chats: their DM with the bot (known from the bot's creator before

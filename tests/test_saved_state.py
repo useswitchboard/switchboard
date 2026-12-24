@@ -20,13 +20,10 @@ After one, the file can be made again, so the next update is tested from there:
 import base64, collections, hashlib, hmac, json, os, re, subprocess, sys, tempfile, time, unittest, zlib
 
 import signin
-from outside import DOTS, ROOT, SECRET, World, as_json, http, lines, until
+from outside import DOTS, EVENT, ROOT, SECRET, SENT, World, as_json, chat_of, http, lines, said, take, talk, told, until, write
 
 FILE = os.path.join(ROOT, "tests", "data", "made-up-saved-state.json")
 GROUP, TEAM = -1001, "Made-up team"
-EVENT = {"name": "bot.inbox", "arguments": {"bot": "@bot4003"}, "delivery": {"mode": "webhook", "url": "https://chatgpt.test/callback",
-         "secret": "whsec_" + "made/up/" * 4}}
-SENT = {"chatgpt": "chatgpt.test", "grokbot": "grok.test", "dots": "dots.test"}   # who is sent each message at once, and where; the others ask
 WAITING = "are you there?"   # written before a server is replaced, answered after
 
 
@@ -128,60 +125,6 @@ def leave_waiting(w, who):
         if name not in SENT: write(w, me, WAITING)
     for a in w.wa.keys.values():   # the server asks for what comes after it
         until(lambda: any(f"offset={a.seq}&" in path + "&" for _, path, _ in list(w.wa.log)), "WhatsApp's message to be taken")
-
-
-def said(text, start):
-    if not text.startswith(start): raise AssertionError(f"expected {start!r}, got: {text[:600]}")
-    return text
-
-
-def take(w, me):
-    """Muse's worker takes what waits, until nothing does."""
-    out = [""]
-    while out[-1] != "NOTHING": out.append(w.muse(me, "take", own_memory=True)["out"])
-    return "\n".join(out[1:-1])
-
-
-def write(w, me, text):
-    """The owner writes to their bot."""
-    w.write(me["key"], text) if me["bot"].startswith("wa") else w.say(me["bot"], me["user"], text)
-
-
-def hear(w, name, me, text):
-    """The agent gets a message the way that agent does. Returns what it was given, and the batch it then answers."""
-    if name == "muse":
-        until(lambda: http(f"{w.up.base}/muse-bell/{me['bell']}/{me['lane']}?dry=1")[2].startswith(b"wake"), "Muse's bell")
-        return take(w, me), None
-    if name not in SENT: return w.call(me, "next_events", wait_s=15), None
-    # sent to it, signed with the key it was given: to Grok Bot's routine, or to ChatGPT or Dots as an event
-    post = until(lambda: next((p for p in w.posts if p[0] == SENT[name] and text in p[2].decode()), None), f"{name} to be sent {text!r}")
-    w.posts.remove(post); _, head, body = post; d = json.loads(body); mac = lambda key, over: hmac.new(key, over.encode() + body, "sha256")
-    if name == "grokbot":
-        t, sig = re.fullmatch(r"t=(\d+),v1=(\w+)", head["Authorization"]).groups()
-        if sig != mac(me["key"].encode(), f"{t}.").hexdigest(): raise AssertionError("not signed with the routine's key")
-        return d["answer"], None
-    sig = mac(base64.b64decode(EVENT["delivery"]["secret"][6:]), f"{head['webhook-id']}.{head['webhook-timestamp']}.").digest()
-    if head["webhook-signature"] != "v1," + base64.b64encode(sig).decode(): raise AssertionError("not signed with the event's secret")
-    return d["data"]["answer"], d["data"]["batch"]
-
-
-def chat_of(me): return me["bot"][2:] if me["bot"].startswith("wa") else str(me["user"])
-
-
-def told(w, me): return w.wrote(me["key"]) if me["bot"].startswith("wa") else w.told(me["bot"], chat_of(me))
-
-
-def talk(w, name, me, text, reply, wrote=False):
-    """The owner writes (or wrote, before the update), the agent gets it as the owner's, and its answer reaches the chat."""
-    if not wrote: write(w, me, text)
-    got, batch = hear(w, name, me, text)
-    owner = "owner" in got.lower()   # Muse's says so since 78fc610
-    if text not in got or me.setdefault("as_owner", owner) and not owner: raise AssertionError(f"{name}: the owner's {text!r} isn't in what the agent got: {got[:900]}")
-    if name == "muse": said(w.muse(me, "send", chat_of(me), stdin=reply)["out"], "sent")
-    else: said(w.call(me, "send", chat=chat_of(me), text=reply, **({"batch": batch} if batch else {})), "sent")
-    until(lambda: any(reply in t for t in told(w, me)), f"{name}'s answer in the chat")
-    me["last"] = reply
-    return got
 
 
 def asked(w, me):
