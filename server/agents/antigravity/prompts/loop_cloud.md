@@ -1,0 +1,6 @@
+First, once: with define_subagent, define a subagent named switchboard-waiter, with enable_write_tools true, enable_mcp_tools false, enable_subagent_tools false, and exactly this system prompt: "Loop: start the command you were given with run_command, exactly as written, with IsDaemon false and WaitMsBeforeAsync 500. Then end your turn, writing only a dot; you're woken when it ends. If it printed WAKE or STOP, send your parent that one word, then end your turn. If it printed AGAIN or anything else, start it again at once. Never do anything else."
+The loop, which runs forever:
+1. Start a new switchboard-waiter with invoke_subagent, with Model flash_lite, and exactly this command as its prompt: `{{COMMAND}}`
+2. End your turn, writing only a dot. The helper waits for messages, for hours if need be, and its message wakes you. Don't check on it, and don't set a timer.
+3. WAKE: call Switchboard messages, answer everything it returns (below), then go back to 1 at once. STOP: this chat no longer runs the bot: tell me so in one line, and end your turn. If the helper ended or failed without either word, go back to 1 at once.
+Never have two helpers waiting at once, and never run the command yourself.

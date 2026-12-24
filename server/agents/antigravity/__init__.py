@@ -1,12 +1,14 @@
 """Antigravity (Google's agent platform) on Switchboard Cloud: one of its chats runs the bot, and listens for it.
 
-It works like Grok Build (server/agents/grokbuild/, whose bell and tools it shares), with one difference: the chat starts
-the waiting command in the background and ends its turn. When the command ends, Antigravity wakes the chat, with every tab
-and app closed.
+It works like Grok Build (server/agents/grokbuild/, whose bell and tools it shares), with one difference: the waiting command
+runs in the background, and its end wakes the chat, with every tab and app closed.
 
-* The command ends by itself within 10 minutes, and the chat starts it again (WAIT_S). Antigravity stops a longer one, and
-  its cloud computers freeze about 11 minutes after a turn ends. A daemon command (IsDaemon) isn't stopped, but its end
-  doesn't wake the chat (all tested 2026-12-23).
+* In the cloud a command is stopped after 10 minutes, so it ends by itself before that (WAIT_S) and is started again. Each
+  start is a model call, so a small helper on Antigravity's lightest model does it, and wakes the chat only for a message:
+  the chat doing it itself used about half of a week's limit (ARCHITECTURE.md has the tests and the costs).
+* The helper's own context grows with every start, so after RENEW_S without a message the bell wakes the chat anyway, which
+  starts a new one.
+* On the person's computer a command isn't stopped: the chat waits with one, and no helper.
 * A chat in the cloud answers all the time. One on the person's computer answers while the computer is on and awake: the
   person chooses that knowingly (ON_COMPUTER). Its id gets a "pc-" (chat ids here are made up by the chats themselves).
 * A chat can't add a connector by itself: a cloud chat not at all, and one on the computer ends with a code to paste. So the
@@ -20,10 +22,12 @@ import json, os, re, urllib.parse
 
 from server.account import bots
 from server.agents import grokbuild
+from server.connector import prompts
 
 NO_ID = "NO_CHAT_ID: nothing was changed. Call listen again with chat_id: a short random word you make up once for this chat, and keep."
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sb.py"), encoding="utf-8") as _f: SB = _f.read()   # served at /antigravity/sb
-WAIT_S = 500   # its last request takes up to HOLD + 20 seconds more: under Antigravity's 10 minutes
+WAIT_S = 500   # in the cloud: its last request takes up to HOLD + 20 seconds more: under Antigravity's 10 minutes
+RENEW_S = 12 * 3600   # about 80 starts of the command
 PC = "pc-"     # what the id of a chat on the person's computer starts with
 
 
@@ -37,8 +41,12 @@ class Antigravity(grokbuild.GrokBuild):
     AGENT, SESSION, FILE = "Antigravity", bots.ANTIGRAVITY_SESSION, "antigravity.json"
     BELL, PROMPTS = "/antigravity/bell/", "antigravity"
 
-    WAIT_S = WAIT_S
-    IN_CLOUD, ON_PC = {"KEEP": ""}, {"KEEP": "You run on my computer, so you answer while it's on and awake.\n"}
+    @property
+    def RENEW_S(self):
+        return RENEW_S if self.in_cloud((self._session() or "")[len(self.SESSION):]) else None
+
+    def waiting(self, cloud, bell):
+        return {"LOOP": prompts.render("antigravity/loop_" + ("cloud" if cloud else "computer"), COMMAND=grokbuild.command(bell, WAIT_S if cloud else None))}
 
     def values(self):
         return {"SB": folder(self.t.public) + "/sb"}

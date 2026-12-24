@@ -33,7 +33,7 @@ class TestCloudAntigravity(unittest.TestCase):
         for text in said:
             text = re.sub(r"(?m)^Getting one:.*$", "", text)   # the greeting names every agent
             for other in ("Grok", "cursor", "bc-", "{{", "AwaitShell", "subscribe_timer"): self.assertNotIn(other, text)
-        self.assertIn("IsDaemon false", out); self.assertIn("-lt 500 ]", cmd); self.assertNotIn(self.tok, out)
+        self.assertIn("Model flash_lite", out); self.assertIn("IsDaemon false", out); self.assertIn("-lt 500 ]", cmd); self.assertNotIn(self.tok, out)
         self.assertEqual(self.t.status(), "Antigravity listening 🟢")
 
         p = self.wait(cmd); time.sleep(1.5); self.assertIsNone(p.poll())
@@ -58,11 +58,18 @@ class TestCloudAntigravity(unittest.TestCase):
         self.assertIn("while your computer is on", self.call("listen", chat_id="otter7", on_computer=True)[0])
         out = self.call("listen", chat_id="otter7", on_computer=True)[0]
         self.assertTrue(out.startswith("LISTENING"), out[:80]); self.assertIn("You run on my computer", out)
+        self.assertNotIn("flash_lite", out); self.assertNotIn("$SECONDS", out); self.assertIsNone(self.t.antigravity.RENEW_S)   # one command, no helper
         self.message("/status"); wait_for(lambda: "One Antigravity chat on your computer" in json.dumps(self.tg.calls), "where it runs")
         self.t.last_poll = time.time() - 3600; self.t.watch = {"since": 0}
         self.t._watchdog_tick(); self.t._watchdog_tick()
         self.assertTrue(any("answers while the computer is on and awake" in m["text"] and "stopped listening" in m["text"]
                             for m in self.tg.by("3001", "sendMessage")))
+
+    def test_a_long_quiet_wait_gets_a_new_helper(self):
+        self.tok = self.sign_in(); _, cmd = self.listen(chat_id="otter7")
+        self.t.antigravity.asked = time.time() - 13 * 3600
+        self.assertEqual(self.done(self.wait(cmd)), "WAKE"); self.assertEqual(self.call("messages")[0], "NO ACTIONS")
+        p = self.wait(cmd); time.sleep(1.5); self.assertIsNone(p.poll()); p.kill(); p.communicate()
 
     def test_the_wait_ends_by_itself(self):
         from server.agents.grokbuild import command

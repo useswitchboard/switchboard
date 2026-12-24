@@ -69,13 +69,13 @@ class GrokBuild:
     """One tenant's Grok Build side. Antigravity's (server/agents/antigravity/) is this too, with its own values here."""
     AGENT, SESSION, FILE = "Grok Build", bots.GROKBUILD_SESSION, BUILD_FILE
     BELL, PROMPTS = "/grok-build/bell/", "grokbuild"   # its bell's address, and its prompts' folder
-    IN_CLOUD, ON_PC = CLOUD, COMPUTER                  # what its listen prompt says in each place it runs in
-    WAIT_S = None                                      # how long its command may run, if the agent stops long ones
+    RENEW_S = None                                     # after this long without a message, its chat is woken anyway (Antigravity)
 
     def __init__(self, tenant):
         self.t = tenant
         self.bell = tenant.R.state.read_json(self.FILE, {}).get("bell")   # read on every bell request: kept here
         self.gen = 0   # the newest bell request: an older one that is still open ends
+        self.asked = time.time()   # when its chat last asked for messages
         self.told = None   # the chat that was asked to tell its person it's about to listen (t_listen)
         self.lock = threading.Lock()
 
@@ -91,6 +91,10 @@ class GrokBuild:
     def values(self):
         """What its prompts need besides."""
         return {}
+
+    def waiting(self, cloud, bell):
+        """What its listen prompt says about waiting, in the cloud or on the person's computer."""
+        return {"COMMAND": command(bell), "AWAIT_MS": str(AWAIT_MS), **{k: v.replace("{bot}", self.t.handle()) for k, v in (CLOUD if cloud else COMPUTER).items()}}
 
     def in_cloud(self, chat):
         """Whether this chat runs in the agent's cloud, and not on the person's computer."""
@@ -125,15 +129,15 @@ class GrokBuild:
         with t.R.state.editing(t.R.state.ROUTER) as r: r.pop("down_alerted", None)   # it listens again: its next outage is told
         t.last_poll = time.time()
         t.t_router_setup(sid, take_over=True)
-        t.last_poll = time.time()   # t_router_setup starts a new router's clock at 0
+        t.last_poll = self.asked = time.time()   # t_router_setup starts a new router's clock at 0
         text = prompts.render(self.PROMPTS + "/cloud_listen", t.R.config.MESSENGER, BOT=t.handle(), SETUP=guides.SETUP_LINK,
-                              COMMAND=command(f"{t.public}{self.BELL}{self.bell}", self.WAIT_S), AWAIT_MS=str(AWAIT_MS), **self.values(),
-                              **{k: v.replace("{bot}", t.handle()) for k, v in (self.IN_CLOUD if cloud else self.ON_PC).items()})
+                              **self.values(), **self.waiting(cloud, f"{t.public}{self.BELL}{self.bell}"))
         return f"LISTENING {t.handle()}\n" + guides.for_app(text, t.app())
 
     def t_messages(self, ping):
         """What woke the chat: the ANSWER block, or NO ACTIONS."""
         if not self._session(): return "STOP: this chat no longer runs " + self.t.handle() + "."
+        self.asked = time.time()
         return self.t._next_events(ping, 2)
 
     def call(self, name, args, ping):
@@ -151,7 +155,7 @@ class GrokBuild:
         while True:
             if self.gen != me or not self._session(): return "stop"
             t.last_poll = time.time(); seen = t.rs.ARRIVALS
-            if t.batch_waits(): return "wake"
+            if t.batch_waits() or self.RENEW_S and time.time() - self.asked > self.RENEW_S: return "wake"
             left = end - time.time()
             if left <= 0: return "wait"
             t.rs.wait_new(seen, min(left, 1))

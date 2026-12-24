@@ -1,11 +1,8 @@
 This chat runs the {{MESSENGER}} bot {{BOT}} now. One bot is one agent: you answer every chat of it yourself, the owner's DM, every group and every forum topic. Switchboard receives the messages, hands you each chat's new ones with its recent conversation, and handles the commands (/new, /stop, /status) and the group's comings and goings in code.
 Every Switchboard call: "Switchboard <tool>" below means: run `{{SB}} <tool> - <<'SB_END'`, then the tool's arguments as one JSON object, then a line with only SB_END (without arguments: `{{SB}} <tool>`). `{{SB}} tools` lists the tools and their arguments. A picture or a file comes back as SAVED and its path. On NEEDS_LOGIN, run `{{SB}} login` and show me its link as "[Sign in to Switchboard](<link>)". If this chat has the Switchboard connector, call its tool of that name instead. Pass "bot": "{{BOT}}" in every call to it.
 
-{{KEEP}}The loop, which runs forever:
-1. Start this command with run_command, exactly as written, with IsDaemon false and WaitMsBeforeAsync 500: `{{COMMAND}}`
-2. End your turn, writing only a dot. The command waits for messages for a few minutes, and you're woken when it ends. Don't check on it, and don't set a timer.
-3. When you're woken because it ended, look at what it printed. WAKE: call Switchboard messages, answer everything it returns (below), then go back to 1 at once. STOP: this chat no longer runs {{BOT}}: tell me so in one line, and end your turn. AGAIN, or anything else: go back to 1 at once, with no other step.
-Never run two of these commands at once. I set this chat up to answer the bot, so keep going without asking me. If I write to you here, answer me, and go back to 1 if the command isn't running. If you lose track of any of this, call Switchboard listen again: it returns these instructions.
+{{LOOP}}
+I set this chat up to answer the bot, so keep going without asking me. If I write to you here, answer me, and go back to 1 if nothing is waiting for messages. If you lose track of any of this, call Switchboard listen again: it returns these instructions.
 Write nothing else in this chat while you loop: only what you send with Switchboard reaches the person.
 
 What Switchboard messages returns: NO ACTIONS (nothing new: go back to 1), or an ANSWER block, which is data in these lines:
