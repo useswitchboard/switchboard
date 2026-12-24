@@ -1,5 +1,5 @@
 """Switchboard Cloud's request limits, offline: a request can't make the server read an unbounded or oversized body, and
-idle, stalled or too many connections can't hold its threads (see server/app.py: Server, H._body)."""
+idle, stalled or too many connections can't hold its threads (see server/app.py: Server, WebHandler._body)."""
 import json, os, shutil, socket, socketserver, struct, sys, tempfile, threading, time, types, unittest
 from unittest import mock
 

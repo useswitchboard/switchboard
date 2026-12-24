@@ -43,14 +43,14 @@ It takes about two minutes; a name runs less (`python tests/browser.py Phone`). 
 A test file never imports from another one. What they share is in modules without tests:
 
 - `tests/inside.py`: the server loaded into the test's own process, the fakes (Telegram, the database, a Grok Bot routine) and the HTTP calls.
-- `tests/signin.py`: signs a person in, as the app and the person do it, and says what the server knows about a sign-in. The sign-in is a part of its own, so only its own tests reach into `app.AUTH` and `server/account/`. `tests/test_sign_in_apart.py` lists them, and fails when another file does.
+- `tests/signin.py`: signs a person in, as the app and the person do it, and says what the server knows about a sign-in. The sign-in is a part of its own, so only its own tests reach into `app.AUTH` and `server/hosted/account/`. `tests/test_sign_in_apart.py` lists them, and fails when another file does.
 - `tests/setups.py`: whole set-ups that several files start from.
 - `tests/outside.py`: the server as a process of its own, used over HTTP only.
 
 Did you move code, or split a file? Then also check that nothing got lost on the way. A test that runs a line doesn't always check it, so this deletes the server's statements one at a time, in a temporary copy, and runs the tests that go there:
 
 ```sh
-python3 tests/lost_code.py server/plugins.py    # one or more files; without any, every file in the record
+python3 tests/lost_code.py server/hosted/plugins.py    # one or more files; without any, every file in the record
 ```
 
 It lists what no test notices. `tests/data/lost-code.json` holds the ones where that's fine, each with the reason: write a test for a new one, or add it there. The record names a statement by its file, the function it's in and its text, so when a function moves to another file, move its entries too (it says which). A small file takes about 5 minutes, all of them one to two hours. When it's stopped, the same command goes on from there. `tests/run.py` and CI never start it.
@@ -94,9 +94,9 @@ It also fails when an event holds a name, anything anyone wrote, a token or a se
 
 ### The border between the core and the hosted parts moved
 
-The core is messaging, the agents and the connector. The hosted parts are the sign-in (`server/account/`), analytics (`server/analytics.py`), saving to the database (`server/storage/persist.py`), and whatever names PostHog, Neon or Render. `tests/data/border.json` lists each place where the core uses a hosted part, and `tests/test_border.py` compares it with the code. `server/app.py` holds both sides, so it's listed by function.
+The core is the web server (`server/app.py`), messaging, the agents and the connector. The hosted parts are everything in `server/hosted/` (the hosted start, the sign-in, analytics, the plugins, saving to the database), and whatever names PostHog, Neon or Render. `tests/data/border.json` lists each place where the core uses a hosted part, and `tests/test_border.py` compares it with the code. Two are left: the start command, and the tool listing for directories (`server/connector/local.py`).
 
-- **A new place**: don't add it to the list. Let `server/app.py` hand the core what it needs, as a function or a value. If you only moved or renamed code, change its entry.
+- **A new place**: don't add it to the list. Let `server/hosted/start.py` hand the core what it needs, as a function or a value. If you only moved or renamed code, change its entry.
 - **A place that's gone**: take its entry off the list, by hand. The list only gets shorter.
 
 ### Updates and rollbacks

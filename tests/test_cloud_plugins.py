@@ -1,4 +1,4 @@
-"""Plugins (server/plugins.py): off unless CLOUD_PLUGINS names a module; then every update in, every API request out and the
+"""Plugins (server/hosted/plugins.py): off unless CLOUD_PLUGINS names a module; then every update in, every API request out and the
 server's events reach the plugin, off the delivery path. A plugin that raises, blocks or isn't installed never stops the
 server, its routes come after the server's own, and no hook's data holds a token. Offline, against the fake Telegram API."""
 import importlib, io, json, os, sys, tempfile, threading, time, unittest, urllib.request
@@ -22,7 +22,7 @@ def until(cond, timeout=10):
 
 class TestPluginsModule(unittest.TestCase):
     def setUp(self):
-        from server import plugins
+        from server.hosted import plugins
         self.P = importlib.reload(plugins)
         self.logs = []
 
@@ -117,7 +117,8 @@ class TestCloudPlugins(unittest.TestCase):
 
     def test_a_delivered_event_names_its_message_for_the_plugins_only(self):
         import fake_plugin, types
-        from server import plugins, reports
+        from server import reports
+        from server.hosted import plugins
         from server.apps import events
         reports.listen(plugins); plugins.load("fake_plugin"); fake_plugin.EVENTS.clear()
         try:
@@ -238,7 +239,7 @@ class TestCloudPlugins(unittest.TestCase):
         for x in (fake_plugin.INBOUND, fake_plugin.OUTBOUND, fake_plugin.EVENTS): x.clear()
         app, tg, base = self.boot(None)
         self.assertEqual(self.dm(app, base, "hi"), 200)
-        from server import plugins
+        from server.hosted import plugins
         self.assertFalse(plugins.ACTIVE)
         self.assertEqual((fake_plugin.INBOUND, fake_plugin.OUTBOUND, fake_plugin.EVENTS), ([], [], []))
         self.assertEqual(_post(f"{base}/fake/echo", b"x")[0], 404)

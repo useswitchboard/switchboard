@@ -19,13 +19,14 @@ os.environ.setdefault("CLOUD_PUBLIC_URL", HOSTED)   # the listing is the hosted 
 os.environ["CLOUD_STATE_DIR"] = STATE
 
 from server import app  # noqa: E402
+from server.hosted.start import H  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 
 CALL_TEXT = (f"Switchboard Chat runs as a hosted service, so this local copy only lists its tools. To use it, connect "
              f"{HOSTED}/mcp, or ask your agent to follow {HOSTED}/setup.md.")
 
 
-class Listing(app.H):
+class Listing(H):
     """What the hosted connector answers someone who may only list its tools (H.list_only), kept instead of sent."""
     def __init__(self): self.list_only(b'{"id": 1, "method": "tools/list"}')
     def _json(self, obj, extra=None): self.tools = obj["result"]["tools"]

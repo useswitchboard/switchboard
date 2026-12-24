@@ -14,7 +14,7 @@ claude.ai's connector flow (MCP authorization spec):
 Which bots: one server runs many bots, and one bot answers to one agent. A person may connect a bot they own (the
 relay's access.json "owner") or, before anyone has claimed it, one they created through the manager bot. With several,
 the manager bot asks which. A sign-in is a grant: its access and refresh tokens share it, and it holds a set of bots.
-The sign-in's bot is the first; the agent adds more without signing in again (add_bot, server/account/bots.py): a bot created
+The sign-in's bot is the first; the agent adds more without signing in again (add_bot, server/hosted/account/bots.py): a bot created
 from the link it shows joins the grant, and one of the person's other bots joins once they confirm it in Telegram.
 So one connector per account runs several bots, one per agent session. Tokens are random, stored as SHA-256 hashes
 in <cloud state>/oauth.json.
@@ -33,8 +33,8 @@ Env: MANAGER_BOT_TOKEN (the manager bot, with management mode on).
 """
 import base64, hashlib, html, json, os, re, secrets, ssl, threading, time, urllib.parse, urllib.request
 
-from server import analytics, plugins
-from server.account.bots import AGENT_OF_PLATFORM
+from server.hosted import analytics, plugins
+from server.hosted.account.bots import AGENT_OF_PLATFORM
 from server.apps.telegram import reach
 
 ACCESS_TTL = 24 * 3600
@@ -99,7 +99,7 @@ MANAGER_COMMANDS = [{"command": "start", "description": "Create your bot, or see
                     {"command": "mybots", "description": "Your bots: status, disconnect, privacy, delete data"}]
 
 
-_STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
+_STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "static")
 # a version for the sign-in page's script and styles, so a new deploy is never served a stale copy
 ASSET_V = hashlib.sha256(b"".join(open(os.path.join(_STATIC, f), "rb").read()   # the pages' scripts and styles: a new version is a new URL
                                   for f in sorted(os.listdir(_STATIC)) if f.endswith((".js", ".css")))).hexdigest()[:10]
@@ -458,7 +458,7 @@ class OAuth:
 
     # ------------------------------------------------------------ adding a bot to a grant, without signing in again
     def start_add(self, grant, bot):
-        """The agent behind `grant` asks for one of the person's own bots, not in the grant (server/account/bots.py
+        """The agent behind `grant` asks for one of the person's own bots, not in the grant (server/hosted/account/bots.py
         add_bot; a new bot is start_add_any): the manager bot asks the account of theirs that owns it (the sign-in's, or
         a linked one) to confirm, naming the app and its host, as a sign-in does. Returns {"id", "bot"}; raises ValueError with what to tell the person."""
         agent = AGENTS[grant["platform"]]
@@ -892,7 +892,7 @@ class OAuth:
 
     # ------------------------------------------------------------ choosing a session's bot, in Telegram
     def start_pick(self, grant, session, options, duet=False):
-        """An agent session needs a bot and the person has to choose (server/account/bots.py choose): which of their bots it runs
+        """An agent session needs a bot and the person has to choose (server/hosted/account/bots.py choose): which of their bots it runs
         (moving one from another session, or one not running), or a new one. The choice is theirs, in the manager bot,
         so no agent can take a bot over by itself. The menu goes to every Telegram account of theirs (the sign-in's and
         each linked one), and the first tap counts. While a choice for this session waits, asking again gets the same

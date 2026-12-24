@@ -1,5 +1,5 @@
 """Getting started on WhatsApp: what's behind the page where a user pastes their agent's API key (the page itself is
-whatsapp_page in server/app.py, the sign-in page's WhatsApp guide).
+whatsapp_page in server/hosted/start.py, the sign-in page's WhatsApp guide).
 
     GET  /whatsapp            the page
     POST /whatsapp/key        {"key": "..."}  -> {"page": ..., "status": ...}
@@ -10,7 +10,7 @@ whatsapp_page in server/app.py, the sign-in page's WhatsApp guide).
    without reading or marking anything). It's never shown again, logged, or returned.
 2. The page says "send hi to your agent". A thread polls the key (GET /updates) until an entry names the agent: right
    away when the agent already has messages (a new key for a known agent), or when the "hi" comes in.
-3. attach(key, agent, since, …) in server/app.py makes the agent's own tenant (one agent is one bot) (or gives the known agent its new key), whose own
+3. attach(key, agent, since, …) in server/hosted/start.py makes the agent's own tenant (one agent is one bot) (or gives the known agent its new key), whose own
    poller then answers the "hi" in WhatsApp. The page moves on by itself.
 "Connect another agent" shows the form again: that agent gets a tenant of its own, answered by its own agent session.
 """
@@ -59,7 +59,7 @@ class Onboarding:
     def __init__(self, attach, log, has_key, login=None):
         """attach(key, agent, since, login, writer) -> (tenant id, "connected" | "updated" | "other_agent");
         has_key(key) -> tenant id or None; login(tenant id, login) -> the agent a connector sign-in was approved for.
-        `login` is {"nonce", "page"} when the key was pasted on the connector's sign-in page (server/account/oauth.py)."""
+        `login` is {"nonce", "page"} when the key was pasted on the connector's sign-in page (server/hosted/account/oauth.py)."""
         self.attach, self.log, self.has_key, self.login = attach, log, has_key, login
         self.sessions = {}   # page secret -> {status, since, exp, tenant, agent, name}
         self._lock = threading.Lock()

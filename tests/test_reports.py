@@ -8,7 +8,8 @@ from inside import ROOT, http, wait_for
 from setups import BOT, OWNER
 
 sys.path.insert(0, ROOT)
-from server import analytics, reports  # noqa: E402
+from server import reports  # noqa: E402
+from server.hosted import analytics  # noqa: E402
 from server.apps.telegram import reach  # noqa: E402
 
 CORE = ("server/bot.py", "server/relay.py", "server/apps/**/*.py", "server/connector/**/*.py", "server/agents/**/*.py")
@@ -69,7 +70,7 @@ class TestReports(unittest.TestCase):
             for n in ast.walk(tree):
                 names = [a.name for a in n.names] if isinstance(n, ast.Import) else \
                     [n.module or ""] + [f"{n.module}.{a.name}" for a in n.names] if isinstance(n, ast.ImportFrom) else []
-                found += [f"{os.path.relpath(p, ROOT)}:{n.lineno}" for x in names if x.startswith(("server.analytics", "server.plugins"))]
+                found += [f"{os.path.relpath(p, ROOT)}:{n.lineno}" for x in names if x.startswith(("server.hosted.analytics", "server.hosted.plugins"))]
         self.assertEqual(found, [], "the core reports what happened with server/reports.py")
 
 
