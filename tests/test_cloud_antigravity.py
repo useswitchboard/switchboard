@@ -106,6 +106,7 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
         from server.agents.grokbuild import command
         out = subprocess.run(command("http://127.0.0.1:1/", 1), shell=True, capture_output=True, text=True, timeout=30)
         self.assertEqual(out.stdout, "AGAIN\n")
+        self.assertIn("-m $((560-SECONDS)) ", command("http://127.0.0.1:1/", 500))   # one request for all of it, and under 10 minutes
 
     def test_the_script_signs_in_and_calls_the_tools(self):
         """What the setup page says, with the script as the server serves it: no connector, and no code to paste."""

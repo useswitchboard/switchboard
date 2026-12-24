@@ -150,6 +150,7 @@ It is stdlib only. It holds connections open for minutes, so it needs a long-run
 | `CLOUD_REWAKE_S` | How long before waking Duet again, or re-sending a ChatGPT event, for an ANSWER block not yet picked up. Default 300 s. |
 | `CLOUD_LINGER_S` | How long a ChatGPT chat woken by events keeps one `next_events` call open after a reply, for a quick follow-up. Default 30 s; 0 turns it off. |
 | `CLOUD_TIMEOUT_RECHECK` | While a Claude session's `MCP_TOOL_TIMEOUT` is short, how often `next_events` asks again (`CHECK_TIMEOUT`). Default 600 s. |
+| `CLOUD_GROKBUILD_HOLD_S`, `CLOUD_GROKBUILD_BEAT_S` | How long one request of a waiting Grok Build chat stays open (default 5400 s), and how often it gets a few bytes meanwhile (30 s). `render.yaml` sets 840 s: Render's free plan stops a server that gets no new request for 15 minutes, even with one open. |
 | `CLOUD_CHATGPT_WAIT` | How long `next_events` waits for a ChatGPT session (ChatGPT ends a connector call at ~120 s). Default 90 s. |
 | `CLOUD_DOT_MISSED_S`, `CLOUD_DOT_PICTURE_HOSTS` | Dots: a wake not picked up after this long counts as missed (default 150 s); the hosts its profile picture may come from (default `persistent.oaistatic.com`). |
 | `CLOUD_EVENTS_TTL_S` | How long a ChatGPT MCP events subscription lasts unless ChatGPT asks for less. Default 86400 s. |

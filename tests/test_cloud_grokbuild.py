@@ -1,7 +1,7 @@
 """Switchboard Cloud with Grok Build, offline: signing in at its own address (its OAuth callback is Grok Bot's), and a chat
 that runs the bot: its bell (wake, wait or stop), the very command it waits with, its messages, and moving the bot.
 Uses the fake Telegram API from inside.py; never a real token."""
-import base64, json, os, re, sys, time, unittest, urllib.error, urllib.parse, urllib.request
+import base64, json, os, re, sys, time, unittest, unittest.mock, urllib.error, urllib.parse, urllib.request
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -76,11 +76,28 @@ class TestCloudGrokBuild(ListeningChat, unittest.TestCase):
     def test_the_bell_says_only_whether_to_wake(self):
         self.tok = self.sign_in(); _, cmd = self.listen()
         url = re.search(r"http://[^\"]+", cmd).group(0)
-        get = lambda u: urllib.request.urlopen(u).read()
+        get = lambda u: urllib.request.urlopen(u).read().lstrip(b".")
         self.assertEqual(get(url), b"wait\n")
         self.message("a secret"); wait_for(lambda: get(url) == b"wake\n", "the wake")
         with self.assertRaises(urllib.error.HTTPError) as e: get(url[:-3] + "xyz")
         self.assertEqual(e.exception.code, 404)
+
+    def test_one_request_waits_for_long(self):
+        """A quiet bot's chat keeps one request open: a dot now and then, and the word when a message comes. It ends at once when
+        the chat's command goes away, and when a newer server runs the bots."""
+        self.tok = self.sign_in(); _, cmd = self.listen()
+        self.assertIn("--speed-time 90", cmd)
+        url = re.search(r"http://[^\"]+", cmd).group(0); gb = self.app.grokbuild
+        with unittest.mock.patch.multiple(gb, HOLD=60, BEAT=1):
+            r = urllib.request.urlopen(url); t0 = time.time()
+            self.assertEqual(r.read(4 * 64), b"." * 256); self.assertLess(time.time() - t0, 6)
+            self.message("hello"); self.assertEqual(r.read().lstrip(b"."), b"wake\n"); self.assertIn("hello", self.call("messages")[0])
+            r = urllib.request.urlopen(url); r.read(1); r.close(); time.sleep(2.5)
+            self.t.last_poll = 5; time.sleep(1.5); self.assertEqual(self.t.last_poll, 5)   # nobody listens any more
+            r = urllib.request.urlopen(url); self.app.HANDED_OVER.set()
+            try:
+                t0 = time.time(); self.assertEqual(r.read().lstrip(b"."), b"wait\n"); self.assertLess(time.time() - t0, 3)
+            finally: self.app.HANDED_OVER.clear()
 
     def test_the_link_is_shown_before_the_wait(self):
         """The first wait for a new bot returns at once with the link to write; the next one waits."""

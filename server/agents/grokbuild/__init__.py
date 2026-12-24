@@ -27,7 +27,9 @@ from server.connector import guides, prompts
 
 BUILD_FILE = "grokbuild.json"
 SESSION = "grokbuild:"   # a chat's session id, as the server stores it: this and the chat's own id
-HOLD = int(os.environ.get("CLOUD_GROKBUILD_HOLD_S", "50"))   # how long one bell request waits for a message
+HOLD = int(os.environ.get("CLOUD_GROKBUILD_HOLD_S", "5400"))   # how long one bell request waits for a message: Render ends a response after 100 minutes
+BEAT = float(os.environ.get("CLOUD_GROKBUILD_BEAT_S", "30"))   # it sends DOTS this often: proxies close a connection that stays silent for a minute or more
+DOTS = b"." * 64   # curl counts whole bytes a second, over 5 seconds: a single dot is no speed at all to it, and it gives up (tested)
 AWAIT_MS = 7_140_000   # AwaitShell's longest wait, 119 minutes (its own description, 2026-12-23)
 LATE = int(os.environ.get("CLOUD_GROKBUILD_LATE_S", "30"))   # how long a replaced command waits before it ends
 CHECK_S = 600          # the chat's timer: how often it checks that it still listens
@@ -44,13 +46,19 @@ def chat_link(session_id):
     return f"https://cursor.com/agents/{chat}" if chat.startswith("bc-") else ""
 
 
+def ask(url, most):
+    """One bell request, at most this many seconds long, and its answer without the dots. No dots for three beats: the
+    connection is dead, so curl gives it up."""
+    return (f'r=$(curl -sSN --speed-limit 1 --speed-time {max(3, int(BEAT * 3))} -m {most} -w " %{{http_code}}" "{url}" 2>/dev/null | tr -d .); ')
+
+
 def command(url, limit=None):
     """The command that waits for messages: it prints WAKE or STOP, and ends. An unknown bell counts as STOP only after
     two minutes of it: a server that is starting doesn't know its bots yet. limit: it starts no request after this many
-    seconds, and prints AGAIN. REPLACED (Antigravity): a newer copy waits. It says so late, so a chat that starts another one
-    anyway can't do it in a fast loop."""
+    seconds, ends the last one a minute later at most, and prints AGAIN. REPLACED (Antigravity): a newer copy waits. It says
+    so late, so a chat that starts another one anyway can't do it in a fast loop."""
     loop = f"while [ $SECONDS -lt {limit} ]" if limit else "while :"
-    return ("bash -c 'n=0; " + loop + "; do r=$(curl -sS -m " + str(HOLD + 20) + " -w \" %{http_code}\" \"" + url + "\" 2>/dev/null); "
+    return ("bash -c 'n=0; " + loop + "; do " + ask(url, f"$(({limit + 60}-SECONDS))" if limit else HOLD + 60) +
             "case \"$r\" in wake*) echo WAKE; exit;; stop*) echo STOP; exit;; replaced*) sleep " + str(LATE) + "; echo REPLACED; exit;; wait*) n=0;; "
             "*\" 404\") n=$((n+1)); [ $n -ge 8 ] && { echo STOP; exit; }; sleep 15;; *) sleep 5;; esac; done" +
             ("; echo AGAIN" if limit else "") + "'")
@@ -59,7 +67,7 @@ def command(url, limit=None):
 def lasting_command(url):
     """The same for a chat on the person's computer, which approves it once: it prints WAKE and a number for each batch, and
     ends only on STOP. It tells the bell the last number it printed, so each batch is printed once."""
-    return ("bash -c 's=0; n=0; while :; do r=$(curl -sS -m " + str(HOLD + 20) + " -w \" %{http_code}\" \"" + url + "?after=$s\" 2>/dev/null); "
+    return ("bash -c 's=0; n=0; while :; do " + ask(url + "?after=$s", HOLD + 60) +
             "case \"$r\" in wake*) s=${r#wake }; s=${s%%[!0-9]*}; echo \"WAKE $s\"; n=0;; stop*) echo STOP; exit;; wait*) n=0;; "
             "*\" 404\") n=$((n+1)); [ $n -ge 8 ] && { echo STOP; exit; }; sleep 15;; *) sleep 5;; esac; done'")
 
@@ -189,9 +197,10 @@ class GrokBuild:
         return self.t_messages(ping, **args)
 
     # ------------------------------------------------------------ the bell
-    def ring(self, after=None):
+    def ring(self, after=None, open_=lambda: True):
         """"wake" once messages wait for this bot's chat (at once if some do), "wait" after HOLD seconds without any,
         "stop" once the bot is no longer this chat's, or OLD once a newer request is open.
+        open_: asked every second. False (the chat's command is gone, or a newer server runs the bots) ends it with "wait".
         after (lasting_command): the last number it printed. It gets "wake <number>", once for each batch. A batch it was
         told of and the chat doesn't take is no sign of life, though the command still asks: the owner hears of it."""
         t = self.t
@@ -200,6 +209,7 @@ class GrokBuild:
         while True:
             if not self._session() or self.bell != bell: return "stop"   # another chat listens now
             if self.gen != me: return self.OLD
+            if not open_(): return "wait"   # before it counts as a sign of life
             seen, wake = t.rs.ARRIVALS, self.wake
             waits, told = not t.reconnecting() and t.batch_waits(), after == str(wake)   # moving to a new chat: that one gets them
             if not (waits and told): t.last_poll = time.time()

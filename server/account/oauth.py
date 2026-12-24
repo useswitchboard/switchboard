@@ -565,7 +565,8 @@ class OAuth:
         if str(bot_id).startswith("wa"):   # no name to know it by: a tag, shown on the page where its key was pasted
             tag = " ".join(secrets.choice(self.TAG_WORDS) for _ in range(2)); label += f' tagged "{tag}"'
         if self.tg_accounts(a["grant"]):
-            st, aid = self._ask_link(a["grant"], who, {"kind": "add", "rid": a["rid"], "bot": str(bot_id), "label": label},
+            st, aid = self._ask_link(a["grant"], who, {"kind": "add", "rid": a["rid"], "bot": str(bot_id), "name": name,
+                                                       "label": label},
                                      what=f"to add {label} to {a['agent']} ({a['host']})")
             if st == "asked": a["cands"]["ask:" + aid] = (str(bot_id), name, tag, who); return "ask"
             return {"declined": "declined", "busy": "full"}.get(st, "expired")
@@ -574,10 +575,10 @@ class OAuth:
         links = (f" and links the account that added it to your Switchboard sign-in, so it won't need a code again. "
                  f"Type it on the Switchboard page only if that's you." if who else
                  f". Type it on the Switchboard page only if that's the one you just added.")
+        a["cands"][code] = (str(bot_id), name, tag, who)   # before it's sent: it can be typed while the send still runs
         if not (self.owner_tell and self.owner_tell(a["grant"], (
                 f"🔐 {code} adds {label} to {a['agent']} ({a['host']}){links} Not yours? Ignore this message."))):
-            return "expired"
-        a["cands"][code] = (str(bot_id), name, tag, who)
+            a["cands"].pop(code, None); return "expired"
         self.step(a["owner"], "sent an add code")
         return "code"
 
@@ -633,6 +634,7 @@ class OAuth:
                          reply_markup={"inline_keyboard": rows})
 
     def _tg_add_said(self, a, st, name):
+        if (a["status"], a.get("name")) == ("done", name): st = "done"   # answered while the question was still being sent
         if st == "done": return f"✅ {a['agent']} is connected to @{name}. Go back to {a['agent']} to finish."
         if st == "code": return (f"Last step: the bot already connected to {a['agent']} just sent its owner a code for "
                                  f"@{name}. Type it on the Switchboard page.")
@@ -779,7 +781,7 @@ class OAuth:
     # ------------------------------------------------------------ an account asks to use a sign-in: Approve / Decline
     def _ask_link(self, grant_id, who, then, what):
         """Ask the sign-in's Telegram accounts whether `who` may use it, naming who asks and `what` for: Approve links it
-        (when known) and does `then` ({"kind": "pick", "rid"}: show it that choice; {"kind": "add", "rid", "bot"}: add
+        (when known) and does `then` ({"kind": "pick", "rid"}: show it that choice; {"kind": "add", "rid", "bot", "name"}: add
         that bot); Decline tells it so, and it can't ask that sign-in again for ASK_COOLDOWN. The same request asked
         again sends nothing new; MAX_ASKS at once per sign-in. Returns (status, ask id): "asked", "declined", "busy"
         or "failed" (no Telegram account to ask, or none could be messaged)."""
@@ -866,14 +868,14 @@ class OAuth:
             if live: self._pick_menu(a["rid"], who[3:])
             else: self.tell(who[3:], "That choice is no longer waiting: ask your agent again.", what="pick expired")
             return
-        c = a["cands"].pop("ask:" + aid, None) if live else None
-        added = bool(c) and self._finish_add(a, c[0], c[1])
+        if live: a["cands"].pop("ask:" + aid, None)   # not there yet when another of their accounts is still being asked
+        added = bool(live) and self._finish_add(a, t["bot"], t["name"])
         self._ask_settled(ask, "approved", uid, (f"✅ Approved: {t['label']} is added" if added else
                                                 f"✅ Approved: the request had expired, so {t['label']} wasn't added")
                           + (f", and {named} is linked to your Switchboard sign-in. See /mybots to unlink it." if who else "."))
         if added:
-            if who and who.startswith("tg:"): self.tell(who[3:], self._tg_add_said(a, "done", c[1]), what="add done")
-            if self.on_connected: self.on_connected(c[0], a["agent"])
+            if who and who.startswith("tg:"): self.tell(who[3:], self._tg_add_said(a, "done", t["name"]), what="add done")
+            if self.on_connected: self.on_connected(t["bot"], a["agent"])
 
     def _confirm_add(self, cq, uid, rid):
         a, msg = self.adds.get(rid), cq.get("message") or {}

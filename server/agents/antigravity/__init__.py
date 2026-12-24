@@ -25,7 +25,7 @@ from server.connector import prompts
 
 NO_ID = "NO_CHAT_ID: nothing was changed. Call listen again with chat_id: a short random word you make up once for this chat, and keep."
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sb.py"), encoding="utf-8") as _f: SB = _f.read()   # served at /antigravity/sb
-WAIT_S = 500   # in the cloud: its last request takes up to HOLD + 20 seconds more: under Antigravity's 10 minutes
+WAIT_S = 500   # in the cloud: it starts no request after this, and the last one ends within a minute: under Antigravity's 10 minutes
 RENEW_S = 12 * 3600   # about 80 starts of the command
 SESSION = "antigravity:"   # a chat's session id, as the server stores it: this and the chat's own id
 PC = "pc-"     # what the id of a chat on the person's computer starts with

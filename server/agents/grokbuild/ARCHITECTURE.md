@@ -13,9 +13,9 @@ sequenceDiagram
     G->>S: listen
     S-->>G: the waiting command, and how to answer
     G->>C: runs the command, and waits for it (AwaitShell)
+    C->>S: GET /grok-build/bell/<bell> (one request, held up to 90 minutes, then asked again)
     loop until a message comes
-        C->>S: GET /grok-build/bell/<bell> (held up to 50 s)
-        S-->>C: wait
+        S-->>C: a few dots every 30 s, so nothing on the way closes it
     end
     P->>S: a message to the bot
     S-->>C: wake
@@ -28,6 +28,7 @@ sequenceDiagram
 ```
 
 - **The bell** (`GrokBuild.ring`) says only `wake`, `wait` or `stop`: no text, no credentials. Its id is random. The messages come through the signed-in connector (`messages`).
+- **One request waits for 90 minutes** (`HOLD`; Render ends a response after 100), so a quiet bot makes about 16 requests a day. It sends 64 dots every 30 s: proxies close a silent connection after a minute or more, and curl gives up a dead one after 90 s without dots. A single dot isn't enough, since curl counts whole bytes a second. When the server restarts, the command asks again within seconds. On Render's free plan it's 14 minutes (`render.yaml`), about 100 requests a day: that plan stops a server that gets no new request for 15 minutes, even with one open (seen 2026-12-24).
 - **Waiting costs no model calls**: the chat sleeps in one `AwaitShell` call while the command loops. A call asked for 119 minutes ended after about 54 (2026-12-23), and the chat then waits again in the same turn.
 - **The timer.** A cloud chat sets one for itself with Grok Build's `subscribe_timer`. It starts the chat again if its turn ends, and the chat calls `listen` again. While the chat listens, the timer's messages, and anything the person types there, are held until the turn ends: the chat is the bot's.
 - **Cloud, or the person's computer.** A cloud chat (Premium plan or above) is the better place, since a chat on the computer stops when the computer does. So the setup asks first: here, knowing that, or in a cloud chat. `listen` refuses a chat that isn't in the cloud until its person said yes (`ON_COMPUTER`).
@@ -81,7 +82,7 @@ All of it happens in that one chat, and nothing is copied from Grok Build into S
 1. If one of the person's connected bots has no agent answering it, the chat uses that bot, and goes straight to step 5 above.
 2. Otherwise it writes "[Create your bot](#connecting-the-bot), then come back here.", with the link, and waits. Once the person created or picked a bot in Telegram, it goes on by itself: they don't have to say "done".
 
-If the MCP server is there but isn't signed in, the chat shows the sign-in card and says "Click Sign In."
+If the MCP server is there but isn't signed in, the chat shows the sign-in card, and the person [connects their bot](#connecting-the-bot). The chat then uses the bot they made or picked at the sign-in, also when they asked for "a new bot".
 
 ### Cloud chat, in the desktop app
 
@@ -121,6 +122,7 @@ An MCP server added to the account doesn't reach this chat. It needs one on this
 - Then: "✅ Grok Build is connected to @your_bot." For a bot they already had, it adds: "Go back to Grok Build to finish the setup. @your_bot will message you when it's ready."
 - When the chat starts listening, the bot itself says "🟢 I'm ready. Grok Build is listening: say hi!" If the person never opened the bot's chat, Telegram doesn't let it write first, so the manager bot says it: "🟢 @your_bot is ready. Grok Build is listening: say hi!", with **💬 Open @your_bot**.
 - A new bot is called Grok Build and has its picture. A name the person chose stays.
+- With an MCP server at GrokBot's address, the manager bot's sign-in messages say "Grok Bot", and a bot created there is called GrokBot. It becomes Grok Build, name and picture, when the chat starts listening.
 
 **WhatsApp** opens a guide on the sign-in page: **Add an agent** (in WhatsApp: Settings → Agents → Add agent), **Copy its API key**, **Paste it here** (only on that page, never in a chat), **Say hi to it**. The rest is in [WhatsApp](../../../docs/messaging-apps/whatsapp.md).
 
@@ -160,7 +162,7 @@ Live, on a test server, on 2026-12-23 and 24, with Telegram:
 | Where | Tested | Not tested |
 |---|---|---|
 | Cloud, browser | With no MCP server, and with Grok Build's (new bots). With one at GrokBot's address (a bot the person already had) | An MCP server that the Grok Bot app added itself |
-| Cloud, desktop app | With no MCP server, and with Grok Build's (a bot the person already had) | Creating a new bot |
+| Cloud, desktop app | With no MCP server, and with Grok Build's (a bot the person already had). With one at GrokBot's address that wasn't signed in: a new bot, created at the sign-in. The chat then asked for one more bot, because the person had written "with a new bot". After the fix, the same message with that same bot picked at the sign-in went through | Creating a bot and going through in one run, after that fix. In the GrokBot run, **Sign In** was clicked on the website, with the same chat open in the app |
 | Computer, desktop app | On a Mac: the whole setup (a bot the person already had), window closed, app quit, and "continue". The words "with Grok Build open" were added after this run | Windows and Linux. Creating a new bot. The computer really sleeping while the chat waits for messages: only its waiting command was tried, frozen for up to 25 s against a server on the same computer. It went on by itself, and printed the message sent meanwhile 5 s after it resumed |
 
 Not tested with Grok Build: WhatsApp (its texts here come from the code), and **Remote Machine**.
@@ -172,7 +174,8 @@ What we tried on 2026-12-23, in Switchboard's order of preference:
 | Way to wake it | In Grok Build |
 |---|---|
 | MCP events | not released: automations have an MCP event trigger in their data, but the editor calls it invalid and won't save it |
-| Webhook automation | works, but its key is made only in the automation's editor: the person has to paste an address and a key into Switchboard. A message also starts a new run (10 to 25 s) |
+| Webhook automation | works, but Grok Build makes its key, and shows it only in the automation's editor: the person has to paste an address and a key into Switchboard. A chat can't do it for them: asked to with a key of ours (2026-12-24), a cloud chat had no tool that creates an automation, or sets or reads a key. On the computer, Grok Build's own `/automate` skill only opens the editor with a draft. A message also starts a new run (10 to 25 s) |
+| A follow-up through Grok Build's API | not tried: the person has to create an API key of their account and paste it into Switchboard |
 | Background MCP tasks | not available |
 | A background command that wakes an idle chat | the tool's text promises it, but a finished command didn't wake a chat whose turn had ended |
 | **A chat that waits for a command** | **used**: nothing to paste, answers in 5 to 6 s |
