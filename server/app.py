@@ -59,9 +59,6 @@ def _bot_dir(bot_id):
 # list the tools Claude sees, and nothing else. No bot, no messages. Unset = off.
 LIST_TOKEN = os.environ.get("CLOUD_LIST_TOKEN", "").strip()
 PUBLIC = os.environ.get("CLOUD_PUBLIC_URL", "").strip().rstrip("/")
-# This server's address if its Muse connection has the plain name, "switchboard-cloud", else "". Only the hosted one's does:
-# every setup used that name before there were others (muse_provider).
-MUSE_PLAIN = PUBLIC if PUBLIC == HOSTED else ""
 TELEGRAM = "webhook"   # how a Telegram bot's messages arrive: "webhook", or "poll" on a server with no public address (apps/telegram/poll.py)
 NAME, VERSION = "switchboard", "0.2.0"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
@@ -107,9 +104,8 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *(str(x) for x in a), file=sys.stderr, flush=True)
 
 
-_STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-STATIC = {f: open(os.path.join(_STATIC_DIR, f), "rb").read() for f in os.listdir(_STATIC_DIR) if f.endswith((".svg", ".woff2", ".js", ".css"))}
-ICON = open(os.path.join(_STATIC_DIR, "switchboard.png"), "rb").read()   # switchboard.svg at 256 px: the connector's icon
+STATIC_DIR = os.path.join(ROOT, "server", "static")
+ICON = open(os.path.join(STATIC_DIR, "switchboard.png"), "rb").read()   # switchboard.svg at 256 px: the connector's icon
 # The setup page, served at /setup.md: connector/SETUP.md plus each agent's server/agents/<agent>/SETUP.md
 # (connector/setup_page.py).
 SETUP_MD = setup_page.page()
@@ -130,7 +126,7 @@ def muse_sb(plain):
     return script.replace(empty, f'\nHOSTED = "{plain}"'.encode())
 
 
-MUSE_SB = muse_sb(MUSE_PLAIN)
+MUSE_SB = muse_sb("")   # what /muse/sb serves: the hosted start puts its own here
 
 
 def muse_prompt():
@@ -815,6 +811,10 @@ def _events_loop():
         EVENTS.arrived.wait(1); EVENTS.arrived.clear()   # not time.sleep: a test that patches it out must not turn this into a busy loop
 
 
+# the sign-in page's script, styles, fonts and logos (/assets/)
+STATIC = {f: open(os.path.join(STATIC_DIR, f), "rb").read() for f in os.listdir(STATIC_DIR) if f.endswith((".svg", ".woff2", ".js", ".css"))}
+
+
 # ---------------------------------------------------------------- what the web server asks about accounts
 
 class Accounts:
@@ -1039,6 +1039,10 @@ class Accounts:
 
 
 hand_in(Accounts(), persist)
+# This server's address if its Muse connection has the plain name, "switchboard-cloud", else "". Only the hosted one's does:
+# every setup used that name before there were others (muse_provider).
+MUSE_PLAIN = PUBLIC if PUBLIC == HOSTED else ""
+MUSE_SB = muse_sb(MUSE_PLAIN)
 
 
 # ---------------------------------------------------------------- HTTP
@@ -1245,29 +1249,6 @@ class WebHandler(BaseHTTPRequestHandler):
         if not answers: return self._send(503, b'{"error":"bot not running"}')
         return self.tool_call(answers, mid, p, platform, (caller["user"], bid))
 
-    def _is_list_token(self):
-        auth = self.headers.get("Authorization") or ""
-        return bool(LIST_TOKEN) and auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip(), LIST_TOKEN)
-
-    def list_only(self, body):
-        """The list-only token: initialize, ping and tools/list as Claude sees them; every other method is refused."""
-        try: msg = json.loads(body or b"{}")
-        except ValueError: return self._send(400)
-        if isinstance(msg, list) or msg.get("id") is None: return self._send(202)
-        method, mid, p = msg.get("method"), msg.get("id"), msg.get("params") or {}
-        if method == "initialize":
-            pv = p.get("protocolVersion")
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": {
-                "protocolVersion": pv if pv in PROTOCOLS else PROTOCOLS[-1], "capabilities": {"tools": {}},
-                "serverInfo": server_info(), "instructions": INSTRUCTIONS}},
-                {"Mcp-Session-Id": secrets.token_hex(8)})
-        if method == "ping": return self._json({"jsonrpc": "2.0", "id": mid, "result": {}})
-        if method == "tools/list":
-            t = _any_bot()
-            if not t: return self._send(503, b'{"error":"no bot running"}')
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": self.list_step(t.tools("claude"))}})
-        return self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": -32001, "message": "this token can only list tools"}})
-
     def muse_call(self, cmd, body):
         """One SB command from a Muse: {"args": [...], "stdin": "...", "file": {"name", "data"}} -> JSON."""
         caller = accounts.caller("/muse", self.headers)
@@ -1348,6 +1329,28 @@ def wrong_arguments(tenant, platform, name, args):
 
 class H(WebHandler):
     """The hosted server's requests."""
+    def _is_list_token(self):
+        auth = self.headers.get("Authorization") or ""
+        return bool(LIST_TOKEN) and auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip(), LIST_TOKEN)
+
+    def list_only(self, body):
+        """The list-only token: initialize, ping and tools/list as Claude sees them; every other method is refused."""
+        try: msg = json.loads(body or b"{}")
+        except ValueError: return self._send(400)
+        if isinstance(msg, list) or msg.get("id") is None: return self._send(202)
+        method, mid, p = msg.get("method"), msg.get("id"), msg.get("params") or {}
+        if method == "initialize":
+            pv = p.get("protocolVersion")
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": {
+                "protocolVersion": pv if pv in PROTOCOLS else PROTOCOLS[-1], "capabilities": {"tools": {}},
+                "serverInfo": server_info(), "instructions": INSTRUCTIONS}},
+                {"Mcp-Session-Id": secrets.token_hex(8)})
+        if method == "ping": return self._json({"jsonrpc": "2.0", "id": mid, "result": {}})
+        if method == "tools/list":
+            t = _any_bot()
+            if not t: return self._send(503, b'{"error":"no bot running"}')
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"tools": self.list_step(t.tools("claude"))}})
+        return self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": -32001, "message": "this token can only list tools"}})
 
 
 # The two steps the hosted start hands in: every tool also takes an optional llm_model, and it's taken out of each call.

@@ -20,7 +20,7 @@
   "WebHandler.tool_call: self.wfile.flush()": "harmless: what's written isn't held back",
   "Account.call_tool: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
   "Picker.call_tool: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
-  "main: os.makedirs(CLOUD_DIR, exist_ok=True)": "harmless: restoring the saved state makes the folder"
+  "run: os.makedirs(CLOUD_DIR, exist_ok=True)": "harmless: restoring the saved state makes the folder"
  },
  "server/account/bots.py": {},
  "server/account/demo.py": {
