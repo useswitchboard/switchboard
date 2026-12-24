@@ -375,7 +375,7 @@ class WebHandler(BaseHTTPRequestHandler):
         if accounts.look_first(self, path, query): return
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             text = SETUP_MD
-            for blank, words in {**accounts.setup_words(), "PUBLIC": PUBLIC, "GROKBUILD_INSTALL": grokbuild.install_link(PUBLIC)}.items(): text = text.replace("{{" + blank + "}}", words)
+            for blank, words in {**accounts.setup_words(), "PUBLIC": PUBLIC, "GROKBUILD_INSTALL": grokbuild.install_link(PUBLIC + "/grok-build")}.items(): text = text.replace("{{" + blank + "}}", words)
             self._setup_fetched("short", query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other

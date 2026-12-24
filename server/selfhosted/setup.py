@@ -5,9 +5,10 @@ and says what to do next. Run again, Enter keeps an answer. The bot's owner and 
 
 What it makes itself: the key, new again when the agent changes to another app's (the last one's connector must not get in), and
 the claim code, new again when the bot changes. It shows the key only in what the person needs it for, and never the token."""
-import getpass, json, re, secrets, urllib.error, urllib.request
+import getpass, json, re, secrets, sys, urllib.error, urllib.request
 
 from server import config
+from server.agents.grokbuild import install_link
 from server.selfhosted import folder
 
 CLAUDE = """In https://claude.ai/settings/connectors, tap "Add custom connector":
@@ -33,15 +34,25 @@ CONNECT = {
      URL:    {connector}
      Run on: Grok Bot's computer
    Then say this to Grok Bot""" + SAY,
+    "grokbuild": """In https://grok.com/dashboard/plugins?mcp=add, add a server:
+     Name: Switchboard
+     URL:  {connector}
+   Then say this in a new Grok Build chat, with Cloud selected""" + SAY,
     "muse": "Say this to Muse" + SAY + """
    It shows a card that asks for a key. Type this one there, never into the chat:
      {key}""",
 }
-ON_THIS_COMPUTER = """In a terminal, add the connector to Claude Code:
+# The same without a public address, for the agents that can run on this computer
+ON_THIS_COMPUTER = {
+    "claude": """In a terminal, add the connector to Claude Code:
      claude mcp add --transport http --scope user switchboard {connector}
    If it says there's one already, remove that first:
      claude mcp remove --scope user switchboard
-   Then start Claude Code and say this""" + SAY
+   Then start Claude Code and say this""" + SAY,
+    "grokbuild": """In a terminal, add the connector to Grok Build, and click Install in the window that opens:
+     {open} "{install}"
+   Then say this in a new Grok Build chat, with This Mac or this computer selected""" + SAY,
+}
 
 
 def main(argv, ask=input, secret=getpass.getpass, say=print):
@@ -108,8 +119,8 @@ def username(token):
 
 
 def ask_agent(agent, ask, say):
-    say("\nThe agent that answers in it. Claude Code can run on this computer. The others, and Claude Code\non the web, run elsewhere, "
-        "and need this server to have a public address.")
+    say("\nThe agent that answers in it. Claude Code and Grok Build can run on this computer. In the cloud,\n"
+        "they need this server to have a public address. So does every other agent.")
     names = list(folder.NAMES)
     for n, name in enumerate(names, 1): say(f"  {n}  {folder.NAMES[name]}")
     while True:
@@ -121,17 +132,18 @@ def ask_agent(agent, ask, say):
 def ask_address(agent, address, ask, say):
     """https://… with nothing after the host, or "" where the agent runs on this computer."""
     say("\nThe server's public address, such as a tunnel's to " + folder.address({"address": ""}) + ". "
-        + ("Only for Claude Code on the web: on this computer it needs none." if agent == "claude" else f"{folder.NAMES[agent]} needs one."))
-    keeps = f" (Enter keeps {address}" + (", - removes it)" if agent == "claude" else ")") if address else " (Enter for none)" if agent == "claude" else ""
+        + (f"Only for {folder.NAMES[agent]} in the cloud: on this computer it needs none." if agent in ON_THIS_COMPUTER else f"{folder.NAMES[agent]} needs one."))
+    keeps = f" (Enter keeps {address}" + (", - removes it)" if agent in ON_THIS_COMPUTER else ")") if address else " (Enter for none)" if agent in ON_THIS_COMPUTER else ""
     while True:
         typed = ask(f"https://…{keeps}: ").strip().rstrip("/")
         if address and not typed: return address
-        if agent == "claude" and typed in ("", "-"): return ""
+        if agent in ON_THIS_COMPUTER and typed in ("", "-"): return ""
         if typed and folder.good("address", typed): return typed
         say("It starts with https:// and has nothing after the name, like https://switchboard.example.com")
 
 
 def connect(own):
     """The last step, for this server's agent."""
-    at = folder.address(own)
-    return (CONNECT[own["agent"]] if own["address"] else ON_THIS_COMPUTER).format(connector=f"{at}/mcp/{own['key']}", key=own["key"], page=at + "/setup.md")
+    at = folder.address(own); connector = f"{at}/mcp/{own['key']}"
+    return (CONNECT if own["address"] else ON_THIS_COMPUTER)[own["agent"]].format(
+        connector=connector, key=own["key"], page=at + "/setup.md", install=install_link(connector), open="open" if sys.platform == "darwin" else "xdg-open")

@@ -1,7 +1,7 @@
 """The setup command (python3 -m server setup, server/selfhosted/setup.py) and the setup pages of a self-hosted server: what
 setup asks, writes and says, that the server starts from what it wrote, and that each agent's page is right for a server with a
 key. A token that Telegram refuses stops setup and the start; a Telegram that can't be reached doesn't stop the server."""
-import contextlib, io, json, os, re, subprocess, sys, tempfile, unittest
+import base64, contextlib, io, json, os, re, subprocess, sys, tempfile, unittest, urllib.parse
 from unittest import mock
 
 import setups
@@ -13,7 +13,7 @@ sys.path.insert(0, ROOT)
 from server.selfhosted import folder, setup  # noqa: E402
 
 TOKEN, NEW_TOKEN, OTHER_BOT = f"{BOT}:made-up-token", f"{BOT}:made-up-newer-token", "3002:made-up-other-token"
-AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "muse")
+AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "muse")
 ADDRESS = "https://own.test"
 
 
@@ -67,7 +67,8 @@ class TestSetup(Setup):
 
     def test_the_last_step_of_each_agent(self):
         words = {"claude": ("claude.ai/settings/connectors", "session at https://claude.ai/code:"), "duet": ("claude.ai/settings/connectors", "to Claude Duet:"), "chatgpt": ("No authentication", "in a Work chat:"),
-                 "codex": ("No authentication", "in a Codex thread:"), "dot": ("No authentication", "to Dots:"), "grokbot": ("Run on: Grok Bot's computer", "to Grok Bot:"), "muse": ("never into the chat", "to Muse:")}
+                 "codex": ("No authentication", "in a Codex thread:"), "dot": ("No authentication", "to Dots:"), "grokbot": ("Run on: Grok Bot's computer", "to Grok Bot:"),
+                 "grokbuild": ("https://grok.com/dashboard/plugins?mcp=add", "with Cloud selected:"), "muse": ("never into the chat", "to Muse:")}
         for n, agent in enumerate(AGENTS, 1):
             with self.subTest(agent):
                 with contextlib.suppress(FileNotFoundError): os.remove(os.path.join(self.home, "config.json"))
@@ -75,10 +76,19 @@ class TestSetup(Setup):
                 for part in (*words[agent], f"Set up {ADDRESS}/setup.md", got["key"] if agent == "muse" else f"{ADDRESS}/mcp/{got['key']}\n"): self.assertIn(part, text)
                 self.assertEqual(text.count(got["key"]), 1); self.assertEqual("/mcp/" in text, agent != "muse")
 
+    def test_grok_build_on_this_computer(self):
+        """Without a public address, the app there gets the connector by a link that holds its address, for its chats on this computer."""
+        for system, opens in (("darwin", "open"), ("linux", "xdg-open")):
+            with self.subTest(system), mock.patch.object(sys, "platform", system):
+                text = self.run_setup(TOKEN, "7", ""); got = self.config(); self.assertEqual((got["agent"], got["address"]), ("grokbuild", ""))
+                link = urllib.parse.parse_qs(re.search(rf'\n     {opens} "cursor://\S+/mcp/install\?(\S+)"\n', text).group(1))
+                self.assertEqual(json.loads(base64.b64decode(link["config"][0])), {"url": f"http://localhost:8765/mcp/{got['key']}"}); self.assertNotIn("grok.com", text)
+                self.assertIn("Set up http://localhost:8765/setup.md", text); os.remove(os.path.join(self.home, "config.json"))
+
     def test_answers_it_cannot_use(self):
-        """It says so, and asks again. Only Claude Code can do without a public address."""
+        """It says so, and asks again. Only Claude Code and Grok Build can do without a public address."""
         self.tg.current[BOT] = TOKEN
-        text = self.run_setup("", "not a token", NEW_TOKEN, TOKEN, "", "0", "8", "Muse", "7", "", "-", "http://own.test", ADDRESS + "/mcp", "own.test", ADDRESS)
+        text = self.run_setup("", "not a token", NEW_TOKEN, TOKEN, "", "0", "9", "Muse", "8", "", "-", "http://own.test", ADDRESS + "/mcp", "own.test", ADDRESS)
         self.assertEqual(text.count("Telegram doesn't accept that token. Copy it again from @BotFather."), 3); self.assertEqual(text.count("It starts with https://"), 5)
         self.assertIn("Muse needs one.", text); self.assertEqual((self.config()["agent"], self.config()["token"]), ("muse", TOKEN))
         self.assertEqual({tok for tok, _, _ in self.tg.seen}, {TOKEN})   # and what isn't a token was sent nowhere
@@ -171,7 +181,7 @@ class TestTelegramAway(setups.OwnBot, unittest.TestCase):
 class TestTheSetupPages(unittest.TestCase):
     def test_each_agent_has_its_own(self):
         """It names this server and nothing that only the hosted one has, and it doesn't hold the key."""
-        only = {"claude": "Claude Code on a computer", "duet": "Claude Duet", "chatgpt": "ChatGPT in a Work chat", "codex": "ChatGPT in a Codex thread", "dot": "Dots", "grokbot": "Grok Bot", "muse": "Muse"}
+        only = {"claude": "Claude Code on a computer", "duet": "Claude Duet", "chatgpt": "ChatGPT in a Work chat", "codex": "ChatGPT in a Codex thread", "dot": "Dots", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse"}
         with World() as w:
             for agent in AGENTS:
                 with self.subTest(agent):

@@ -11,8 +11,10 @@ config.json holds secrets: one that other people on the computer can read isn't 
 import json, os, re, tempfile
 
 # setup's agent (a folder in server/agents/) -> the platform it calls from
-AGENTS = {"claude": "claude", "duet": "claude", "chatgpt": "chatgpt", "codex": "chatgpt", "dot": "chatgpt", "grokbot": "grokbot", "muse": "muse"}
-NAMES = {"claude": "Claude Code", "duet": "Claude Duet", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dots", "grokbot": "Grok Bot", "muse": "Muse"}
+AGENTS = {"claude": "claude", "duet": "claude", "chatgpt": "chatgpt", "codex": "chatgpt", "dot": "chatgpt", "grokbot": "grokbot",
+          "grokbuild": "grokbuild", "muse": "muse"}
+NAMES = {"claude": "Claude Code", "duet": "Claude Duet", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dots", "grokbot": "Grok Bot",
+         "grokbuild": "Grok Build", "muse": "Muse"}
 SHAPES = {"agent": "|".join(AGENTS), "token": r"\d+:[\w-]+", "key": r"[\w-]{32,}", "claim": r"[\w-]{16,58}", "address": r"(https://[^/?#\s]+)?"}
 SETUP = "Run: python3 -m server setup"
 REFUSED = (401, 404)   # Telegram's answers to a token that no bot has

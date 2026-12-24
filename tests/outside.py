@@ -284,6 +284,9 @@ def hear(w, name, me, text):
     if name == "muse":
         until(lambda: http(f"{w.up.base}/muse-bell/{me['bell']}/{me['lane']}?dry=1")[2].startswith(b"wake"), "Muse's bell")
         return take(w, me), None
+    if name == "grokbuild":
+        until(lambda: http(w.up.base + me["bell"])[2].endswith(b"wake\n"), "Grok Build's bell")
+        return w.call(me, "messages"), None
     if name not in SENT: return w.call(me, "next_events", wait_s=15), None
     # sent to it, signed with the key it was given: to Grok Bot's routine, or to ChatGPT or Dots as an event
     post = until(lambda: next((p for p in w.posts if p[0] == SENT[name] and text in p[2].decode()), None), f"{name} to be sent {text!r}")

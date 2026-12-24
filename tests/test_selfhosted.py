@@ -1,7 +1,7 @@
 """The self-hosted server (python3 -m server, server/selfhosted/): one person's one bot, with a key instead of a sign-in, whose
 messages come by polling. Each agent sets the bot up and answers in it as on the hosted server. Only the key gets in, only the
 claim link makes an owner, and no log line, report or page says the key or the bot's token."""
-import contextlib, io, json, os, socket, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, io, json, os, re, socket, subprocess, sys, tempfile, threading, time, unittest
 
 import setups
 from inside import http
@@ -23,6 +23,9 @@ def set_up(w, me):
     elif p == "grokbot":
         me["key"] = w.call(me, "webhook_key").split()[1]
         w.call(me, "set_router_webhook", url="https://grok.test/automations/webhook/made-up")
+    elif p == "grokbuild":
+        said(w.call(me, "listen", chat_id="bc-madeup"), "TELL_FIRST"); out = said(w.call(me, "listen", chat_id="bc-madeup"), "LISTENING @bot" + BOT)
+        me["bell"] = re.search(re.escape(PUBLIC) + r"(/grok-build/bell/[\w-]+)", out).group(1)
     else:
         said(w.call(me, "router_setup", **(dict(session_id="duet", agent="duet") if p == "duet" else dict(session_id="madeup1"))), "RUNNING ")
         if p in CALLBACK: w.mcp(me["access"], "events/subscribe", me["agent"], **dict(
@@ -42,7 +45,7 @@ class Quiet(unittest.TestCase):
 
 class TestEachAgent(Quiet):
     def test_a_round_and_another_after_a_restart(self):
-        for p in ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "muse"):
+        for p in ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "muse"):
             with self.subTest(p), self.world() as w:
                 me = w.start_own(p); w.claim(me); set_up(w, me)
                 talk(w, AS.get(p, p), me, "remember the number 7", "7, noted")
@@ -135,7 +138,7 @@ class TestTheKey(Quiet):
 class TestOneBot(Quiet):
     def test_the_tools_about_bots(self):
         """bots lists the one there is, add_bot says there's only one, and `bot` can only name that one."""
-        for p in ("claude", "chatgpt", "grokbot"):
+        for p in ("claude", "chatgpt", "grokbot", "grokbuild"):
             with self.subTest(p), self.world() as w:
                 me = w.start_own(p)
                 line = {"bot": "@bot" + BOT, "state": "free", **({"session": "Grok Bot"} if p == "grokbot" else {}), "connected": True}
@@ -145,7 +148,7 @@ class TestOneBot(Quiet):
                 self.assertEqual(w.call(me, "send", bot="@another", chat="1", text="x"), 'NOT_CONNECTED {"bot": "@another"}')
                 w.claim(me); set_up(w, me); talk(w, p, me, "hi", "hello")
                 for bot in ("@bot" + BOT, "BOT" + BOT, BOT): said(w.call(me, "send", bot=bot, chat=str(me["user"]), text="again"), "sent")
-                if p != "grokbot": self.assertIn('"state": "this"', w.call(me, "bots", session_id="madeup1" if p == "claude" else "chatgpt:madeup1"))
+                if p not in ("grokbot", "grokbuild"): self.assertIn('"state": "this"', w.call(me, "bots", session_id="madeup1" if p == "claude" else "chatgpt:madeup1"))
 
     def test_a_second_session_asks_before_it_takes_the_bot(self):
         """There's no menu in Telegram to choose in: the session asks the person, and take_over says that they agreed."""
@@ -154,6 +157,21 @@ class TestOneBot(Quiet):
             self.assertEqual(json.loads(said(w.call(me, "router_setup", session_id="madeup2"), "LIVE_ELSEWHERE ")[15:])["bot"], "@bot" + BOT)
             self.assertIn('"state": "live"', w.call(me, "bots", session_id="madeup2"))
             said(w.call(me, "router_setup", session_id="madeup2", take_over=True), "RUNNING "); self.assertIn('"state": "this"', w.call(me, "bots", session_id="madeup2"))
+
+    def test_a_grok_build_chat_on_the_same_computer(self):
+        """No public address: the very command its chat waits with rings at localhost, and it doesn't hold the key. A restart keeps the bell."""
+        with self.world() as w:
+            me = w.start_own("grokbuild", address=""); w.claim(me); args = {"chat_id": "0a1b2c3d-made-up", "on_computer": True}
+            said(w.call(me, "listen", chat_id="0a1b2c3d-made-up"), "ON_COMPUTER"); said(w.call(me, "listen", **args), "TELL_FIRST")
+            cmd = re.search(r"`(bash -c '.*?')`", said(w.call(me, "listen", **args), "LISTENING @bot" + BOT)).group(1); self.assertIn("http://localhost:", cmd); self.assertNotIn(KEY, cmd)
+            for n in (1, 2):
+                with self.subTest(n):
+                    p = subprocess.Popen("exec " + re.sub(r"http://localhost:\d+", w.up.base, cmd), shell=True, stdout=subprocess.PIPE, text=True)
+                    try: w.say(BOT, me["user"], f"hello {n}"); self.assertEqual(p.stdout.readline(), f"WAKE {n}\n")
+                    finally: p.kill(); p.communicate()
+                    got = said(w.call(me, "messages"), f"NEXT WAKE {n + 1}\n"); self.assertIn(f"hello {n}", got)
+                    said(w.call(me, "send", chat=str(me["user"]), text="hi"), "sent"); w.start_own("grokbuild", address="")
+            self.assertEqual(http(w.up.base + "/grok-build/bell/not-a-bell")[0], 404)
 
     def test_a_muses_commands_about_bots(self):
         with self.world() as w:

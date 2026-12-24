@@ -6,7 +6,7 @@ import json, os, unittest
 from outside import GREETING, MORE, RECORD, World, addresses, agent, answer, as_hosted, as_json, check_record, guide_names, http, lines, probe
 from setups import KEY
 
-AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "muse")
+AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "muse")
 THE_KEY, MODEL = "<the key>", "llm_model"
 # What an address is asked with the key, by the agent it's for
 WITH_KEY = {"claude": ("GET /mcp/" + KEY, "POST /mcp/" + KEY, "DELETE /mcp/" + KEY, "POST /muse/bots"), "muse": ("GET /mcp/" + KEY, "POST /mcp/" + KEY, "POST /muse/bots")}

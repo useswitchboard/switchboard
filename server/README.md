@@ -82,7 +82,7 @@ python3 -m server [port]   # 8765 without one
 
 One person's one Telegram bot, on their own computer or server. There is no sign-in, database or analytics: whoever has the key may call, messages come by polling, and everything is kept in one folder. The rest is the hosted server's code, so the tools, the guides and the messages are the same ([ARCHITECTURE.md](ARCHITECTURE.md#the-web-server-and-the-hosted-side)). It doesn't run WhatsApp.
 
-**Setup** (`selfhosted/setup.py`) asks for the bot's token (it isn't shown, and Telegram is asked whose it is), the agent and the public address. Claude Code on the same computer needs no address; Claude Code on the web and every other agent do. It makes the key and the claim code itself, writes `config.json`, and says what to do next: open the claim link, start the server, and connect the agent. Only that last step shows the key.
+**Setup** (`selfhosted/setup.py`) asks for the bot's token (it isn't shown, and Telegram is asked whose it is), the agent and the public address. Claude Code and Grok Build need no address when they run on the same computer; in the cloud they do, and so does every other agent. It makes the key and the claim code itself, writes `config.json`, and says what to do next: open the claim link, start the server, and connect the agent. Only that last step shows the key.
 
 - Run again, it's the same questions, and Enter keeps an answer. The bot's owner and chats aren't in `config.json`, so they stay.
 - The key stays too, unless the new agent is in another app: then the last agent must not get in. The claim code stays unless it's another bot.
@@ -98,7 +98,7 @@ One person's one Telegram bot, on their own computer or server. There is no sign
 
 | In `config.json` | |
 |---|---|
-| `agent` | Which agent runs the bot: `claude`, `duet`, `chatgpt`, `codex`, `dot`, `grokbot` or `muse`. When it's changed to an agent of another app, the next start lets the last one go. The bot's owner stays. |
+| `agent` | Which agent runs the bot: `claude`, `duet`, `chatgpt`, `codex`, `dot`, `grokbot`, `grokbuild` or `muse`. When it's changed to an agent of another app, the next start lets the last one go. The bot's owner stays. |
 | `token` | The bot's token from @BotFather. |
 | `key` | The key: letters, digits, `-` and `_`, 32 or more. A new one ends what the old one had, ChatGPT's events too. |
 | `claim` | The claim code: 16 to 58 of the same characters. |

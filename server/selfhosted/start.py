@@ -22,7 +22,7 @@ from server.apps.telegram import poll  # noqa: E402
 from server.connector import bot_tools, setup_page  # noqa: E402
 
 BOT, PLATFORM = OWN["token"].split(":")[0], folder.AGENTS[OWN["agent"]]
-AGENT = {"claude": "Claude", "chatgpt": "ChatGPT", "grokbot": "Grok Bot", "muse": "Muse"}[PLATFORM]
+AGENT = {"claude": "Claude", "chatgpt": "ChatGPT", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse"}[PLATFORM]
 # The one caller. The id is made from the key, so a new key ends what the old one subscribed to (ChatGPT's events).
 OWNER = {"id": hashlib.sha256(OWN["key"].encode()).hexdigest()[:16], "user": "owner", "bots": [BOT], "platform": PLATFORM, "app": "telegram"}
 

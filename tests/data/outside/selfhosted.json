@@ -128,6 +128,11 @@
    "- **Any other agent**: tell the person \"This Switchboard server is set up for Grok Bot. To change that, run `python3 -m server setup` again.\" Then stop.",
    "- **Grok Bot**: tell the person, as your whole message: \"In my connectors, add a custom connector. Name: `Switchboard`. URL: the address that `python3 -m server setup` printed. Run on: Grok Bot's computer (on This computer, the bot's routine can't use it). No headers and no client ID. Then come back here and say: done.\" No Connect card appears."
   ],
+  "grokbuild": [
+   "- **Grok Build** (formerly Cursor): step 2, then call the Switchboard `prompt` tool with name `setup`. In a chat on the person's computer (no `cursor-cloud` tools), first ask them \"This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Grok Build open. Should I set it up here anyway? To have it answer all the time, your server needs a public address: then start a new chat with Cloud selected (Premium plan or above), and paste the setup link there.\" Go on here on any kind of yes (yes, go, sure).",
+   "- **Any other agent**: tell the person \"This Switchboard server is set up for Grok Build. To change that, run `python3 -m server setup` again.\" Then stop.",
+   "- **Grok Build**: in a chat on the person's computer, tell the person \"In a terminal, run the command for Grok Build that `python3 -m server setup` printed. Click Install, then say done here.\" If it printed none, the server is set up for a Cloud chat: tell them to paste the setup link in one. In a Cloud chat, tell the person \"Open https://grok.com/dashboard/plugins?mcp=add, enter the name `Switchboard` and the URL that `python3 -m server setup` printed, and click Add server. Then say done here.\" Once it's there, go on in this same chat."
+  ],
   "muse": [
    "- **Any other agent**: tell the person \"This Switchboard server is set up for Muse. To change that, run `python3 -m server setup` again.\" Then stop.",
    "- **Muse**: no connector. https://cloud.test/setup-muse.md has your connection."

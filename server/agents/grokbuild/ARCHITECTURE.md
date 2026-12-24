@@ -49,6 +49,8 @@ sequenceDiagram
 
 **On GrokBot's connector.** A connector GrokBot added is in Grok Build's list too, already signed in, and calls from the two apps look the same (`User-Agent: Cursor/1.0.0`, seen 2026-12-23). So Grok Build says who it is: it passes `agent: "grok-build"` to `prompt` and `add_bot`, and gets a new bot next to GrokBot's. A bot becomes Grok Build's, name and picture included, when its chat calls `listen` (`Grok.answers_for`).
 
+**On a self-hosted server** (`python3 -m server`) the connector is at `<address>/mcp/<key>`, like every other agent's there, and `/grok-build` answers 404: the server has one agent, so nothing needs telling apart. The bell stays at `<address>/grok-build/bell/<bell>`. A Cloud chat reaches both from outside, so it needs a public address. A chat on the same computer doesn't: `python3 -m server setup` prints the command that opens the filled-in screen there. No real Grok Build has tried either yet.
+
 ## What the person sees
 
 The exact experience, for each place a Grok Build chat can run and be opened. **This section is the source of truth for anything we write about Grok Build** (website, listings, posts, support answers): change it together with the texts it quotes. Text in quotes is what the screen says. `@your_bot` stands for the bot. Grok Build's own screens are as seen on 2026-12-23 and 24, and [what was tested](#what-was-tested) says which parts nobody has tried yet.
