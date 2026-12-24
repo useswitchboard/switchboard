@@ -1,4 +1,4 @@
-"""Switchboard Cloud, offline: product analytics (server/analytics.py). With a PostHog token set, onboarding steps,
+"""Switchboard Cloud, offline: product analytics (server/hosted/analytics.py). With a PostHog token set, onboarding steps,
 messages (delivered or skipped) and MCP tool calls become events, in MCP Analytics' documented shape for the MCP ones.
 Ids, labels and timings only: nothing anyone wrote ever reaches an event. Without a token nothing is sent.
 Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import inside as T   # noqa: E402
 import setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402
-from server import analytics   # noqa: E402
+from server.hosted import analytics   # noqa: E402
 
 SECRET = "my bank PIN is 4321"
 GROUP = -100777

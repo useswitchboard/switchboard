@@ -31,14 +31,14 @@ def reaches_in(node):
     if isinstance(node, ast.Attribute):
         names.append(node.attr)
         app = getattr(node.value, "attr", getattr(node.value, "id", ""))
-        if (app, node.attr) == ("app", "bots"): return True   # server.account.bots, as server/hosted/start.py imports it
+        if (app, node.attr) == ("app", "bots"): return True   # server.hosted.account.bots, as server/hosted/start.py imports it
     return any(INSIDE.fullmatch(n) for n in names)
 
 
 class TestSignInApart(unittest.TestCase):
     def test_only_the_sign_ins_own_tests_reach_into_it(self):
         found = sorted({f"{p}:{n.lineno}" for p, tree in files().items() if p not in OWN | {"signin.py"} for n in ast.walk(tree) if reaches_in(n)})
-        self.assertEqual(found, [], "these use app.AUTH, app.bots or server.account. Sign in, and ask about sign-ins, with tests/signin.py "
+        self.assertEqual(found, [], "these use app.AUTH, app.bots or server.hosted.account. Sign in, and ask about sign-ins, with tests/signin.py "
                          "instead (sign_in, open_page, grant_of, agent_of, ...), and add there what it can't do yet. "
                          "A test of the sign-in itself goes on the list OWN in test_sign_in_apart.py.")
 

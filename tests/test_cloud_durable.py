@@ -2,7 +2,7 @@
 a deploy's new server takes the old one's state over before restoring (server/hosted/start.py take_over and /_handover), and
 each Grok Bot delivery is logged with its path. What a person does is saved before they see it done, and a bot they
 deleted is gone from the database too. The database (an in-memory fake of the one table
-server/storage/persist.py uses) and Telegram are inside.py's fakes."""
+server/hosted/persist.py uses) and Telegram are inside.py's fakes."""
 import base64, json, os, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
 

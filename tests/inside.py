@@ -119,7 +119,7 @@ class _RoutineH(BaseHTTPRequestHandler):
 
 
 class FakeDB:
-    """The snapshots table, as server/storage/persist.py queries it."""
+    """The snapshots table, as server/hosted/persist.py queries it."""
     def __init__(self): self.rows = {}; self.writes = []; self.table = False
 
     def sql(self, query, params=()):

@@ -1,4 +1,4 @@
-"""State snapshots in the database (server/storage/persist.py): sealed with CLOUD_KEY_SECRET, older unsealed ones still read and
+"""State snapshots in the database (server/hosted/persist.py): sealed with CLOUD_KEY_SECRET, older unsealed ones still read and
 then sealed, a snapshot that doesn't open never overwritten, a restored file never written outside its dir, a deleted bot's
 snapshot gone for good, and what changed saved by itself."""
 import base64, json, os, shutil, sys, tempfile, types, unittest, zlib

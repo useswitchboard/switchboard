@@ -133,7 +133,7 @@ run.start()
                 self.assertEqual(self.request("/messages", Cookie=cookie)[0], 401)
 
     def test_gateway_grant_identity(self):
-        from server.account.demo import Demo
+        from server.hosted.account.demo import Demo
         public, target = "https://gateway.example.org", "https://demo.example.org"
         password, key = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         user = Demo(public, target, password, key).user
@@ -142,7 +142,7 @@ run.start()
         self.assertNotEqual(user, Demo(public, "https://other.example.org", password, key).user)
 
     def test_gateway_readiness(self):
-        from server.account.demo import Demo, EXPECTED
+        from server.hosted.account.demo import Demo, EXPECTED
         demo = Demo("https://gateway.example.org", "https://demo.example.org",
                     secrets.token_urlsafe(32), secrets.token_urlsafe(32))
         with patch.object(demo, "connection") as connect:

@@ -6,7 +6,7 @@ the plugins around it. It hands that server what it asks for (hand_in, the two s
 
 * Bots: each one created through the manager bot (Telegram's managed bots) becomes a tenant: the manager gets a
   managed_bot update, fetches the bot's token with getManagedBotToken (tokens are never stored), and the bot starts.
-* POST /tg-manager/<secret>    the manager bot's webhook: new bots, and "Log in with Telegram" (server/account/oauth.py).
+* POST /tg-manager/<secret>    the manager bot's webhook: new bots, and "Log in with Telegram" (server/hosted/account/oauth.py).
 * OAuth: /.well-known/*, /register, /authorize, /authorize/poll, /authorize/event (the page's own events), /token.
 * POST /mcp with CLOUD_LIST_TOKEN as the Bearer token only initializes and lists Claude's tools.
 * POST /_handover              a deploy's new server asking this one to save its state and stop (see take_over).
@@ -19,9 +19,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 # Before anything of server/ is imported: some of it reads the address as it's imported (connector/guides.py)
 if os.environ.get("RENDER_EXTERNAL_URL"): os.environ.setdefault("CLOUD_PUBLIC_URL", os.environ["RENDER_EXTERNAL_URL"])
-from server import analytics, plugins, reports  # noqa: E402
-from server.account import bots  # noqa: E402
-from server.account.oauth import ASSET_V, OAuth  # noqa: E402
+from server import reports  # noqa: E402
+from server.hosted import analytics, persist, plugins  # noqa: E402
+from server.hosted.account import bots  # noqa: E402
+from server.hosted.account.oauth import ASSET_V, OAuth  # noqa: E402
 from server.app import (BOTS, CLOUD_DIR, HANDED_OVER, INSTRUCTIONS, PROTOCOLS, PUBLIC, STATIC_DIR, WebHandler, _any_bot,  # noqa: E402
                         _bot_dir, _passing, _start_again, _start_lock, bring_back, hand_in, log, muse_provider, run, server_info,
                         start_telegram_bot, start_whatsapp_bot, stop_bot)
@@ -31,7 +32,7 @@ from server.apps.whatsapp.bot import WhatsAppBot  # noqa: E402
 from server.bot import connect_steps, paste_places  # noqa: E402
 from server.config import HOSTED, no_network  # noqa: E402
 from server.connector import bot_tools  # noqa: E402
-from server.storage import keybox, persist  # noqa: E402
+from server.storage import keybox  # noqa: E402
 
 # a fixed Bearer token for directories that health-check the connector (Glama's test profile): it can initialize and
 # list the tools Claude sees, and nothing else. No bot, no messages. Unset = off.
@@ -314,7 +315,7 @@ def _wa_has_key(key):
 
 
 def _wa_code(t, agent, user, code):
-    """A WhatsApp agent got a message that looks like a sign-in code (server/account/oauth.py approve_code)."""
+    """A WhatsApp agent got a message that looks like a sign-in code (server/hosted/account/oauth.py approve_code)."""
     got = AUTH.approve_code(code, t.id, user)
     if got:
         _wa_note(agent, t.id)
@@ -411,7 +412,7 @@ def on_ready(t, told=()):
 
 
 class Manage:
-    """What the manager bot's /mybots does to a running bot (server/account/oauth.py OAuth._manage)."""
+    """What the manager bot's /mybots does to a running bot (server/hosted/account/oauth.py OAuth._manage)."""
     @staticmethod
     def status(bid):
         t = BOTS.get(str(bid))
@@ -437,7 +438,7 @@ AUTH = OAuth(CLOUD_DIR, PUBLIC, lambda: dict(BOTS), log, on_new_bot=on_new_bot,
 AUTH.owner_tell, AUTH.bot_label = owner_tell, bot_label
 DEMO = None
 if os.environ.get("CLOUD_DEMO_ENABLED") == "1":
-    from server.account import demo
+    from server.hosted.account import demo
     DEMO = demo.configured(PUBLIC)
     if not DEMO: log("Demo disabled: missing or invalid settings")
 ONBOARD = whatsapp_onboard.Onboarding(wa_attach, log, _wa_has_key, wa_login) if keybox.enabled() else None
@@ -547,7 +548,7 @@ def _plugin_profile(bot_id):
 
 
 def boot():
-    # CLOUD_PLUGINS: private modules a hosted deployment adds (server/plugins.py); unset, nothing loads
+    # CLOUD_PLUGINS: private modules a hosted deployment adds (server/hosted/plugins.py); unset, nothing loads
     plugins.load(os.environ.get("CLOUD_PLUGINS"), log, _plugin_bots, _plugin_fetch, _plugin_profile,
                  chat_info=_plugin_chat_info, bot_groups=_plugin_bot_groups)
     take_over()
@@ -761,7 +762,7 @@ class Accounts:
         return self._plugin(h, path, query, body)
 
     def _plugin(self, h, path, query, body=b""):
-        """A plugin's route (server/plugins.py), after all of the server's own. True when a plugin answered."""
+        """A plugin's route (server/hosted/plugins.py), after all of the server's own. True when a plugin answered."""
         got = plugins.http(h.command, path, query, h.headers, body)
         if not got: return False
         code, hdrs, out = got
@@ -844,7 +845,7 @@ SESSION_PLATFORMS = ("claude", "chatgpt")   # an agent session runs a bot and se
 
 
 class Account:
-    """The account-level tools (server/account/bots.py) behind tool_call: they need a grant, not a bot."""
+    """The account-level tools (server/hosted/account/bots.py) behind tool_call: they need a grant, not a bot."""
     def __init__(self, grant): self.grant = grant
 
     def call_tool(self, name, args, ping, platform):

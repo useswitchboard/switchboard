@@ -11,14 +11,14 @@
   "WebHandler.tool_call: self.wfile.flush()": "harmless: what's written isn't held back",
   "run: os.makedirs(CLOUD_DIR, exist_ok=True)": "harmless: restoring the saved state makes the folder"
  },
- "server/account/bots.py": {},
- "server/account/demo.py": {
+ "server/hosted/account/bots.py": {},
+ "server/hosted/account/demo.py": {
   "Demo.check_tools: upstream.close()": "harmless: it closes once nothing uses it",
   "Demo.proxy: h.close_connection = True": "harmless: the Connection header does it",
   "Demo.proxy: h.wfile.flush()": "harmless: what's written isn't held back",
   "Demo.proxy: upstream.close()": "harmless: it closes once nothing uses it"
  },
- "server/account/oauth.py": {
+ "server/hosted/account/oauth.py": {
   "OAuth.__init__: self.owner_tell = None": "harmless: hosted/start.py sets it right after",
   "OAuth.__init__: self.bot_label = None": "harmless: hosted/start.py sets it right after",
   "OAuth._migrate: t.pop(\"bot\", None)": "harmless: nothing reads the old field any more",
@@ -46,7 +46,7 @@
   "OAuth._prune: self.used = {k: v for k, v in self.used.items() if v[\"exp\"] > now}": "not worth it: only frees memory: whoever reads these checks their time",
   "OAuth._prune: self.pages = {k: v for k, v in self.pages.items() if v[\"exp\"] > now}": "not worth it: only frees memory: whoever reads these checks their time"
  },
- "server/analytics.py": {},
+ "server/hosted/analytics.py": {},
  "server/bot.py": {
   "Bot.__init__: os.makedirs(state_dir, exist_ok=True)": "harmless: restoring the bot's state made the folder",
   "Bot.__init__: self.agent = None": "harmless: set as the bot starts",
@@ -78,13 +78,13 @@
   "Account.call_tool: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after",
   "Picker.call_tool: persist.save_now(\"cloud\")": "harmless: on_connected() saves it right after"
  },
- "server/plugins.py": {
+ "server/hosted/plugins.py": {
   "load: _inbound.clear()": "harmless: the server loads its plugins once",
   "load: _outbound.clear()": "harmless: the server loads its plugins once",
   "load: _event.clear()": "harmless: the server loads its plugins once",
   "load: _routes.clear()": "harmless: the server loads its plugins once"
  },
- "server/storage/persist.py": {
+ "server/hosted/persist.py": {
   "_ensure_table: _table[0] = True": "harmless: only saves asking for the table again"
  }
 }

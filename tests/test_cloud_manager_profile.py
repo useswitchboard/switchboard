@@ -1,4 +1,4 @@
-"""The manager bot sets its own profile at start (server/account/oauth.py OAuth._profile): description, short description,
+"""The manager bot sets its own profile at start (server/hosted/account/oauth.py OAuth._profile): description, short description,
 /start in its menu and no groups. Sent once, then only when Telegram has something else."""
 import json, os, sys, tempfile, time, unittest
 
@@ -6,7 +6,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests")); sys.path.insert(0, ROOT)
 import inside   # noqa: E402
 from inside import FakeTG, MGR   # noqa: E402
-from server.account import oauth   # noqa: E402
+from server.hosted.account import oauth   # noqa: E402
 
 MGR_ID = MGR.split(":")[0]
 
