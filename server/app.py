@@ -1072,7 +1072,7 @@ class H(BaseHTTPRequestHandler):
                 if chosen:   # the menu is in Telegram now: wait for the tap right here, and only show the link if it's slow
                     args.pop("bot", None); args["request"] = json.loads(chosen[7:])["request"]
                     return self.tool_call(Picker(grant, key, chosen), mid, dict(p, arguments=args), platform, (grant["user"], None))
-            elif AUTH.tg_accounts(grant): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
+            if AUTH.tg_accounts(grant): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
         if not bid and not early:
             early = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, grant, BOTS, args.get("session_id")))
         if early:
