@@ -334,6 +334,17 @@
   ],
   "the bot is removed": [
    {
+    "event": "sb_bot_removed",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "4001",
+     "platform": "claude",
+     "reason": "owner_deleted_data"
+    },
+    "timestamp": "(time)"
+   },
+   {
     "event": "sb_onboard_step",
     "distinct_id": "tg:60",
     "properties": {
@@ -379,7 +390,7 @@
   "a new bot, and the sign-in is over": [
    {
     "event": "$identify",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$anon_distinct_id": "00000000-0000-4000-8000-000000000001",
      "$geoip_disable": true
@@ -388,7 +399,7 @@
    },
    {
     "event": "$identify",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$anon_distinct_id": "signin_(sign-in id)",
      "$geoip_disable": true
@@ -396,8 +407,18 @@
     "timestamp": "(time)"
    },
    {
+    "event": "sb_bot_onboarded",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "wa777",
+     "platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
     "event": "sb_onboard_step",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "$set_once": {
@@ -411,7 +432,7 @@
    },
    {
     "event": "sb_onboard_step",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "bot_id": "wa777",
@@ -422,7 +443,7 @@
    },
    {
     "event": "sb_signin",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "after_approval_s": "(seconds)",
@@ -434,7 +455,7 @@
    },
    {
     "event": "sb_signin",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "after_handed_s": "(seconds)",
@@ -446,7 +467,7 @@
    },
    {
     "event": "sb_signin",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "platform": "claude",
@@ -458,7 +479,7 @@
    },
    {
     "event": "sb_signin",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "platform": "claude",
@@ -471,7 +492,7 @@
   "the agent sets the bot up": [
    {
     "event": "$mcp_initialize",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "$mcp_client_name": "made-up-client",
@@ -489,7 +510,7 @@
    },
    {
     "event": "$mcp_tool_call",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
@@ -506,12 +527,24 @@
      "sb_platform": "claude"
     },
     "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "wa777",
+     "bot_told_them": true,
+     "platform": "claude",
+     "step": "bot_ready"
+    },
+    "timestamp": "(time)"
    }
   ],
   "a message and its answer": [
    {
     "event": "$mcp_tool_call",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
@@ -539,9 +572,19 @@
      "bot_id": "wa777",
      "chat": "7c5666b82b6b",
      "chat_type": "private",
-     "from_owner": false,
+     "from_owner": true,
      "outcome": "delivered",
      "platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "wa777",
+     "step": "first_dm"
     },
     "timestamp": "(time)"
    }
@@ -549,7 +592,7 @@
   "another tool call": [
    {
     "event": "$mcp_tool_call",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
@@ -570,7 +613,7 @@
   "a tool call that fails": [
    {
     "event": "$mcp_tool_call",
-    "distinct_id": "wa777",
+    "distinct_id": "wa:user:65",
     "properties": {
      "$geoip_disable": true,
      "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
@@ -590,6 +633,19 @@
     "timestamp": "(time)"
    }
   ],
-  "the bot is removed": []
+  "the bot is removed": [
+   {
+    "event": "sb_bot_removed",
+    "distinct_id": "bot_wa777",
+    "properties": {
+     "$geoip_disable": true,
+     "$process_person_profile": false,
+     "bot_id": "wa777",
+     "platform": "claude",
+     "reason": "host"
+    },
+    "timestamp": "(time)"
+   }
+  ]
  }
 }

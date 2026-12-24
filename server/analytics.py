@@ -21,7 +21,9 @@ What is sent, and only this:
 * first_platform       on the person, set once and never changed: the first agent platform they created a bot for or
                        connected ($set_once on sb_owner_new, sb_bot_added and the "agent_connected" step). Every later
                        event of theirs can then be compared by the agent that brought them.
-* sb_bot_onboarded     a new bot started.
+* sb_bot_onboarded     a new bot started: created through the manager bot, or a WhatsApp agent connected with its key.
+* sb_bot_removed       a bot was forgotten, with everything kept for it, and why (reason): "deleted_in_telegram",
+                       "owner_deleted_data" (/mybots), "transferred", "keys_rejected" (WhatsApp) or "host" (CLOUD_FORGET).
 * sb_message           a message reached a bot: delivered to the agent, or skipped (a group message that never got to
                        the agent). Chat type, whether the sender is the bot's owner, the agent platform. A skipped
                        one says why (reason): "not_addressed" (group talk that didn't mention the bot: nothing
@@ -66,8 +68,9 @@ What is sent, and only this:
                        it all day long to wait for messages, and its client often hangs up mid-wait, so the rest is
                        only noise.
 
-People are "tg:<Telegram user id>": the bot's owner for bot events, the person onboarding for steps. No names,
-usernames, message text, chat titles or file contents are ever sent.
+People are "tg:<Telegram user id>" or "wa:user:<WhatsApp user id>": the bot's owner for bot events, the person onboarding
+for steps. A WhatsApp sign-in is kept under its bot's id ("wa<agent id>"): person() names the bot's owner for it. No
+names, usernames, message text, chat titles or file contents are ever sent.
 
 Where people are: every event is sent from this server, so PostHog would place every one, and the person it names, where
 the server runs (and an MCP client is an agent's cloud machine anyway). So no event is placed ($geoip_disable), except one:
@@ -104,10 +107,17 @@ def enabled():
     return bool(TOKEN)
 
 
+wa_owner = lambda bot_id: None   # the app sets it: a WhatsApp bot's owner, by the bot's id
+
+
 def person(uid):
-    """The person's distinct id, by their app's id: "tg:<Telegram user id>", "wa:user:<…>" (a WhatsApp user)."""
+    """The person's distinct id, by their app's id: "tg:<Telegram user id>", "wa:user:<…>" (a WhatsApp user). A WhatsApp
+    bot's id is its owner's, so their sign-in, tool calls and messages are one person's (the bot's id until they're known)."""
     u = str(uid or "")
     if not u: return None
+    if u.startswith("wa") and u[2:].isdigit():
+        try: u = str(wa_owner(u) or u)
+        except Exception: pass
     if u.isdigit(): return f"tg:{u}"
     if u.startswith("user:"): return f"wa:{u}"
     return u
@@ -214,6 +224,18 @@ def bot_created(uid, bot, first, bots, platform=None):
     if platform: p.update({"platform": platform, "$set_once": {"first_platform": platform}})
     if first: capture("sb_owner_new", person(uid), p)
     else: capture("sb_bot_added", person(uid), dict(p, bots=bots))
+
+
+_REMOVED = {"bot was deleted in Telegram": "deleted_in_telegram", "its owner deleted its data": "owner_deleted_data",
+            "transferred to a new owner": "transferred", "every WhatsApp key stayed rejected": "keys_rejected",
+            "named in CLOUD_FORGET": "host"}   # why, as server/app.py forget_bot logs it -> a fixed key
+
+
+def bot_removed(uid, bot, why, platform=None):
+    """A bot was forgotten. uid: its owner; None when that isn't known any more, and then it's no person's event."""
+    p = {"bot_id": str(bot), "reason": _REMOVED.get(why, "other")}
+    if platform: p["platform"] = platform
+    capture("sb_bot_removed", person(uid) or f"bot_{bot}", p, person_profile=bool(uid))
 
 
 def signin_picker(client_id, client, step, platform=None):

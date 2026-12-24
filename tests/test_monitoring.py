@@ -90,7 +90,7 @@ def whatsapp(w):
     walk = Walk(w); key = walk.secrets["the WhatsApp key"] = w.wa.agent(777, user="user:65", name=NAME, key="made-up-whatsapp-key")
     lg = walk.open_page(); walk.done("the sign-in page")
     signin.with_key(w.up.base, lg, key); w.write(key, "hi"); until(lambda: w.wrote(key), "the answer to their first message"); walk.finish(lg); walk.done("a new bot, and the sign-in is over")
-    walk.use(lambda text: w.write(key, text), "777")
+    walk.use(lambda text: w.write(key, text), "777", ("sb_onboard_step", {"step": "bot_ready"}), said=[("sb_onboard_step", {"step": "first_dm"})])
     w.start(POSTHOG_PROJECT_TOKEN=PROJECT, POSTHOG_HOST="https://posthog.test", CLOUD_FORGET="wa777")   # as the host removes one
     until(lambda: "bot:wa777" not in w.rows, "the bot to be forgotten"); walk.done("the bot is removed")
     return walk.end()

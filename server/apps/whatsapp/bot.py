@@ -46,6 +46,7 @@ class WhatsAppBot(Bot):
         self.on_code_check = None   # set by the app: (tenant, code) -> (agent name, app host) of that sign-in, else None
         self.on_unlink = None    # set by the app: (sender) -> what /unlink says, or None when the number isn't linked
         self.on_owner = None     # set by the app: (tenant, sender) once the first message names the agent's owner
+        self.on_first_dm = None  # set by the app: (tenant) at the owner's first message once it's set up
         self._confirm = {}       # agent -> (code, when): a sign-in code it got, waiting for the owner's "yes"
         self.public = ""
         self.loops = {}          # key id -> thread
@@ -166,6 +167,9 @@ class WhatsAppBot(Bot):
     def webhook(self, headers, body):
         return 404
 
+    def _sender(self, d, dm):
+        return self.owner()   # a chat's id here is the agent's, and only its owner can write to it
+
     # ------------------------------------------------------------ the agent this tenant answers to
     def set_agent(self, agent):
         """Only the platform: WhatsApp has no API for the agent's name or picture (the user sets them in WhatsApp)."""
@@ -203,6 +207,7 @@ class WhatsAppBot(Bot):
         if self.on_unlink and text.lower().split()[:1] == ["/unlink"]:   # answered even before an agent is connected
             self.H.say(agent, self.on_unlink(msg["from"]) or "This number isn't linked to another Switchboard account."); return True
         if self.ready():
+            self._first_dm()
             note = None if text.startswith("/") else self.away_note()
             if note and self.away_due(agent):
                 if self.waiting_for_waker(): self.waiting.add(agent)   # told "I'm ready" once the waker starts
@@ -213,6 +218,14 @@ class WhatsAppBot(Bot):
             self._told[agent] = time.time()
             self.H.say(agent, self._not_ready_text())
         return True
+
+    def _first_dm(self):
+        """The owner's first message once it's set up, told to the app once (as TelegramBot._first_steps). became_ready
+        says it's still to come (0): a bot set up before that was noted has long had its first message."""
+        st = self.R.state
+        if st.read_json(READY_FILE, {}).get("first_dm") != 0: return
+        with st.editing(READY_FILE) as r: r["first_dm"] = int(time.time())
+        if self.on_first_dm: self.on_first_dm(self)
 
     def _not_ready_text(self):
         if self.agent == "Grok Bot":
@@ -235,15 +248,15 @@ class WhatsAppBot(Bot):
         st = self.R.state
         with st.editing(READY_FILE) as r:
             if r.get("notified"): return
-            r["notified"] = int(time.time())
-        self.log("agent set up: ready")
+            r["notified"] = int(time.time()); r.setdefault("first_dm", 0)
+        self.log("agent set up: ready"); told = set()
         chats = set(self.waiting) or ({st.owner_chat()} - {""})
         for chat in chats:
-            try: self.H.say(chat, f"🟢 I'm ready. {self.H.AGENT() or 'Your agent'} is listening: say hi!")
+            try: self.H.say(chat, f"🟢 I'm ready. {self.H.AGENT() or 'Your agent'} is listening: say hi!"); told.add(chat)
             except Exception: self.log("ready notice failed:", traceback.format_exc(limit=2))
         self.waiting.clear()
         if self.on_ready:
-            try: self.on_ready(self)
+            try: self.on_ready(self, told)
             except Exception: self.log("on_ready failed:", traceback.format_exc(limit=2))
 
     def tell_owner(self, text):
