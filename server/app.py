@@ -1215,7 +1215,7 @@ class H(BaseHTTPRequestHandler):
         lk = threading.Lock()
         def ping():
             with lk: self.wfile.write(b": ping\n\n"); self.wfile.flush()
-        t0 = time.time()
+        t0, failure = time.time(), "internal"
         try:
             ping()
             if platform == "chatgpt" and name == "next_events" and hasattr(tenant, "chatgpt_seen"):
@@ -1227,8 +1227,9 @@ class H(BaseHTTPRequestHandler):
             tenant.log(f"tool {name}: client went away after {time.time() - t0:.0f}s"); report("cancelled"); return
         except Exception as e:
             tenant.log(f"tool {name} failed:", traceback.format_exc(limit=3))
+            if isinstance(e, TypeError) and wrong_arguments(tenant, platform, name, args): failure = "validation"
             res = {"content": [{"type": "text", "text": f"error: {tenant.describe(e)}"}], "isError": True}
-        report("internal" if res.get("isError") else None)
+        report(failure if res.get("isError") else None)
         plugins.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),
                       **({"chat": str(args["chat"])} if isinstance(args, dict) and args.get("chat") is not None else {}),
                       "ok": not res.get("isError"), **({"result": _result_kind(res)} if name in ("next_events", "wake_duet") else {})})
@@ -1238,6 +1239,15 @@ class H(BaseHTTPRequestHandler):
             tenant.log(f"tool {name} done in {time.time() - t0:.0f}s" + (f": {_result_kind(res)}" if name in ("next_events", "wake_duet") else ""))
         except (BrokenPipeError, ConnectionResetError):
             tenant.log(f"tool {name}: client went away before the result ({time.time() - t0:.0f}s)")
+
+
+def wrong_arguments(tenant, platform, name, args):
+    """Whether the call doesn't fit the tool as we list it: an argument it doesn't have, or a required one left out. That's
+    the agent's mistake. A call that fits and still fails is ours."""
+    try: schema = next(x for x in tenant.tools(platform) if x["name"] == name)["inputSchema"]
+    except Exception: return False
+    return not isinstance(args, dict) or bool(set(args) - set(schema.get("properties") or {}) or
+                                              set(schema.get("required") or []) - set(args))
 
 
 SESSIONS = {}   # (grant id, Mcp-Session-Id) -> the bot that MCP session used last: its calls without `bot` go there
