@@ -5,9 +5,11 @@ import base64, json, os, re, subprocess, sys, tempfile, threading, time, unittes
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import signin  # noqa: E402
-from inside import MGR, FakeTG, Routine, _post, load_app, wait_for  # noqa: E402
+from inside import FakeTG, Routine, _post, wait_for  # noqa: E402
+from hosted_setups import load_app  # noqa: E402
+from signin import MGR  # noqa: E402
 
 JSON = {"Content-Type": "application/json"}
 GROK_CB = signin.CALLBACKS["grokbuild"]
