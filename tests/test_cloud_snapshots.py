@@ -1,9 +1,10 @@
 """State snapshots in the database (server/storage/persist.py): sealed with CLOUD_KEY_SECRET, older unsealed ones still read and
-then sealed, a snapshot that doesn't open never overwritten, and a restored file never written outside its dir."""
-import base64, json, os, shutil, sys, tempfile, unittest, zlib
+then sealed, a snapshot that doesn't open never overwritten, a restored file never written outside its dir, a deleted bot's
+snapshot gone for good, and what changed saved by itself."""
+import base64, json, os, shutil, sys, tempfile, types, unittest, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from inside import FakeDB, load_app  # noqa: E402
+from inside import Clock, FakeDB, load_app, wait_for  # noqa: E402
 
 SECRET, OTHER = "a-test-secret-of-32-characters!!", "another-secret-of-32-characters!"
 NOTE = "my bank PIN is 4321"
@@ -56,6 +57,7 @@ class TestSnapshots(unittest.TestCase):
         self.db.rows["bot:1"] = unsealed({"access.json": b'{"owner": "42"}'})
         d = self.dir("a"); self.assertTrue(self.P.restore(d, "bot:1"))
         self.assertEqual(json.load(open(os.path.join(d, "access.json"))), {"owner": "42"})
+        self.assertEqual(os.stat(os.path.join(d, "access.json")).st_mode & 0o777, 0o600)   # ids and keys: only the server's to read
         self.P.save_all(); self.assertTrue(self.db.rows["bot:1"].startswith("v1."))   # at the next save, not in 10 min
 
     def test_restored_paths_stay_inside_the_dir(self):
@@ -80,6 +82,37 @@ class TestSnapshots(unittest.TestCase):
             open(os.path.join(dirs[3], "access.json"), "w").write('{"owner": "42"}')
             self.assertEqual((self.P.save_all(force=True), sealed, self.db.writes), (1, [1], ["bot:3"]))
         finally: self.P.keybox.seal_bytes = seal
+
+    def test_a_restored_dir_is_saved_again_only_once_it_changes(self):
+        self.P.restore(self.dir("a", {"access.json": b"{}"}), "bot:1"); self.P.save("bot:1", force=True); self.db.writes.clear()
+        b = os.path.join(self.tmp, "b"); self.assertTrue(self.P.restore(b, "bot:1"))   # the next server's: no such dir yet
+        self.P.save_all(force=True); self.assertEqual(self.db.writes, [])
+        new = os.path.join(self.tmp, "new"); self.assertTrue(self.P.restore(new, "bot:2")); self.assertTrue(os.path.isdir(new))   # nothing saved: a dir to start in
+
+    def test_what_only_matters_right_now_isnt_saved(self):
+        """Who is typing, a Thinking… placeholder, files people sent: gone after a restart, and never in the database."""
+        d = self.dir("a", {"access.json": b"{}", "typing/42": b"1", "thinking/42": b"1", "media/photo.jpg": b"x", "history/42.jsonl": b"{}", "routes.json.tmp": b"{}"})
+        self.P.restore(d, "bot:1"); self.P.save("bot:1", force=True)
+        self.assertEqual(set(self.db.files("bot:1", self.P)), {"access.json", "history/42.jsonl"})
+
+    def test_a_deleted_bots_snapshot_is_gone_and_stays_gone(self):
+        for k in ("bot:1", "bot:2"): self.P.restore(self.dir(k[4:], {"inbox.jsonl": NOTE.encode()}), k)
+        self.P.save_all(force=True); self.P.forget("bot:1")
+        self.assertEqual(set(self.db.rows), {"bot:2"})
+        self.dir("1", {"inbox.jsonl": b"written while it stopped"}); self.P.save_all(force=True); self.P.save_now("bot:1")
+        self.assertEqual(set(self.db.rows), {"bot:2"})
+
+    def test_a_new_database_gets_its_table_whatever_is_asked_first(self):
+        for ask in (lambda P: P.keys("bot:"), lambda P: P.restore(self.dir("a"), "bot:1"), lambda P: P.forget("bot:1")):
+            P, db = load_app("cloud_app_new_database").persist, FakeDB(); P._sql = db.sql; P.log = lambda *a: None
+            ask(P); self.assertTrue(db.table)
+
+    def test_what_changed_is_saved_by_itself(self):
+        """Without a tool that saves at once, a deploy or a signal: a change is saved within half a minute."""
+        self.P.restore(self.dir("a", {"access.json": b"{}"}), "bot:1")
+        clock = Clock(self.P, by_hand=30); self.P.signal = types.SimpleNamespace(signal=lambda *a: None, SIGTERM=15)
+        self.P.start(); self.assertEqual(self.db.rows, {})
+        clock.turn(); wait_for(lambda: "bot:1" in self.db.rows, "the save")
 
     def test_without_a_secret_snapshots_stay_unsealed(self):
         del os.environ["CLOUD_KEY_SECRET"]

@@ -22,7 +22,7 @@ python -m pip install -r tests/requirements-dev.txt
 python tests/run.py
 ```
 
-`tests/run.py` runs the test files in parallel (about 40 s; `-j` sets how many at once, and file names run only those). One process for everything still works, just slower: `env -u TELEGRAM_BOT_TOKEN python -m unittest discover -s tests -v`.
+`tests/run.py` runs the test files in parallel (about a minute; `-j` sets how many at once, and file names run only those). Each file needs a process of its own, so `unittest discover` over all of them doesn't work: 5 tests of `test_telegram_unreachable.py` fail after any file that loads the server again.
 
 CI runs the same tests on Python 3.10 to 3.13 on each pull request.
 
@@ -34,6 +34,14 @@ A test file never imports from another one. What they share is in modules withou
 - `tests/signin.py`: signs a person in, as the app and the person do it, and says what the server knows about a sign-in. The sign-in is a part of its own, so only its own tests reach into `app.AUTH` and `server/account/`. `tests/test_sign_in_apart.py` lists them, and fails when another file does.
 - `tests/setups.py`: whole set-ups that several files start from.
 - `tests/outside.py`: the server as a process of its own, used over HTTP only.
+
+Did you move code, or split a file? Then also check that nothing got lost on the way. A test that runs a line doesn't always check it, so this deletes the server's statements one at a time, in a temporary copy, and runs the tests that go there:
+
+```sh
+python3 tests/lost_code.py server/plugins.py    # one or more files; without any, every file in the record
+```
+
+It lists what no test notices. `tests/data/lost-code.json` holds the ones where that's fine, each with the reason: write a test for a new one, or add it there. The record names a statement by its file, the function it's in and its text, so when a function moves to another file, move its entries too (it says which). A small file takes about 5 minutes, all of them one to two hours. When it's stopped, the same command goes on from there. `tests/run.py` and CI never start it.
 
 Did you change something the AI reads (a guide, a tool description, a tool's result)? Then also run the AI decision tests: a real Claude uses your version against the same fake Telegram, and each scenario checks what it did.
 

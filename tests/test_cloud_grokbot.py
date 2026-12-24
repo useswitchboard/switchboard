@@ -238,10 +238,12 @@ class TestCloudGrokBot(unittest.TestCase):
         app.on_connected("3001", "Grok Bot")
         wait_for(lambda: t.reconnecting(), "the reconnect")
         self.assertIn('"state": "free"', call(base, tok, "bots")[0])
-        # its new routine makes it live again
+        # its new routine makes it live again, and the bot says so
+        says = lambda: [m["text"] for m in tg.by("3001", "sendMessage")]; n = len(says())
         call(base, tok, "webhook_key")
         self.assertEqual(call(base, tok, "set_router_webhook", url=router.url)[1], False)
         self.assertFalse(t.reconnecting()); self.assertIn('"state": "live"', call(base, tok, "bots")[0])
+        self.assertEqual([m for m in says()[n:] if m.startswith("🟢 I'm ready.")], ["🟢 I'm ready. SB Grok C is listening: say hi!"])
         srv.shutdown(); tg.shutdown(); router.shutdown()
 
 

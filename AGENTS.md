@@ -26,6 +26,8 @@ env -u TELEGRAM_BOT_TOKEN python tests/run.py
 
 A test signs people in with `tests/signin.py`, never with `app.AUTH` or `server.account`: `tests/test_sign_in_apart.py` fails otherwise, and lists the sign-in's own tests, which may.
 
+After moving code between files, also run `python3 tests/lost_code.py <the server files>`: it deletes one statement at a time in a temporary copy and lists those no test notices ([CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test)). It takes about 5 minutes for a small file, one to two hours for all of them.
+
 After a change to what the AI reads (the guides, tool descriptions, tool results), also run `python3 tests/ai/run.py`: a real Claude against the same fake Telegram, twelve scenarios ([docs/e2e/README.md](docs/e2e/README.md#before-this-the-ai-decision-tests)). It uses the person's own Claude plan or API key (about $1.40 for all of them on Sonnet), so ask them first. A new scenario also gets a wrong behaviour in `tests/test_ai_runner.py`, which shows that it can fail.
 
 ## Rules

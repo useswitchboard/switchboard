@@ -6,7 +6,7 @@ from http.server import ThreadingHTTPServer
 
 import setups, signin
 from fake_whatsapp import FakeWhatsApp
-from inside import MGR, FakeDB, FakeTG, _mcp, _post, load_app, wait
+from inside import MGR, FakeDB, FakeTG, _mcp, _post, http, load_app, wait
 
 
 class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
@@ -169,6 +169,52 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         self.assertNotIn("wa777", app._registry())
         self.assertIsNone(signin.agent_of(app, "wa777"))
 
+    def test_one_of_an_older_bots_two_agents_is_deleted(self):
+        """Older bots hold several agents: the deleted one goes, from the database too, or a deploy would bring it back."""
+        from server.apps.whatsapp import bot as whatsapp_bot
+        app, wa, db = self.app, self.wa, FakeDB().attach(self.app)
+        key, gone = wa.agent(777, name="Ann"), wa.agent(778, name="Ann"); self.connect(key)
+        t = app.BOTS["wa777"]; t.add_key(gone); app._wa_note("778", "wa777")
+        wa.say(gone, "hi"); self.assertTrue(wait(lambda: "778" in t.agents()))
+        wa.rotate(gone); self.assertTrue(wait(lambda: t.H.key_state(t.Wa.key_id(gone)).get("rejected_at"), timeout=10))
+        app.persist.save_all(force=True); app.forget_gone(time.time() + whatsapp_bot.FORGET_AFTER_S + 1)
+        self.assertEqual((t.keys, app._wa_agents()), ([key], {"777": "wa777"}))
+        self.assertTrue(db.has_all(app, "cloud")); self.assertTrue(self.keys_saved(db, "wa777"))
+
+    def keys_saved(self, db, bot):
+        """Whether the database has the bot's sealed keys as they are now."""
+        with open(os.path.join(self.app.BOTS[bot].dir, "wa_keys.sealed.json"), "rb") as f:
+            return base64.b64decode(db.files(f"bot:{bot}", self.app.persist).get("wa_keys.sealed.json", "")) == f.read()
+
+    def test_what_a_person_did_is_saved_before_they_go_on(self):
+        """The server may stop at any moment (a deploy, a crash): each step is in the database once the person sees it's done."""
+        app, wa, db = self.app, self.wa, FakeDB().attach(self.app)
+        connected = lambda page: self.assertIn(wait(lambda: self.status(page) if self.status(page) != "waiting" else None), ("connected", "updated"))
+        # a new agent. Its first message is a sign-in's code, so nothing but the connecting itself saves it
+        key, lg = wa.agent(777, name="Ann"), signin.open_page(self.base)
+        page = self.paste(key)[1]["page"]; time.sleep(0.3); wa.say(key, lg["code"]); connected(page)
+        self.assertTrue(db.has_all(app, "cloud")); self.assertTrue(self.keys_saved(db, "wa777"))
+        self.assertIn("wa777", json.loads(base64.b64decode(db.files("cloud", app.persist)["tenants.json"])))
+        # its key pasted on a sign-in's page: the sign-in is approved, and the agent says who's coming
+        self.assertEqual(signin.with_key(self.base, signin.open_page(self.base), key), "connected")
+        self.assertTrue(db.has_all(app, "cloud"))
+        wa.say(key, "hi"); self.assertTrue(self.said(key, "Connecting Claude to me")); self.assertFalse(any("/setup.md" in x for x in self.texts(key)))
+        # a new key for it
+        page = self.paste(wa.rotate(key))[1]["page"]; connected(page)
+        self.assertTrue(self.keys_saved(db, "wa777"))
+
+    def test_a_few_wrong_codes_and_the_right_one_isnt_heard(self):
+        """Someone who sends their agent code after code to find a stranger's sign-in gets five tries in ten minutes."""
+        wa, clock = self.wa, signin.clock(self.app)
+        key = wa.agent(777, name="Ann"); self.connect(key)
+        asked = lambda: len([x for x in self.texts(key) if "This code connects Claude" in x])
+        lg = signin.open_page(self.base); right = lg["code"].replace(" ", "")
+        for i in range(1, 6): wa.say(key, f"{(int(right) + i) % 10 ** 8:08d}")
+        wa.say(key, right); wa.say(key, "/unlink"); self.assertTrue(self.said(key, "This number isn't linked"))   # answered after them
+        self.assertEqual(asked(), 0)
+        clock.ahead += 601
+        wa.say(key, signin.open_page(self.base)["code"]); self.assertTrue(wait(asked))
+
     def test_a_key_accepted_again_is_kept(self):
         """WhatsApp rejects a key once, then takes it again after a restart: it is no longer dropped after the grace period."""
         from server.apps.whatsapp import bot as whatsapp_bot
@@ -183,6 +229,20 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         app.forget_gone(time.time() + whatsapp_bot.FORGET_AFTER_S + 1)
         self.assertEqual(t.keys, [key])
         self.assertIn("wa777", app.BOTS)
+
+    def test_a_server_that_hands_over_stops_asking_for_messages(self):
+        """WhatsApp ends one server's request when another's comes: two that ask would take turns."""
+        key = self.wa.agent(777, name="Ann"); self.connect(key); self.app.hand_over(); time.sleep(0.6)   # a request takes 0.5 s here
+        asked = self.wa.keys[key].poll_gen; time.sleep(0.8); self.assertEqual(self.wa.keys[key].poll_gen, asked)
+
+    def test_a_file_a_plugin_got_isnt_kept(self):
+        key = self.wa.agent(777, name="Ann"); self.connect(key); t = self.app.BOTS["wa777"]
+        media = self.wa.put_media(key, b"a picture", "image/png"); self.assertEqual(self.app._plugin_fetch("wa777", media), b"a picture")
+        for d, _, files in os.walk(t.dir):
+            for f in files:   # the bot may be saving its own meanwhile
+                try:
+                    with open(os.path.join(d, f), "rb") as g: self.assertNotIn(b"a picture", g.read(), f)
+                except FileNotFoundError: pass
 
     def test_muse_signs_in_with_telegram_only(self):
         """Muse is built into WhatsApp, so its sign-in page offers Telegram alone, with no WhatsApp code."""
@@ -205,10 +265,13 @@ class TestCloudWhatsApp(setups.WhatsApp, unittest.TestCase):
         self.assertTrue(self.said(key, "Connecting Claude to me"))   # its first reply already knows the agent
         self.assertFalse(any("/setup.md" in x for x in self.texts(key)))
 
-        # the same key on a later sign-in (say, reconnecting Claude): approved at once, no "hi" needed
+        # the same key on a later sign-in (say, reconnecting Claude): approved at once, no "hi" needed. Its page is theirs now
+        an = app.analytics; an.TOKEN, an.sent, os.environ["SB_ANALYTICS_DRY_RUN"] = "phc_test", [], "1"
         lg = signin.open_page(self.base)
         self.assertEqual(signin.with_key(self.base, lg, key), "connected")
         self.assertEqual(signin.poll(self.base, lg)["status"], "approved")
+        http(f"{self.base}/authorize/event", {"nonce": lg["nonce"], "page": lg["page"], "e": "going_back"}); an.flush()
+        self.assertEqual([e["distinct_id"] for e in an.sent if e["event"] == "sb_signin_page"], ["wa:" + wa.keys[key].user])
 
 
 if __name__ == "__main__":
@@ -269,6 +332,7 @@ class TestCloudWhatsAppRestart(unittest.TestCase):
         self.assertIn("are you still there?", T.tool(token, "next_events", wait_s=10))
         T.tool(token, "send", chat="555", text="yes")
         self.assertTrue(wait(lambda: T.texts(key)[-1] == "yes"))
+        wa.say(key, "/newavatar"); self.assertTrue(wait(lambda: any(m["type"] == "image" for m in wa.sent(key))))   # Claude's own picture
 
     def test_chatgpt_renews_its_events_under_the_bots_old_name(self):
         """An agent goes by its id until a restart, then by the person's WhatsApp name, which they can change. ChatGPT renews

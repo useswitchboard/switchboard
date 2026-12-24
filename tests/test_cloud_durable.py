@@ -1,13 +1,14 @@
 """Switchboard Cloud state across restarts and deploys, offline: routing changes are saved to the database at once,
 a deploy's new server takes the old one's state over before restoring (server/app.py take_over and /_handover), and
-each Grok Bot delivery is logged with its path. The database (an in-memory fake of the one table
+each Grok Bot delivery is logged with its path. What a person does is saved before they see it done, and a bot they
+deleted is gone from the database too. The database (an in-memory fake of the one table
 server/storage/persist.py uses) and Telegram are inside.py's fakes."""
-import json, os, sys, tempfile, threading, time, unittest
+import base64, json, os, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import signin  # noqa: E402
-from inside import MGR, FakeDB, FakeTG, Routine, _post, load_app, wait_for  # noqa: E402
+from inside import MGR, Clock, FakeDB, FakeTG, Routine, _post, call, load_app, wait_for  # noqa: E402
 
 
 class TestCloudDurable(unittest.TestCase):
@@ -32,12 +33,13 @@ class TestCloudDurable(unittest.TestCase):
         self.servers.append(srv)
         return f"http://127.0.0.1:{srv.server_address[1]}"
 
-    def _boot(self, name, tg, db, public, logs, wait="5"):
+    def _boot(self, name, tg, db, public, logs, wait="5", **env):
         self._env(tg, public, tempfile.mkdtemp())
-        os.environ["CLOUD_HANDOVER_TIMEOUT"] = wait
+        os.environ.update(env, CLOUD_HANDOVER_TIMEOUT=wait)
         app = load_app(name)
         app.persist._sql = db.sql
         app.log = lambda *a: logs.append(" ".join(str(x) for x in a))
+        self.clock = Clock(app, by_hand=600)   # the look, every 10 minutes, for bots their owners deleted
         os.makedirs(app.CLOUD_DIR, exist_ok=True)
         app.boot()
         return app
@@ -119,6 +121,23 @@ class TestCloudDurable(unittest.TestCase):
         t2.muse.command("status", [])   # a read: no write
         self.assertEqual(len(db.writes), writes + 3)
 
+    def test_a_server_that_cant_open_its_sign_ins_doesnt_start(self):
+        """Saved with another CLOUD_KEY_SECRET. Running without them, it would save an empty list over them."""
+        tg, db = FakeTG(), FakeDB(); self.servers.append(tg)
+        self._boot("cloud_app_sealed_1", tg, db, "http://127.0.0.1:9", [], CLOUD_KEY_SECRET="a-test-secret-of-32-characters!!").persist.save_all(force=True)
+        row = db.rows["cloud"]
+        with self.assertRaises(SystemExit) as end: self._boot("cloud_app_sealed_2", tg, db, "http://127.0.0.1:9", [], CLOUD_KEY_SECRET="another-secret-of-32-characters!")
+        self.assertIn("CLOUD_KEY_SECRET", str(end.exception)); self.assertEqual(db.rows["cloud"], row)
+
+    def test_every_bot_there_is_starts(self):
+        """One that only the database knows (the list of bots was saved before it), and the server's own (TELEGRAM_BOT_TOKEN)."""
+        tg, db = FakeTG(), FakeDB(); self.servers.append(tg)
+        app = self._boot("cloud_app_every_bot_1", tg, db, "http://127.0.0.1:9", []); app.persist.save_all(force=True); cloud = db.rows["cloud"]
+        signin.create_bot(self._serve(app), tg, 52, "3001"); wait_for(lambda: "3001" in app.BOTS and app.BOTS["3001"].username, "the bot")
+        app.persist.save_all(force=True); db.rows["cloud"] = cloud
+        app = self._boot("cloud_app_every_bot_2", tg, db, "http://127.0.0.1:9", [], TELEGRAM_BOT_TOKEN="9001:its-own")
+        self.assertEqual((set(app.BOTS), set(app._registry())), ({"3001", "9001"},) * 2)
+
     def _deploy_with_a_slow_save(self, name, save_s, wait):
         """A deploy whose old server needs save_s seconds to save a change its throttle was holding back.
         Returns the old server's persist log, the new server's log, and whether the new one restored that change."""
@@ -140,6 +159,42 @@ class TestCloudDurable(unittest.TestCase):
         restored = os.path.exists(os.path.join(app2.BOTS["3001"].dir, "unsaved-marker.json"))
         wait_for(lambda: any(l.startswith("handed over") for l in saves), "the old server's save")
         return saves, logs2, restored
+
+    def test_what_a_person_did_is_saved_before_they_go_on(self):
+        """A server can die without a warning (no handover, no SIGTERM): each step of theirs is in the database by then."""
+        tg, db = FakeTG(), FakeDB(); self.servers.append(tg)
+        app = self._boot("cloud_app_each_step", tg, db, "http://127.0.0.1:9", []); base = self._serve(app)
+        saved = lambda what, *keys: wait_for(lambda: db.has_all(app, *(keys or ["cloud"])), f"{what} to be saved")
+        in_db = lambda: json.loads(base64.b64decode(db.files("cloud")["oauth.json"]))
+        lg = signin.open_page(base); signin.say(base, tg, 52, f"/start login_{lg['nonce']}")
+        signin.create_bot(base, tg, 52, "3001"); wait_for(lambda: "3001" in app.BOTS and app.BOTS["3001"].username, "the bot")
+        saved("the new bot, and whose it is"); self.assertEqual(in_db()["creators"], {"3001": "52"})
+        me = signin.finish(base, lg); self.assertTrue(db.has_all(app, "cloud"))
+        signin.create_bot(base, tg, 52, "3002"); wait_for(lambda: "3002" in app.BOTS and app.BOTS["3002"].username, "the bot")
+
+        req = json.loads(call(base, me["access"], "add_bot", bot="@bot3002")[0][8:])["request"]   # CONFIRM {…}
+        signin.tap(base, tg, 52, f"add:{req}"); self.assertEqual(call(base, me["access"], "add_bot", request=req)[0], "ADDED @bot3002")
+        saved("the bot added to the sign-in"); self.assertEqual([g["bots"] for g in in_db()["grants"].values()], [["3001", "3002"]])
+
+        call(base, me["access"], "router_setup", session_id="cse_1", bot="@bot3001")
+        signin.say(base, tg, 52, "/mybots"); signin.tap(base, tg, 52, "m:dis!:3001")   # the bot's agent is let go
+        saved("the disconnected bot", "cloud", "bot:3001"); self.assertEqual(in_db()["agents"], {"3002": "Claude"})
+        self.assertNotIn("router.json", db.files("bot:3001"))
+
+        lg = signin.open_page(base); signin.say(base, tg, 52, f"/start login_{lg['nonce']}")   # and connected again
+        for verb in ("ok", "go"): signin.tap(base, tg, 52, f"{verb}:{lg['nonce']}:3001")
+        saved("the approved sign-in"); self.assertEqual(in_db()["agents"], {"3001": "Claude", "3002": "Claude"})
+
+    def test_a_deleted_bot_is_gone_from_the_database_too(self):
+        tg, db = FakeTG(), FakeDB(); self.servers.append(tg)
+        app = self._boot("cloud_app_deleted", tg, db, "http://127.0.0.1:9", []); base = self._serve(app)
+        for bot in ("3001", "3002"): signin.create_bot(base, tg, 52, bot)
+        wait_for(lambda: {"3001", "3002"} <= set(app.BOTS), "the bots"); app.persist.save_all(force=True)
+        self.assertEqual(set(db.rows), {"cloud", "bot:3001", "bot:3002"})
+        tg.deleted.add("3001"); self.clock.turn()   # its owner deleted it in Telegram
+        wait_for(lambda: "bot:3001" not in db.rows, "its saved state to go"); wait_for(lambda: db.has_all(app, "cloud"), "the bot list")
+        self.assertEqual((set(app.BOTS), set(db.rows)), ({"3002"}, {"cloud", "bot:3002"}))
+        self.assertNotIn("3001", base64.b64decode(db.files("cloud")["tenants.json"]).decode())
 
     def test_a_new_server_waits_for_a_slow_save(self):
         saves, logs, restored = self._deploy_with_a_slow_save("cloud_app_slow_save", 1.5, "10")

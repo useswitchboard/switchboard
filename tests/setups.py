@@ -40,6 +40,20 @@ class RotatingH(FakeH):
         super().do_POST()
 
 
+CODEX_UA, DOT_UA = "openai-mcp/1.0.0 (Codex)", "openai-mcp/1.0.0"   # a Work chat's MCP client, and Dots'
+
+
+def ucall(base, tok, ua, tool, **args):
+    """A tool call as one ChatGPT client makes it (its User-Agent says Codex or not)."""
+    code, _, body = _post(f"{base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": tool, "arguments": args}}).encode(),
+                          {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": ua})
+    assert code == 200, (code, body)
+    text = body.decode()
+    r = json.loads(text if text.startswith("{") else [l for l in text.splitlines() if l.startswith("data: ")][-1][6:])["result"]
+    return r["content"][0]["text"], r.get("isError", False)
+
+
 class OneBot:
     """One Telegram bot, BOT: set_up() has it created and signed in by OWNER, claimed, and its router up."""
     def setUp(self):
@@ -71,9 +85,9 @@ class OneBot:
     def call(self, tok, name, **a):
         return _mcp(self.base, tok, "tools/call", {"name": name, "arguments": a})["result"]["content"][0]["text"]
 
-    def dm(self, uid, text):
-        t = self.app.BOTS[BOT]; self.n += 1
-        _post(f"{self.base}/tg/{BOT}/{t.webhook_path}", json.dumps({"update_id": self.n, "message": {
+    def dm(self, uid, text, bot=BOT):
+        t = self.app.BOTS[bot]; self.n += 1
+        _post(f"{self.base}/tg/{bot}/{t.webhook_path}", json.dumps({"update_id": self.n, "message": {
             "message_id": self.n, "date": int(time.time()), "chat": {"id": uid, "type": "private"},
             "from": {"id": uid, "first_name": "U"}, "text": text}}).encode(),
             {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})

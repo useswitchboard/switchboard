@@ -1,7 +1,8 @@
 """The server inside the test's own process: load_app imports server/app.py afresh, and a test looks into it and reaches
 it over HTTP. Around it are the fakes it talks to (Telegram, a Grok Bot routine, the database). For a test that only
 needs what users see, outside.py runs the server as a process of its own; to sign someone in, use signin.py."""
-import base64, importlib.util, json, os, sys, threading, time, urllib.error, urllib.request, zlib
+import base64, importlib.util, json, os, socket, struct, sys, threading, time, urllib.error, urllib.request, zlib
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
@@ -16,7 +17,8 @@ class FakeTG(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self):
-        super().__init__(("127.0.0.1", 0), FakeH); self.calls = []; self.mid = 1; self.lock = threading.Lock(); self.deleted = set()
+        super().__init__(("127.0.0.1", 0), FakeH); self.calls = []; self.mids = {}; self.mid = 1; self.lock = threading.Lock(); self.deleted = set()
+        self.meanwhile = {}   # method -> what happens elsewhere while Telegram handles that call: f(bot, its parameters)
         threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     def handle_error(self, *a): pass
@@ -24,6 +26,14 @@ class FakeTG(ThreadingHTTPServer):
     def by(self, bot, method):
         """Calls of method to bot; "reply" is an agent's reply, rich or plain (see fake_telegram.is_reply)."""
         return [p for b, m, p in self.calls if b == str(bot) and (m == method or method == "reply" and is_reply(m, p))]
+
+    def chat(self, bot, chat):
+        """What the person sees in their chat with a bot: {message id: its text and buttons, as last edited}."""
+        out = {}
+        for b, m, p in list(self.calls):
+            if b == str(bot) and p.get("chat_id") == str(chat) and m in ("sendMessage", "editMessageText"):
+                out[self.mids[id(p)] if m == "sendMessage" else int(p["message_id"])] = p
+        return out
 
 
 class FakeH(BaseHTTPRequestHandler):
@@ -33,7 +43,8 @@ class FakeH(BaseHTTPRequestHandler):
         tok, method = self.path.split("/")[1:3]; bot = tok[3:].split(":")[0]
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         p = {} if self.headers.get("Content-Type", "").startswith("multipart/") else {k: v[0] for k, v in parse_qs(body.decode()).items()}
-        with self.server.lock: self.server.calls.append((bot, method, p)); self.server.mid += 1; mid = self.server.mid
+        with self.server.lock: self.server.mid += 1; mid = self.server.mid; self.server.mids[id(p)] = mid; self.server.calls.append((bot, method, p))
+        self.server.meanwhile.get(method, lambda *a: None)(bot, p)
         res = True
         if method in getattr(self.server, "refuse", ()):   # a test makes Telegram turn this method down
             wait = getattr(self.server, "retry_after", None)   # with a wait: a 429 (Too Many Requests); else a 400 (refuse_why)
@@ -84,19 +95,30 @@ class _RoutineH(BaseHTTPRequestHandler):
 
 class FakeDB:
     """The snapshots table, as server/storage/persist.py queries it."""
-    def __init__(self): self.rows = {}; self.writes = []
+    def __init__(self): self.rows = {}; self.writes = []; self.table = False
 
     def sql(self, query, params=()):
         q = " ".join(query.split())
-        if q.startswith("CREATE TABLE"): return {}
+        if q.startswith("CREATE TABLE IF NOT EXISTS snapshots"): self.table = True; return {}
+        if not self.table: raise OSError(f"no snapshots table yet: {q}")   # as a new database answers
         if q.startswith("SELECT id FROM snapshots"): return {"rows": [{"id": k} for k in self.rows if k.startswith(params[0][:-1])]}
         if q.startswith("SELECT data FROM snapshots"): return {"rows": [{"data": self.rows[params[0]]}] if params[0] in self.rows else []}
         if q.startswith("INSERT INTO snapshots"): self.rows[params[0]] = params[1]; self.writes.append(params[0]); return {}
         if q.startswith("DELETE FROM snapshots"): self.rows.pop(params[0], None); return {}
         raise AssertionError(f"unexpected query {q}")
 
+    def attach(self, app):
+        """From now on a running server saves here."""
+        self.table, app.persist.DB, app.persist._sql = True, "postgresql://made-up@db.fake/db", self.sql; return self
+
     def files(self, key, persist=None):
-        return json.loads(zlib.decompress(base64.b64decode(self.rows[key])))
+        """What's saved for key, {file: base64}. persist: opens a sealed row."""
+        row = self.rows[key]
+        return json.loads(zlib.decompress(persist.keybox.open_bytes(row, persist.PURPOSE) if row.startswith("v1.") else base64.b64decode(row)))
+
+    def has_all(self, app, *keys):
+        """Whether the database has every file of these ("cloud", "bot:<id>") as it is now: a crash would lose nothing."""
+        return all(k in self.rows and self.files(k, app.persist) == app.persist._files(app.CLOUD_DIR if k == "cloud" else app._bot_dir(k[4:])) for k in keys)
 
 
 # ---------------------------------------------------------------- the server, and calling it
@@ -109,6 +131,18 @@ def load_app(name):
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "server", "app.py"))
     app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
     return app
+
+
+class Clock:
+    """The time, for one module of the server: later than it is (ahead, in seconds), and with a loop that waits for turn().
+    by_hand: how long that loop sleeps between its turns. Every load_app starts with the real time again."""
+    def __init__(self, module, by_hand=None):
+        self._real, self.ahead, self._by_hand, self._turns = module.time, 0, by_hand, threading.Semaphore(0); module.time = self
+
+    def __getattr__(self, name): return getattr(self._real, name)
+    def time(self): return self._real.time() + self.ahead
+    def sleep(self, s): self._turns.acquire() if s == self._by_hand else self._real.sleep(s)
+    def turn(self): self._turns.release()
 
 
 def _post(url, data=b"", headers=None, method="POST"):
@@ -130,6 +164,29 @@ def _mcp(base, token, method, params=None):
 def call(base, tok, tool, **args):
     r = _mcp(base, tok, "tools/call", {"name": tool, "arguments": args})["result"]
     return r["content"][0]["text"], r.get("isError", False)
+
+
+class OpenCall:
+    """A tool call that waits, as its app has it: the open answer. pings: how often the server said it's still there; answer:
+    the call's text, once it came; text() waits for it."""
+    def __init__(self, base, token, tool, **args):
+        c = HTTPConnection(base.split("//")[1], timeout=60)
+        c.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}),
+                  {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        self.pings, self.answer, self._sock, self._got = 0, None, c.sock, c.getresponse(); self.headers = self._got.headers
+        self._reader = threading.Thread(target=self._read, daemon=True); self._reader.start()
+
+    def _read(self):
+        for line in self._got:
+            if line == b": ping\n": self.pings += 1
+            elif line.startswith(b"data: "): self.answer = json.loads(line[6:])["result"]["content"][0]["text"]
+
+    def text(self): return wait_for(lambda: self.answer, "the call's answer")
+
+    def cut(self):
+        """The app goes away, without a goodbye."""
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        self._sock.shutdown(socket.SHUT_RDWR); self._reader.join(5); self._got.close(); self._sock.close()
 
 
 def http(url, data=None, headers=None, method=None, timeout=30):
@@ -166,6 +223,12 @@ def wait_for(cond, what="it", timeout=10):
 
 
 _until = wait_for
+
+
+def busy(seconds=0.4):
+    """How much of a processor core this process uses over the next moment. A loop that forgot to wait uses all of it."""
+    t, cpu = time.perf_counter(), time.process_time(); time.sleep(seconds)
+    return (time.process_time() - cpu) / (time.perf_counter() - t)
 
 
 def wait(cond, timeout=15, step=0.05):

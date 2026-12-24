@@ -8,24 +8,11 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import signin  # noqa: E402
 from inside import MGR, FakeTG, _mcp, _post, call, load_app, wait_for  # noqa: E402
+from setups import CODEX_UA, DOT_UA, ucall  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from server.connector import guides  # noqa: E402
-
-CODEX_UA, DOT_UA = "openai-mcp/1.0.0 (Codex)", "openai-mcp/1.0.0"   # a Work chat's MCP client, and Dots'
-
-
-def ucall(base, tok, ua, tool, **args):
-    """A tool call as one ChatGPT client makes it (its User-Agent says Codex or not)."""
-    code, _, body = _post(f"{base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                          "params": {"name": tool, "arguments": args}}).encode(),
-                          {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": ua})
-    assert code == 200, (code, body)
-    text = body.decode()
-    r = json.loads(text if text.startswith("{") else [l for l in text.splitlines() if l.startswith("data: ")][-1][6:])["result"]
-    return r["content"][0]["text"], r.get("isError", False)
-
 
 class TestChatGPTPieces(unittest.TestCase):
     def test_the_guide_tells_chatgpt_to_keep_its_loop_in_the_turn(self):
@@ -168,6 +155,7 @@ class TestCloudChatGPT(unittest.TestCase):
         self.assertTrue(out.startswith("RUNNING @bot3001"), out)
         self.assertEqual(t.chatgpt_kind(), "dot"); self.assertEqual(t.agent, "Dots")
         self.assertEqual(t.R.handler.AGENT(), "Pip")   # /start and the ready note name Dots by its own name
+        wait_for(lambda: tg.by("3001", "setMyName")[-1]["name"] == "Pip", "Dots' own name")   # before it has a picture
         # Dots doesn't loop in its own chat: router_setup tells it to subscribe to the bot.message event
         self.assertIn("\nLISTEN: ", out); self.assertNotIn("WAITER", out); self.assertNotIn("wait_dot", out)
         self.assertNotIn("wait_dot", {x["name"] for x in _mcp(base, tok, "tools/list")["result"]["tools"]})
@@ -184,7 +172,11 @@ class TestCloudChatGPT(unittest.TestCase):
         code, _, body = _post(base + path, png, {"Content-Type": "application/octet-stream"})
         self.assertEqual((code, body.strip()), (200, b"picture set"))
         wait_for(lambda: len(tg.by("3001", "setMyProfilePhoto")) > photos, "Dots' own picture")
-        with open(os.path.join(t.dir, "avatar.png"), "rb") as f: self.assertEqual(A._decode_png(f.read())[0], 6)   # 4 px, with room around it
+        def look():
+            """The bot's picture: its width, a corner's color and the middle's."""
+            with open(os.path.join(t.dir, "avatar.png"), "rb") as f: w, h, rows = A._decode_png(f.read())
+            return w, rows[0][0][:3], rows[h // 2][w // 2][:3]
+        self.assertEqual(look(), (6, (221, 228, 242), (200, 200, 0)))   # 4 px, with room around it
         self.assertEqual(_post(base + path, png, {})[0], 404)   # the link works once
 
         # or its profile picture's URL in router_setup: fetched from OpenAI's image host only, once per URL
@@ -197,12 +189,13 @@ class TestCloudChatGPT(unittest.TestCase):
             def __enter__(s): return s
             def __exit__(s, *a): return False
         class O:
-            def open(s, req, timeout=None): got.append(req.full_url); return R(png)
+            def open(s, req, timeout=None): got.append(req.full_url); return R(A._png(4, 4, [[10, 20, 30] * 4] * 4))
         photos = len(tg.by("3001", "setMyProfilePhoto"))
         pic = "https://persistent.oaistatic.com/dot/p1.png"
         with mock.patch("urllib.request.build_opener", lambda *a: O()):
             out = t.t_router_setup("chatgpt:dot", agent="dot", picture=pic)
             self.assertIn("\nPICTURE_SET ", out); self.assertNotIn("dot-avatar", out)
+            self.assertEqual(look(), (6, (221, 228, 242), (10, 20, 30)))
             self.assertIn("PICTURE_SET", t.t_router_setup("chatgpt:dot", agent="dot", picture=pic))
         self.assertEqual(got, [pic])   # the same URL again isn't fetched again
         wait_for(lambda: len(tg.by("3001", "setMyProfilePhoto")) > photos, "Dots' picture from its URL")
@@ -326,7 +319,7 @@ class TestCloudChatGPT(unittest.TestCase):
         # the bot moves to another chat: the old chat's subscription ends, and its refresh is refused; the new chat's works
         t.t_router_setup("chatgpt:q7m4xk", agent="codex", take_over=True)
         self.assertFalse(t.events_on())
-        self.assertIn("now runs in another chat", _mcp(base, tok, "events/subscribe", sub)["error"]["message"])
+        self.assertEqual(_mcp(base, tok, "events/subscribe", sub)["error"]["message"], "@bot3001 now runs in another chat: only that chat subscribes to it")
         other = dict(sub, delivery=dict(sub["delivery"], url="https://8.8.8.8/hook2"))
         self.assertTrue(_mcp(base, tok, "events/subscribe", other)["result"]["id"].startswith("sub_"))
         self.assertTrue(t.events_on())

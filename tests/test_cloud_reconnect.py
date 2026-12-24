@@ -50,7 +50,7 @@ class TestReconnect(unittest.TestCase):
 
     def set_up_day_one(self):
         """A new bot and its session (session_A), chatting; then the session dies."""
-        tok = self.login(); self.dm("/start")
+        tok = self.tok = self.login(); self.dm("/start")
         self.call(tok, "router_setup", session_id="session_A")
         self.dm("hello")
         self.assertIn("ANSWER", self.call(tok, "next_events", wait_s=2, mcp_tool_timeout="2400000"))
@@ -128,6 +128,24 @@ class TestReconnect(unittest.TestCase):
         self.assertEqual(alerts()[-1], "back")
         t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(alerts(), ["down", "back", "down"])   # the same session down again: told again
+
+    def test_told_down_and_replaced_there_is_no_back(self):
+        """The router that stopped never comes back: another one took over, or the same session after a new sign-in. The
+        new one isn't down before its first poll either, however long the server has been up."""
+        t = self.set_up_day_one(); tok = self.tok
+        def gone(): t.last_poll = time.time() - 3600; t.watch = {"since": time.time() - 3600}; t._watchdog_tick()
+        for again in (False, True):
+            gone(); before = self.bot_says(); self.assertTrue(before[-1].startswith("⚠️"))
+            if again: tok = self.login(pick="3001"); T._until(lambda: t.reconnecting())
+            self.call(tok, "router_setup", session_id="session_B"); t._watchdog_tick()
+            self.call(tok, "next_events", wait_s=1, mcp_tool_timeout="2400000"); t._watchdog_tick()
+            self.assertFalse([m for m in self.bot_says()[len(before):] if m.startswith(("⚠️", "✅"))], again)
+
+    def test_each_new_sign_in_is_told_to_who_writes_meanwhile(self):
+        t = self.set_up_day_one()
+        for n in (1, 2):   # the second one before the first was set up
+            self.login(pick="3001"); T._until(lambda: t.reconnecting())
+            T._until(lambda: (self.dm("hi"), sum(m.startswith("⏳ Reconnecting") for m in self.bot_says()) == n)[1])
 
     def test_failed_alert_is_not_retried(self):
         t = self.set_up_day_one()

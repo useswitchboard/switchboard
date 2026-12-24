@@ -7,9 +7,9 @@
 A test about one step takes the steps itself: open_page, say or tap (to the manager bot), create_bot, poll, approved,
 trade. The last part answers what tests ask about sign-ins. Besides the sign-in's own tests (test_sign_in_apart.py lists
 them), only this file touches the server's sign-in object, app.AUTH: when that changes, no other test has to."""
-import base64, hashlib, itertools, json, re, secrets, time, urllib.parse
+import base64, hashlib, itertools, json, re, secrets, sys, time, urllib.parse
 
-from inside import MGR, _post, http, wait_for
+from inside import MGR, Clock, _post, http, wait_for
 
 PUBLIC = "https://cloud.test"   # the server's own address in links: it doesn't exist
 CALLBACKS = {"claude": "https://claude.ai/api/mcp/auth_callback", "chatgpt": "https://chatgpt.com/connector/oauth/made-up",
@@ -87,6 +87,11 @@ def manager_hook(tg):
     return urllib.parse.urlsplit(hook["url"]).path, {"X-Telegram-Bot-Api-Secret-Token": hook["secret_token"], "Content-Type": "application/json"}
 
 
+def manager_chat(tg, user):
+    """What the person sees in their chat with the manager bot, oldest first: each message as last edited."""
+    return [m["text"] for m in tg.chat(MGR.split(":")[0], user).values()]
+
+
 def to_manager(base, tg, **update):
     """Telegram sends the manager bot an update. Returns the status the server answered."""
     path, headers = manager_hook(tg)
@@ -99,10 +104,16 @@ def say(base, tg, user, text):
                                          "from": {"id": user, "first_name": "Ann"}, "text": text})
 
 
-def tap(base, tg, user, data, message_id=9):
-    """The person taps a button of the manager bot's."""
-    return to_manager(base, tg, callback_query={"id": f"c{next(_ids)}", "data": data, "from": {"id": user, "first_name": "Ann"},
-                                                "message": {"chat": {"id": user}, "message_id": message_id}})
+def tap(base, tg, user, data):
+    """The person taps a button of the manager bot's (or sends its data without having the button: a forged tap). Returns
+    what pops up ("": nothing). Every tap is answered, once: until then Telegram shows the button as working."""
+    q, seen = f"c{next(_ids)}", tg.chat(MGR.split(":")[0], user)
+    message_id = next((i for i, m in reversed(seen.items()) if json.dumps(data) in m.get("reply_markup", "")), 9)
+    to_manager(base, tg, callback_query={"id": q, "data": data, "from": {"id": user, "first_name": "Ann"},
+                                         "message": {"chat": {"id": user}, "message_id": message_id}})
+    said = [p.get("text", "") for p in tg.by(MGR.split(":")[0], "answerCallbackQuery") if p["callback_query_id"] == q]
+    assert len(said) == 1, f"the tap on {data} got {len(said)} answers"
+    return said[0]
 
 
 def create_bot(base, tg, user, bot):
@@ -181,6 +192,16 @@ def log_to(app, log):
     app.log = app.AUTH.log = log
 
 
+def module(app):
+    """The sign-in's module as this server loaded it, for its limits (MAX_LOGINS, ...)."""
+    return sys.modules[type(app.AUTH).__module__]
+
+
+def clock(app):
+    """The sign-in's clock: put it `ahead` and what expires has expired."""
+    return Clock(module(app))
+
+
 def wait_for_taps(app, seconds):
-    """How long a tool call waits for a tap in Telegram."""
-    app.bots.WAIT = seconds
+    """How long a tool call waits for a tap in Telegram. Returns those calls' clock."""
+    app.bots.WAIT = seconds; return Clock(app.bots)

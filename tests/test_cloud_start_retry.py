@@ -3,7 +3,7 @@ up. Each start gives it a new webhook address, so one left half started would ge
 import os, tempfile, threading, time, unittest, urllib.error
 
 import signin
-from inside import MGR, FakeTG, load_app
+from inside import MGR, Clock, FakeTG, load_app
 
 DOWN = urllib.error.URLError(OSError(101, "Network is unreachable"))
 
@@ -63,6 +63,12 @@ class TestStartRetry(unittest.TestCase):
         until(lambda: any("done after 3 more tries" in l for l in self.lines))
         time.sleep(0.2); self.assertEqual((len(self.hooks("5001")), loops), (1, ["5001"]))   # up once, its loops once
         self.assertFalse([l for l in self.lines if "Traceback" in l], self.lines)
+
+    def test_it_waits_before_each_try(self):
+        clock = Clock(self.app, by_hand=7); self.app.START_RETRY_S = (7,); left = self.fail_calls("setWebhook", 2)
+        self.app.start_telegram_bot("5001"); time.sleep(0.1); self.assertEqual(left, [1])
+        clock.turn(); until(lambda: left == [0]); time.sleep(0.1); self.assertEqual(self.hooks("5001"), [])
+        clock.turn(); until(lambda: self.hooks("5001"))
 
     def test_no_token_at_boot_is_that_bots_trouble_only(self):
         app, left = self.app, [2]
