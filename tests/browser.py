@@ -187,8 +187,9 @@ class Person:
     def fits(self):
         """What there is to read or press fits in the page's width, once it has stopped moving: nothing is cut off at the side."""
         cut = """() => { const m = document.querySelector('main').getBoundingClientRect(), right = Math.min(m.right, screen.width) + 1;
-            return [...document.querySelectorAll('main :is(h1, p, a, button, input)')].filter(e => { const r = e.getBoundingClientRect();
-                return r.width && (r.left < Math.max(m.left, 0) - 1 || r.right > right); }).map(e => e.innerText || e.id || e.tagName); }"""
+            return [...document.querySelectorAll('main :is(h1, p, a, button, input)')].filter(e => {
+                const inside = document.createRange(); inside.selectNodeContents(e);   // its text can be wider than its box
+                return [e, inside].map(x => x.getBoundingClientRect()).some(r => r.width && (r.left < Math.max(m.left, 0) - 1 || r.right > right)); }).map(e => e.innerText || e.id || e.tagName); }"""
         self.until(lambda: not self.page.evaluate(cut), "everything to fit in the page's width")
 
     def connected(self, line, heading=None):
