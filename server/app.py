@@ -868,6 +868,19 @@ class H(BaseHTTPRequestHandler):
             self.close_connection = True
             log(f"{self.command} /{re.split('[/?]', self.path.lstrip('/'))[0][:30]}: client went away before the answer")
 
+    def _bell(self, chat, after):
+        """A bell request's answer (server/agents/grokbuild/ ring): some dots now and then while it waits, then the word."""
+        self.close_connection = True   # no length is known: the end of the connection ends the answer
+        self.send_response(200)
+        for k, v in (("Content-Type", "text/plain"), ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"), ("Connection", "close")): self.send_header(k, v)
+        beat = [time.time()]
+        def is_open():
+            if HANDED_OVER.is_set() or self._hung_up(): return False
+            if time.time() - beat[0] >= grokbuild.BEAT: beat[0] = time.time(); self.wfile.write(grokbuild.DOTS)
+            return True
+        try: self.end_headers(); self.wfile.write(grokbuild.DOTS); self.wfile.write(chat.ring(after, is_open).encode() + b"\n")
+        except (ConnectionError, TimeoutError): pass   # the chat's command went away
+
     def _json(self, obj, extra=None):
         self._send(200, json.dumps(obj).encode(), extra=extra)
 
@@ -960,7 +973,8 @@ class H(BaseHTTPRequestHandler):
         if path in MCP_PATHS: return self._send(405)
         if len(parts) == 4 and parts[1:3] == ["grok-build", "bell"]:   # a Grok Build chat's wait: wake, wait or stop (no content)
             t = grokbuild.bell_bot(list(BOTS.values()), parts[3])
-            return self._send(200 if t else 404, ((t.grokbuild.ring(urllib.parse.parse_qs(query).get("after", [None])[0]) if t else "unknown") + "\n").encode(), "text/plain", {"Cache-Control": "no-store"})
+            if not t: return self._send(404, b"unknown\n", "text/plain", {"Cache-Control": "no-store"})
+            return self._bell(t.grokbuild, urllib.parse.parse_qs(query).get("after", [None])[0])
         if self._plugin("GET", path, query, b""): return
         if "text/html" in (self.headers.get("Accept") or ""):   # a person in a browser: the website's 404, not a blank page
             return self._send(404, OAuth.error_page("Page not found", "Nothing is plugged in here",

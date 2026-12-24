@@ -13,9 +13,9 @@ sequenceDiagram
     G->>S: listen
     S-->>G: the waiting command, and how to answer
     G->>C: runs the command, and waits for it (AwaitShell)
+    C->>S: GET /grok-build/bell/<bell> (one request, held up to 90 minutes, then asked again)
     loop until a message comes
-        C->>S: GET /grok-build/bell/<bell> (held up to 50 s)
-        S-->>C: wait
+        S-->>C: a few dots every 30 s, so nothing on the way closes it
     end
     P->>S: a message to the bot
     S-->>C: wake
@@ -28,6 +28,7 @@ sequenceDiagram
 ```
 
 - **The bell** (`GrokBuild.ring`) says only `wake`, `wait` or `stop`: no text, no credentials. Its id is random. The messages come through the signed-in connector (`messages`).
+- **One request waits for 90 minutes** (`HOLD`; Render ends a response after 100), so a quiet bot makes about 16 requests a day. It sends 64 dots every 30 s: proxies close a silent connection after a minute or more, and curl gives up a dead one after 90 s without dots. A single dot isn't enough, since curl counts whole bytes a second. When the server restarts, the command asks again within seconds.
 - **Waiting costs no model calls**: the chat sleeps in one `AwaitShell` call while the command loops. A call asked for 119 minutes ended after about 54 (2026-12-23), and the chat then waits again in the same turn.
 - **The timer.** A cloud chat sets one for itself with Grok Build's `subscribe_timer`. It starts the chat again if its turn ends, and the chat calls `listen` again. While the chat listens, the timer's messages, and anything the person types there, are held until the turn ends: the chat is the bot's.
 - **Cloud, or the person's computer.** A cloud chat (Premium plan or above) is the better place, since a chat on the computer stops when the computer does. So the setup asks first: here, knowing that, or in a cloud chat. `listen` refuses a chat that isn't in the cloud until its person said yes (`ON_COMPUTER`).
@@ -173,7 +174,8 @@ What we tried on 2026-12-23, in Switchboard's order of preference:
 | Way to wake it | In Grok Build |
 |---|---|
 | MCP events | not released: automations have an MCP event trigger in their data, but the editor calls it invalid and won't save it |
-| Webhook automation | works, but its key is made only in the automation's editor: the person has to paste an address and a key into Switchboard. A message also starts a new run (10 to 25 s) |
+| Webhook automation | works, but Grok Build makes its key, and shows it only in the automation's editor: the person has to paste an address and a key into Switchboard. A chat can't do it for them: asked to with a key of ours (2026-12-24), a cloud chat had no tool that creates an automation, or sets or reads a key. On the computer, Grok Build's own `/automate` skill only opens the editor with a draft. A message also starts a new run (10 to 25 s) |
+| A follow-up through Grok Build's API | not tried: the person has to create an API key of their account and paste it into Switchboard |
 | Background MCP tasks | not available |
 | A background command that wakes an idle chat | the tool's text promises it, but a finished command didn't wake a chat whose turn had ended |
 | **A chat that waits for a command** | **used**: nothing to paste, answers in 5 to 6 s |
