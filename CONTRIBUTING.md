@@ -26,6 +26,18 @@ python tests/run.py
 
 CI runs the same tests on Python 3.10 to 3.13 on each pull request.
 
+### The sign-in page in a browser
+
+Did you change the sign-in page, its scripts or its styles (`server/static/`)? Then also run the browser test. It goes through each way to sign in, in a real browser, on a desktop and a phone size:
+
+```sh
+python -m pip install -r tests/requirements-browser.txt
+python -m playwright install --only-shell chromium
+python tests/browser.py
+```
+
+It takes about two minutes; a name runs less (`python tests/browser.py Phone`). It fails on a JavaScript error, a wrong return address, or a request to anywhere outside your computer. What the page showed when a test failed is in `tests/browser-shots/`. CI runs it as a job of its own, and keeps those pictures with the run. `tests/run.py` never starts it, so you can run the other tests without the browser.
+
 ### Writing a test
 
 A test file never imports from another one. What they share is in modules without tests:

@@ -1,0 +1,2 @@
+# only for tests/browser.py, the sign-in page in a real browser
+playwright==1.63.0

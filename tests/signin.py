@@ -26,15 +26,21 @@ def register(base, platform="claude", name=None, *more):
     return json.loads(body)["client_id"]
 
 
-def open_page(base, platform="claude", client=None, headers=None, **query):
-    """The app sends the person to the sign-in page. Returns what comes with it that the app or the page then needs; "code" is
-    the one to send in WhatsApp."""
+def link(base, platform="claude", client=None, **query):
+    """Where the app sends the person to sign in ("url"), and what it keeps for itself until they're back."""
     client, v = client or register(base, platform), secrets.token_urlsafe(40)
     q = {"response_type": "code", "client_id": client, "redirect_uri": CALLBACKS[platform], "code_challenge_method": "S256", "state": "made-up",
          "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode(),
          **({"resource": PUBLIC + "/muse"} if platform == "muse" else {}), **query}
-    code, head, body = http(base + "/authorize?" + urllib.parse.urlencode(q), headers=headers); page = body.decode()
-    got = {"platform": platform, "client": client, "verifier": v, "status": code, "headers": head, "html": page}
+    return {"platform": platform, "client": client, "verifier": v, "url": base + "/authorize?" + urllib.parse.urlencode(q)}
+
+
+def open_page(base, platform="claude", client=None, headers=None, **query):
+    """The app sends the person to the sign-in page. Returns what comes with it that the app or the page then needs; "code" is
+    the one to send in WhatsApp."""
+    got = link(base, platform, client, **query)
+    code, head, body = http(got["url"], headers=headers); page = body.decode()
+    got.update(status=code, headers=head, html=page)
     if "start=login_" in page:
         wa = re.search(r"Send it <b>(\d{4} \d{4})</b> in WhatsApp", page)
         got.update(nonce=page.split("start=login_")[1].split('"')[0], page=page.split("p=")[1].split('"')[1], code=wa and wa.group(1))

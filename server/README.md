@@ -91,6 +91,7 @@ The tests never use a real token. They run against a fake Telegram HTTP server (
 - `test_cloud*.py` cover Switchboard Cloud, with each bot's relay inside it. They load the server into their own process (`inside.py`) and sign people in with `signin.py`.
 - `test_oauth.py` and the other files listed in `test_sign_in_apart.py` are the sign-in's own tests: only they use `server/account/` directly.
 - `test_outside*.py` and `test_saved_state.py` run the server as its own process and use it over HTTP only (`outside.py`): what agents and apps get from it is what `tests/data/outside/` records, and people set up with an older version go on with this one, and back ([CONTRIBUTING.md](../CONTRIBUTING.md#when-a-safety-test-fails)).
+- `browser.py` opens the sign-in page in a real browser and goes through each way to sign in, on a desktop and a phone size. It isn't part of `run.py`: it needs Playwright, and CI runs it as a job of its own ([CONTRIBUTING.md](../CONTRIBUTING.md#the-sign-in-page-in-a-browser)).
 
 # Reference
 
