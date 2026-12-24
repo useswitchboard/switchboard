@@ -130,7 +130,7 @@ The core doesn't know the plugins: it reports what happened (`reports.py`), and 
 python3 tests/run.py   # the test files in parallel, each in a process of its own
 ```
 
-The tests never use a real token. They run against a fake Telegram HTTP server (`TELEGRAM_API_BASE`), with a fake token.
+The tests never use a real token. They run against a fake Telegram HTTP server (`TELEGRAM_API_BASE`), with a fake token. The tests of what only the hosted server has are in `tests/hosted/`, the others in `tests/`.
 
 - `test_relay_mcp.py` covers the relay through the test harness's stdio MCP server (`tests/harness/`), as a subprocess: the handshake and tools, the relay's behaviour through it (owner claim and identity, group membership, access and rate limits, bot loop guards, rich messages, Thinking… and streaming, receipts, buttons and approvals, progress, owner commands, `/stop` dropping late replies, topics, group photo and description), the inbox mode with `start_polling`, the router's tools (`forward_worker_message` and the route tools), the poll lock, reply-only mode next to another poller, the 409 stop, token redaction, and the official MCP SDK client if `mcp` is installed (`pip install -r tests/requirements-dev.txt`).
 - `test_avatar.py` covers the avatar loader and every platform's generator.
@@ -138,7 +138,7 @@ The tests never use a real token. They run against a fake Telegram HTTP server (
 - `test_cloud*.py` cover Switchboard Cloud, with each bot's relay inside it. They load the server into their own process (`inside.py`) and sign people in with `signin.py`.
 - `test_oauth.py` and the other files listed in `test_sign_in_apart.py` are the sign-in's own tests: only they use `server/hosted/account/` directly.
 - `test_outside*.py` and `test_saved_state.py` run the server as its own process and use it over HTTP only (`outside.py`): what agents and apps get from it is what `tests/data/outside/` records, and people set up with an older version go on with this one, and back ([CONTRIBUTING.md](../CONTRIBUTING.md#when-a-safety-test-fails)).
-- `test_monitoring.py` does the same with a fake PostHog: every event that's sent, from the sign-in to the bot's removal, is what `tests/data/monitoring.json` records, and none holds a message, a name or a token.
+- `test_monitoring.py` does the same with a fake PostHog: every event that's sent, from the sign-in to the bot's removal, is what `tests/hosted/data/monitoring.json` records, and none holds a message, a name or a token.
 - `test_addresses.py` covers who answers each address, with everything the server can have switched on (WhatsApp, the reviewer demo, a plugin), and how each answers once the server has handed over to a newer one. `/mcp/<anything>` is a 404.
 - `test_bot_tools.py` starts a bot with nothing handed in: it lists its own tools, and no `bots`, `add_bot` or `bot`. `test_which_bot.py` covers which bot a call is for.
 - `test_accounts.py` runs the web server (`app.py`) with small stand-ins for `accounts` and `saving`: one caller, one bot, no sign-in, no database.

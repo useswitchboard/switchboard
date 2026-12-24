@@ -405,7 +405,8 @@ def probe(base, paths):
 def main():
     if sys.argv[1:] != ["--update"]: sys.exit("usage: python3 tests/outside.py --update")
     os.makedirs(RECORD, exist_ok=True)
-    for f in sorted(glob.glob(os.path.join(ROOT, "tests", "test_outside*.py"))):
+    sys.path.append(os.path.join(ROOT, "tests", "hosted"))
+    for f in sorted(glob.glob(os.path.join(ROOT, "tests", "**", "test_outside*.py"), recursive=True), key=os.path.basename):
         for name, text in importlib.import_module(os.path.basename(f)[:-3]).record().items():
             with open(os.path.join(RECORD, name), "w", encoding="utf-8") as out: out.write(text)
             print("wrote", os.path.join("tests", "data", "outside", name))

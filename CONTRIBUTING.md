@@ -31,14 +31,16 @@ CI runs the same tests on Python 3.10 to 3.13 on each pull request.
 Did you change the sign-in page, its scripts or its styles (`server/static/`)? Then also run the browser test. It goes through each way to sign in, in a real browser, on a desktop and a phone size:
 
 ```sh
-python -m pip install -r tests/requirements-browser.txt
+python -m pip install -r tests/hosted/requirements-browser.txt
 python -m playwright install --only-shell chromium
-python tests/browser.py
+python tests/hosted/browser.py
 ```
 
-It takes about two minutes; a name runs less (`python tests/browser.py Phone`). It fails on a JavaScript error, a wrong return address, or a request to anywhere outside your computer. What the page showed when a test failed is in `tests/browser-shots/`. CI runs it as a job of its own, and keeps those pictures with the run. `tests/run.py` never starts it, so you can run the other tests without the browser.
+It takes about two minutes; a name runs less (`python tests/hosted/browser.py Phone`). It fails on a JavaScript error, a wrong return address, or a request to anywhere outside your computer. What the page showed when a test failed is in `tests/hosted/browser-shots/`. CI runs it as a job of its own, and keeps those pictures with the run. `tests/run.py` never starts it, so you can run the other tests without the browser.
 
 ### Writing a test
+
+Tests of what only the hosted server has (`server/hosted/`: the sign-in, `/mybots`, analytics, the plugins, the database copy) are in `tests/hosted/`, the others in `tests/`. `tests/run.py` runs both.
 
 A test file never imports from another one. What they share is in modules without tests:
 
@@ -58,7 +60,7 @@ It lists what no test notices. `tests/data/lost-code.json` holds the ones where 
 Did you change something the AI reads (a guide, a tool description, a tool's result)? Then also run the AI decision tests: a real Claude uses your version against the same fake Telegram, and each scenario checks what it did.
 
 ```sh
-python3 tests/ai/run.py
+python3 tests/hosted/ai/run.py
 ```
 
 They need the `claude` command line and use your own plan or API key (about $1.40 for all of them on Sonnet), so `tests/run.py` and CI never start them. Put the table in the pull request. [docs/e2e/README.md](docs/e2e/README.md#before-this-the-ai-decision-tests) says more.
@@ -84,10 +86,10 @@ The long guides inside the tools' descriptions have a record of their own, `test
 
 ### What monitoring sends changed
 
-`tests/test_monitoring.py` walks one person through a sign-in, a new bot, a message and its answer, tool calls (one fails) and removing the bot, on Telegram and on WhatsApp, with a fake PostHog. `tests/data/monitoring.json` records every event, its fields and whose event it is. If you meant the change, rewrite the record and commit it:
+`tests/hosted/test_monitoring.py` walks one person through a sign-in, a new bot, a message and its answer, tool calls (one fails) and removing the bot, on Telegram and on WhatsApp, with a fake PostHog. `tests/hosted/data/monitoring.json` records every event, its fields and whose event it is. If you meant the change, rewrite the record and commit it:
 
 ```sh
-python3 tests/test_monitoring.py --update
+python3 tests/hosted/test_monitoring.py --update
 ```
 
 It also fails when an event holds a name, anything anyone wrote, a token or a secret. Then fix the change: `--update` refuses to write that.
@@ -101,12 +103,12 @@ The core is the web server (`server/app.py`), messaging, the agents and the conn
 
 ### Updates and rollbacks
 
-`tests/test_saved_state.py` starts the server on state that an older version saved (`tests/data/made-up-saved-state.json`: made-up people, bots and sign-ins), and checks that everyone goes on as before and that the older version could still read what's saved now. When it fails, change the code so that it still reads the old state, and still writes what the old version needs.
+`tests/hosted/test_saved_state.py` starts the server on state that an older version saved (`tests/hosted/data/made-up-saved-state.json`: made-up people, bots and sign-ins), and checks that everyone goes on as before and that the older version could still read what's saved now. When it fails, change the code so that it still reads the old state, and still writes what the old version needs.
 
 Before a deploy, do the update and the rollback for real, with the code of the commit that is live (it needs that commit in your clone, `1b54493` or later, and takes about a minute):
 
 ```sh
-python3 tests/test_saved_state.py --with <the live commit>
+python3 tests/hosted/test_saved_state.py --with <the live commit>
 ```
 
 After a deploy, `--make <the live commit>` writes the made-up state again with that version. Do it only when nobody would roll back to an older one. To add someone new and leave everyone in the file as they are, give them a function like `make_more_people`, let `add` run that one, and run `--add` with the commit that the file names.

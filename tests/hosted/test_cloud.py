@@ -3,7 +3,7 @@ and MCP calls that must reach only the caller's own bot. Uses a fake Telegram AP
 import json, os, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.request
 from http.server import ThreadingHTTPServer
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import signin  # noqa: E402
 from inside import MGR, FakeTG, _mcp, _post, _until, http, load_app  # noqa: E402
 
@@ -36,7 +36,7 @@ class TestCloud(unittest.TestCase):   # a TestCase, so `unittest discover` (CI) 
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "RELAY_", "CLOUD_", "DATABASE_", "RENDER_", "PORT"))}
         env.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{tg.server_address[1]}", MANAGER_BOT_TOKEN=MGR, RELAY_CA_BUNDLE="/nonexistent",
                    CLOUD_STATE_DIR=os.path.join(tempfile.mkdtemp(), "new"))
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         start = lambda **more: subprocess.Popen([sys.executable, "server/app.py", str(port)], cwd=root, env={**env, **more}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         p = start(); self.assertIn("set CLOUD_PUBLIC_URL", p.communicate(timeout=30)[0]); self.assertEqual(p.returncode, 1)
         p = start(RENDER_EXTERNAL_URL="https://render.test"); self.addCleanup(p.communicate); self.addCleanup(p.kill)

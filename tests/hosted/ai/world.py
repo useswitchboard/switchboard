@@ -3,7 +3,7 @@ tool call that reached the server. Everything is on this machine: this process c
 import io, json, os, re, sys, tempfile, threading, time
 from http.server import ThreadingHTTPServer
 
-TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, TESTS)
 import inside as T   # noqa: E402 (its fake Telegram and HTTP helpers)
 import signin   # noqa: E402
@@ -51,7 +51,7 @@ class NotStarted(Exception):
 
 class World:
     def __init__(self, patience=1.0):
-        """patience: 1 for a real Claude; less for the scripted one, which answers at once (tests/test_ai_runner.py)."""
+        """patience: 1 for a real Claude; less for the scripted one, which answers at once (tests/hosted/test_ai_runner.py)."""
         self.patience = patience
         self.calls = []      # every tool call that reached the server: who, tool, args, result, start, end
         self.checks = []     # what the scenario checked

@@ -6,7 +6,7 @@ import json, os, signal, sys, threading, time, unittest, urllib.parse, urllib.re
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
 import setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402

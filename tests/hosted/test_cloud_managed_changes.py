@@ -3,7 +3,7 @@ and again when the bot's owner makes a new token or transfers the bot in BotFath
 again: a new token is swapped into the running tenant, and a transfer starts the bot fresh for its new owner. The fake API here revokes a bot's old token once it has a new one."""
 import json, os, sys, threading, time, unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
 import setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402

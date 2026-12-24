@@ -84,11 +84,12 @@ class Tests:
     def __init__(self): self.live, self.lock, self.stopped = set(), threading.Lock(), False
 
     def passes(self, folder, name, limit=600):
+        """name: "test_x" in tests/, or "hosted/test_x"."""
         env = {k: v for k, v in os.environ.items() if k != "TELEGRAM_BOT_TOKEN"}
-        env.update(PYTHONPATH=folder, PYTHONDONTWRITEBYTECODE="1", TMPDIR=os.path.join(folder, "tmp")); os.makedirs(env["TMPDIR"], exist_ok=True)
+        env.update(PYTHONPATH=os.pathsep.join((folder, os.path.join(folder, "tests"))), PYTHONDONTWRITEBYTECODE="1", TMPDIR=os.path.join(folder, "tmp")); os.makedirs(env["TMPDIR"], exist_ok=True)
         with self.lock:
             if self.stopped: raise KeyboardInterrupt
-            p = subprocess.Popen([sys.executable, "-m", "unittest", "-f", name], cwd=os.path.join(folder, "tests"), env=env, start_new_session=True,
+            p = subprocess.Popen([sys.executable, "-m", "unittest", "-f", os.path.basename(name)], cwd=os.path.join(folder, "tests", os.path.dirname(name)), env=env, start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.live.add(p)
         try: good = p.wait(limit) == 0
@@ -137,7 +138,7 @@ def check(root, wanted, jobs, kept_in, say=print):
         todo += [s for s in found if s.text not in known and first <= s.line <= last]
         gone += [(file, text) for text in known if text not in {s.text for s in found}]
     moved = {text for _, text in gone}   # in the record under the file it was in before
-    names = sorted(p[6:-3] for p in files if re.fullmatch(r"tests/test_\w+\.py", p) and p[6:-3] not in SKIP)
+    names = sorted(p[6:-3] for p in files if re.fullmatch(r"tests/(hosted/)?test_\w+\.py", p) and os.path.basename(p)[:-3] not in SKIP)
     shared = hashlib.sha256(repr([sys.version, [(p, d) for p, d in files.items() if p.startswith(("server/", "review/", "tests/")) and p[6:-3] not in names and p != RECORD]]).encode()).hexdigest()
     hashes = {n: hashlib.sha256(shared.encode() + files[f"tests/{n}.py"]).hexdigest()[:24] for n in names}
     kept = Kept(kept_in, set(hashes.values())); work = tempfile.mkdtemp(prefix="lost-code-"); folders = threading.local()

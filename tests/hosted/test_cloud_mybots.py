@@ -3,7 +3,7 @@ agent (every sign-in for it stops working), make it private in Telegram, or dele
 Nobody else can do any of it. Its set-up is setups.OneBot: a bot created, signed in, claimed, router up."""
 import json, os, sys, threading, time, unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
 import setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402

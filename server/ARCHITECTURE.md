@@ -198,7 +198,7 @@ The hosted side also tells the web server things: start this bot, stop it (`stop
 | 4 | `/claude`, `/duet`, `/assets/…`, `/.well-known/oauth-…`, `/authorize`, `/authorize/poll`, `/authorize/event`, `/register`, `/token`, `/add`, `/add/poll`, `/add/code`, `/whatsapp`, `/whatsapp/poll`, `/whatsapp/key`, `/tg-manager/<secret>`, then the plugins' | Hosted, `other_address` |
 | 5 | 404: a page in a browser (hosted), else empty | Both |
 
-No address is in both lists. HEAD (the icon) and DELETE (`/mcp`) are the web server's, and answer after a handover too. On the hosted server `/mcp/<anything>` is a 404. `tests/test_addresses.py` checks both.
+No address is in both lists. HEAD (the icon) and DELETE (`/mcp`) are the web server's, and answer after a handover too. On the hosted server `/mcp/<anything>` is a 404. `tests/hosted/test_addresses.py` checks both.
 
 ## Running it
 

@@ -1,17 +1,18 @@
 """What monitoring sends: every event a fake PostHog gets while someone signs in, makes a bot, talks to it and deletes it, on
-Telegram and on WhatsApp. tests/data/monitoring.json is the record: each event, its fields, and whose event it is
+Telegram and on WhatsApp. tests/hosted/data/monitoring.json is the record: each event, its fields, and whose event it is
 ("distinct_id"). What's different on each run is a placeholder there, such as "(seconds)". After a change that's meant:
 
-    python3 tests/test_monitoring.py --update
+    python3 tests/hosted/test_monitoring.py --update
 
 No event may hold anything anyone wrote, a name, a token or a secret: that's checked on every event as it was sent."""
 import collections, difflib, json, os, re, sys, unittest, urllib.parse
 
-import signin
-from inside import MGR, http
-from outside import ROOT, World, as_json, until
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # tests/
+import signin  # noqa: E402
+from inside import MGR, http  # noqa: E402
+from outside import ROOT, World, as_json, until  # noqa: E402
 
-RECORD = os.path.join(ROOT, "tests", "data", "monitoring.json")
+RECORD = os.path.join(ROOT, "tests", "hosted", "data", "monitoring.json")
 PROJECT, VISITOR = "phc_made_up", "00000000-0000-4000-8000-000000000001"   # and the website's id for this browser
 NAME, ASKED, ANSWERED, FAILED = "Made-Up Name", "my made-up secret question", "the made-up secret answer", "a made-up text that can't be sent"
 
@@ -131,7 +132,7 @@ class TestMonitoring(unittest.TestCase):
         self.assertEqual(leaks(walk), [], "monitoring sent something it must never send")
         with open(RECORD, encoding="utf-8") as f: want = as_json(json.load(f)[app])
         diff = "\n".join(list(difflib.unified_diff(want.split("\n"), as_json(recorded(walk)).split("\n"), "recorded", "now", lineterm="", n=8))[:80])
-        if diff: self.fail(f"what monitoring sends {app} changed (tests/data/monitoring.json). If that's meant: python3 tests/test_monitoring.py --update\n{diff}")
+        if diff: self.fail(f"what monitoring sends {app} changed (tests/hosted/data/monitoring.json). If that's meant: python3 tests/hosted/test_monitoring.py --update\n{diff}")
 
     def test_on_telegram(self): self.check("on Telegram")
 

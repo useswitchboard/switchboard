@@ -1,6 +1,6 @@
 """Run the test suite fast: each test file in its own process, several at a time.
 
-    python tests/run.py                  # every tests/test_*.py, 8 at a time
+    python tests/run.py                  # every test_*.py in tests/ and tests/hosted/, 8 at a time
     python tests/run.py -j 4             # 4 at a time
     python tests/run.py test_cloud_chatgpt test_cloud_duet
 
@@ -12,13 +12,25 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+FOLDERS = (HERE, os.path.join(HERE, "hosted"))   # hosted: what only the hosted service needs, server/hosted/
 
 
-def run(name):
+def found():
+    """{test module: the folder it's in}."""
+    out = {}
+    for folder in filter(os.path.isdir, FOLDERS):
+        for f in os.listdir(folder):
+            if not (f.startswith("test_") and f.endswith(".py")): continue
+            if f[:-3] in out: sys.exit(f"two test files are called {f}: only one of them would run")
+            out[f[:-3]] = folder
+    return out
+
+
+def run(name, folder):
     env = {k: v for k, v in os.environ.items() if k != "TELEGRAM_BOT_TOKEN"}
-    env["PYTHONPATH"] = os.pathsep.join(p for p in (ROOT, env.get("PYTHONPATH")) if p)   # some files import server/
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (ROOT, HERE, env.get("PYTHONPATH")) if p)   # server/, and what tests share
     t0 = time.time()
-    p = subprocess.run([sys.executable, "-m", "unittest", name], cwd=HERE, env=env,
+    p = subprocess.run([sys.executable, "-m", "unittest", name], cwd=folder, env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     ran = next((l.split()[1] for l in p.stdout.splitlines() if l.startswith("Ran ")), "0")
     return name, p.returncode, int(ran), time.time() - t0, p.stdout
@@ -28,14 +40,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("-j", "--jobs", type=int, default=8)
     ap.add_argument("-v", "--verbose", action="store_true", help="print every file's output, not only failures'")
-    ap.add_argument("files", nargs="*", help="test modules (default: every tests/test_*.py)")
+    ap.add_argument("files", nargs="*", help="test modules (default: all of them)")
     a = ap.parse_args()
-    names = [f[:-3] if f.endswith(".py") else f for f in a.files] or sorted(
-        (f[:-3] for f in os.listdir(HERE) if f.startswith("test_") and f.endswith(".py")),
-        key=lambda n: -os.path.getsize(os.path.join(HERE, n + ".py")))   # big files first: they take longest
+    where = found()
+    names = [f[:-3] if f.endswith(".py") else f for f in map(os.path.basename, a.files)] or sorted(
+        where, key=lambda n: -os.path.getsize(os.path.join(where[n], n + ".py")))   # big files first: they take longest
     t0, failed, total = time.time(), [], 0
     with ThreadPoolExecutor(max(1, a.jobs)) as ex:
-        for name, rc, ran, secs, out in ex.map(run, names):
+        for name, rc, ran, secs, out in ex.map(run, names, [where.get(n, HERE) for n in names]):
             total += ran
             print(f"{'ok  ' if rc == 0 else 'FAIL'} {name} ({ran} tests, {secs:.0f}s)", flush=True)
             if rc or a.verbose: print(out)
