@@ -3,6 +3,7 @@ bots; add_bot adds one without signing in again (a new bot from a t.me/newbot li
 they confirm it in Telegram); each call names its bot, or the cloud picks it (server/account/bots.py)."""
 import base64, hashlib, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer
+from unittest import mock
 from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -179,6 +180,16 @@ class TestBots(unittest.TestCase):
         # someone else's bot can't be added
         out = self.call(tok, "add_bot", {"bot": "@bot5009"})
         self.assertIn("isn't one of your bots", out)
+
+    def test_a_live_bot_moves_only_after_a_tap(self):
+        """Also when the menu in Telegram can't be shown: the agent hears that the bot is live elsewhere, and it stays there."""
+        tok = self.login()["access_token"]; self.call(tok, "router_setup", {"session_id": "session_A"})
+        with mock.patch.object(self.app.bots, "choose", return_value=None):
+            for bot in ({}, {"bot": "@bot5001"}):
+                out = self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True, **bot})
+                self.assertEqual(out, "LIVE_ELSEWHERE " + json.dumps({"bot": "@bot5001", "session": "https://claude.ai/code/session_A"}))
+        b = self.bot_lines(self.call(tok, "bots", {"session_id": "session_A"})); self.assertEqual(b["@bot5001"]["state"], "this")
+        self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_B", "take_over": True}).startswith("CHOOSE "))   # the menu again
 
 
 if __name__ == "__main__":
