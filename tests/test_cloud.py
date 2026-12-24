@@ -417,7 +417,7 @@ def _run_entry():
     _until(lambda: any(m["chat_id"] == "70" for m in sent()))
     ready = [m["text"] for m in sent() if m["chat_id"] == "70"][-1]
     assert ready.startswith("🤖 @bot3003 is created. Now connect it to your agent.") and "ready to talk" in ready
-    for agent in ("Claude Code", "Claude Duet", "ChatGPT", "Codex", "Dots", "Grok Bot", "Muse"): assert agent in ready, agent
+    for agent in ("Claude Code", "Claude Duet", "ChatGPT", "Codex", "Dots", "Grok Bot", "Grok Build", "Muse"): assert agent in ready, agent
     assert "\nSet up https://cloud.test/setup.md\n" in ready
     srv.shutdown()
 

@@ -23,7 +23,7 @@ from server import reports  # noqa: E402
 from server.hosted import analytics, persist, plugins  # noqa: E402
 from server.hosted.account import bots  # noqa: E402
 from server.hosted.account.oauth import ASSET_V, OAuth  # noqa: E402
-from server.app import (BOTS, CLOUD_DIR, HANDED_OVER, INSTRUCTIONS, PROTOCOLS, PUBLIC, STATIC_DIR, WebHandler, _any_bot,  # noqa: E402
+from server.app import (BOTS, CLOUD_DIR, HANDED_OVER, INSTRUCTIONS, MCP_PATHS, PROTOCOLS, PUBLIC, STATIC_DIR, WebHandler, _any_bot,  # noqa: E402
                         _bot_dir, _passing, _start_again, _start_lock, bring_back, hand_in, log, muse_provider, run, server_info,
                         start_telegram_bot, start_whatsapp_bot, stop_bot)
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
@@ -393,10 +393,17 @@ def on_connected(bot_id, agent):
         if not t: return
         if agent == "Muse": t.muse.activate()
         # a router (or Grok Bot routine) on record: the person picked this bot again, so a new one is on its way
-        if agent in ("Claude", "ChatGPT", "Grok Bot") and isinstance(t, TelegramBot): t.reconnect()
+        if agent in ("Claude", "ChatGPT", "Grok Bot", "Grok Build") and isinstance(t, TelegramBot): t.reconnect()
         t.set_agent(agent)
         persist.save_now("cloud")
     threading.Thread(target=go, daemon=True).start()
+
+
+def _new_agent(t, agent):
+    """A bot changed hands between Grok Bot and Grok Build, which can share a connector: it takes the new one's name."""
+    AUTH.set_bot_agent(t.id, agent)
+    t.set_agent(agent)
+    persist.save_now("cloud")
 
 
 def on_ready(t, told=()):
@@ -589,15 +596,15 @@ class Accounts:
     people, each with a sign-in per app, and several bots on it. h is the request being answered (WebHandler)."""
 
     def caller(self, door, headers):
-        """Who calls at a door, "/mcp" or "/muse": the sign-in behind the token (oauth.py grant), or None when it isn't one
+        """Who calls at a door, "/mcp", "/grok-build" or "/muse": the sign-in behind the token (oauth.py grant), or None when it isn't one
         for that door. Asking changes nothing."""
         grant = AUTH.grant(headers.get("Authorization"))
         return grant if grant and grant["platform"] != "review" and (grant["platform"] == "muse") == (door == "/muse") else None
 
     def refuse(self, h, path, body):
         """Answers someone who isn't a caller: where to sign in, mostly."""
-        auth, sign_in = h.headers.get("Authorization"), {"WWW-Authenticate": AUTH.www_authenticate()}
-        if path != "/mcp":
+        auth, sign_in = h.headers.get("Authorization"), {"WWW-Authenticate": AUTH.www_authenticate(path if path in MCP_PATHS else "/mcp")}
+        if path not in MCP_PATHS:
             AUTH.muse_refused(auth, path.split("/")[2])
             return h._send(401, b'{"error":"NEEDS_LOGIN"}', extra=sign_in)
         if h._is_list_token(): return h.list_only(body)
@@ -612,7 +619,7 @@ class Accounts:
         Telegram put in. session: the Mcp-Session-Id. Raises ValueError with what to tell a Muse that asked for a new bot."""
         platform = caller["platform"]
         if platform == "muse": return self._muse_bot(caller, name, args)
-        if platform in ("claude", "grokbot", "chatgpt") and name in bot_tools.ACCOUNT_TOOLS: return None, Account(caller)
+        if platform in ("claude", "grokbot", "grokbuild", "chatgpt") and name in bot_tools.ACCOUNT_TOOLS: return None, Account(caller)
         key, duet = (caller["id"], session or ""), str(args.get("agent") or "").lower() == "duet"
         setup = platform in SESSION_PLATFORMS and name == "router_setup"   # one session per bot, chosen with router_setup
         if setup and not args.get("request"):   # a choice made, not set up yet
@@ -620,6 +627,8 @@ class Accounts:
             if rid: args["request"] = rid
         if setup and args.get("request"): return None, Picker(caller, key)   # waiting for the person's tap
         bid, said = bot_tools.resolve(caller, args, SESSIONS.get(key), BOTS, name)
+        if not bid and not said and platform in ("grokbot", "grokbuild") and name == "prompt" and args.get("name") == "setup":
+            bid = caller["bots"][-1]   # the setup steps pick the bot themselves: any bot's copy will do
         if setup and said in (None, "NO_BOT"):
             # The person chooses the bot in Telegram when there's a choice to make: several bots, none, or one that runs
             # in another session right now. Without Telegram (WhatsApp), the session asks them (take_over then counts).
@@ -797,7 +806,7 @@ class Accounts:
 
     def fit_out(self, t):
         """Gives a new bot what it needs from here, before it starts (server/bot.py says what each is)."""
-        t.on_ready, t.agent_fn = on_ready, lambda: AUTH.agent_of(t.id)
+        t.on_ready, t.on_agent, t.agent_fn = on_ready, _new_agent, lambda: AUTH.agent_of(t.id)
         if not isinstance(t, WhatsAppBot): t.creator_fn = lambda: AUTH.creator(t.id); return
         t.on_code, t.on_unlink = _wa_code, _wa_unlink
         t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)

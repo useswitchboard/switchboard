@@ -20,7 +20,7 @@ import json, time
 from server.connector.bot_tools import find
 from server.connector.router import session_where
 
-AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/hosted/account/oauth.py AGENTS); no default
+AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/hosted/account/oauth.py AGENTS); no default
 
 
 def agent_of_grant(grant):
@@ -30,6 +30,7 @@ def agent_of_grant(grant):
 
 WAIT = 50   # an add_bot wait: under Claude Code's 60 s cut for a session without MCP_TOOL_TIMEOUT
 PING = 15
+
 
 def _name(t, bid):
     return t.handle() if t else bid
@@ -71,6 +72,11 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
     """A bot for this session, without signing in again: ADD, a page where the person picks the messaging app, then
     that app's own flow (oauth.py start_add_any). With bot: one of the person's own Telegram bots (CONFIRM)."""
     if request:
+        link = auth.unshown_link(request, grant["id"])
+        if link:
+            return ("SHOW_LINK: not waiting yet. The person can't see tool results. If you already wrote them this link in a message, "
+                    f"just call this again. If not, write it now, outside any tool call: \"[Create your bot]({link}), then come back here.\" Then call this again to wait: "
+                    + json.dumps({"request": request}))
         end, last = time.time() + WAIT, time.time()
         while True:
             st = auth.add_state(request, grant["id"])
@@ -87,7 +93,9 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
         if bid in grant["bots"]: return "ADDED " + _name(running.get(bid), bid)
         r = auth.start_add(grant, bot=bid)
         return "CONFIRM " + json.dumps({"bot": _name(running.get(bid), bid), "request": r["id"]})
-    r = auth.start_add_any(grant, duet=str(agent or "").lower() == "duet")
+    agent = str(agent or "").lower()
+    build = agent == "grok-build" and (grant or {}).get("platform") == "grokbot"   # Grok Build on Grok Bot's connector
+    r = auth.start_add_any(grant, duet=agent == "duet", agent="Grok Build" if build else None)
     return "ADD " + json.dumps({"link": r["link"], "request": r["id"]})
 
 

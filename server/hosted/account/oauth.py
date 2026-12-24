@@ -46,14 +46,20 @@ CLIENT_UNUSED_TTL = 3600   # an app that got no token this long after registerin
 MAX_UNUSED_CLIENTS = int(os.environ.get("CLOUD_MAX_UNUSED_CLIENTS", "1000"))   # apps waiting for their first sign-in
 REFUSED_GONE_LOG_S = 86400   # a refused refresh from an app with no sign-in left is logged once a day
 MAX_REDIRECT_URIS, MAX_URI_LEN = 5, 512
+# Grok Build and Grok Bot register the first for their cloud and website, together with the second, which is where the
+# desktop app signs in: on the person's own computer. register keeps https addresses only, so _returns_to allows it.
+CURSOR_CALLBACK, CURSOR_DESKTOP_CALLBACK = "https://www.cursor.com/agents/mcp/oauth/callback", "http://localhost:8787/callback"
 MAX_LOGINS = int(os.environ.get("CLOUD_MAX_LOGINS", "2000"))   # sign-ins waiting at once (kept in memory for LOGIN_TTL)
 MAX_STATE_LEN = 1024
-PICKABLE = ("claude", "chatgpt", "grokbot", "muse")   # the agents a person can name at sign-in (Muse usually comes by its own URL)
+PICKABLE = ("claude", "chatgpt", "grokbot", "grokbuild", "muse")   # the agents a person can name at sign-in (OWN_URL ones usually come by it)
+# agents with an address of their own, <public>/<path>: the sign-in's resource names it. Grok Build's callback is the same as Grok Bot's
+OWN_URL = {"muse": "muse", "grok-build": "grokbuild"}
 # the sign-in's "Which AI?" cards: every AI Switchboard runs, each with the platform its sign-in is for (Claude Duet signs
 # in as Claude, Codex and Dots as ChatGPT), its logo and its color
 AI_CARDS = (("Claude", "claude", "claude-mark.svg", "#d97757"), ("Claude Duet", "claude", "duet-mark.svg", "#d97757"),
             ("ChatGPT", "chatgpt", "chatgpt-mark.svg", "#10a37f"), ("Codex", "chatgpt", "codex-mark.svg", "#7a6cf0"),
             ("Dots", "chatgpt", "dot-mark.svg", "#10a37f"), ("Grok Bot", "grokbot", "grokbot-mark.svg", "#8b9aa0"),
+            ("Grok Build", "grokbuild", "grokbuild-mark.svg", "#8b9aa0"),
             ("Muse", "muse", "muse-mark.svg", "#1877f2"))
 AGENTS = AGENT_OF_PLATFORM   # a token's platform -> the agent's name (every platform is named: no default)
 
@@ -83,10 +89,10 @@ CTX = ssl.create_default_context()
 _lock = threading.Lock()
 
 # the manager bot's profile (OAuth._profile): description <= 512, short description <= 120
-MANAGER_DESCRIPTION = ("Switchboard gives you your own Telegram bot, answered by Claude, ChatGPT, Grok Bot or Muse.\n\n"
+MANAGER_DESCRIPTION = ("Switchboard gives you your own Telegram bot, answered by Claude, ChatGPT, Grok Bot, Grok Build or Muse.\n\n"
                        "Tap Start and I'll help you create it. The bot is yours: you own it in Telegram and can delete it "
                        "any time from @BotFather.")
-MANAGER_SHORT = "Your own Telegram bot, answered by Claude, ChatGPT, Grok Bot or Muse."
+MANAGER_SHORT = "Your own Telegram bot, answered by Claude, ChatGPT, Grok Bot, Grok Build or Muse."
 MANAGER_COMMANDS = [{"command": "start", "description": "Create your bot, or see the ones you have"},
                     {"command": "mybots", "description": "Your bots: status, disconnect, privacy, delete data"}]
 
@@ -199,12 +205,17 @@ class OAuth:
         return out
 
     def agent_of(self, bot_id):
-        """"Claude", "ChatGPT", "Grok Bot" or "Muse": the agent a bot was connected to (its tokens say so), or None if never."""
+        """"Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse": the agent a bot was connected to (its tokens say so), or None if never."""
         bot_id, d = str(bot_id), self._load()
         if d.get("agents", {}).get(bot_id): return d["agents"][bot_id]
         for g in d.get("grants", {}).values():
             if bot_id in (g.get("bots") or []): return AGENTS.get(g.get("platform"))
         return None
+
+    def set_bot_agent(self, bot_id, agent):
+        """This bot answers to another agent now (Grok Bot and Grok Build on one connector)."""
+        with _lock:
+            d = self._load(); d.setdefault("agents", {})[str(bot_id)] = agent; self._save(d)
 
     def managed_token(self, bot_id):
         """(token or None, deleted), from one getManagedBotToken. deleted only when Telegram says the bot no longer
@@ -364,7 +375,7 @@ class OAuth:
             return
         if not lg or lg["exp"] < time.time() or lg["status"] not in ("new", "waiting_bot") or lg["user"] not in (None, uid):
             self.step(uid, "opened an expired sign-in link")
-            self.tell(m["chat"]["id"], "This sign-in link has expired. Start again from Claude, ChatGPT, Grok Bot or Muse.", what="sign-in expired")
+            self.tell(m["chat"]["id"], "This sign-in link has expired. Start again from Claude, ChatGPT, Grok Bot, Grok Build or Muse.", what="sign-in expired")
             return
         lg["user"], lg["chat"] = uid, m["chat"]["id"]
         # A bot this agent already uses, or one not connected yet, comes first: people who already made a bot should
@@ -395,6 +406,7 @@ class OAuth:
         text = f"✅ {agent} is connected to @{name}."
         if msg:   # an existing bot was picked: Telegram opens nothing, so say where the setup goes on
             text += "\n\n" + {"Grok Bot": "",   # Grok Bot goes on with the setup by itself
+                                "Grok Build": "Go back to Grok Build to finish the setup. ",
                                 "Muse": "Go back to Muse to finish the setup. ",
                                 "ChatGPT": "In ChatGPT, open a Work chat (or Dots) and say: Start Switchboard. "}.get(
                 agent, "Go back to Claude to finish (if it's waiting, say: done). ") + \
@@ -412,6 +424,7 @@ class OAuth:
     def app_host(self, lg):
         """Where this sign-in's token goes: the host of its redirect address (e.g. claude.ai), as people should see it
         before they approve. Anyone can register an app, under any name, so the name alone proves nothing."""
+        if lg.get("redirect_uri") == CURSOR_DESKTOP_CALLBACK: return "localhost (your computer)"
         return (urllib.parse.urlsplit(lg.get("redirect_uri") or "").hostname or "an unknown address").lower()
 
     def waiting_platform(self, uid):
@@ -473,14 +486,15 @@ class OAuth:
         return rid
 
     # ------------------------------------------------------------ a new bot in any messaging app: /add?r=
-    def start_add_any(self, grant, duet=False):
+    def start_add_any(self, grant, duet=False, agent=None):
         """The agent behind `grant` asks for a new bot: the link opens /add, where the person picks the
         messaging app, then that app's own flow, as at sign-in (Telegram: the manager bot, to create or pick a bot;
         WhatsApp: paste the agent's key and say hi). No app hands off to another. The link works for whoever opens
         it, so the bot joins the grant at once only when its app shows it's the sign-in's own person (a Telegram
         sign-in's user, in Telegram); otherwise once the page gets the code the sign-in's existing bot sends its owner
-        (owner_tell), in whatever app that bot is. Returns {"id", "link"}."""
-        agent = AGENTS[grant["platform"]]
+        (owner_tell), in whatever app that bot is. agent: who it's for, when it isn't the one that signed in (Grok Build on
+        Grok Bot's connector). Returns {"id", "link"}."""
+        agent = agent or AGENTS[grant["platform"]]
         rid = self._new_request("a_", {"kind": "any", "grant": grant["id"], "user": None, "openers": [], "cands": {}, "tries": 0,
                                        "owner": str(grant["user"]),
                                        "agent": agent, "host": grant["host"], "suggested": None,
@@ -685,6 +699,14 @@ class OAuth:
         if not a or a["grant"] != grant_id: return None
         if a["status"] == "waiting" and a["exp"] < time.time(): a["status"] = "expired"
         return {"status": a["status"], "bot": a.get("bot")}
+
+    def unshown_link(self, rid, grant_id):
+        """Once per request of Grok Build's: the link its person may not have seen yet, else None. Its chat tends to wait
+        for the bot before it writes the link, so the person saw it only after the first wait (50 s)."""
+        a = self._any(rid)
+        if not a or a["grant"] != grant_id or a["agent"] != "Grok Build" or a.get("shown"): return None
+        a["shown"] = True
+        return f"{self.public}/add?r={rid}"
 
     def use_pick(self, rid):
         """The choice's bot is set up in its session: it doesn't move the bot again."""
@@ -958,7 +980,7 @@ class OAuth:
     def create_link(self, agent=None):
         """t.me link that opens Telegram's Create Bot dialog, managed by our manager bot, with a free-to-edit suggestion
         named after the agent the bot is for (Switchboard when no sign-in is waiting for it)."""
-        name, user = {"Grok Bot": ("GrokBot", "grokbot"), "Claude": ("Claude", "claude"), "Claude Duet": ("Claude Duet", "duet"),
+        name, user = {"Grok Bot": ("GrokBot", "grokbot"), "Grok Build": ("Grok Build", "grokbuild"), "Claude": ("Claude", "claude"), "Claude Duet": ("Claude Duet", "duet"),
                       "Muse": ("Muse", "muse"), "ChatGPT": ("ChatGPT", "chatgpt")}.get(agent, ("Switchboard", "switchboard"))
         return (f"https://t.me/newbot/{self.manager_username}/{user}_{secrets.token_hex(3)}_bot?"
                 + urllib.parse.urlencode({"name": name}, quote_via=urllib.parse.quote))
@@ -972,12 +994,13 @@ class OAuth:
                     f"For ChatGPT (Codex or Dots), add a custom MCP server in ChatGPT's Plugins with this URL:\n{self.public}/mcp\n"
                     f"and log in with Telegram when it asks. Then tell it: Start Switchboard\n\n"
                     f"For Grok Bot, add a custom connector with this URL:\n{self.public}/mcp\nand log in with Telegram when it asks.\n\n"
+                    f"For Grok Build, paste {self.public}/setup.md into a new Grok Build chat.\n\n"
                     f"For Muse, paste {self.public}/setup.md into a new Muse chat." + self.WEB_K_HINT)
             self.step(uid, f"started the manager bot, has {len(bots)} bot(s)")
             return self.tell(chat, text, what="welcome back", reply_markup={"inline_keyboard": [[{"text": "⚙️ Manage your bots", "callback_data": "m:list:"}],
                                                                        [{"text": "🤖 Create another bot", "url": self.create_link()}]]})
         self.step(uid, "started the manager bot, no bot yet")
-        self.tell(chat, "Hi! I set up Switchboard: your own Telegram bot, answered by Claude, ChatGPT, Grok Bot or Muse.\n\n"
+        self.tell(chat, "Hi! I set up Switchboard: your own Telegram bot, answered by Claude, ChatGPT, Grok Bot, Grok Build or Muse.\n\n"
                   "Tap the button, then Create. I'll send you the next steps right after." + self.WEB_K_HINT,
                   what="welcome", reply_markup={"inline_keyboard": [[{"text": "🤖 Create your bot", "url": self.create_link()}]]})
 
@@ -1103,7 +1126,8 @@ class OAuth:
 
     # ------------------------------------------------------------ metadata
     def resource_metadata(self, path=""):
-        res = "muse" if path.rstrip("/").endswith("/muse") else "mcp"   # /.well-known/oauth-protected-resource/muse
+        own = path.rstrip("/").rsplit("/", 1)[-1]   # /.well-known/oauth-protected-resource/muse
+        res = own if own in OWN_URL else "mcp"
         return {"resource": f"{self.public}/{res}", "authorization_servers": [self.public],
                 "bearer_methods_supported": ["header"], "resource_name": "Switchboard"}
 
@@ -1115,8 +1139,9 @@ class OAuth:
                 "code_challenge_methods_supported": ["S256"], "token_endpoint_auth_methods_supported": ["none"],
                 "scopes_supported": ["switchboard"]}
 
-    def www_authenticate(self):
-        return f'Bearer resource_metadata="{self.public}/.well-known/oauth-protected-resource"'
+    def www_authenticate(self, path=""):
+        own = path if path.strip("/") in OWN_URL else ""
+        return f'Bearer resource_metadata="{self.public}/.well-known/oauth-protected-resource{own}"'
 
     # ------------------------------------------------------------ endpoints
     def register(self, body):
@@ -1144,18 +1169,31 @@ class OAuth:
                      "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"],
                      "response_types": ["code"], "client_name": req.get("client_name", "")}
 
+    @staticmethod
+    def _returns_to(client, uri):
+        """May this app's sign-in go back to uri? Only to an address it registered, or Grok Build's desktop one."""
+        return uri in client["redirect_uris"] or (uri == CURSOR_DESKTOP_CALLBACK and CURSOR_CALLBACK in client["redirect_uris"])
+
+    @staticmethod
+    def _origin(uri):
+        """A return address for the log: where it points, without its path or anything secret in it."""
+        try: u = urllib.parse.urlsplit(uri or ""); return f"{u.scheme}://{u.hostname}"[:80].encode("ascii", "replace").decode()
+        except ValueError: return "not an address"
+
     def authorize(self, query, user_agent=None, cookie=None, *, demo_user=None):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         client = self._load()["clients"].get(q.get("client_id", ""))
-        if not client or q.get("redirect_uri") not in client["redirect_uris"]:
-            self.log("oauth: sign-in refused: " + ("unknown app" if not client else "a return address the app didn't register"))
+        if not client or not self._returns_to(client, q.get("redirect_uri")):
+            self.log("oauth: sign-in refused: " + ("unknown app" if not client else
+                                                   f"a return address the app didn't register ({self._origin(q.get('redirect_uri'))})"))
             return 400, "text/html", self.error_page("Can't sign in", "This sign-in isn't plugged in", "The link isn't valid. Start again from the app you came from.")
         if (q.get("response_type") != "code" or q.get("code_challenge_method") != "S256" or not q.get("code_challenge")
                 or not 43 <= len(q["code_challenge"]) <= 128 or len(q.get("state") or "") > MAX_STATE_LEN):
             self.log("oauth: sign-in refused: not a code request with an S256 PKCE challenge")
             if demo_user is not None: return 400, "text/plain", b"Invalid request"
             return 302, "location", self._redirect(q["redirect_uri"], error="invalid_request", state=q.get("state"))
-        platform = "muse" if q.get("resource", "").rstrip("/") == f"{self.public}/muse" else self._platform_of(q["client_id"])
+        platform = next((p for path, p in OWN_URL.items() if q.get("resource", "").rstrip("/") == f"{self.public}/{path}"), None) \
+            or self._platform_of(q["client_id"])
         if demo_user is not None:
             # Only the authenticated demo handler can supply this argument. No real bot is attached.
             if platform != "chatgpt": return 400, "text/plain", b"Unsupported client"
@@ -1214,7 +1252,7 @@ class OAuth:
         """The patch bay above the sign-in's choice (static/signin.js wires it): the agent (Switchboard itself when there's
         none yet), the Switchboard board, and the messaging app the cord goes to. With tg_link (Telegram is the only way
         in), Telegram in the scene is that link."""
-        mark = {"Grok Bot": "grokbot-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg", None: "switchboard.svg"}.get(agent, "claude-mark.svg")
+        mark = {"Grok Bot": "grokbot-mark.svg", "Grok Build": "grokbuild-mark.svg", "Muse": "muse-mark.svg", "ChatGPT": "chatgpt-mark.svg", None: "switchboard.svg"}.get(agent, "claude-mark.svg")
         mg = f'<g id="mg" class="mg"><circle class="avbg" cx="336" cy="56" r="26"/><image id="msgr" href="/assets/{app}.svg" x="309" y="29" width="54" height="54"/></g>'
         if tg_link:   # Telegram alone: Telegram in the scene is the way in (plug the cord into it, or tap it), so it's a link
             mg = (f'<a id="tg-link" data-plug href="{html.escape(tg_link)}" target="_blank" rel="noopener" aria-label="Open Telegram">{mg}'
@@ -1318,7 +1356,7 @@ class OAuth:
 
     def approve_code(self, code, bot_id, user):
         """A WhatsApp agent's creator sent a sign-in code to it: approve that sign-in for this tenant. Returns the agent
-        ("Claude", "ChatGPT", "Grok Bot", "Muse") the sign-in was for, or None (no such code, too many wrong ones, or this tenant
+        ("Claude", "ChatGPT", "Grok Bot", "Grok Build", "Muse") the sign-in was for, or None (no such code, too many wrong ones, or this tenant
         already answers another agent)."""
         now, bot_id = time.time(), str(bot_id)
         tries = [t for t in self.wa_tries.get(bot_id, []) if t > now - LOGIN_TTL]
@@ -1550,7 +1588,7 @@ class OAuth:
         return False
 
     def platform(self, auth_header):
-        """The platform ("claude", "chatgpt", "grokbot" or "muse") the token went to, or None (no such token)."""
+        """The platform ("claude", "chatgpt", "grokbot", "grokbuild" or "muse") the token went to, or None (no such token)."""
         t = self._load()["tokens"].get(self._h((auth_header or "")[7:].strip()))
         return (t or {}).get("platform")
 
@@ -1568,8 +1606,8 @@ class OAuth:
 
     def _platform_of(self, client_id):
         """The agent behind a client, by the OAuth callback it registered, or None (an app we can't tell): Claude's
-        connectors register https://claude.ai/api/mcp/auth_callback; Grok Bot's Cursor's
-        (https://www.cursor.com/agents/mcp/oauth/callback); ChatGPT's custom connectors (Codex and Dots)
+        connectors register https://claude.ai/api/mcp/auth_callback; Grok Bot's and Grok Build's Cursor's
+        (https://www.cursor.com/agents/mcp/oauth/callback; Grok Build signs in for its own address, OWN_URL); ChatGPT's custom connectors (Codex and Dots)
         https://chatgpt.com/connector/oauth/<id>."""
         uris = (self._load()["clients"].get(client_id) or {}).get("redirect_uris") or []
         hosts = {(urllib.parse.urlsplit(u).hostname or "").lower() for u in uris}

@@ -105,7 +105,7 @@ class H(WebHandler):
         path = self.path.partition("?")[0]
         if path.startswith("/mcp/") and is_key(path[5:]):
             self.path = "/mcp"; del self.headers["Authorization"]; self.headers["Authorization"] = "Bearer " + OWN["key"]
-        elif path == "/mcp" or path.startswith("/mcp/") or any(is_key(x) for x in re.findall(r"(?a)[\w-]{32,}", self.path)): self.path = "/nowhere"
+        elif path in app.MCP_PATHS or path.startswith("/mcp/") or any(is_key(x) for x in re.findall(r"(?a)[\w-]{32,}", self.path)): self.path = "/nowhere"
         return True
 
     def send_error(self, code, message=None, explain=None): super().send_error(code)   # Python's own message may quote the address

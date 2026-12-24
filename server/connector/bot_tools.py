@@ -4,7 +4,7 @@ for. A server with several bots per person and one with a single bot list them t
 """
 import json
 
-from server.agents import grokbot
+from server.agents import grokbot, grokbuild
 from server.connector import guides
 
 BOT_ARG = {"type": "string", "description": "Your bot's @username (router_setup and add_bot name it). Needed only when "
@@ -48,7 +48,8 @@ ACCOUNT_TOOLS = ("bots", "add_bot")
 
 def extra_tools(platform, agent=None, app=None):
     """What a bot lists after its own tools (Bot.extra_tools, set by server/app.py): bots and add_bot, for this platform."""
-    return list(grokbot.ACCOUNT_TOOLS) if platform == "grokbot" else [bots_tool(agent, app), add_bot_tool()]
+    own = {"grokbot": grokbot, "grokbuild": grokbuild}.get(platform)
+    return list(own.ACCOUNT_TOOLS) if own else [bots_tool(agent, app), add_bot_tool()]
 
 
 def find(want, ids, running):

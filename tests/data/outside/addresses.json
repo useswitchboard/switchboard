@@ -53,6 +53,24 @@
    "Cross-Origin-Resource-Policy": "cross-origin",
    "body": "(long)"
   },
+  "GET /grok-build": {
+   "status": 405,
+   "Content-Type": "application/json"
+  },
+  "POST /grok-build": {
+   "status": 401,
+   "Content-Type": "application/json",
+   "WWW-Authenticate": "Bearer resource_metadata=\"https://cloud.test/.well-known/oauth-protected-resource/grok-build\"",
+   "body": {
+    "error": "invalid_token"
+   }
+  },
+  "GET /grok-build/bell/": {
+   "status": 404,
+   "Content-Type": "text/plain",
+   "Cache-Control": "no-store",
+   "body": "unknown\n"
+  },
   "GET /healthz": {
    "status": 200,
    "Content-Type": "application/json",

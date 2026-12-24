@@ -15,3 +15,5 @@ services:
         sync: false
       - key: CLOUD_KEY_SECRET      # seals WhatsApp agent keys and the state snapshots; unset = WhatsApp off, snapshots unsealed. Never change it once set.
         sync: false
+      - key: CLOUD_GROKBUILD_HOLD_S   # Render's free plan stops a server that gets no new request for 15 minutes, even with one open. On a paid plan, delete this.
+        value: "840"

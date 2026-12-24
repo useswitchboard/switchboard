@@ -365,7 +365,7 @@ class Ways(WhatsApp):
         """The app's address doesn't say which AI it is: the person does, then signs in as always."""
         with Person(self) as p:
             lg = p.open("muse", resource="")   # Muse's address, without what marks it as Muse's
-            p.sees(*[p.page.get_by_role("link", name=n, exact=True) for n in ("Claude", "Claude Duet", "ChatGPT", "Codex", "Dots", "Grok Bot", "Muse")],
+            p.sees(*[p.page.get_by_role("link", name=n, exact=True) for n in ("Claude", "Claude Duet", "ChatGPT", "Codex", "Dots", "Grok Bot", "Grok Build", "Muse")],
                    heading="Which AI are you connecting?"); p.fits()
             p.press(p.link("Codex")); p.sees(heading="Where do you want to chat?")
             self.start(p.to_telegram(lambda: p.press(p.link("Telegram")))); signin.create_bot(self.base, self.tg, USER, BOT)

@@ -12,12 +12,15 @@ from server import reports
 from server.connector import guides
 from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
+from server.agents.grokbuild import GrokBuild
 from server.agents.muse import Muse
 from server.agents.claude import wait
+from server.agents import grokbuild
 from server.relay import Relay
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GROK_AVATAR = os.path.join(ROOT, "server", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
+GROKBUILD_AVATAR = os.path.join(ROOT, "server", "static", "grokbuild-avatar.png")   # Grok Build's mark, black on white
 DUET_AVATAR = os.path.join(ROOT, "server", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
 CODEX_AVATAR = os.path.join(ROOT, "server", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
 CHATGPT_AVATAR = os.path.join(ROOT, "server", "static", "chatgpt-avatar.png")   # the OpenAI mark (LobeHub Icons, MIT) on white
@@ -27,7 +30,7 @@ DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persi
 
 def paste_places(app):
     """The agents a person can paste the setup link into, as our messages name them (WhatsApp has its own Muse built in)."""
-    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot"]
+    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build"]
     if app == "telegram": places.append("a new Muse chat")
     return ", ".join(places[:-1]) + " or " + places[-1]
 
@@ -44,15 +47,17 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 # thread) or Dots: server/app.py tells those two apart by User-Agent. A Codex client's bot is named ChatGPT, or Codex when
 # the chat says it's a Codex thread (router_setup's app: the two look alike to the server). Like Duet does for Claude.
 CHATGPT_KINDS = {"codex": "ChatGPT", "dot": "Dots"}
-AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Muse": "muse", "ChatGPT": "chatgpt",
+AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Grok Build": "grokbuild", "Muse": "muse",
+                  "ChatGPT": "chatgpt",
                   "Codex": "codex", "Dots": "dot"}   # Muse: no generated picture (its own comes with SB identity)
+GROK_PLATFORMS = ("grokbot", "grokbuild")   # the reply tools, and their own setup tools
 READY_FILE = "cloud_ready.json"
 WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connector proxy ends calls at ~300 s
 # ChatGPT (Codex and Dots) ends a connector call at ~120 s, pings or not ("MCP request timed out", tested 2026-12-14),
 # and has no MCP_TOOL_TIMEOUT to report: its next_events waits this long, with no CHECK_TIMEOUT.
 CHATGPT_WAIT = int(os.environ.get("CLOUD_CHATGPT_WAIT", "90"))
 CHATGPT_AGENTS = ("ChatGPT", "Codex", "Dots")
-SESSION_AGENTS = ("Claude", "Claude Duet") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
+SESSION_AGENTS = ("Claude", "Claude Duet", "Grok Build") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
 # Claude Code cuts a connector call at 60 s unless the session's MCP_TOOL_TIMEOUT says otherwise, and a session sees a
 # changed environment variable only once Claude Code gives it a new machine. So next_events waits WAIT_SHORT until the
 # router reports MCP_TOOL_TIMEOUT (CHECK_TIMEOUT), asks again every RECHECK_S while it's short, and drops back to short
@@ -95,11 +100,12 @@ LINGER_PING = 2   # often: a chat that went away must not be handed a message
 DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots hasn't fetched this long after = missed
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
+COMPUTER_QUIET_S = 6 * 3600   # a chat on the owner's computer: how long until the owner may be told again that it's away
 WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
 DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
 # throttled background save, so a restart or deploy right after setup can't lose them.
-SAVE_NOW = {"router_setup", "webhook_key", "set_router_webhook"}
+SAVE_NOW = {"router_setup", "webhook_key", "set_router_webhook", "listen"}
 
 
 # ---------------------------------------------------------------- a bot's relay
@@ -147,7 +153,9 @@ class Bot:
                           set_group_photo=self.t_set_group_photo)
         self.grok = Grok(self)
         self.grok_funcs = self.grok.funcs()
-        self.agent = None          # "Claude", "ChatGPT", "Grok Bot" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
+        self.grokbuild = GrokBuild(self)
+        self.on_agent = lambda t, agent: t.set_agent(agent)   # app.py also saves it: Grok Bot's and Grok Build's bots can change hands
+        self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.keep_state = lambda: None   # called when a change must outlive a crash; the start says how (app.py: to the database)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
@@ -293,6 +301,7 @@ class Bot:
         """Forget the connected agent: its router and routes, Grok Bot routines, Muse hooks. Under update_lock."""
         from server.agents.grokbot import GROK_FILE
         from server.agents.muse import MUSE_FILE
+        self.grokbuild.stand_down()
         R, st = self.R, self.R.state
         for f in (st.ROUTER, st.ROUTES, READY_FILE, TIMEOUT_FILE, LEGACY_FILE, GROK_FILE, MUSE_FILE):
             if os.path.exists(st.path(f)): os.remove(st.path(f))
@@ -347,7 +356,7 @@ class Bot:
 
     # ------------------------------------------------------------ ready = the agent finished setting up
     def ready(self):
-        """Claude and ChatGPT: router_setup was called. Grok Bot: its router routine's webhook is set. Muse: its hooks are set."""
+        """Claude and ChatGPT: router_setup was called. Grok Build: listen was. Grok Bot: its webhook is set. Muse: its hooks are set."""
         return bool(self.R.router.config_().get("session_id")) or self.grok.active() or self.muse.ready()
 
     def reconnect(self):
@@ -361,7 +370,7 @@ class Bot:
             # Grok Bot: the earlier routine is on record, so the bot showed as taken ("live"). Until the new routine's
             # webhook is set (grokbot t_set_router_webhook), the bots tool shows it free, so this Bot sets it up again
             with st.editing(READY_FILE) as r: r.pop("notified", None); r["reconnecting"] = int(time.time())
-            self.log("reconnecting: waiting for the new routine's setup")
+            self.log("reconnecting: waiting for the agent's setup")
             return
         self.waiting.clear()   # before the flag: a DM right after it must stay noted, or it's told twice
         with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w.pop("back_pending", None)
@@ -512,6 +521,16 @@ class Bot:
         if text: text = guides.app_reminder(self.app()) + "\n" + text
         self.batch = (text, chats)
         return text
+
+    def batch_waits(self):
+        """Whether messages wait for the agent: a new batch is held until it takes them (_next_events)."""
+        for p in (self.W.INBOX, self.W.DONE):
+            if not os.path.exists(p): open(p, "a").close()
+        if os.path.exists(self._held_path()): return True
+        try: text = self._take_batch(settle=False)
+        except self.R.router.NotSetUp: return False
+        if text: self._hold(text)
+        return bool(text)
 
     def _hold(self, text):
         """Keep a batch for the agent that was just woken for it."""
@@ -862,7 +881,7 @@ class Bot:
             if refused: return refused
         out = self._call_tool(name, args, ping, platform)
         if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
-                and platform != "grokbot":
+                and platform not in GROK_PLATFORMS:
             out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
         if name in SAVE_NOW: self.keep_state()   # routing state: saved before the tool returns
         if name in TURN_END_TOOLS and platform == "chatgpt" and isinstance(out, str) and self.events_on():
@@ -878,8 +897,10 @@ class Bot:
         return out
 
     def _call_tool(self, name, args, ping, platform):
-        if platform == "grokbot":   # Grok Bot: the reply tools and the setup tools of server/agents/grokbot/__init__.py
-            if name in self.grok_funcs: return self.grok_funcs[name](**args)
+        if platform in GROK_PLATFORMS:   # the reply tools, and the setup tools of server/agents/grokbot/ or grokbuild/
+            if platform == "grokbuild" and name in grokbuild.NAMES: return self.grokbuild.call(name, args, ping)
+            if platform == "grokbot" and name in grokbuild.SHARED_NAMES: return self.grokbuild.call(name, args, ping)
+            if platform == "grokbot" and name in self.grok_funcs: return self.grok_funcs[name](**args)
             if name not in REPLY_TOOLS: raise ValueError(f"unknown tool {name}")
             if "chat" in args and name in CHAT_TOOLS: self.R.router.check_target(str(args["chat"]))   # only chats that reached it
             return self.funcs[name](**args)
@@ -968,8 +989,9 @@ class Bot:
         The guides are for this agent only (None: every agent), with no messaging app's rules (each bot's router_setup
         gives its own); app: the sign-in's, for the extra tools' guides; wake_duet only for Claude Duet's side."""
         extra = self.extra_tools(platform, agent, app)
-        if platform == "grokbot":
-            return [_with_args(t, self.extra_args) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + GROK_TOOLS] + extra
+        if platform in GROK_PLATFORMS:
+            own = grokbuild.TOOLS if platform == "grokbuild" else GROK_TOOLS + grokbuild.SHARED
+            return [_with_args(t, self.extra_args) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + own] + extra
         duet = agent in (None, "duet", "claude")
         own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
             ([WAKE_DUET_TOOL] if duet else [])
@@ -1010,6 +1032,19 @@ class Bot:
     def _housekeeping(self):
         """Every 30 s, on the watchdog's thread: what an app's bot retries on its own (Telegram: its command menu)."""
 
+    def _computer_tick(self, sid, r, down):
+        """The watchdog for a chat on the owner's computer. That one sleeps every night, and may wake for seconds at a time:
+        the owner is told only when messages wait for it, once until the chat takes them (GrokBuild.t_messages), at most
+        once in COMPUTER_QUIET_S, and never that it's back."""
+        if not down or not self.batch_waits() or r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S: return
+        self._clear_activity()
+        with self.R.state.editing(self.R.state.ROUTER) as w: w["computer_alerted"] = time.time(); w["computer_told"] = True
+        try: self._owner_alert("⚠️ Messages to this bot are waiting, and Grok Build isn't answering.\n\n"
+                               "It runs on your computer, and answers while the computer is on and awake, with Grok Build open. If "
+                               "it still doesn't answer then, open its chat in Grok Build: choose Always Run if it asks to run a step, or send: continue")
+        except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
+        self.keep_state(); self.log("watchdog: the chat on the owner's computer is away, owner alerted")
+
     def _watchdog_tick(self):
         st = self.R.state
         if (self.R.access.load().get("name_pending") or [None, 9e99])[1] <= time.time():   # a rename Telegram put off (429)
@@ -1031,6 +1066,7 @@ class Bot:
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             self.log(f"watchdog: {who} missed a wake, owner alerted")
             return
+        if grokbuild.on_computer(sid): return self._computer_tick(sid, r, down)
         never = self.waiting_for_waker()
         # Duet reading its messages because the person wrote to it isn't listening: with a waker, only the waker is
         back = bool(self.waker_poll) and not self.no_waker() if self.uses_waker() else bool(self.seen())
@@ -1049,6 +1085,10 @@ class Bot:
                                   ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
                     self._owner_alert(f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, {where} and send: continue")
+                elif str(sid).startswith(grokbuild.SESSION):
+                    where = grokbuild.chat_link(sid)
+                    self._owner_alert("⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now.\n\n"
+                                      f"To restart it, open {where} and send: continue")
                 else:
                     self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, open https://claude.ai/code/{sid} and send: resume")
@@ -1058,7 +1098,7 @@ class Bot:
             self.keep_state()
             self.log("watchdog: Duet's waker never started, owner told (once)" if never else "watchdog: router down, owner alerted (once)")
         elif not down and r.get("back_pending") and back:   # a real poll, not just a fresh start after a deploy
-            who = "Claude Duet" if self.duet() else (self.chatgpt_name() if str(sid).startswith(CHATGPT_SESSION) else "Your Claude agent")
+            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else (self.chatgpt_name() if str(sid).startswith(CHATGPT_SESSION) else "Your Claude agent")
             try: self._owner_alert(f"✅ {who} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too

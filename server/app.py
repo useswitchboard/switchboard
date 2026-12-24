@@ -27,7 +27,7 @@ if __name__ == "__main__":   # that start imports this file as server.app: the c
     sys.exit(main())
 from server import bot as bot_mod, reports  # noqa: E402
 from server.bot import Bot  # noqa: E402
-from server.agents import grokbot  # noqa: E402
+from server.agents import grokbot, grokbuild  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
 from server.connector import bot_tools, mcp_events as events, prompts, setup_page  # noqa: E402
@@ -82,6 +82,7 @@ ICON = open(os.path.join(STATIC_DIR, "switchboard.png"), "rb").read()   # switch
 # The setup page, served at /setup.md: connector/SETUP.md plus each agent's server/agents/<agent>/SETUP.md
 # (connector/setup_page.py).
 SETUP_MD = setup_page.page()
+MCP_PATHS = ("/mcp", "/grok-build")   # the connector; Grok Build's own address, which tells it from Grok Bot at sign-in (oauth.py OWN_URL)
 MAX_BODY = 32 * 1024 * 1024   # a Muse file upload (20 MB, base64) fits: only for a signed-in Muse (/muse/<cmd>)
 SMALL_BODY = 1024 * 1024      # every other request: sign-in, webhooks, MCP calls
 SOCKET_TIMEOUT = float(os.environ.get("CLOUD_SOCKET_TIMEOUT", "30"))   # a connection that sends nothing this long is closed
@@ -332,6 +333,19 @@ class WebHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             log(f"{self.command} /{re.split('[/?]', self.path.lstrip('/'))[0][:30]}: client went away before the answer")
 
+    def _bell(self, chat, after):
+        """A bell request's answer (server/agents/grokbuild/ ring): some dots now and then while it waits, then the word."""
+        self.close_connection = True   # no length is known: the end of the connection ends the answer
+        self.send_response(200)
+        for k, v in (("Content-Type", "text/plain"), ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"), ("Connection", "close")): self.send_header(k, v)
+        beat = [time.time()]
+        def is_open():
+            if HANDED_OVER.is_set() or self._hung_up(): return False
+            if time.time() - beat[0] >= grokbuild.BEAT: beat[0] = time.time(); self.wfile.write(grokbuild.DOTS)
+            return True
+        try: self.end_headers(); self.wfile.write(grokbuild.DOTS); self.wfile.write(chat.ring(after, is_open).encode() + b"\n")
+        except (ConnectionError, TimeoutError): pass   # the chat's command went away
+
     def _json(self, obj, extra=None):
         self._send(200, json.dumps(obj).encode(), extra=extra)
 
@@ -359,7 +373,7 @@ class WebHandler(BaseHTTPRequestHandler):
         if accounts.look_first(self, path, query): return
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             text = SETUP_MD
-            for blank, words in {**accounts.setup_words(), "PUBLIC": PUBLIC}.items(): text = text.replace("{{" + blank + "}}", words)
+            for blank, words in {**accounts.setup_words(), "PUBLIC": PUBLIC, "GROKBUILD_INSTALL": grokbuild.install_link(PUBLIC)}.items(): text = text.replace("{{" + blank + "}}", words)
             self._setup_fetched("short", query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other
@@ -384,11 +398,15 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._send(200, ICON, "image/png", ICON_HEADERS)
         if path == "/healthz":   # public: says nothing about the bots (their ids, how many, whether their agent is up)
             return self._json({"ok": True})
-        if path == "/mcp": return self._send(405)
+        if path in MCP_PATHS: return self._send(405)
+        if len(parts) == 4 and parts[1:3] == ["grok-build", "bell"]:   # a Grok Build chat's wait: wake, wait or stop (no content)
+            t = grokbuild.bell_bot(list(BOTS.values()), parts[3])
+            if not t: return self._send(404, b"unknown\n", "text/plain", {"Cache-Control": "no-store"})
+            return self._bell(t.grokbuild, urllib.parse.parse_qs(query).get("after", [None])[0])
         if not accounts.other_address(self, path, query): self._send(404)
 
     def do_DELETE(self):
-        self._send(200 if self.path.split("?")[0] == "/mcp" else 404)
+        self._send(200 if self.path.split("?")[0] in MCP_PATHS else 404)
 
     def do_POST(self):
         path, _, query = self.path.partition("?")
@@ -410,7 +428,7 @@ class WebHandler(BaseHTTPRequestHandler):
             if not isinstance(t, TelegramBot) or not secrets.compare_digest(parts[3], t.webhook_path): return self._send(404)
             code = t.webhook(self.headers, body)
             return self._send(code, b"{}")
-        if path != "/mcp":
+        if path not in MCP_PATHS:
             if not accounts.other_address(self, path, query, body): self._send(404)
             return
         caller = accounts.caller(path, self.headers)
@@ -431,7 +449,7 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": pv_out, "capabilities": {"tools": {}, **({"events": {}} if platform == "chatgpt" else {})},
                 "serverInfo": server_info(),
-                "instructions": grokbot.INSTRUCTIONS if platform == "grokbot" else instructions(platform)}},
+                "instructions": {"grokbot": grokbot.INSTRUCTIONS, "grokbuild": grokbuild.INSTRUCTIONS}.get(platform) or instructions(platform)}},
                 {"Mcp-Session-Id": sid})
         if method == "ping": return self._json({"jsonrpc": "2.0", "id": mid, "result": {}})
         if method == "tools/list":

@@ -1,5 +1,7 @@
 Set up Switchboard for my {{MESSENGER}} bot. One bot is one agent: one webhook routine on this Bot answers every chat of one bot. Switchboard Cloud already runs the bot: it receives every message and wakes that routine. You only use this connector's tools ("Switchboard <tool>" below): there is no repo to clone, nothing to install and no bot token. Do all steps yourself, in order. Keep me posted with at most one short line per milestone, not a log.
 
+If you are Grok Build (the coding agent formerly called Cursor), these steps aren't yours: call Switchboard prompt again with "name": "setup" and "agent": "grok-build".
+
 1. Pick this Bot's bot, called BOT below (its @username). Call Switchboard bots: it prints BOT {"bot", "state", "connected"} lines.
    - If you already have a routine named "Switchboard @<bot>" for one of them, that bot is yours: set it up again (the steps below update the routine).
    - Otherwise, a bot with "connected": true and "state": "free" (no routine answers it yet): that one.

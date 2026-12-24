@@ -88,7 +88,7 @@ class TestManagerChat(ManagerChat, unittest.TestCase):
         self.clock.ahead += 601
         self.assertEqual(self.press(OWNER, use), "This sign-in has expired. Start again from Claude.")
         self.say(OWNER, f"/start login_{lg['nonce']}")
-        self.assertEqual(self.chat(OWNER)[-1], "This sign-in link has expired. Start again from Claude, ChatGPT, Grok Bot or Muse.")
+        self.assertEqual(self.chat(OWNER)[-1], "This sign-in link has expired. Start again from Claude, ChatGPT, Grok Bot, Grok Build or Muse.")
         self.assertEqual(self.steps(OWNER), ["opened an expired sign-in link"])
 
     def test_a_sign_in_takes_only_a_bot_of_theirs_that_no_other_ai_has(self):

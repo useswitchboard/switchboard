@@ -14,7 +14,9 @@ from inside import MGR, Clock, _post, http, wait_for
 PUBLIC = "https://cloud.test"   # the server's own address in links: it doesn't exist
 CALLBACKS = {"claude": "https://claude.ai/api/mcp/auth_callback", "chatgpt": "https://chatgpt.com/connector/oauth/made-up",
              "grokbot": "https://www.cursor.com/agents/mcp/oauth/callback",   # Grok Bot's connector registers Cursor's
+             "grokbuild": "https://www.cursor.com/agents/mcp/oauth/callback",   # and so does Grok Build's: the resource marks it
              "muse": "https://muse.example/oauth/callback"}   # whatever Muse registers: the resource, not the host, marks it
+RESOURCES = {"muse": PUBLIC + "/muse", "grokbuild": PUBLIC + "/grok-build"}   # the agents with a connector address of their own
 _ids = itertools.count(1)
 
 
@@ -31,7 +33,7 @@ def link(base, platform="claude", client=None, **query):
     client, v = client or register(base, platform), secrets.token_urlsafe(40)
     q = {"response_type": "code", "client_id": client, "redirect_uri": CALLBACKS[platform], "code_challenge_method": "S256", "state": "made-up",
          "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode(),
-         **({"resource": PUBLIC + "/muse"} if platform == "muse" else {}), **query}
+         **({"resource": RESOURCES[platform]} if platform in RESOURCES else {}), **query}
     return {"platform": platform, "client": client, "verifier": v, "url": base + "/authorize?" + urllib.parse.urlencode(q)}
 
 
@@ -167,13 +169,18 @@ def holder_of(app, access):
 
 
 def platform_of(app, access):
-    """Which agent an access token went to: "claude", "chatgpt", "grokbot", "muse", or None."""
+    """Which agent an access token went to: "claude", "chatgpt", "grokbot", "grokbuild", "muse", or None."""
     return app.AUTH.platform(f"Bearer {access}")
 
 
 def agent_of(app, bot):
     """The agent on record for a bot, or None."""
     return app.AUTH.agent_of(bot)
+
+
+def new_bot_page(app, request):
+    """What the page of an agent's add_bot request offers: its agent, host and apps, or None once it's gone."""
+    return app.AUTH.add_page(request)
 
 
 def creator_of(app, bot):

@@ -21,9 +21,10 @@ class TestNothingHandedIn(unittest.TestCase):
     def test_it_lists_its_own_tools_and_no_accounts(self):
         self.assertEqual(self.bot.username, "bot4001")   # it runs
         for platform, want in {"claude": SESSION | {"wake_duet"}, "chatgpt": SESSION,
-                               "grokbot": MESSAGES | {"prompt", "identity", "webhook_key", "set_router_webhook"}}.items():
+                               "grokbot": MESSAGES | {"prompt", "identity", "webhook_key", "set_router_webhook", "listen", "messages"},   # the last two for Grok Build, on this connector too
+                               "grokbuild": MESSAGES | {"prompt", "listen", "messages"}}.items():
             with self.subTest(platform):
-                tools = self.bot.tools(platform, None if platform == "grokbot" else platform, "telegram")
+                tools = self.bot.tools(platform, None if platform.startswith("grok") else platform, "telegram")
                 self.assertEqual(sorted(t["name"] for t in tools), sorted(want))   # so neither bots nor add_bot
                 self.assertEqual([t["name"] for t in tools if "bot" in t["inputSchema"]["properties"]], [])
 

@@ -1,13 +1,13 @@
 """The /setup.md page: connector/SETUP.md holds what every agent shares, and each agent's own
 lines are in server/agents/<agent>/SETUP.md, under up to three headings:
   ## Which agent   its bullet in "1. Which agent are you?"
-  ## Connector     its bullet in "2. The connector" (only where the agent hosts the connector: Claude, Claude Duet, ChatGPT, Grok Bot)
+  ## Connector     its bullet in "2. The connector" (only where the agent hosts the connector: Claude, Claude Duet, ChatGPT, Grok Bot, Grok Build)
   ## Page          a section of its own at the end of the page (Muse)
 HTML comments (<!-- -->) are notes for whoever edits the files, never served."""
 import os, re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "muse")   # their order on the page
+AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "muse")   # their order on the page
 PARTS = {"Which agent": "AGENTS", "Connector": "CONNECTORS", "Page": "PAGES"}
 
 

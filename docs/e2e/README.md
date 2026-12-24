@@ -9,9 +9,19 @@ One run tests one agent on one messenger, on real apps, the way a first-time use
 | ChatGPT Work chat or Codex thread | [codex.md](codex.md) | ✓ | ✓ | Claude or Codex (drives chatgpt.com in the user's browser) |
 | Dots (ChatGPT's assistant) | [dot.md](dot.md) | ✓ | ✓ | Claude or Codex (drives chatgpt.com in the user's browser) |
 | Grok Bot | [grokbot.md](grokbot.md) | ✓ | ✓ | Claude or Codex (needs a browser or computer use) |
+| Grok Build | [grokbuild.md](grokbuild.md) | ✓ | ✓ | Claude or Codex (needs a browser) |
 | Muse | [muse.md](muse.md) | ✓ | n/a (Muse signs in with Telegram only) | Claude or Codex (needs computer use on the Muse app) |
 
 A run is named by its pair, for example "Grok Bot on WhatsApp". The agent's file says how to set it up, what differs per messenger, and which scenarios apply.
+
+## Regular run or complete suite
+
+- **Regular run:** checks that an agent still works. One setup, the most common one, chosen to cover the interesting parts. Run this unless you were asked for more.
+- **Complete suite:** for a new agent, or a change to how one is set up or woken. Every setup case (where the agent runs, which app it's opened in, which connector is already there), plus every test of the running bot.
+
+Setup differs between cases, so the complete suite runs all of them. Once the bot runs, the agent and the server are the same whichever way it was set up, so the tests of the running bot (an hour of quiet, a stopped session, a server restart, groups) need one case, or two to feel safe.
+
+The agent's file says what each one includes. If it doesn't yet, the regular run is S1, S2, S3 and S5, and the complete suite is every scenario the file marks.
 
 ## Before this: the AI decision tests
 
@@ -53,7 +63,7 @@ Resolve these before starting, from the user's chosen test environment:
 - The user's browser profile, the agent's app, and the messenger account (Telegram Web, or WhatsApp with Settings → Agents).
 - A fresh run id, and distinct markers for each chat.
 
-Use a new agent session and a newly created bot (or WhatsApp agent) for each first-setup run. Discover usernames and session ids from the run itself; never reuse earlier results as inputs or as proof of readiness.
+Use a new agent session and a newly created bot (or WhatsApp agent) for each first-setup run. Telegram limits this: an account can have 20 bots, and after several new ones in a short time it refuses more for many hours. In both cases the Create button only shows a short notice. So create a bot only where a new one is what you're testing, and otherwise move one you have. Discover usernames and session ids from the run itself; never reuse earlier results as inputs or as proof of readiness.
 
 ## Reports
 
@@ -77,7 +87,7 @@ Remove leftover Switchboard connectors pointing at the test server from the agen
 
 ## 3. Scenarios
 
-Run the ones the agent's file marks for this messenger, in order. "The bot" means the Telegram bot, or on WhatsApp the agent.
+Run the ones your run includes and the agent's file marks for this messenger, in order. "The bot" means the Telegram bot, or on WhatsApp the agent.
 
 **S1. First setup.** Paste the setup link in a new agent session, as the agent's file says, and follow what you're shown. Pass: the agent says Switchboard is running, the bot says it's ready, and nobody had to do anything not asked of them on screen. Record what the person had to do and how long it took.
 
@@ -113,4 +123,4 @@ Leave the connector, bots, groups, sessions and messages for review unless clean
 
 ## Not covered
 
-Server restart and deploy recovery, files and media beyond a photo, multi-person group permissions, risky-action approvals, and security testing need their own authorized runs.
+Files and media beyond a photo, multi-person group permissions, risky-action approvals, and security testing need their own authorized runs.

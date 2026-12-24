@@ -52,10 +52,13 @@ def _sid(v, what="session id"):
 
 
 def session_where(session_id, duet=False):
-    """Where a session that runs a bot is, as the person sees it: "Claude Duet", a ChatGPT chat, or its claude.ai/code link."""
+    """Where a session that runs a bot is, as the person sees it: "Claude Duet", a ChatGPT chat, or its claude.ai/code or cursor.com/agents link."""
     if duet: return "Claude Duet"
     sid = str(session_id or "")
     if sid.startswith(CHATGPT_SESSION): return f"a ChatGPT chat ({sid[len(CHATGPT_SESSION):]})"
+    if sid.startswith("grokbuild:"):
+        from server.agents import grokbuild
+        return grokbuild.chat_link(sid) or "a Grok Build chat on your computer"
     return f"https://claude.ai/code/{sid}"
 
 
@@ -94,6 +97,13 @@ def status_text(R):
         who = ("Codex thread" if R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if R.router.config_().get("chatgpt") == "codex" else "ChatGPT chat"
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
                 "If it doesn't answer, open that chat in ChatGPT and send: continue")
+    if str(sid).startswith("grokbuild:"):
+        chat = str(sid)[10:]
+        if not chat.startswith("bc-"):
+            return ("**Sessions**\n\nOne Grok Build chat on your computer answers every chat with this bot, while the computer is on and awake, with Grok Build open.\n\n"
+                    "If it doesn't answer, open that chat in Grok Build and send: continue")
+        return (f"**Sessions**\n\nOne Grok Build chat answers every chat with this bot: [open it](https://cursor.com/agents/{chat})\n\n"
+                "If it doesn't answer, open it and send: continue")
     return (f"**Sessions**\n\nOne Claude session answers every chat with this bot: [open it](https://claude.ai/code/{sid})\n\n"
             "If it doesn't answer, open it and send: resume")
 
@@ -184,7 +194,7 @@ def render(R, chats):
 
 
 def remember_reply(R, target, text):
-    """A reply joins its chat's history (Claude, Duet, ChatGPT and Grok Bot; Muse keeps its own)."""
+    """A reply joins its chat's history (Claude, Duet, ChatGPT, Grok Bot and Grok Build; Muse keeps its own)."""
     if not R.router.agent_id(): return
     try: R.history.remember(R.state.resolve(str(target)), "you", text)
     except (ValueError, OSError): pass
