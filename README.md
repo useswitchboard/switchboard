@@ -80,7 +80,7 @@ flowchart LR
 
 You don't need to: with the link at the top, we run the server for you, and your bot is always on. That's the easiest way.
 
-If you'd rather run it yourself, you can: one Telegram bot of yours, answered by any of the agents above, on your own computer. Here is how: [Run your own Switchboard server](docs/self-hosting.md).
+If you'd rather run it yourself, you can: one bot of yours, on Telegram or WhatsApp, answered by any of the agents above, on your own computer. Here is how: [Run your own Switchboard server](docs/self-hosting.md).
 
 ## FAQ ❓
 

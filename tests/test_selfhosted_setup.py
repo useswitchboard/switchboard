@@ -1,12 +1,12 @@
 """The setup command (python3 -m server setup, server/selfhosted/setup.py) and the setup pages of a self-hosted server: what
 setup asks, writes and says, that the server starts from what it wrote, and that each agent's page is right for a server with a
 key. A token that Telegram refuses stops setup and the start; a Telegram that can't be reached doesn't stop the server."""
-import base64, contextlib, io, json, os, re, subprocess, sys, tempfile, unittest, urllib.parse
+import base64, contextlib, io, json, os, re, sys, tempfile, unittest, urllib.parse
 from unittest import mock
 
 import setups
 from inside import http
-from outside import PUBLIC, ROOT, Server, World, said, talk, until
+from outside import PUBLIC, ROOT, World, command, said, talk, until
 from setups import BOT, CLAIM, KEY, OWNER, RotatingH, RotatingTG
 
 sys.path.insert(0, ROOT)
@@ -22,15 +22,6 @@ def refuse_others(tg, token):
     tg.RequestHandlerClass, tg.seen, tg.current = RotatingH, [], {token.split(":")[0]: token}
 
 
-def command(home, *args, api="http://127.0.0.1:9", **more):
-    """python3 -m server …, with no terminal and nothing typed -> (how it ended, what it said)."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "CLOUD_", "PORT", "TELEGRAM_"))}
-    env.update(SWITCHBOARD_HOME=home, TELEGRAM_API_BASE=api, PYTHONDONTWRITEBYTECODE="1")
-    p = subprocess.run([sys.executable, "-W", "ignore", "-m", "server", *args], cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, text=True, timeout=60, start_new_session=True, **more)
-    return p.returncode, p.stdout
-
-
 class Setup(unittest.TestCase):
     """setup, with the answers a test gives it."""
     def setUp(self):
@@ -40,8 +31,8 @@ class Setup(unittest.TestCase):
         self.addCleanup(self.tg.server_close); self.addCleanup(self.tg.shutdown)
 
     def run_setup(self, *typed, argv=()):
-        """Returns everything it said and asked. Nothing it asked is left unanswered, and no answer is left."""
-        out, answers = [], iter(typed)
+        """Setup for a Telegram bot. Returns everything it said and asked. Nothing it asked is left unanswered, and no answer is left."""
+        out, answers = [], iter(typed if argv else ("1", *typed))
         def ask(question): out.append(question); return next(answers)
         def secret(question): self.hidden += 1; return ask(question)
         self.hidden = 0
@@ -142,8 +133,7 @@ class TestSetup(Setup):
 class TestFromSetupToAnAnswer(Setup):
     def start(self, w):
         """python3 -m server, on the folder as setup left it."""
-        if w.up: w.servers.remove(w.up); w.up.stop()
-        w.up = Server(w, ROOT, None, {}, w.home); w.servers.append(w.up); own = self.config()
+        w.start_on_folder(); own = self.config()
         self.addCleanup(lambda log=w.up.log: [self.assertNotIn(own[x], "".join(log)) for x in ("key", "token", "claim")])
         return {"platform": own["agent"], "access": own["key"], "user": OWNER, "bot": BOT, "claim": own["claim"]}
 
@@ -167,7 +157,7 @@ class TestATokenTelegramRefuses(unittest.TestCase):
     def test_the_server_says_so_and_stops(self):
         with World() as w:
             refuse_others(w.tg, NEW_TOKEN); setups.own_folder(w.home, token=TOKEN)
-            self.assertEqual(command(w.home, "0", api=f"http://127.0.0.1:{w.tg.server_address[1]}"),
+            self.assertEqual(command(w.home, api=f"http://127.0.0.1:{w.tg.server_address[1]}"),
                              (1, "Telegram doesn't accept the bot's token: it was replaced, or the bot was deleted. Run: python3 -m server setup\n"))
 
 

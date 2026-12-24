@@ -59,8 +59,10 @@ def reroute(self, req, *a, **k):
     return opened(self, req, *a, **k)
 def up(self): listen(self); say("LISTENING", self.server_address[1])
 socket.getaddrinfo, urllib.request.OpenerDirector.open, socketserver.TCPServer.server_activate = local, reroute, up
-if sys.argv[4:] == ["own"]:   # python3 -m server
-    sys.argv, sys.path[0] = ["server", "0"], root
+if sys.argv[4:] == ["own"]:   # python3 -m server, which has one port unless $PORT is set: any free one here
+    bind = socketserver.TCPServer.server_bind
+    def anywhere(self): self.server_address = (self.server_address[0], 0); bind(self)
+    socketserver.TCPServer.server_bind, sys.argv, sys.path[0] = anywhere, ["server"], root
     runpy.run_module("server", run_name="__main__", alter_sys=True)
 else:
     app = os.path.join(root, "server", "app.py")
@@ -110,8 +112,9 @@ class Server:
         clean.update(TELEGRAM_API_BASE=f"http://127.0.0.1:{world.tg.server_address[1]}",
                      CLOUD_EVENTS_ALLOW_PRIVATE="1", CLOUD_WEBHOOK_HOSTS="grok.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0",
                      RELAY_TIME_SCALE="0.05", PYTHONDONTWRITEBYTECODE="1", **env)
+        clean["WHATSAPP_API_BASE"] = world.wa.base
         clean.update({"SWITCHBOARD_HOME": own} if own else dict(
-            WHATSAPP_API_BASE=world.wa.base, MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=self.dir, CLOUD_PUBLIC_URL=PUBLIC,
+            MANAGER_BOT_TOKEN=MGR, CLOUD_STATE_DIR=self.dir, CLOUD_PUBLIC_URL=PUBLIC,
             DATABASE_URL="postgresql://db.test/made-up", CLOUD_KEY_SECRET=SECRET))
         self.p = subprocess.Popen([sys.executable, "-u", "-c", CHILD, root, f"http://127.0.0.1:{world.net.server_address[1]}", str(at or 0), *(["own"] if own else [])],
                                   env=clean, cwd=self.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -139,6 +142,15 @@ class Server:
         if self.world.up is self: self.world.up = None
         reached = {ln.split()[1] for ln in self.log if ln.startswith("OUTSIDE ")} - {"demo.test"}   # the demo's own connection
         if code or reached: raise AssertionError(f"the server ended with {code}, and tried to reach {sorted(reached)}:\n" + "".join(self.log[-30:]))
+
+
+def command(home, *args, api="http://127.0.0.1:9", **more):
+    """python3 -m server …, with no terminal and nothing typed -> (how it ended, what it said)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "CLOUD_", "PORT", "TELEGRAM_"))}
+    env.update(SWITCHBOARD_HOME=home, TELEGRAM_API_BASE=api, PYTHONDONTWRITEBYTECODE="1")
+    p = subprocess.run([sys.executable, "-W", "ignore", "-m", "server", *args], cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True, timeout=60, start_new_session=True, **more)
+    return p.returncode, p.stdout
 
 
 class World:
@@ -173,11 +185,15 @@ class World:
     def start_own(self, name, user=60, **config):
         """Start the self-hosted server for this agent, on the folder as setup leaves it, with what the last one kept there. One
         that's up already is stopped first. Returns what sign_in does: "access" is the key."""
-        if self.up: self.servers.remove(self.up); self.up.stop()
-        got = setups.own_folder(self.home, name, **config)
-        self.up = Server(self, ROOT, None, {}, self.home); self.servers.append(self.up)
+        got = setups.own_folder(self.home, name, **config); self.start_on_folder()
         return {"platform": name, "access": got["key"], "user": user, "bot": got["token"].split(":")[0], "claim": got["claim"],
                 "agent": DOTS if name == "dot" else CODEX}
+
+    def start_on_folder(self, **env):
+        """Start the self-hosted server on its folder as it is. One that's up already is stopped first."""
+        if self.up: self.servers.remove(self.up); self.up.stop()
+        self.up = Server(self, ROOT, None, env, self.home); self.servers.append(self.up)
+        return self.up
 
     def claim(self, me):
         """The owner of a self-hosted bot opens its claim link."""

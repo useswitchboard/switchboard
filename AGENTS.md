@@ -45,7 +45,7 @@ After a change to what the AI reads (the guides, tool descriptions, tool results
 
 The core (the web server, messaging, the agents, the connector) is for everyone. What only the hosted service needs is in `server/hosted/`.
 
-- There is one way to run the public version: `python3 -m server`, with a key, and with Telegram messages by polling. Don't add a second one, such as a start over stdio.
+- There is one way to run the public version: `python3 -m server`, with a key, one bot (Telegram or WhatsApp), and its messages by polling. Don't add a second one, such as a start over stdio.
 - No `if hosted:`. The code never asks which server it is. What differs lives in what each start hands the web server ([server/ARCHITECTURE.md](server/ARCHITECTURE.md#the-web-server-and-the-hosted-side)).
 - Nothing outside `server/hosted/` imports from it. `tests/data/border.json` lists the few places left, and that list only gets shorter.
 - Every agent works on a server of your own. A new agent, or a change to one, has to work there too.

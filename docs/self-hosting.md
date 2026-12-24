@@ -2,7 +2,7 @@
 
 The easiest way to use Switchboard is the hosted service: paste the setup link from the [README](../README.md) and we run the server for you. This page is for running the server yourself.
 
-Your own server runs **one Telegram bot, for one owner, answered by one agent**. It has a key instead of a sign-in, and keeps everything in one folder on your computer. The agent gets the same tools and guides as on the hosted service. All eight agents work: Claude Code, Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Grok Build and Muse.
+Your own server runs **one bot, for one owner, answered by one agent**. The bot is a Telegram bot, or a WhatsApp agent. This page shows Telegram; [WhatsApp](#whatsapp-instead-of-telegram) differs in two steps. It has a key instead of a sign-in, and keeps everything in one folder on your computer. The agent gets the same tools and guides as on the hosted service. All eight agents work: Claude Code, Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Grok Build and Muse.
 
 ## What you need
 
@@ -44,10 +44,11 @@ cd switchboard
 python3 -m server setup
 ```
 
-Setup asks three things:
+Setup asks four things:
 
 | It asks for | What to give |
 |---|---|
+| The messaging app | Telegram or WhatsApp. |
 | The bot's token | In Telegram, send `/newbot` to @BotFather and follow it. It gives you the token. The token doesn't show as you type or paste it. |
 | The agent | A number from the list. |
 | The public address | `https://` and the name, with nothing after it. For an agent on the same computer, just press Enter. |
@@ -82,9 +83,14 @@ Then say the last line that setup printed to your agent: `Set up <your server's 
 
 What you can do with the bot is in [Telegram](messaging-apps/telegram.md): commands, groups, buttons and files.
 
-<!-- WhatsApp (piece B6 of the split): when a self-hosted server runs WhatsApp, its setup goes here. Until then this page, the
-     README's note and "Your own server" in messaging-apps/telegram.md say Telegram only. -->
-Your own server runs Telegram today. WhatsApp works on the hosted service.
+## WhatsApp instead of Telegram
+
+Setup's first question is the messaging app. With WhatsApp, two steps differ:
+
+- **Setup asks for your WhatsApp agent's key**, not a bot token. Then it waits for you to say hi to the agent in WhatsApp: that tells it which agent the key belongs to.
+- **There is no claim link.** Only the person who made a WhatsApp agent can write to it, so the agent is yours from the start.
+
+Every agent but Muse can answer a WhatsApp agent, as on the hosted service. The steps, and what works on WhatsApp, are in [WhatsApp](messaging-apps/whatsapp.md#on-a-server-of-your-own).
 
 ## When the bot answers
 
@@ -101,16 +107,14 @@ A bot on your own server answers only while that computer is on, awake and onlin
   python3 -m server
   ```
 
-<!-- The port (piece B6 of the split): B6 changes how the port is chosen, to one way. Whichever of the two pull requests merges
-     second updates this part, down to "Change something". -->
-It uses port 8765. For another one, name it both times (setup's step 2 doesn't add the number for you):
+It uses port 8765. For another one, set `PORT` both times. Setup's printed steps then have the port in them:
 
 ```sh
 PORT=9000 python3 -m server setup
-python3 -m server 9000
+PORT=9000 python3 -m server
 ```
 
-Without `PORT`, only this computer can reach the server directly. If you *start* it with `PORT` set, as many hosting services do, it takes connections from everywhere on that port.
+Without `PORT`, only this computer can reach the server directly. With `PORT` set, as many hosting services set it, the server takes connections from everywhere on that port. The key still guards every address.
 
 ## Change something
 
@@ -150,9 +154,9 @@ Everything is in `~/.switchboard`, readable only by you:
 | | Hosted service | Your own server |
 |---|---|---|
 | Connecting an agent | Sign in with Telegram or WhatsApp | A key |
-| Making the bot | One tap in Telegram | @BotFather, and its token |
+| Making the bot | One tap in Telegram | @BotFather, and its token. On WhatsApp, the agent's key, as on the hosted service |
 | Bots | Several, on one sign-in | One. Another bot needs another server, with its own folder and port |
-| Apps | Telegram and WhatsApp | Telegram |
+| Apps | Telegram and WhatsApp | Telegram or WhatsApp: one per server |
 | `/mybots` | In the manager bot | There is no manager bot: run setup again |
 | Always on | Yes | While your computer and the server are |
 

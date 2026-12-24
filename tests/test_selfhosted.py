@@ -245,7 +245,7 @@ class TestTheStart(Quiet):
     def fails(self, home, **env):
         """What `python3 -m server` says when it doesn't start: one line, which gives nothing away."""
         env = {**{k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "CLOUD_", "PORT"))}, "SWITCHBOARD_HOME": home, "PYTHONDONTWRITEBYTECODE": "1", **env}
-        p = subprocess.run([sys.executable, "-m", "server", "0"], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        p = subprocess.run([sys.executable, "-m", "server"], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
         self.assertEqual((p.returncode, p.stdout.count("\n")), (1, 1), p.stdout)
         for x in SECRETS: self.assertNotIn(x, p.stdout)
         return p.stdout
@@ -275,8 +275,8 @@ class TestTheStart(Quiet):
 
     def test_where_it_listens_and_what_it_keeps(self):
         with self.world() as w:
-            w.start_own("claude", address=""); self.assertIn(" on 127.0.0.1:0: 1 bot(s)", "".join(w.up.log))
-            self.assertIn("http://localhost:0/mcp/<key>", http(w.up.base + "/setup.md")[2].decode())   # the port it was given
+            w.start_own("claude", address=""); self.assertIn(" on 127.0.0.1:8765: 1 bot(s)", "".join(w.up.log))
+            self.assertIn("http://localhost:8765/mcp/<key>", http(w.up.base + "/setup.md")[2].decode())
             self.assertEqual(sorted(os.listdir(w.home)), ["config.json", "state"]); self.assertEqual(os.stat(os.path.join(w.home, "state")).st_mode & 0o777, 0o700)
             w.start_own("claude"); self.assertIn(PUBLIC + "/mcp/<key>", http(w.up.base + "/setup.md")[2].decode())
         self.assertEqual(w.tg.by(BOT, "setWebhook"), [])

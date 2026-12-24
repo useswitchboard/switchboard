@@ -1,8 +1,7 @@
 """Set-ups that several test files share: a class to put next to unittest.TestCase, which starts the server in setUp and
 brings the steps those tests take. No tests here."""
-import io, json, os, shutil, sys, tempfile, threading, time, urllib.request
+import io, json, os, shutil, tempfile, threading, time, urllib.request
 from http.server import ThreadingHTTPServer
-from unittest import mock
 from urllib.parse import parse_qs
 
 import signin
@@ -121,6 +120,18 @@ def own_folder(home, agent="claude", mode=0o600, **config):
     return got
 
 
+SEAL = "made-up-sealing-secret-for-tests-0123456789"   # what seals a WhatsApp agent's key in that folder
+
+
+def own_whatsapp(home, wa_key, agent="claude", **config):
+    """The same for a WhatsApp agent, the fake one with this key (fake_whatsapp.py: 777)."""
+    from server.storage import keybox
+    got = own_folder(home, agent, **{"whatsapp": keybox.seal(wa_key, SEAL), "secret": SEAL, "bot": "wa777", "since": "1", **config})
+    got = {k: v for k, v in got.items() if k not in ("token", "claim")}
+    with open(os.path.join(home, "config.json"), "w") as f: json.dump(got, f)
+    return got
+
+
 class OwnBot:
     """The self-hosted server (server/selfhosted/), which has a key where OneBot has a sign-in, in the test's own process:
     set_up() has the owner, OWNER, claim the bot, BOT, and the agent, AGENT, set itself up as its router."""
@@ -134,7 +145,7 @@ class OwnBot:
                    RELAY_SHARE="0", **self.ENV)
         os.environ.clear(); os.environ.update(env)
         own_folder(self.home, self.AGENT, **self.CONFIG)
-        with mock.patch.object(sys, "argv", ["server"]): self.app = load_app("self_hosted", start="server.selfhosted.start")   # it takes a port there
+        self.app = load_app("self_hosted", start="server.selfhosted.start")
         os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.bring_back()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)
         threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()

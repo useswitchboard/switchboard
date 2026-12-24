@@ -76,18 +76,21 @@ Telegram calls the hosted server for each message (a webhook), and that is the d
 ## The self-hosted server (`selfhosted/`)
 
 ```bash
-python3 -m server setup    # once: the bot's token, the agent, the server's address
-python3 -m server [port]   # 8765 without one
+python3 -m server setup    # once: the messaging app, the bot's token or key, the agent, the server's address
+python3 -m server          # at port 8765, or $PORT
 ```
 
-One person's one Telegram bot, on their own computer or server. The guide for that person is [docs/self-hosting.md](../docs/self-hosting.md); this is how it works. There is no sign-in, database or analytics: whoever has the key may call, messages come by polling, and everything is kept in one folder. The rest is the hosted server's code, so the tools, the guides and the messages are the same ([ARCHITECTURE.md](ARCHITECTURE.md#the-web-server-and-the-hosted-side)). It doesn't run WhatsApp.
+One person's one bot, on Telegram or WhatsApp, on their own computer or server. The guide for that person is [docs/self-hosting.md](../docs/self-hosting.md); this is how it works. There is no sign-in, database or analytics: whoever has the key may call, messages come by polling, and everything is kept in one folder. The rest is the hosted server's code, so the tools, the guides and the messages are the same ([ARCHITECTURE.md](ARCHITECTURE.md#the-web-server-and-the-hosted-side)).
 
-**Setup** (`selfhosted/setup.py`) asks for the bot's token (it isn't shown, and Telegram is asked whose it is), the agent and the public address. Claude Code and Grok Build need no address when they run on the same computer; in the cloud they do, and so does every other agent. It makes the key and the claim code itself, writes `config.json`, and says what to do next: open the claim link, start the server, and connect the agent. Only that last step shows the key.
+**Setup** (`selfhosted/setup.py`) asks for the messaging app, the bot's token (it isn't shown, and Telegram is asked whose it is), the agent and the public address. Claude Code and Grok Build need no address when they run on the same computer; in the cloud they do, and so does every other agent. It makes the key and the claim code itself, writes `config.json`, and says what to do next: open the claim link, start the server, and connect the agent. Only that last step shows the key.
 
 - Run again, it's the same questions, and Enter keeps an answer. The bot's owner and chats aren't in `config.json`, so they stay.
 - The key stays too, unless the new agent is in another app: then the last agent must not get in. The claim code stays unless it's another bot.
 - `python3 -m server setup --new-key` changes the key only. The old one works until the server starts again.
-- Stopped half way, or when Telegram can't be reached, it changes nothing.
+- Stopped half way, or when Telegram or WhatsApp can't be reached, it changes nothing.
+- With the other messaging app, the last bot's token or key is taken out of `config.json`. Its chats stay in `state/`.
+
+**On WhatsApp**, setup asks for the agent's API key instead, and checks it as the hosted server's page does (`apps/whatsapp/onboard.py`). Only WhatsApp knows which agent a key is for, so setup then waits for the person to say hi to the agent: the message names it. The server answers that hi when it starts, and whoever wrote it owns the agent. There is no claim link: only the person who made the agent can write to it. A Muse can't run a WhatsApp agent, so it isn't offered.
 
 **The folder** is `~/.switchboard`, or `SWITCHBOARD_HOME`:
 
@@ -99,20 +102,22 @@ One person's one Telegram bot, on their own computer or server. The guide for th
 | In `config.json` | |
 |---|---|
 | `agent` | Which agent runs the bot: `claude`, `duet`, `chatgpt`, `codex`, `dot`, `grokbot`, `grokbuild` or `muse`. When it's changed to an agent of another app, the next start lets the last one go. The bot's owner stays. |
-| `token` | The bot's token from @BotFather. |
+| `token` | Telegram: the bot's token from @BotFather. |
 | `key` | The key: letters, digits, `-` and `_`, 32 or more. A new one ends what the old one had, ChatGPT's events too. |
-| `claim` | The claim code: 16 to 58 of the same characters. |
+| `claim` | Telegram: the claim code, 16 to 58 of the same characters. |
+| `whatsapp`, `secret` | WhatsApp: the agent's key, sealed (`storage/keybox.py`), and what seals it. Setup makes a new secret with each key. Whoever can read this file can open the key: the seal keeps it out of copies of `state/`, searches and logs. |
+| `bot`, `since` | WhatsApp: the bot's id, `wa<agent id>`, and when the key was given. Messages from before that aren't answered. |
 | `address` | The server's public address, `https://…` with nothing after the host, or `""`. |
 
-Without a folder that it can use, the server says why in one line and stops. It also stops when another server on the computer already runs the bot, and when Telegram refuses the bot's token (a 401 or 404) as it starts. When Telegram can't be reached, it goes on trying.
+Without a folder that it can use, the server says why in one line and stops. It also stops when another server on the computer already runs the bot, and when Telegram or WhatsApp refuses the token or key as it starts. When they can't be reached, it goes on trying. A WhatsApp key that's refused later is logged, and kept until setup gets another.
 
 **The key.** An agent's connector is at `<address>/mcp/<key>`. Any other key, and `/mcp` without one, answer like an address that doesn't exist (404). A Muse calls `/muse/<command>` with the key as its Bearer token, and gets a 401 without it. The key is taken out of the address before anything else sees the request, so no log line, error or report holds it. The setup pages are open to everyone and only say where it goes.
 
 **The setup pages.** `/setup.md` is for the server's one agent: `selfhosted/SETUP.md`, with that agent's lines from `agents/<agent>/SETUP.md`. There, a heading that ends in `, self-hosted` takes the place of the one without it (`connector/setup_page.py`). `/setup-muse.md` is `agents/muse/prompts/own_setup.md`, which shares all but the connection step with the hosted one, `cloud_setup.md`. The start hands both to the web server (`hand_in`).
 
-**The owner.** A new bot belongs to nobody, and answers nobody. Whoever opens `https://t.me/<bot>?start=claim_<claim>` first owns it, and the code does nothing after that. Then the owner decides who else may use the bot, as always.
+**The owner.** A new Telegram bot belongs to nobody, and answers nobody. Whoever opens `https://t.me/<bot>?start=claim_<claim>` first owns it, and the code does nothing after that. Then the owner decides who else may use the bot, as always.
 
-**The address.** The server listens on this computer only (`127.0.0.1`). When `$PORT` is set, as hosting services do, it listens on that port for everyone. An agent on the same computer reaches it at `http://localhost:<port>`. An agent that runs somewhere else needs a public address, such as a tunnel's, in `address`: the links that the server gives out are made from it. What the server sends out, ChatGPT's events and the wake-ups of a Grok Bot routine, works without one.
+**The address.** The server listens on this computer only (`127.0.0.1`). `$PORT` is the one way to choose another port than 8765. Set it for setup too, or the address that setup prints has the wrong one. With it set, as hosting services do, the server listens for everyone, not only this computer. An agent on the same computer reaches it at `http://localhost:<port>`. An agent that runs somewhere else needs a public address, such as a tunnel's, in `address`: the links that the server gives out are made from it. What the server sends out, ChatGPT's events and the wake-ups of a Grok Bot routine, works without one.
 
 ## Plugins (`hosted/plugins.py`)
 
@@ -152,7 +157,7 @@ The tests never use a real token. They run against a fake Telegram HTTP server (
 - `test_addresses.py` covers who answers each address, with everything the server can have switched on (WhatsApp, the reviewer demo, a plugin), and how each answers once the server has handed over to a newer one. `/mcp/<anything>` is a 404.
 - `test_bot_tools.py` starts a bot with nothing handed in: it lists its own tools, and no `bots`, `add_bot` or `bot`. `test_which_bot.py` covers which bot a call is for.
 - `test_accounts.py` runs the web server (`app.py`) with small stand-ins for `accounts` and `saving`: one caller, one bot, no sign-in, no database.
-- `test_selfhosted.py` covers the self-hosted server: each agent sets its bot up and answers, before and after a restart; who gets in; who becomes the owner; and that nothing says the key or the token. `test_outside_selfhosted.py` compares what its agents get with the hosted server's record. `test_selfhosted_setup.py` covers the setup command, that the server starts from what it wrote, and each agent's setup page. The first two write its folder with `own_folder` in `setups.py`, which also has `OwnBot`, the server in the test's own process with a key where `OneBot` has a sign-in.
+- `test_selfhosted.py` covers the self-hosted server: each agent sets its bot up and answers, before and after a restart; who gets in; who becomes the owner; and that nothing says the key or the token. `test_outside_selfhosted.py` compares what its agents get with the hosted server's record. `test_selfhosted_setup.py` covers the setup command, that the server starts from what it wrote, and each agent's setup page. `test_selfhosted_whatsapp.py` covers setup and a server on WhatsApp, and `test_outside_selfhosted_whatsapp.py` what differs there from outside. They write its folder with `own_folder` and `own_whatsapp` in `setups.py`, which also has `OwnBot`, the server in the test's own process with a key where `OneBot` has a sign-in.
 - `test_border.py` reads the server's code: the core, with the web server (`app.py`), uses the hosted parts (everything in `hosted/`) only in the places that `tests/data/border.json` lists, and that list only gets shorter. It also loads the web server by itself, and no hosted part may come with it.
 - `test_reports.py` covers `reports.py`: a listener that fails is logged and skipped, and the message still reaches the agent, a setup page is still served, an app still connects and a tool still answers; what those last three reports hold; and no core file imports `hosted/analytics.py` or `hosted/plugins.py`. `test_reports_outbound.py`: every request a bot makes to Telegram or WhatsApp is reported with its answer, also one that's refused or gets none.
 - `browser.py` opens the sign-in page in a real browser and goes through each way to sign in, on a desktop and a phone size. It isn't part of `run.py`: it needs Playwright, and CI runs it as a job of its own ([CONTRIBUTING.md](../CONTRIBUTING.md#the-sign-in-page-in-a-browser)).
