@@ -195,13 +195,13 @@ class GrokBuild:
         after (lasting_command): the last number it printed. It gets "wake <number>", once for each batch. A batch it was
         told of and the chat doesn't take is no sign of life, though the command still asks: the owner hears of it."""
         t = self.t
-        with self.lock: self.gen += 1; me = self.gen
+        with self.lock: self.gen += 1; me = self.gen; bell = self.bell
         end = time.time() + HOLD
         while True:
-            if not self._session(): return "stop"
+            if not self._session() or self.bell != bell: return "stop"   # another chat listens now
             if self.gen != me: return self.OLD
             seen, wake = t.rs.ARRIVALS, self.wake
-            waits, told = t.batch_waits(), after == str(wake)
+            waits, told = not t.reconnecting() and t.batch_waits(), after == str(wake)   # moving to a new chat: that one gets them
             if not (waits and told): t.last_poll = time.time()
             if waits and not told: return "wake" if after is None else f"wake {wake}"
             if self.RENEW_S and time.time() - self.asked > self.RENEW_S: return "wake"

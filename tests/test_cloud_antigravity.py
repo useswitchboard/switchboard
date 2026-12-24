@@ -71,7 +71,7 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
         told = lambda: [m["text"] for m in self.tg.by("3001", "sendMessage") if "Antigravity isn't answering" in m["text"]]
         away(); self.assertEqual(told(), [])   # a computer sleeps every night: nothing waits, so nothing is said
         self.message("hello"); wait_for(self.t.batch_waits, "the message"); away()
-        self.assertEqual(len(told()), 1); self.assertIn("with Antigravity open", told()[0]); self.assertNotIn("Grok", told()[0])
+        self.assertEqual(len(told()), 1); self.assertIn("with Antigravity open", told()[0]); self.assertIn('choose "Yes, and always allow"', told()[0]); self.assertNotIn("Grok", told()[0])
         got = self.call("messages")[0]; self.assertIn("hello", got); self.assertNotIn("NEXT WAKE", got)
 
     def test_a_long_quiet_wait_gets_a_new_helper(self):
@@ -88,6 +88,14 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
         self.assertEqual(self.done(first), "REPLACED"); self.assertIsNone(second.poll())
         self.message("hello"); self.assertEqual(self.done(second), "WAKE")
 
+    def test_a_message_during_a_move_is_for_the_new_chat(self):
+        """The person signed in from a new chat, and it doesn't listen yet: the old one, still waiting, isn't woken."""
+        self.tok = self.sign_in(); _, cmd = self.listen(chat_id="otter7"); old = self.wait(cmd)
+        self.tok = self.sign_in(LOCAL_CB); self.assertTrue(self.t.reconnecting())
+        self.message("hello"); time.sleep(2); self.assertIsNone(old.poll())
+        _, cmd = self.listen(chat_id="heron2"); self.assertEqual(self.done(old), "STOP")
+        self.assertEqual(self.done(self.wait(cmd)), "WAKE"); self.assertIn("hello", self.call("messages")[0])
+
     def test_the_wait_ends_by_itself(self):
         from server.agents.grokbuild import command
         out = subprocess.run(command("http://127.0.0.1:1/", 1), shell=True, capture_output=True, text=True, timeout=30)
@@ -98,7 +106,7 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
         self.assertIn("https://cloud.test/setup-antigravity.md", urllib.request.urlopen(self.base + "/setup.md").read().decode())
         page = urllib.request.urlopen(self.base + "/setup-antigravity.md").read().decode()
         self.assertIn("mkdir -p ~/.switchboard-cloud/cloud.test && curl -fsS https://cloud.test/antigravity/sb", page)
-        ask = "Should I set it up here anyway, and send the bot's answers without asking you each time?"
+        ask = "Should I set it up here anyway?"
         self.assertLess(page.index(ask), page.index("sb login`"))   # a "no" must come before the bot leaves the chat it's in
         self.assertLess(page.index("sb login wait"), page.index("[Sign in to Switchboard]"))   # the link is the turn's last line: the app hides the rest
         home = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, home); path = os.path.join(home, "sb")
