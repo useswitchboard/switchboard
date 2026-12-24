@@ -260,6 +260,10 @@ class Bot:
     def owner(self):
         return str(self.R.access.load().get("owner") or "") or None
 
+    def _sender(self, d, dm):
+        """Who wrote a message. dm: its chat, when it's a private one: a DM's event names its chat, which is its sender."""
+        return d.get("user_id") or dm
+
     def _observe(self, kind, d):
         """server/events.observe: one sb_message per message that reached the bot, delivered to the agent or skipped
         (a group message that never got to it, and why). Ids, flags and the chat's type only (server/analytics.py)."""
@@ -268,7 +272,7 @@ class Bot:
         if cid is None: return
         owner = self.owner() or self.creator_fn()
         private = str(cid).lstrip("-").isdigit() and int(cid) > 0
-        sender = d.get("user_id") or (cid if private else None)   # a DM's event names its chat, which is its sender
+        sender = self._sender(d, cid if private else None)
         props = {"bot_id": str(self.id), "outcome": "delivered" if kind == "emitted" else "skipped",
                  "chat_type": "private" if private else "group",
                  "chat": hashlib.sha256(f"{self.id}:{cid}".encode()).hexdigest()[:12],

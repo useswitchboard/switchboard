@@ -368,6 +368,55 @@ class TestAnalyticsEvents(setups.OneBot, unittest.TestCase):
         T._until(lambda: self.events("sb_ready_notice"))
         self.assertIn("ok", self.events("sb_ready_notice")[0]["properties"])
 
+    def test_a_removed_bot_is_reported_with_why_and_whose_it_was(self):
+        removed = lambda: [(e["distinct_id"], e["properties"]["reason"]) for e in self.events("sb_bot_removed")]
+        self.set_up(); self.app.on_new_bot(BOT, "51", "bot3001", before=str(OWNER))   # handed to someone else: it was the old owner's
+        T._until(removed); self.assertEqual(removed(), [(f"tg:{OWNER}", "transferred")])
+        T._until(lambda: BOT in self.app.BOTS); self.app.forget_bot(BOT)
+        self.assertEqual(removed()[1:], [("tg:51", "deleted_in_telegram")])
+        self.app.forget_bot(BOT, "named in CLOUD_FORGET"); self.assertEqual(len(removed()), 2, "it was gone already")
+
+
+class TestAnalyticsOnWhatsApp(setups.WhatsApp, unittest.TestCase):
+    """One person is one person, whichever of their bots an event is about, and whatever the sign-in is kept under."""
+    def setUp(self):
+        super().setUp(); os.environ["SB_ANALYTICS_DRY_RUN"] = "1"
+        self.watch()
+
+    def watch(self): self.an = self.app.analytics; self.an.TOKEN = "phc_test"; self.an.flush(); self.an.sent = []
+
+    def tearDown(self): self.an.TOKEN, self.an.sent = "", None; super().tearDown()
+
+    def events(self, name):
+        self.an.flush()
+        return [e for e in self.an.sent if e["event"] == name]
+
+    def test_whose_events_are_whose(self):
+        key = self.wa.agent(777, user="user:65"); lg = signin.open_page(self.base, "claude")
+        signin.with_key(self.base, lg, key); self.wa.say(key, "hi"); said, code = signin.approved(self.base, lg)
+        tok = signin.trade(self.base, lg, code)[1]["access_token"]
+        self.assertEqual(signin.grant_of(self.app, tok)["user"], "wa777", "the sign-in itself is kept as it was")
+        wait = lambda name, n=1: T._until(lambda: len(self.events(name)) >= n)
+        self.tool(tok, "router_setup", session_id="session_A"); wait("$mcp_tool_call")
+        steps = lambda: [e["properties"]["step"] for e in self.events("sb_onboard_step")]
+        for text in ("one", "two"): self.wa.say(key, text)
+        wait("sb_message", 2); self.assertEqual(steps().count("first_dm"), 1); self.assertEqual(steps().count("bot_ready"), 1)
+        self.assertEqual([e["properties"]["from_owner"] for e in self.events("sb_message")], [True, True])
+        self.an.flush(); self.assertEqual({e["distinct_id"] for e in self.an.sent if not e["distinct_id"].startswith("signin_")}, {"wa:user:65"})
+
+        self.app._wa_writers.clear()   # as after a restart: the bot itself knows its owner
+        self.an.sent = []; self.tool(tok, "bots"); wait("$mcp_tool_call")
+        self.assertEqual({e["distinct_id"] for e in self.an.sent}, {"wa:user:65"})
+        self.app.forget_bot("wa777", "every WhatsApp key stayed rejected")
+        self.assertEqual([(e["distinct_id"], e["properties"]) for e in self.events("sb_bot_removed")],
+                         [("wa:user:65", {"bot_id": "wa777", "reason": "keys_rejected", "platform": "claude", "$geoip_disable": True})])
+
+    def test_a_bot_from_before_doesnt_get_a_first_message_again(self):
+        key = self.wa.agent(777, user="user:65"); self.connect(key); self.tool(self.sign_in(key), "router_setup", session_id="session_A")
+        with self.app.BOTS["wa777"].R.state.editing("cloud_ready.json") as r: self.assertEqual(r.pop("first_dm"), 0)   # an older server's says nothing of it
+        self.wa.say(key, "one"); T._until(lambda: self.events("sb_message"))
+        self.assertNotIn("first_dm", [e["properties"]["step"] for e in self.events("sb_onboard_step")])
+
 
 if __name__ == "__main__":
     unittest.main()
