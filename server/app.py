@@ -40,7 +40,7 @@ from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.config import HOSTED, no_network  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
-from server.connector import mcp_events as events, prompts, setup_page  # noqa: E402
+from server.connector import bot_tools, mcp_events as events, prompts, setup_page  # noqa: E402
 from server.connector.router import CHATGPT_SESSION  # noqa: E402
 from server.storage import keybox, persist  # noqa: E402
 
@@ -68,7 +68,7 @@ PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 BOTS = {}          # bot_id -> Bot
 # What every bot here is handed, as its extra_tools and extra_args (server/bot.py): the account's bots and add_bot, and the
 # `bot` argument, which says which of the account's bots a call is for.
-ACCOUNT_EXTRAS = (bots.extra_tools, {"bot": bots.BOT_ARG})
+ACCOUNT_EXTRAS = (bot_tools.extra_tools, {"bot": bot_tools.BOT_ARG})
 # Deploy handover (see take_over): a key both servers derive from the same environment, and whether this server has
 # handed its state to a newer one (then it answers 503, so Telegram and clients retry against the new server).
 _HKEY = os.environ.get("MANAGER_BOT_TOKEN", "").strip()
@@ -1086,7 +1086,7 @@ class H(BaseHTTPRequestHandler):
         return self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
 
     def call(self, grant, mid, p, platform):
-        """A tool call: the account's own tools (bots, add_bot), or one bot's, picked by server/account/bots.py resolve."""
+        """A tool call: the account's own tools (bots, add_bot), or one bot's, picked by server/connector/bot_tools.py resolve."""
         p = dict(p, arguments=dict(p.get("arguments") or {}))
         self.model = self.call_step(p)   # before any tool sees the arguments
         name, args = p.get("name"), p["arguments"]
@@ -1096,7 +1096,7 @@ class H(BaseHTTPRequestHandler):
             if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
             p = dict(p, arguments=args)
         elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
-        if platform in ("claude", "grokbot", "chatgpt") and name in bots.ACCOUNT_TOOLS:
+        if platform in ("claude", "grokbot", "chatgpt") and name in bot_tools.ACCOUNT_TOOLS:
             return self.tool_call(Account(grant), mid, p, platform, (grant["user"], None))
         sessions = platform in SESSION_PLATFORMS   # one session per bot, chosen with router_setup
         if sessions and name == "router_setup" and not args.get("request"):   # a choice made, not set up yet
@@ -1105,7 +1105,7 @@ class H(BaseHTTPRequestHandler):
             if rid: args["request"] = rid
         if sessions and name == "router_setup" and args.get("request"):   # waiting for the person's tap
             return self.tool_call(Picker(grant, key), mid, dict(p, arguments=args), platform, (grant["user"], None))
-        bid, early = bots.resolve(grant, args, SESSIONS.get(key), BOTS, name)
+        bid, early = bot_tools.resolve(grant, args, SESSIONS.get(key), BOTS, name)
         if sessions and name == "router_setup" and early in (None, "NO_BOT"):
             # The person chooses the bot in Telegram when there's a choice to make: several bots, none, or one that runs
             # in another session right now. Without Telegram (WhatsApp), the session asks them (take_over then counts).
@@ -1170,7 +1170,7 @@ class H(BaseHTTPRequestHandler):
             except ValueError as e: out = {"error": str(e)}
             self._muse_log(grant, cmd, out)
             return self._send(200, json.dumps(out).encode(), extra={"Cache-Control": "no-store"})
-        bid = bots._find(req["bot"], grant["bots"], BOTS) if req.get("bot") else (grant["bots"] or [None])[0]
+        bid = bot_tools.find(req["bot"], grant["bots"], BOTS) if req.get("bot") else (grant["bots"] or [None])[0]
         if req.get("bot") and not bid:
             self._muse_log(grant, cmd, {"error": "NOT_CONNECTED, a bot this sign-in doesn't have"})
             return self._send(200, json.dumps({"error": "NOT_CONNECTED " + json.dumps({"bot": str(req["bot"])})}).encode())
@@ -1309,7 +1309,7 @@ class Account:
         return out
 
     def tools(self, platform):
-        return bots.extra_tools(platform, None, bots.grant_app(AUTH, self.grant))
+        return bot_tools.extra_tools(platform, None, bots.grant_app(AUTH, self.grant))
     def log(self, *a): log("[account]", *a)
     def describe(self, e): return str(e) if isinstance(e, ValueError) else type(e).__name__
     def redact(self, s): return s

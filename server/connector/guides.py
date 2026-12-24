@@ -1,4 +1,4 @@
-"""The connector's operating guides, as fixed text in tool descriptions (server/bot.py and server/account/bots.py put them there).
+"""The connector's operating guides, as fixed text in tool descriptions (server/bot.py and server/connector/bot_tools.py put them there).
 
 Each guide is a list of parts, and each part is tagged with the layer it belongs to:
 - core: every agent, every messaging app (no tag);
