@@ -66,18 +66,27 @@ TELEGRAM = "webhook"   # how a Telegram bot's messages arrive: "webhook", or "po
 NAME, VERSION = "switchboard", "0.2.0"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 BOTS = {}          # bot_id -> Bot
+accounts = saving = None   # what this server doesn't know itself: the start hands it in
 # What every bot here is handed, as its extra_tools and extra_args (server/bot.py): the account's bots and add_bot, and the
 # `bot` argument, which says which of the account's bots a call is for.
 ACCOUNT_EXTRAS = (bot_tools.extra_tools, {"bot": bot_tools.BOT_ARG})
-# Deploy handover (see take_over): a key both servers derive from the same environment, and whether this server has
+HANDED_OVER = threading.Event()   # set: another server runs these bots now, so this one starts none of them again
+# Deploy handover (see take_over): a key both servers derive from the same environment. HANDED_OVER is set once this server has
 # handed its state to a newer one (then it answers 503, so Telegram and clients retry against the new server).
 _HKEY = os.environ.get("MANAGER_BOT_TOKEN", "").strip()
 HANDOVER_KEY = hmac.new(_HKEY.encode(), b"switchboard-handover", hashlib.sha256).hexdigest() if _HKEY else ""
-HANDED_OVER = threading.Event()
 HANDOVER_TIMEOUT = int(os.environ.get("CLOUD_HANDOVER_TIMEOUT", "90"))   # how long a new server waits for the old one's save
 _bots_lock = threading.Lock()   # BOTS itself: held only briefly, never across a network call
 _start_locks = {}   # bot_id -> Lock: one start (or forget) of a bot at a time, while other bots start alongside it
 BOOT_THREADS = int(os.environ.get("CLOUD_BOOT_THREADS", "8"))   # bots checked and started at once at boot
+
+
+def hand_in(its_accounts, its_saving):
+    """What the start knows and this server asks. accounts: who may call, which bot a call is for, and which bots there are (the
+    questions are in server/ARCHITECTURE.md). saving: restore(folder, name) brings a saved folder back, and says False when it
+    can't be used; save_now(name) keeps what's in it now. name: "cloud", or "bot:<id>"."""
+    global accounts, saving
+    accounts, saving = its_accounts, its_saving
 
 
 def _start_lock(bot_id):
@@ -253,9 +262,9 @@ def start_telegram_bot(bot_id, token):
         if not token: log(f"[{bot_id}] no token (is it managed by our manager bot?); skipped"); return None
         try: d = _bot_dir(bot_id)
         except ValueError as e: log(e); return None
-        if not persist.restore(d, f"bot:{bot_id}"): return None   # its sealed snapshot doesn't open: left as it is
+        if not saving.restore(d, f"bot:{bot_id}"): return None   # its sealed snapshot doesn't open: left as it is
         t = TelegramBot(bot_id, token, d, log, TELEGRAM)
-        t.keep_state = lambda b=bot_id: persist.save_now(f"bot:{b}")
+        t.keep_state = lambda b=bot_id: saving.save_now(f"bot:{b}")
         t.extra_tools, t.extra_args = ACCOUNT_EXTRAS
         accounts.fit_out(t)
         t.agent = t.agent_fn()   # named before the webhook is up, for its "connecting…" replies
@@ -341,13 +350,13 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
         try: d = _bot_dir(tid)
         except ValueError as e: log(e); return None
         # also a new tenant: this registers its dir, or it would never be saved. A sealed snapshot that doesn't open: left as it is
-        if not persist.restore(d, f"bot:{tid}"): return None
+        if not saving.restore(d, f"bot:{tid}"): return None
         if keys is None:
             keys = load_keys(d)
             if not keys: log(f"[{tid}] no WhatsApp key that opens with this CLOUD_KEY_SECRET; skipped"); return None
         os.makedirs(d, exist_ok=True)
         t = WhatsAppBot(tid, keys, d, log, since=since)
-        t.keep_state = lambda: persist.save_now(f"bot:{tid}")
+        t.keep_state = lambda: saving.save_now(f"bot:{tid}")
         t.extra_tools, t.extra_args = ACCOUNT_EXTRAS
         accounts.fit_out(t)
         t.agent = t.agent_fn() or agent   # agent: named while an add_bot request waits for its confirmation
@@ -648,7 +657,7 @@ if os.environ.get("CLOUD_DEMO_ENABLED") == "1":
     if not DEMO: log("Demo disabled: missing or invalid settings")
 ONBOARD = whatsapp_onboard.Onboarding(wa_attach, log, _wa_has_key, wa_login) if keybox.enabled() else None
 EVENTS = events.Events(os.path.join(CLOUD_DIR, "events.json"), BOTS, log,
-                       still=lambda s: accounts.still_theirs(s.get("grant"), s["bot"]), save=lambda: persist.save_now("cloud"))
+                       still=lambda s: accounts.still_theirs(s.get("grant"), s["bot"]), save=lambda: saving.save_now("cloud"))
 bot_mod.EVENTS = EVENTS
 
 
@@ -760,7 +769,7 @@ def boot():
     plugins.load(os.environ.get("CLOUD_PLUGINS"), log, _plugin_bots, _plugin_fetch, _plugin_profile,
                  chat_info=_plugin_chat_info, bot_groups=_plugin_bot_groups)
     take_over()
-    if not persist.restore(CLOUD_DIR, "cloud"):   # sign-ins and the bot list: no use running without them
+    if not saving.restore(CLOUD_DIR, "cloud"):   # sign-ins and the bot list: no use running without them
         sys.exit("the cloud snapshot is sealed with another CLOUD_KEY_SECRET: set the one it was saved with")
     EVENTS.load()   # ChatGPT's event subscriptions, from the snapshot just restored (a deploy's disk starts empty)
     accounts.start_bots()
@@ -1024,7 +1033,7 @@ class Accounts:
         t.on_first_dm = lambda t: AUTH.step(t.id, "first message to the bot", t.id)
 
 
-accounts = Accounts()   # what the web server asks
+hand_in(Accounts(), persist)
 
 
 # ---------------------------------------------------------------- HTTP

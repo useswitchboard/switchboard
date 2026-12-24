@@ -46,11 +46,18 @@ class Accounts:
     def fit_out(self, t): t.agent_fn, t.creator_fn, t.on_ready = lambda: "Claude", lambda: OWNER, lambda t, told: None
 
 
+class Saving:
+    """The files on disk are all there is: nothing to bring back, and nothing more to keep."""
+    def __init__(self): self.asked, self.usable = [], True
+    def restore(self, folder, name): self.asked.append(("restore", name)); return self.usable
+    def save_now(self, name): self.asked.append(("save_now", name))
+
+
 class TestTheWebServer(setups.OneBot, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.accounts = Accounts(self.app.bot_tools, self.app.BOTS)
-        p = mock.patch.object(self.app, "accounts", self.accounts); p.start(); self.addCleanup(p.stop)
+        self.accounts, self.saving = Accounts(self.app.bot_tools, self.app.BOTS), Saving()
+        for name in ("accounts", "saving"): p = mock.patch.object(self.app, name, getattr(self, name)); p.start(); self.addCleanup(p.stop)
         self.app.start_telegram_bot(BOT, f"{BOT}:made-up")
         web = ThreadingHTTPServer(("127.0.0.1", 0), self.app.WebHandler); self.addCleanup(web.shutdown)   # not H, the hosted server's
         threading.Thread(target=web.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -77,6 +84,16 @@ class TestTheWebServer(setups.OneBot, unittest.TestCase):
         self.app.stop_bot(BOT)
         with mock.patch.object(self.accounts, "fit_out", lambda t: None): t = self.app.start_telegram_bot(BOT, f"{BOT}:made-up")
         self.assertEqual((t.username, t.agent), (f"bot{BOT}", None))   # it runs, for no agent yet
+
+    def test_what_is_saved(self):
+        t, bot = self.app.BOTS[BOT], f"bot:{BOT}"
+        self.assertEqual(self.saving.asked[0], ("restore", bot))   # before it starts
+        for keep, name in ((t.keep_state, bot), (self.app.EVENTS.save, "cloud")):
+            self.saving.asked.clear(); keep(); self.assertEqual(self.saving.asked, [("save_now", name)])
+        self.app.stop_bot(BOT); self.saving.usable = False   # what's saved can't be used: the bot stays off, and so does the server
+        self.assertIsNone(self.app.start_telegram_bot(BOT, f"{BOT}:made-up")); self.assertEqual(self.app.BOTS, {})
+        self.assertIsNone(self.app.start_whatsapp_bot("wa1", keys=["made-up"])); self.assertEqual(self.app.BOTS, {})
+        self.assertRaises(SystemExit, self.app.boot); self.assertEqual(self.accounts.starts, 0)
 
     def test_who_calls(self):
         for path in ("/mcp", "/muse/status"):
