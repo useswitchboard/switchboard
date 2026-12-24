@@ -49,7 +49,7 @@ sequenceDiagram
 | Hooks (`Stop`), Dynamic Workflows | don't run in cloud chats |
 | A file read that blocks (a named pipe), a slow web read | refused, and not made from the chat's computer |
 | Several commands queued in one response (`waitForPreviousTools`) | each one goes to the background after 10 seconds, so they overlap |
-| One long command in a chat on the computer | not stopped at 10 minutes |
+| One long command in a chat on the computer | **ran 46 minutes, and its end woke the chat** (2026-12-24, the app's window open). It needs `BypassSandbox`: the app's sandbox has no network |
 
 ## What waiting costs (Google AI Pro, the default model, 2026-12-24)
 

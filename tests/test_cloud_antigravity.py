@@ -58,7 +58,7 @@ class TestCloudAntigravity(unittest.TestCase):
         self.assertIn("while your computer is on", self.call("listen", chat_id="otter7", on_computer=True)[0])
         out = self.call("listen", chat_id="otter7", on_computer=True)[0]
         self.assertTrue(out.startswith("LISTENING"), out[:80]); self.assertIn("You run on my computer", out)
-        self.assertNotIn("flash_lite", out); self.assertNotIn("$SECONDS", out); self.assertIsNone(self.t.antigravity.RENEW_S)   # one command, no helper
+        self.assertNotIn("flash_lite", out); self.assertNotIn("$SECONDS", out); self.assertIn("with BypassSandbox true, IsDaemon false", out); self.assertIsNone(self.t.antigravity.RENEW_S)   # one command, no helper
         self.message("/status"); wait_for(lambda: "One Antigravity chat on your computer" in json.dumps(self.tg.calls), "where it runs")
         away = lambda: (setattr(self.t, "last_poll", time.time() - 3600), setattr(self.t, "watch", {"since": 0}), self.t._watchdog_tick(), self.t._watchdog_tick())
         told = lambda: [m["text"] for m in self.tg.by("3001", "sendMessage") if "Antigravity isn't answering" in m["text"]]
