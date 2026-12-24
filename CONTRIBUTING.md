@@ -70,6 +70,13 @@ python3 tests/outside.py --update
 
 The long guides inside the tools' descriptions have a record of their own, `tests/data/guides/`. After a change to one, update that first: `python3 -I tests/test_guide_layers.py --update` (`duet.txt` and `waker.txt` are edited by hand).
 
+### The border between the core and the hosted parts moved
+
+The core is messaging, the agents and the connector. The hosted parts are the sign-in (`server/account/`), analytics (`server/analytics.py`), saving to the database (`server/storage/persist.py`), and whatever names PostHog, Neon or Render. `tests/data/border.json` lists each place where the core uses a hosted part, and `tests/test_border.py` compares it with the code. `server/app.py` holds both sides, so it's listed by function.
+
+- **A new place**: don't add it to the list. Let `server/app.py` hand the core what it needs, as a function or a value. If you only moved or renamed code, change its entry.
+- **A place that's gone**: take its entry off the list, by hand. The list only gets shorter.
+
 ### Updates and rollbacks
 
 `tests/test_saved_state.py` starts the server on state that an older version saved (`tests/data/made-up-saved-state.json`: made-up people, bots and sign-ins), and checks that everyone goes on as before and that the older version could still read what's saved now. When it fails, change the code so that it still reads the old state, and still writes what the old version needs.
