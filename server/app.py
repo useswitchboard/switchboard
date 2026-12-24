@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 if os.environ.get("RENDER_EXTERNAL_URL"): os.environ.setdefault("CLOUD_PUBLIC_URL", os.environ["RENDER_EXTERNAL_URL"])
-from server import analytics, bot as bot_mod, plugins  # noqa: E402
+from server import analytics, bot as bot_mod, plugins, reports  # noqa: E402
 from server.bot import Bot, connect_steps, paste_places  # noqa: E402
 from server.account import bots  # noqa: E402
 from server.account.oauth import ASSET_V, OAuth  # noqa: E402
@@ -451,6 +451,7 @@ def _wa_owner(tid):
 
 
 analytics.wa_owner = _wa_owner
+reports.listen(analytics, plugins)   # who hears what the core says happened
 
 
 def wa_attach(key, agent, since, login=None, writer=None):

@@ -31,6 +31,7 @@ class TestLocal(unittest.TestCase):
         for hidden in ("send_file", "start_polling"):
             self.assertNotIn(hidden, names)
         self.assertEqual(names[-2:], ["bots", "add_bot"]); self.assertIn("bot", tools["send"])   # the account's, as on the hosted one
+        for t in out[2]["result"]["tools"]: self.assertIn("llm_model", t["inputSchema"]["properties"], t["name"])
 
     def test_tool_calls_point_to_the_hosted_connector(self):
         out = run({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "send", "arguments": {}}},

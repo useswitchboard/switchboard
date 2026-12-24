@@ -24,11 +24,18 @@ CALL_TEXT = (f"Switchboard Chat runs as a hosted service, so this local copy onl
              f"{HOSTED}/mcp, or ask your agent to follow {HOSTED}/setup.md.")
 
 
+class Listing(app.H):
+    """What the hosted connector answers someone who may only list its tools (H.list_only), kept instead of sent."""
+    def __init__(self): self.list_only(b'{"id": 1, "method": "tools/list"}')
+    def _json(self, obj, extra=None): self.tools = obj["result"]["tools"]
+
+
 def tools():
     """The tools Claude sees on the hosted connector: one offline bot's, as every bot lists the same ones."""
     t = TelegramBot("0", "0:local", os.path.join(STATE, "bot"), lambda *a: None)
     t.extra_tools, t.extra_args = app.ACCOUNT_EXTRAS   # as server/app.py hands every bot it starts
-    return app.analytics.with_model_arg(t.tools("claude"))
+    app.BOTS["0"] = t
+    return Listing().tools
 
 
 def handle(msg, listed):

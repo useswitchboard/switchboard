@@ -7,7 +7,7 @@ what every app's bot shares). What only Telegram does:
 """
 import json, os, re, secrets, threading, time, traceback
 
-from server import analytics, plugins
+from server import reports
 from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, READY_FILE, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
@@ -247,8 +247,7 @@ class TelegramBot(Bot):
             except Exception as e:   # mostly "bot can't initiate conversation": they never started it (the manager tells them)
                 self.log(f"ready notice to {chat} failed: {_tg_error(e)}")
             if creator and chat == str(creator):
-                analytics.capture("sb_ready_notice", analytics.person(creator), {"bot_id": str(self.id), "ok": chat in told,
-                                                                                 "platform": analytics.platform_of(self.agent)})
+                reports.ready_notice(creator, self.id, chat in told, self.agent)
         self.waiting.clear()
         if creator and str(creator) in told:
             with st.editing(READY_FILE) as r: r["told_creator"] = True
@@ -274,7 +273,7 @@ class TelegramBot(Bot):
             r[step] = int(time.time())
         what = "first message to the bot" if step == "first_dm" else "added the bot to a group"
         self._log(f"onboard {who} [{self.id}]: {what}")
-        analytics.onboard_step(who, what, self.id)
+        reports.onboard_step(who, what, self.id)
 
     def _private_dm(self, u):
         m = u.get("message") or {}
@@ -358,7 +357,7 @@ class TelegramBot(Bot):
         if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403
         try: u = json.loads(body)
         except ValueError: return 400
-        plugins.inbound(self.id, "telegram", u)
+        reports.inbound(self.id, "telegram", u)
         try: self.log(update_line(u, self.ready()))
         except Exception: pass   # a log line must never cost an update
         try: self._first_steps(u)

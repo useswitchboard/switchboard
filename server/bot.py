@@ -8,7 +8,7 @@ the relay's functions take first. self.R.access.load() is server/apps/access.py'
 import base64, hashlib, json, mimetypes, os, re, secrets, threading, time, traceback
 import urllib.parse, urllib.request
 
-from server import analytics, plugins
+from server import reports
 from server.connector import guides
 from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
@@ -109,7 +109,7 @@ def load_relay(bot_id, token, state_dir, whatsapp_keys=None):
     whatsapp_keys (a list, possibly empty) it speaks WhatsApp, and R.messenger is server/apps/whatsapp/api.py, which offers the
     same calls."""
     R = Relay(state_dir, "telegram" if whatsapp_keys is None else "whatsapp", token, whatsapp_keys or ())
-    R.bot_id = str(bot_id)   # for the plugin hooks (server/plugins.py)
+    R.bot_id = str(bot_id)   # for whoever hears the reports (server/reports.py)
     return R, R.add("wait", wait)
 
 
@@ -159,7 +159,7 @@ class Bot:
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
         self.extra_tools = lambda platform, agent, app: []   # the app sets it: tools listed after the bot's own (tools())
         self.extra_args = {}       # the app sets it: arguments each of the bot's own tools also takes, {name: its schema}
-        self.R.events.OBSERVER = self._observe   # analytics: what happened to each message, never what it said
+        self.R.events.OBSERVER = self._observe   # what happened to each message, never what it said
 
     # ------------------------------------------------------------ what each app's bot does its own way
     def _load_relay(self, state_dir):
@@ -257,7 +257,7 @@ class Bot:
     def log(self, *a):
         parts = [self.R.config.redact(str(x)) for x in a]
         self._log(f"[{self.id}]", *parts)
-        plugins.event(self.id, "log", {"line": " ".join(parts)})
+        reports.event(self.id, "log", {"line": " ".join(parts)})
 
     def owner(self):
         return str(self.R.access.load().get("owner") or "") or None
@@ -267,25 +267,20 @@ class Bot:
         return d.get("user_id") or dm
 
     def _observe(self, kind, d):
-        """server/events.observe: one sb_message per message that reached the bot, delivered to the agent or skipped
-        (a group message that never got to it, and why). Ids, flags and the chat's type only (server/analytics.py)."""
-        if not analytics.enabled() or any(k in d for k in ("group_added", "group_removed", "group_migrated")): return
+        """server/events.observe: one report per message that reached the bot, delivered to the agent or skipped
+        (a group message that never got to it, and why). Ids, flags and the chat's type only (server/reports.py)."""
+        if not reports.heard("message") or any(k in d for k in ("group_added", "group_removed", "group_migrated")): return
         cid = d.get("chat_id")
         if cid is None: return
         owner = self.owner() or self.creator_fn()
         private = str(cid).lstrip("-").isdigit() and int(cid) > 0
         sender = self._sender(d, cid if private else None)
-        props = {"bot_id": str(self.id), "outcome": "delivered" if kind == "emitted" else "skipped",
-                 "chat_type": "private" if private else "group",
-                 "chat": hashlib.sha256(f"{self.id}:{cid}".encode()).hexdigest()[:12],
-                 "from_owner": bool(owner) and str(sender) == str(owner)}
-        plat = analytics.platform_of(self.agent)
-        if plat: props["platform"] = plat
+        flags = {}
         if kind == "skipped":
-            props.update(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")),
+            flags = dict(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")),
                          reason=str(d.get("reason") or "not_addressed"))
-        elif d.get("maybe_for_you"): props["smart_mode"] = True
-        analytics.capture("sb_message", analytics.person(owner), props)
+        elif d.get("maybe_for_you"): flags["smart_mode"] = True
+        reports.message(self.id, self.agent, owner, cid, private, bool(owner) and str(sender) == str(owner), kind == "emitted", **flags)
 
     def disconnect(self):
         """The owner disconnected their agent from the manager bot (/mybots): it's let go, and the

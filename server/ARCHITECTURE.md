@@ -48,6 +48,7 @@ Paths are under `server/`.
 | `app.py` | The HTTP server: webhooks (each bot's, and the manager bot's `/tg-manager/<hook>`), `/mcp`, OAuth endpoints, `/add` (adding a bot), `/claude` and `/duet` (links to the Switchboard Chat plugin in Claude and in Claude Duet), Muse endpoints, `/whatsapp`, `/setup.md` (and Muse's `/setup-muse.md`), `/healthz`, the one-time picture uploads (`/grok-avatar/…`, `/dot-avatar/…`), `/assets/…`, the connector icon (`/icon.png`, `/favicon.ico`). Starts and stops the bots, and hands state over on a deploy. |
 | `bot.py` | One bot, in any messaging app: its relay (`R`), the `next_events` long poll, the tools, the watchdog. Each app's side is a subclass in its own file. |
 | `relay.py`, `config.py` | One bot's relay, `R` (below), and its settings. The relay's modules are listed in [README.md](README.md). |
+| `reports.py` | What happened, said in one place. The core (`bot.py`, `apps/`, `connector/`, `agents/`) calls it and never `analytics.py` or `plugins.py`; `app.py` has those two listen when it starts (`reports.listen`). A listener returns at once, so no message waits for one, and one that fails is logged and skipped. With no listener, a report does nothing. |
 | `analytics.py` | Product analytics in PostHog (see `POSTHOG_PROJECT_TOKEN` below). |
 | `plugins.py` | Plugins: private modules a deployment adds with `CLOUD_PLUGINS` (below). Off when unset. |
 | `apps/telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
