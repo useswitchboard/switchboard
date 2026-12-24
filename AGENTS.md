@@ -1,18 +1,19 @@
 # Notes for AI coding agents
 
-Switchboard puts AI agents on Telegram and WhatsApp. This repo is the server: the hosted server that runs every bot, and the relay it runs for each one. [CONTRIBUTING.md](CONTRIBUTING.md) is the full guide for people; this is the short version for agents working in the code.
+Switchboard puts AI agents on Telegram and WhatsApp. This repo is the server, and the relay it runs for each bot. It starts in two ways: as a server of your own, for one person with one bot, and as the hosted service, for many people. [CONTRIBUTING.md](CONTRIBUTING.md) is the full guide for people; this is the short version for agents working in the code.
 
 ## Where things are
 
-Everything runs from `server/` (`python3 -u server/app.py`):
+Everything is in `server/`. `python3 -m server` starts a server of your own ([docs/self-hosting.md](docs/self-hosting.md)), and `python3 -u server/app.py` the hosted one:
 
-- `server/app.py`, `server/hosted/start.py`, `server/bot.py`: the web server, the hosted server's start (which `server/app.py` runs), and one bot's lifecycle. [server/ARCHITECTURE.md](server/ARCHITECTURE.md) explains how it fits together.
+- `server/app.py`, `server/bot.py`: the web server, which both use, and one bot's lifecycle. [server/ARCHITECTURE.md](server/ARCHITECTURE.md) explains how it fits together.
 - `server/apps/`: the messaging core every agent shares, with one folder per messaging app (`telegram/`, `whatsapp/`) and the shared parts (access control, loop guards, replies, identity). Stdlib only. [server/README.md](server/README.md) lists each module.
 - `server/connector/`: the MCP connector at `/mcp`: the tools, the `ANSWER` block (`router.py`), the guides in tool descriptions (`guides.py`) and the setup page agents read ([server/connector/SETUP.md](server/connector/SETUP.md)).
-- `server/hosted/`: what only the hosted server needs: its start (`start.py`), analytics, the plugins and the database copy (`persist.py`), and in `account/` the OAuth sign-in, the manager bot's onboarding and the account's bots.
+- `server/selfhosted/`: a server of your own: its setup (`setup.py`), its start (`start.py`), its folder (`folder.py`) and its setup page ([server/selfhosted/SETUP.md](server/selfhosted/SETUP.md)). `server/__main__.py` runs them.
+- `server/hosted/`: what only the hosted server needs, and nothing else may use: its start (`start.py`, which `server/app.py` runs), analytics, the plugins and the database copy (`persist.py`), and in `account/` the OAuth sign-in, the manager bot's onboarding and the account's bots.
 - `server/agents/<id>/`: one folder per agent (Claude, Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Grok Build, Muse), each with its `ARCHITECTURE.md` and its lines for the setup page. [server/agents/README.md](server/agents/README.md) shows how to add one.
 - `server/storage/`: state files and sealed WhatsApp keys.
-- `docs/`: the guides for each messaging app ([docs/messaging-apps/](docs/messaging-apps)) and the manual end-to-end tests ([docs/e2e/](docs/e2e)).
+- `docs/`: how to run your own server ([docs/self-hosting.md](docs/self-hosting.md)), the guides for each messaging app ([docs/messaging-apps/](docs/messaging-apps)) and the manual end-to-end tests ([docs/e2e/](docs/e2e)).
 - `tests/`: tests against a fake Telegram API and a fake WhatsApp, so they never need a real bot. What they share is in `tests/inside.py`, `tests/signin.py` and `tests/setups.py` ([CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test)). `tests/hosted/`: the tests, helpers and records of what only the hosted server has (`server/hosted/`). `tests/hosted/ai/`: the AI decision tests, with a real Claude (never started by `tests/run.py` or CI). A guide change also updates `tests/data/guides/` (`python3 tests/test_guide_layers.py --update`).
 
 ## Running the tests
@@ -36,10 +37,20 @@ After a change to what the AI reads (the guides, tool descriptions, tool results
 
 - Keep the server dependency-free: Python standard library only.
 - Never put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots. The relay never prints or logs the bot token.
-- Switchboard is hosted only. Don't add self-hosting back; the last version with it is the git tag `last-self-hosted`.
-- When behaviour or setup changes, update the docs with it: the README, [docs/messaging-apps/](docs/messaging-apps), [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the agent's `ARCHITECTURE.md`.
+- When behaviour or setup changes, update the docs with it: the README, [docs/self-hosting.md](docs/self-hosting.md), [docs/messaging-apps/](docs/messaging-apps), [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the agent's `ARCHITECTURE.md`. Something a user of this repo would notice also gets a line in [CHANGELOG.md](CHANGELOG.md).
 - Keep each pull request to one change. PRs are squash-merged, so the PR title becomes the commit message.
 - Report security problems privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
+
+### The open source version and the hosted service
+
+The core (the web server, messaging, the agents, the connector) is for everyone. What only the hosted service needs is in `server/hosted/`.
+
+- There is one way to run the public version: `python3 -m server`, with a key, and with Telegram messages by polling. Don't add a second one, such as a start over stdio.
+- No `if hosted:`. The code never asks which server it is. What differs lives in what each start hands the web server ([server/ARCHITECTURE.md](server/ARCHITECTURE.md#the-web-server-and-the-hosted-side)).
+- Nothing outside `server/hosted/` imports from it. `tests/data/border.json` lists the few places left, and that list only gets shorter.
+- Every agent works on a server of your own. A new agent, or a change to one, has to work there too.
+- For the public version, take the easiest method. Where nothing forces a difference, it works exactly as the hosted service does.
+- A test of something only the hosted server has goes in `tests/hosted/`.
 
 ## When a safety test fails
 

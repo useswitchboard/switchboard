@@ -9,9 +9,17 @@ Thanks for wanting to help! Bug fixes, docs, ideas and new agent platforms are a
 - **Security problem?** Report it [privately](https://github.com/useswitchboard/switchboard/security/advisories/new), never in a public issue. See [SECURITY.md](SECURITY.md).
 - **Bigger change?** Open an issue or discussion first, so we can agree on the approach before you build it.
 
+Be kind: our [code of conduct](CODE_OF_CONDUCT.md) is short.
+
+## Trying your change
+
+Run a server of your own, with a test bot from @BotFather: [docs/self-hosting.md](docs/self-hosting.md). It uses the same code as the hosted service: the web server, the agents, the connector and Telegram. To keep your test bot apart from one you use, give it a folder of its own with `SWITCHBOARD_HOME`.
+
+What only the hosted service needs (sign-in and accounts, several bots per person, analytics, the database copy) is in `server/hosted/`. Nothing outside that folder may depend on it, and every agent has to work without it. [AGENTS.md](AGENTS.md#the-open-source-version-and-the-hosted-service) has the rules.
+
 ## Adding a new agent platform
 
-Switchboard is hosted: every bot runs on Switchboard Cloud ([server/ARCHITECTURE.md](server/ARCHITECTURE.md)). A new platform is a small adapter in the cloud, on the shared relay. [server/agents/README.md](server/agents/README.md) walks through it: sign-in, how events reach your agent, sessions per conversation, replies, identity, and the prompts and docs each platform needs. Open a [new platform issue](https://github.com/useswitchboard/switchboard/issues/new?template=new_platform.yml) to say you're working on one.
+A new platform is a small adapter on the shared relay ([server/ARCHITECTURE.md](server/ARCHITECTURE.md)). It has to work on a server of your own as well as on the hosted service. [server/agents/README.md](server/agents/README.md) walks through it: how the agent connects, how events reach your agent, sessions per conversation, replies, identity, and the prompts and docs each platform needs. Open a [new platform issue](https://github.com/useswitchboard/switchboard/issues/new?template=new_platform.yml) to say you're working on one.
 
 ## Running the tests
 
@@ -68,7 +76,8 @@ They need the `claude` command line and use your own plan or API key (about $1.4
 ## Pull requests
 
 - Keep each PR focused on one change. PRs are squash-merged, so the PR title becomes the commit message.
-- Update the docs when behaviour or setup changes: the README, [docs/messaging-apps/](docs/messaging-apps) and [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the platform's `ARCHITECTURE.md`.
+- Update the docs when behaviour or setup changes: the README, [docs/self-hosting.md](docs/self-hosting.md), [docs/messaging-apps/](docs/messaging-apps), [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the platform's `ARCHITECTURE.md`.
+- Would someone who uses this repo notice the change? Add a line to [CHANGELOG.md](CHANGELOG.md).
 - Keep the relay dependency-free.
 - **Never** put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots.
 

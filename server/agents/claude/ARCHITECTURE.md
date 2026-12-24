@@ -2,7 +2,7 @@
 
 ## Architecture
 
-One Telegram bot is one agent: **one Claude Code session runs a bot and answers every chat of it itself**, the owner's DM, every group and every forum topic. Switchboard Cloud runs the relay. The session is a Claude Code cloud session on the user's own subscription, and it reaches the relay through the **Switchboard connector** (a remote MCP server). Nothing is installed in the session: no repo, no `.mcp.json`, no bot token. How the server itself works is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
+One Telegram bot is one agent: **one Claude Code session runs a bot and answers every chat of it itself**, the owner's DM, every group and every forum topic. Switchboard runs the relay. The session is a Claude Code cloud session on the user's own subscription (on a server of your own, it can also be Claude Code on the same computer), and it reaches the relay through the **Switchboard connector** (a remote MCP server). Nothing is installed in the session: no repo, no `.mcp.json`, no bot token. How the server itself works, on the hosted service and [on your own](#on-a-server-of-your-own), is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ```mermaid
 flowchart TB
@@ -26,10 +26,10 @@ Everything around the conversation is code. `next_events` returns the new events
 
 | Component | Where it runs | Role |
 |---|---|---|
-| `server/bot.py` | the cloud | One bot, in any messaging app: its own relay (`R`), the `next_events` long poll, the connector's tools and the watchdog. Each app's side is its own file: `server/apps/telegram/bot.py` (the webhook), `server/apps/whatsapp/bot.py`. |
-| `server/connector/tools.py` (`R.tools`) | the cloud, one module, state per bot | The relay's tools: `send`, `edit`, `react`, `progress`, `skip`, `claim`, `set_group_description`, `fetch_image`, `fetch_file`, and `router_setup`. Each webhook update goes through the app's handler (`server/apps/telegram/handler.py`: access rules, typing indicator, Thinking…), and `event_sink` writes it to the bot's `inbox.jsonl`. The connector offers `set_group_photo` with the picture base64-encoded (the session can't pass a path on the server), and doesn't offer `send_file`. |
-| `server/agents/claude/wait.py` (`R.wait`) | the cloud | `next_events` uses it to read the new events (waiting only for the rest of an album) and hand them to `server/connector/router.py`. |
-| `server/connector/router.py` | the cloud | The ANSWER block, the commands, and which chats the session may answer (only chats that reached the bot: `routes.json`). |
+| `server/bot.py` | the server | One bot, in any messaging app: its own relay (`R`), the `next_events` long poll, the connector's tools and the watchdog. Each app's side is its own file: `server/apps/telegram/bot.py` (the webhook), `server/apps/whatsapp/bot.py`. |
+| `server/connector/tools.py` (`R.tools`) | the server, one module, state per bot | The relay's tools: `send`, `edit`, `react`, `progress`, `skip`, `claim`, `set_group_description`, `fetch_image`, `fetch_file`, and `router_setup`. Each webhook update goes through the app's handler (`server/apps/telegram/handler.py`: access rules, typing indicator, Thinking…), and `event_sink` writes it to the bot's `inbox.jsonl`. The connector offers `set_group_photo` with the picture base64-encoded (the session can't pass a path on the server), and doesn't offer `send_file`. |
+| `server/agents/claude/wait.py` (`R.wait`) | the server | `next_events` uses it to read the new events (waiting only for the rest of an album) and hand them to `server/connector/router.py`. |
+| `server/connector/router.py` | the server | The ANSWER block, the commands, and which chats the session may answer (only chats that reached the bot: `routes.json`). |
 | **The session** | the Claude Code cloud session the setup link was pasted into | Calls `router_setup`, then loops on `next_events` and answers every chat in each ANSWER block. The person in it is the bot's owner, and can talk to it there too. |
 
 ## What `next_events` returns
@@ -107,7 +107,7 @@ All state lives on the server, so a new session picks up where the old one stopp
 - **The same session, after its container stopped:** open it and send "resume" (the watchdog's DM links it). Its next `next_events` call carries on.
 - **Another session:** paste the setup link there. The connector is already there, so `router_setup` finds the bot: if it's still running in another session (or the person has several bots), it answers `CHOOSE` with a link, and the Switchboard manager bot asks the person in Telegram: move a bot here, use one that isn't running, or create a new one. The session waits for the tap (`router_setup` with `request`). A stopped session's bot moves at once. The session that loses a bot is told `MOVED`. Picking the same bot in a new sign-in ("Use @x") moves it too.
 
-Changes to the server's code reach every bot when the cloud is redeployed; the state is handed over to the new server (see [server/ARCHITECTURE.md](../../ARCHITECTURE.md#state)).
+Changes to the server's code reach every bot when the hosted server is redeployed; the state is handed over to the new server (see [server/ARCHITECTURE.md](../../ARCHITECTURE.md#state)).
 
 ## Setup
 
@@ -133,6 +133,15 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into a Claude Code cloud sessio
 1. Gives a link that adds the Switchboard connector. Signing in, the user picks Telegram (the manager bot creates their new bot) or WhatsApp (they paste their agent's key on the sign-in page).
 2. Calls `get_session`, passes its id to `router_setup` (the bot says "🟢 I'm ready" in Telegram), names itself with the `TITLE` line (`set_session_title`, for example "Telegram Claude (@my_bot)"), and starts the `next_events` loop.
 3. Shows the environment card that `router_setup` returns, which sets `MCP_TOOL_TIMEOUT=2400000`. Switchboard works with shorter waits until the variable reaches the session. That session now runs the bot. When there's a bot to choose, the person chooses in the manager bot in Telegram (`CHOOSE`; the menu goes to each of their Telegram accounts), so no session takes a bot over by itself, and the session never suggests one. A sign-in with no Telegram account (WhatsApp only, none linked) has nowhere to choose: there the session asks with options to tap (`AskUserQuestion`).
+
+### On a server of your own
+
+With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is no sign-in. The connector is at `<address>/mcp/<key>`, and `python3 -m server setup` prints it. There are two places for the session:
+
+- **On the same computer.** The person adds the connector with the `claude mcp add` command that setup printed, then starts Claude Code: a session gets a new connector only when it starts. No public address is needed. This session has no `get_session`, so it makes up a word as its `session_id`, and skips the steps whose tools it doesn't have (the title, the environment card, `send_later`).
+- **In the cloud.** The person adds a custom connector at claude.ai/settings/connectors. The server needs a public address.
+
+When another session runs the bot, there is no manager bot to choose in: `router_setup` answers `LIVE_ELSEWHERE`, and the session asks the person.
 
 ## Guides
 
