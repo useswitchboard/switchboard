@@ -132,7 +132,7 @@ The same web server then has two starts:
 - **Hosted**: many people, who sign in. This is today's server.
 - **One owner, one key**: a server someone runs for themselves, with one bot. Whoever has the key may call. There is no sign-in.
 
-The start hands the web server three things: **accounts** (who may call, and which bot), **saving** (what to do when a change must be kept) and **reports** (who hears what happened). The code never asks "am I the hosted one?": a difference lives in what the start hands in. And the two starts differ only where they must.
+The start hands the web server three things: **accounts** (who may call, and which bot), **saving** (what to do when a change must be kept) and **reports** (who hears what happened). The code never asks "am I the hosted one?": a difference lives in what the start hands in. And the two starts differ only where they must: the tool list, the guides and the setup texts for Muse and Grok Bot are the same in both, apart from `llm_model` (below).
 
 ### What the web server asks accounts
 
@@ -143,8 +143,8 @@ Nine questions (their names are suggestions). With what stays inside the hosted 
 | Question | Goes in | Comes back | Hosted answers with | One owner, one key |
 |---|---|---|---|---|
 | 1. `caller`: who is calling? | The door (`/mcp` or `/muse`) and the request's headers | The caller (`id`, `user`, `bots`, `platform`, `app`), or nobody. Asking changes nothing: it's also asked before a large Muse upload is read | `AUTH.grant`, `check`, `platform` | The owner, if the key is right. **Awkward:** a key doesn't say which agent calls (`platform`), so setup asks for the agent and keeps it |
-| 2. `refuse`: what do I answer someone who isn't a caller? | The request | A whole answer | 401 and where to sign in (`www_authenticate`, `muse_refused`); the tool list for the list-only token (`list_only`); the reviewer demo's proxy; 403 for a Muse sign-in on `/mcp` | On `/mcp`, nothing to ask: a wrong key is an address that doesn't exist, so 404. For Muse, 401, as the hosted server answers today. **Open:** the owner hasn't confirmed the 401 |
-| 3. `which_bot`: which bot is this call for? | The caller, the tool or Muse command, its arguments, the MCP session | A bot; or a ready answer; or "accounts answer this call themselves" | The `bot` argument, the session's last bot, the only bot, or a choice in Telegram: `bots.resolve`, `choose`, `picked`, `lines`, `_find`, `list_bots`, `add_bot`, `Account`, `Picker`, `SESSIONS`, `AUTH.done_pick`, `use_pick`, `tg_accounts` | The one bot. The `bot` argument is taken out and must name it, else `NOT_CONNECTED`. **Open:** whether this server also has the `bots` and `add_bot` tools, and Muse's `bots` and `new-bot` |
+| 2. `refuse`: what do I answer someone who isn't a caller? | The request | A whole answer | 401 and where to sign in (`www_authenticate`, `muse_refused`); the tool list for the list-only token (`list_only`); the reviewer demo's proxy; 403 for a Muse sign-in on `/mcp` | On `/mcp`, nothing to ask: a wrong key is an address that doesn't exist, so 404. For Muse, 401, as the hosted server answers a Muse today |
+| 3. `which_bot`: which bot is this call for? | The caller, the tool or Muse command, its arguments, the MCP session | A bot; or a ready answer; or "accounts answer this call themselves" | The `bot` argument, the session's last bot, the only bot, or a choice in Telegram: `bots.resolve`, `choose`, `picked`, `lines`, `_find`, `list_bots`, `add_bot`, `Account`, `Picker`, `SESSIONS`, `AUTH.done_pick`, `use_pick`, `tg_accounts` | The one bot. The `bot` argument is taken out and must name it, else `NOT_CONNECTED`. The `bots` and `add_bot` tools are here too: `bots` lists the one bot, and `add_bot` answers that this server runs one bot. So do Muse's `bots` and `new-bot` |
 | 4. `still_theirs`: may this caller still use this bot? (before each ChatGPT event) | The caller's `id`, a bot | Yes or no | `AUTH.grant_bots` | Yes, while the key is the same: the `id` is made from the key, so a new key ends old subscriptions |
 | 5. `look_first`: do you answer this request before I look at it? | The request | Answered, or not | The handover (`/_handover`, then 503 to everything but `/healthz`), then the reviewer demo | Never |
 | 6. `other_address`: I don't have this address. Do you? | The request | Answered, or not | The sign-in: `authorize`, `poll`, `page_event`, `register`, `token`, `resource_metadata`, `server_metadata`. Adding a bot: `add_page`, `add_status`, `add_tag`, `add_code`, `choices`, `guide`, `_page`. WhatsApp's key page: `ONBOARD`, `wa_add_open`, `finish_wa_add`, `approve_bot`. The manager bot: `mhook`, `manager_update`. Then `/claude`, `/duet`, `/assets`, the plugins, and the 404 page | Never: a plain 404 |
@@ -161,10 +161,11 @@ With question 1 comes one value: the connector's address, `/mcp` or `/mcp/<key>`
 
 | What a bot is given | Hosted | One owner, one key |
 |---|---|---|
-| Who made it, so only they can claim it (`creator_fn`) | `AUTH.creator` | Whoever opened the claim link. **Awkward:** today "nobody known" means the first person to write owns the bot. Before the claim it has to mean "nobody yet" |
+| Who made it, so only they can claim it (`creator_fn`) | `AUTH.creator` | Whoever opened the claim link: until then the bot waits, and the first person who writes doesn't own it. **Awkward:** today "nobody known" means just that, so before the claim it has to mean "nobody yet" |
+| How its Telegram messages arrive (`TELEGRAM`) | `webhook` | `poll` when the server has no public address (`apps/telegram/poll.py`), else `webhook` |
 | Its agent | `AUTH.agent_of` | The one named at setup |
 | What to do once it's ready (`on_ready`) | `AUTH.step`, and `AUTH.tell` when the bot couldn't tell its owner itself | Nothing: the bot tells its owner itself |
-| Extra tools (`extra_tools`), and the line about them in the connector's instructions | `bots`, `add_bot` | **Open**, as in question 3 |
+| Extra tools (`extra_tools`), and the line about them in the connector's instructions | `bots`, `add_bot` | The same two tools, answered for one bot (question 3). Their descriptions end up in the public part, and the hosted side keeps how it answers them |
 | The `bot` argument (`extra_args`) | Yes | Yes: results, guides and ChatGPT's events tell the agent to pass it |
 | WhatsApp: codes, `/unlink`, the owner's first message | `check_code`, `approve_code`, `ident`, `linked`, `unlink`, `wa_owner_known`, `step` | None: the bot already works without them |
 
@@ -174,7 +175,7 @@ The hosted side also tells the web server things: start this bot, stop it and de
 
 ### What goes where in `app.py`
 
-- **Web server**: `log`, the state folders and `_bot_dir`, `BOTS` and its locks, `_bring_up_again`, `_passing`, `_bell_bot`, `_events_loop`, `Server`, most of `H`, `agent_of`, `chatgpt_kind`, `chatgpt_session`, `_any_bot`, `wrong_arguments`, `_result_kind`, `server_info`.
+- **Web server**: `log`, the state folders and `_bot_dir`, `BOTS` and its locks, `_bring_up_again`, `_passing`, `_bell_bot`, `_events_loop`, `Server`, most of `H`, `agent_of`, `chatgpt_kind`, `chatgpt_session`, `_any_bot`, `wrong_arguments`, `_result_kind`, `server_info`. And from `account/bots.py`, the descriptions of `bots` and `add_bot`.
 - **Hosted**: the bot list (`_registry` and what writes it), `forget_gone`, everything named `_wa_…` and `wa_…`, the pages (`add_page`, `whatsapp_page`), new and changed bots (`on_new_bot`, `onboard`, `bot_changed`, `on_connected`, `on_ready`, `Manage`), `take_over`, `hand_over`, `_each`, `_boot_bot`, `_boot_bot_again`, the `_plugin_…` functions, what `MUSE_PLAIN` is and which two steps `H` gets, `Account`, `Picker`, `SESSIONS`, `H._plugin`, `H.list_only`, `H._muse_log`.
 - **Both, to be cut**: `forget_bot` (stopping the bot and deleting its folder stays), `start_telegram_bot`, `_bring_up`, `_start_again`, `start_whatsapp_bot`, `boot`, `main`, `EVENTS`, `STATIC` and `ICON`, `INSTRUCTIONS`, `muse_prompt`, `muse_provider`, and `H`'s `_body`, `do_GET`, `do_POST`, `call`, `muse_call` and `tool_call`.
 
