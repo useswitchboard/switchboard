@@ -230,7 +230,7 @@ def loop(R, key, n, status, stop=None, accepted=None):
             if e.status == 401 or (e.status == 400 and e.code in (100, 190)):
                 R.handler.set_key_state(kid, invalid=f"{e.status} {e.code}: {e.message}"[:200])
                 status(f"{label} was rejected ({e.status}): it was rotated or revoked in WhatsApp. "
-                       "Copy the agent's new key (Chat info → API key) into WHATSAPP_AGENT_KEYS and start again.")
+                       "Switchboard needs the agent's new key (Chat info → API key).")
                 return "invalid"
             err = e
         except Exception as e:   # network
