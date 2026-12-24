@@ -136,6 +136,14 @@ class TestBorder(unittest.TestCase):
         self.assertIn("server.bot", out.stdout.split(), out.stderr)
         self.assertEqual([m for m in out.stdout.split() if hosted(m)], [])
 
+    def test_run_as_a_program_it_only_starts_the_hosted_server(self):
+        """`python3 server/app.py`: nothing of server/ is loaded before the hosted start, which first sets the address the rest
+        reads as it's imported, and app.py isn't loaded a second time, as the main program."""
+        code = ("import atexit, runpy, sys, types; start = types.ModuleType('server.hosted.start'); sys.modules[start.__name__] = start\n"
+                "start.main = lambda: None; atexit.register(lambda: print(*sys.modules)); runpy.run_path('server/app.py', run_name='__main__')")
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertEqual([m for m in out.stdout.split() if m.startswith("server")], ["server.hosted.start"], out.stderr)
+
 
 class TestTheCheckItself(unittest.TestCase):
     """On a made-up server."""
