@@ -163,6 +163,19 @@ class TestCloudGrokBuild(unittest.TestCase):
                 t0 = time.time(); self.assertEqual(r.read().lstrip(b"."), b"wait\n"); self.assertLess(time.time() - t0, 3)
             finally: self.app.HANDED_OVER.clear()
 
+    def test_a_new_timer_before_the_old_one_expires(self):
+        """Grok Build removes a chat's timer after 7 days: a quiet chat is woken once before that, and told to set a new one."""
+        self.tok = self.sign_in(); out, cmd = self.listen()
+        self.assertIn("unsubscribe it first", out)
+        p = self.wait(cmd); time.sleep(1.5); self.assertIsNone(p.poll())
+        self.t.grokbuild.timer -= self.app.grokbuild.RENEW_S + 1
+        self.assertEqual(self.done(p), "WAKE")
+        out = self.call("messages")[0]
+        self.assertTrue(out.startswith('RENEW_TIMER: your timer "Switchboard @bot3001"'), out); self.assertTrue(out.endswith("\nNO ACTIONS"), out)
+        self.assertEqual(self.call("messages")[0], "NO ACTIONS")   # said once
+        self.assertGreater(self.t.R.state.read_json("grokbuild.json", {})["timer"], time.time() - 60)   # a restart keeps it
+        p = self.wait(cmd); time.sleep(1.5); self.assertIsNone(p.poll()); p.kill(); p.communicate()
+
     def test_the_link_is_shown_before_the_wait(self):
         """The first wait for a new bot returns at once with the link to write; the next one waits."""
         self.tok = self.sign_in()
