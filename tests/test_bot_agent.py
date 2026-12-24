@@ -66,6 +66,11 @@ class TestItsStart(setups.WebServer, unittest.TestCase):
         with open(os.path.join(d, "router.json"), "w") as f: json.dump({"session_id": "duet", "duet": True}, f)
         for _ in range(2): self.start(); self.assertEqual(asked(), 1); self.app.stop_bot(BOT)
 
+    def test_its_creator_wrote_first(self):
+        """They were answered that it's being set up, so the bot doesn't say it again by itself."""
+        t = self.start(); t.take_update({"update_id": 1, "message": {"message_id": 1, "date": 1, "chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER, "first_name": "Ann"}, "text": "hi"}})
+        t.setting_up_note(); self.assertEqual(len(self.tg.by(BOT, "sendMessage")), 1)
+
     def test_its_creator_hears_that_its_being_set_up_and_then_that_its_ready(self):
         """Telegram lets it write only once they started it, so it tries again for a while. Then they aren't told the same again."""
         heard = []; self.app.reports.listen(types.SimpleNamespace(ready_notice=lambda *a: heard.append(("ready", *a)), onboard_step=lambda *a: heard.append(a)))
@@ -75,8 +80,11 @@ class TestItsStart(setups.WebServer, unittest.TestCase):
         self.assertEqual(t.waiting, {str(OWNER)})
         t.take_update({"update_id": 1, "message": {"message_id": 1, "date": 1, "chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER, "first_name": "Ann"}, "text": "hi"}})
         t.setting_up_note(); self.assertEqual(len(says()), n)
+        def bob(text): t.take_update({"update_id": 1, "message": {"message_id": 1, "date": 1, "chat": {"id": 60, "type": "private"}, "from": {"id": 60, "first_name": "Bob"}, "text": text}})
+        bob("hi"); bob("hello?"); self.assertEqual([p["chat_id"] for p in self.tg.by(BOT, "sendMessage")[n:]], ["60"]); n += 1   # told once, and that it's ready too
         for _ in range(2): t.call_tool("router_setup", {"session_id": "session_A"}, None, "claude")
-        self.assertEqual(says()[n:], ["🟢"]); self.assertEqual(told, [(BOT, {str(OWNER)})]); self.assertEqual(t.waiting, set())
+        self.assertEqual({p["chat_id"]: p["text"][:1] for p in self.tg.by(BOT, "sendMessage")[n:]}, {str(OWNER): "🟢", "60": "🟢"}); self.assertEqual(len(says()), n + 2)
+        self.assertEqual(told, [(BOT, {str(OWNER), "60"})]); self.assertEqual(t.waiting, set())
         self.assertEqual(heard, [("ready", OWNER, BOT, True, "Claude")]); heard.clear()
         # and whoever counts hears of its owner's first message and its first group, once each
         def arrives(**what): t.take_update({"update_id": 2, **what})

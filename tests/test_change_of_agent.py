@@ -36,7 +36,8 @@ class TestSessions(setups.OwnBot, unittest.TestCase):
 
     def test_a_new_session_says_how_long_it_can_wait(self):
         """Its app may cut a long call off, so it's asked for its limit before its first one."""
-        self.set_up(); self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT")); self.assertEqual(self.next(1), "NO ACTIONS")
+        t = self.set_up(); self.assertAlmostEqual(t.R.state.read_json("client_timeout.json")["router_since"], time.time(), delta=60)
+        self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT")); self.assertEqual(self.next(1), "NO ACTIONS")
 
     def test_the_same_session_that_was_told_down(self):
         """Its next listen is its setup's: no "back" on top of "I'm ready", also when it never sets up again."""
