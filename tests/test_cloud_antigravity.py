@@ -36,6 +36,7 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
         self.assertTrue(self.call("listen")[0].startswith("NO_CHAT_ID"))
         out, cmd = self.listen(chat_id="otter7")
         self.assertTrue(out.startswith("LISTENING @bot3001\n"), out[:80]); said.append(out)
+        self.assertIn('write only: "@bot3001 is ready, and this chat answers it from now on.', out)
         for text in said:
             text = re.sub(r"(?m)^Getting one:.*$", "", text)   # the greeting names every agent
             for other in ("Grok", "cursor", "bc-", "{{", "AwaitShell", "subscribe_timer"): self.assertNotIn(other, text)
@@ -61,9 +62,9 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
     def test_a_chat_on_the_computer(self):
         self.tok = self.sign_in(LOCAL_CB)
         self.assertTrue(self.call("listen", on_computer=True)[0].startswith("NO_CHAT_ID"))
-        self.assertIn("while your computer is on", self.call("listen", chat_id="otter7", on_computer=True)[0])
         out = self.call("listen", chat_id="otter7", on_computer=True)[0]
         self.assertTrue(out.startswith("LISTENING"), out[:80]); self.assertIn("You run on my computer", out)
+        self.assertIn("@bot3001 is ready, and this chat answers it from now on, while your computer is on", out)
         self.assertNotIn("flash_lite", out); self.assertNotIn("$SECONDS", out); self.assertIn("with BypassSandbox true, IsDaemon false", out); self.assertIsNone(self.t.antigravity.RENEW_S)   # one command, no helper
         self.message("/status"); wait_for(lambda: "One Antigravity chat on your computer" in json.dumps(self.tg.calls), "where it runs")
         away = lambda: (setattr(self.t, "last_poll", time.time() - 3600), setattr(self.t, "watch", {"since": 0}), self.t._watchdog_tick(), self.t._watchdog_tick())

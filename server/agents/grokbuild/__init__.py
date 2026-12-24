@@ -98,6 +98,7 @@ class GrokBuild:
     BELL, PROMPTS = "/grok-build/bell/", "grokbuild"   # its bell's address, and its prompts' folder
     LASTING = True                                     # on the computer, one command prints every wake (lasting_command)
     APPROVE = " If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you."
+    TELLS_FIRST = True                                 # its turn never ends while it listens: its person is told before that
     OLD = "stop"                                       # what the bell tells a request that a newer one replaced
     RENEW_S = None                                     # after this long without a message, its chat is woken anyway (Antigravity)
 
@@ -151,7 +152,7 @@ class GrokBuild:
         state, where = t.router_state(sid)
         if state == "live" and not take_over:   # something else answers this bot right now: the person decides
             return "LIVE_ELSEWHERE " + json.dumps({"bot": t.handle(), "session": where})
-        if not same and self.told != sid:   # once it listens it writes nothing there, so its person is told before that
+        if self.TELLS_FIRST and not same and self.told != sid:   # once it listens it writes nothing there, so its person is told before that
             self.told = sid
             return (f"TELL_FIRST: not listening yet. Write the person this message now, outside any tool call: \"{t.handle()} is "
                     "ready, and this chat answers it from now on" + ("" if cloud else f", while your computer is on and awake, with {self.AGENT} open") +

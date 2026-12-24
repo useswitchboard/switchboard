@@ -46,6 +46,7 @@ class Antigravity(grokbuild.GrokBuild):
     AGENT, SESSION, FILE = "Antigravity", SESSION, "antigravity.json"
     BELL, PROMPTS = "/antigravity/bell/", "antigravity"
 
+    TELLS_FIRST = False   # its turn ends while it waits: the last line of its first one says that the bot is ready (loop_*.md)
     LASTING, APPROVE, OLD = False, "", "replaced"   # a helper may start the command twice: no reason for the chat to stop
 
     @property
@@ -53,7 +54,8 @@ class Antigravity(grokbuild.GrokBuild):
         return RENEW_S if self.in_cloud((self._session() or "")[len(self.SESSION):]) else None
 
     def waiting(self, cloud, bell):
-        return {"LOOP": prompts.render("antigravity/loop_" + ("cloud" if cloud else "computer"), COMMAND=grokbuild.command(bell, WAIT_S if cloud else None))}
+        return {"LOOP": prompts.render("antigravity/loop_" + ("cloud" if cloud else "computer"), BOT=self.t.handle(),
+                                       COMMAND=grokbuild.command(bell, WAIT_S if cloud else None))}
 
     def values(self):
         return {"SB": folder(self.t.public) + "/sb"}
