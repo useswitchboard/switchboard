@@ -5,7 +5,7 @@ session (router_setup, next_events), with what Grok Build needs done its own way
 
 * The chat waits in its own computer (the cloud's, or the person's), not in a connector call. `listen` gives it a command that asks a bell,
   GET /grok-build/bell/<bell>, until messages come (`wake`), and the agent sleeps until the command ends (its AwaitShell
-  tool: up to 119 minutes a call). Waiting costs no model calls, and a message reaches the chat at once.
+  tool). In the cloud that wait ends after about 54 minutes, and each new one is a model call: about 27 a day for a quiet bot.
 * The bell says only whether to wake: no message text, no credentials. The messages come through the connector's
   `messages` tool. A chat that takes the bot over gets a new bell, and the old one says stop.
 * If a cloud chat's turn ends anyway, a timer that the chat sets for itself starts it again (its subscribe_timer tool).
