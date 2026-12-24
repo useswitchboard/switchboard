@@ -7,7 +7,7 @@ Events go to PostHog's capture API in batches from one background thread, so a r
 PostHog outage never changes what a user or an agent gets. Stdlib only, like the rest.
 
 It hears the reports (server/reports.py): message, ready_notice, onboard_step, telegram_unreachable, telegram_reachable,
-setup_fetched, connected and tool_called below. The hosted parts (server/app.py, server/account/oauth.py) call it themselves.
+setup_fetched, connected and tool_called below. The hosted parts (server/hosted/start.py, server/account/oauth.py) call it themselves.
 
 What is sent, and only this:
 * sb_onboard_step      a step of someone's onboarding (the manager bot's "onboard <user> [<bot>]: <step>" log lines),
@@ -96,7 +96,7 @@ _thread = [None]
 _lock = threading.Lock()
 sent = None                # tests: set to a list to keep a copy of every batch sent
 
-# onboarding step texts (server/account/oauth.py step, server/bot.py _first_steps, server/app.py on_ready) -> a fixed key
+# onboarding step texts (server/account/oauth.py step, server/bot.py _first_steps, server/hosted/start.py on_ready) -> a fixed key
 _STEPS = (("bot created", "bot_created"), ("picked an existing bot", "picked_existing_bot"),
           ("confirmed the existing bot", "confirmed_existing_bot"), ("opened /mybots", "opened_mybots"),
           ("opened a sign-in link that already went through", "signin_link_reused"),
@@ -255,7 +255,7 @@ def bot_created(uid, bot, first, bots, platform=None):
 
 _REMOVED = {"bot was deleted in Telegram": "deleted_in_telegram", "its owner deleted its data": "owner_deleted_data",
             "transferred to a new owner": "transferred", "every WhatsApp key stayed rejected": "keys_rejected",
-            "named in CLOUD_FORGET": "host"}   # why, as server/app.py forget_bot logs it -> a fixed key
+            "named in CLOUD_FORGET": "host"}   # why, as server/hosted/start.py forget_bot logs it -> a fixed key
 
 
 def bot_removed(uid, bot, why, platform=None):

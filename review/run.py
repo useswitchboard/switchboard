@@ -62,7 +62,8 @@ def start():
                       TELEGRAM_API_BASE=f"http://127.0.0.1:{chat.server_port}",
                       MANAGER_BOT_TOKEN=chat.tokens[MANAGER])
     sys.path.insert(0, str(HERE.parent))
-    from server import app
+    from server import app as web
+    from server.hosted import start as app
 
     threading.Thread(target=chat.serve_forever, daemon=True).start()
     os.makedirs(app.CLOUD_DIR, exist_ok=True)
@@ -92,7 +93,7 @@ def start():
         if db:
             ref.write_text(auth.grant("Bearer " + sandbox["access_token"])["id"])
             app.persist.save("cloud", force=True)
-            print("Review restored live subscriptions:", len(app.EVENTS.live(str(BOT))), flush=True)
+            print("Review restored live subscriptions:", len(web.EVENTS.live(str(BOT))), flush=True)
     session_file = Path(app.CLOUD_DIR) / "review-sessions.json"
     sessions = json.loads(session_file.read_text()) if db and session_file.exists() else {}
 
@@ -262,7 +263,7 @@ def start():
                 for key in ("picture", "request", "take_over"):
                     args.pop(key, None)
                 p = dict(p, arguments=args)
-                sid = app.chatgpt_session(args.get("session_id"))
+                sid = web.chatgpt_session(args.get("session_id"))
                 if bot.router_state(sid)[0] == "live":
                     return self._json({"jsonrpc": "2.0", "id": mid, "result": {
                         "isError": True, "content": [{"type": "text", "text": "Use the original demo conversation."}]}})
@@ -293,7 +294,7 @@ def start():
                         del chat.files[fid]
 
     threading.Thread(target=expire, daemon=True).start()
-    with state, chat, app.Server(("127.0.0.1" if local else "0.0.0.0", port), Handler) as server:
+    with state, chat, web.Server(("127.0.0.1" if local else "0.0.0.0", port), Handler) as server:
         print("Review sandbox ready", flush=True)
         server.serve_forever()
 

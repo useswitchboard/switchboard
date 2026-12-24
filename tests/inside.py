@@ -1,7 +1,7 @@
-"""The server inside the test's own process: load_app imports server/app.py afresh, and a test looks into it and reaches
+"""The server inside the test's own process: load_app imports the server afresh, and a test looks into it and reaches
 it over HTTP. Around it are the fakes it talks to (Telegram, a Grok Bot routine, the database). For a test that only
 needs what users see, outside.py runs the server as a process of its own; to sign someone in, use signin.py."""
-import base64, importlib.util, json, os, socket, struct, sys, threading, time, urllib.error, urllib.request, zlib
+import base64, importlib, json, os, socket, struct, sys, threading, time, urllib.error, urllib.request, zlib
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
@@ -147,15 +147,31 @@ class FakeDB:
 
 
 # ---------------------------------------------------------------- the server, and calling it
+class App:
+    """The hosted server, its two files as one: the start (server/hosted/start.py) and the web server it starts
+    (server/app.py). A name is the start's, else the web server's; setting it sets it in each file that has it."""
+    __slots__ = ("name", "files")
+    def __init__(self, name, *files): object.__setattr__(self, "name", name); object.__setattr__(self, "files", files)
+    def __repr__(self): return f"<App {self.name}>"
+    def __getattr__(self, name):
+        try: return self.__dict__[name]
+        except KeyError: raise AttributeError(f"the server has no {name}") from None
+
+    def __setattr__(self, name, value):
+        for m in [m for m in self.files if name in vars(m)] or self.files[:1]: setattr(m, name, value)
+
+    @property
+    def __dict__(self): return {k: v for m in reversed(self.files) for k, v in vars(m).items()}   # where mock.patch.object looks
+
+
 def load_app(name):
-    """server/app.py, freshly imported. server.* modules read the environment when imported (e.g. the Telegram API
+    """The hosted server, freshly imported. server.* modules read the environment when imported (e.g. the Telegram API
     address), so drop any copy an earlier test in this process loaded, or it would still use that test's fake API."""
     sys.path.insert(0, ROOT)
     for m in [m for m in sys.modules if m == "server" or m.startswith("server.")]:
         del sys.modules[m]
-    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "server", "app.py"))
-    app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
-    return app
+    start = importlib.import_module("server.hosted.start")
+    return App(name, start, sys.modules["server.app"])
 
 
 class Clock:

@@ -1,5 +1,5 @@
 """Reports: what happened, said in one place. The core (bot.py, apps/, connector/, agents/) calls these functions and knows
-nothing of who listens. Whoever starts the server says who does: server/app.py hands listen() analytics.py and plugins.py.
+nothing of who listens. Whoever starts the server says who does: server/hosted/start.py hands listen() analytics.py and plugins.py.
 With no listener, a report does nothing.
 
 A listener is a module or an object with a function of the same name for each report it wants. Its enabled(), when it has

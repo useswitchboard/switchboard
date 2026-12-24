@@ -1,5 +1,5 @@
-"""What the web server asks `accounts` (server/app.py), with answers of this file's own instead of the hosted ones: the web
-server needs nothing else to know who calls and which bot a call is for."""
+"""What the web server (server/app.py) asks `accounts` and `saving`, with answers of this file's own instead of the hosted ones:
+the web server needs nothing else to know who calls, which bot a call is for, and what to keep."""
 import json, threading, unittest
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer

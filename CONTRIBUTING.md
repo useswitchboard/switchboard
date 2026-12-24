@@ -94,9 +94,9 @@ It also fails when an event holds a name, anything anyone wrote, a token or a se
 
 ### The border between the core and the hosted parts moved
 
-The core is messaging, the agents and the connector. The hosted parts are the sign-in (`server/account/`), analytics (`server/analytics.py`), saving to the database (`server/storage/persist.py`), and whatever names PostHog, Neon or Render. `tests/data/border.json` lists each place where the core uses a hosted part, and `tests/test_border.py` compares it with the code. `server/app.py` holds both sides, so it's listed by function.
+The core is the web server (`server/app.py`), messaging, the agents and the connector. The hosted parts are the hosted start (`server/hosted/`), the sign-in (`server/account/`), analytics (`server/analytics.py`), the plugins (`server/plugins.py`), saving to the database (`server/storage/persist.py`), and whatever names PostHog, Neon or Render. `tests/data/border.json` lists each place where the core uses a hosted part, and `tests/test_border.py` compares it with the code. Two are left: the start command, and the tool listing for directories (`server/connector/local.py`).
 
-- **A new place**: don't add it to the list. Let `server/app.py` hand the core what it needs, as a function or a value. If you only moved or renamed code, change its entry.
+- **A new place**: don't add it to the list. Let `server/hosted/start.py` hand the core what it needs, as a function or a value. If you only moved or renamed code, change its entry.
 - **A place that's gone**: take its entry off the list, by hand. The list only gets shorter.
 
 ### Updates and rollbacks
