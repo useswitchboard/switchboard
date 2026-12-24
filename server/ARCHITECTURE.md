@@ -32,7 +32,7 @@ flowchart LR
 How the relay runs here:
 
 - It runs on the server; the agent reaches it as a remote MCP **custom connector**.
-- Telegram sends updates to the server by **webhook**, so the agent's container needs no network access.
+- Telegram sends updates to the server by **webhook**, so the agent's container needs no network access. A server with no public address can poll Telegram instead (`apps/telegram/poll.py`); the hosted one never does.
 - The `next_events` tool is the session's waiter: it is held open, and its result wakes the session. It uses `server/agents/claude/wait.py` to turn events into `ANSWER` blocks.
 - ChatGPT (a Work chat or Dots) is woken by **MCP events** instead: it subscribes to `bot.inbox`, and the server POSTs a signed event with the ANSWER block to ChatGPT's webhook when messages arrive; the chat answers it, then keeps one `next_events` call open for up to 30 s for a quick follow-up (`connector/mcp_events.py`, [server/agents/chatgpt/ARCHITECTURE.md](agents/chatgpt/ARCHITECTURE.md), [server/agents/dot/ARCHITECTURE.md](agents/dot/ARCHITECTURE.md)). A Codex thread can't subscribe, so it loops on `next_events` in its turn ([server/agents/codex/ARCHITECTURE.md](agents/codex/ARCHITECTURE.md)).
 - The session's rules are fixed text in the tools' descriptions (`server/connector/guides.py`), which survive compaction.
@@ -53,6 +53,7 @@ Paths are under `server/`.
 | `plugins.py` | Plugins: private modules a deployment adds with `CLOUD_PLUGINS` (below). Off when unset. |
 | `apps/telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
 | `apps/telegram/api.py`, `apps/telegram/handler.py` | Telegram's side of the relay (a bot's `R.messenger` and `R.handler`): the Bot API, and one update in, events out. |
+| `apps/telegram/poll.py` | Telegram messages by polling instead of the webhook, for a server with no public address: the loop, its place, and the lock that lets one server on a computer poll a bot ([README.md](README.md#telegram-by-polling-appstelegrampollpy)). Off on the hosted server (`TELEGRAM` in `app.py`). |
 | `apps/telegram/reach.py` | Whether the server reaches Telegram right now (one state for every bot): logs when calls stop and start getting through. |
 | `apps/whatsapp/bot.py`, `apps/whatsapp/onboard.py`, `storage/keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; what's behind the page where a key is pasted (the page is `whatsapp_page` in `app.py`); the keys sealed at rest. |
 | `static/` | The server's pages, in the look of useswitchboard.chat: `signin.css`; the sign-in's board and cords (`signin.js`, also the `/add` page's steps); the WhatsApp guide with its phone (`wa-guide.js`, also all of `/whatsapp`); the wordmark at the bottom of every page (`mark.js`); and the error pages, after the website's 404: an unplugged jack whose plug follows the mouse (`unplugged.js`, `OAuth.error_page`, also the 404 a browser gets). |

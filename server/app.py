@@ -58,6 +58,7 @@ def _bot_dir(bot_id):
 # list the tools Claude sees, and nothing else. No bot, no messages. Unset = off.
 LIST_TOKEN = os.environ.get("CLOUD_LIST_TOKEN", "").strip()
 PUBLIC = os.environ.get("CLOUD_PUBLIC_URL", "").strip().rstrip("/")
+TELEGRAM = "webhook"   # how a Telegram bot's messages arrive: "webhook", or "poll" on a server with no public address (apps/telegram/poll.py)
 NAME, VERSION = "switchboard", "0.2.0"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 BOTS = {}          # bot_id -> Bot
@@ -228,7 +229,7 @@ def start_telegram_bot(bot_id, token=None):
         try: d = _bot_dir(bot_id)
         except ValueError as e: log(e); return None
         if not persist.restore(d, f"bot:{bot_id}"): return None   # its sealed snapshot doesn't open: left as it is
-        t = TelegramBot(bot_id, token, d, log)
+        t = TelegramBot(bot_id, token, d, log, TELEGRAM)
         t.on_ready = on_ready
         t.keep_state = lambda b=bot_id: persist.save_now(f"bot:{b}")
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)

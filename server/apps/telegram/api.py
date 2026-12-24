@@ -23,13 +23,14 @@ def _bid(R): return R.config.TOKEN.split(":", 1)[0]
 
 def _refused(e):
     """Telegram's refusal as an HTTPError that says why: "HTTP Error 400: Bad Request: chat not found", its JSON
-    still readable (e.read()) for callers that want retry_after, plus .description. Its result for plugins, in
-    Telegram's own error shape."""
+    still readable (e.read()) for callers that want retry_after, plus .description. Its address (.url) comes without
+    the token. Its result for plugins, in Telegram's own error shape."""
     try: body = e.read()
     except Exception: body = b""
     try: desc = str(json.loads(body or b"{}").get("description") or "")[:200]
     except Exception: desc = ""
-    err = urllib.error.HTTPError(e.url, e.code, f"{e.msg}: {desc.split(': ', 1)[-1]}" if desc else e.msg, e.hdrs, io.BytesIO(body))
+    url = re.sub(r"/bot[^/]*", "/bot***", e.url or "")
+    err = urllib.error.HTTPError(url, e.code, f"{e.msg}: {desc.split(': ', 1)[-1]}" if desc else e.msg, e.hdrs, io.BytesIO(body))
     err.description = desc
     return err, {"ok": False, "error_code": e.code, "description": desc or f"HTTP {e.code}", "error": f"HTTPError: {err}"[:300]}
 

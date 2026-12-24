@@ -1,0 +1,212 @@
+"""Telegram messages by polling (server/apps/telegram/poll.py), for a server with no public address, against the fake
+Telegram: one person's bot, set up as with the webhook, whose messages the server asks for. The fake keeps an update until
+the bot asks for a later one, and answers 409 to a call that another one ends, as Telegram does."""
+import contextlib, io, json, os, subprocess, sys, tempfile, threading, time, traceback, unittest
+
+import inside
+import setups
+from inside import _post
+from setups import BOT, OWNER
+
+TOKEN = f"{BOT}:token-of-{BOT}"
+
+
+def wait_for(cond, what): return inside.wait_for(cond, what, timeout=40)   # a busy computer is slow
+
+
+class TestTelegramPolling(setups.OneBot, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.app.TELEGRAM, self.sent, self.lines = "poll", [], []
+        self.app.log = lambda *a: self.lines.append(" ".join(map(str, a)))
+        self.poll = sys.modules["server.apps.telegram.poll"]; self.poll.RETRY_S = self.poll.AGAIN_S = 0.2
+
+    def tearDown(self):
+        for t in list(self.app.BOTS.values()): t.stop()
+        super().tearDown()
+
+    # ------------------------------------------------------------ helpers
+    def update(self, text, uid=OWNER):
+        self.n += 1
+        self.sent.append({"update_id": self.n, "message": {"message_id": self.n, "date": int(time.time()), "text": text,
+                          "chat": {"id": uid, "type": "private"}, "from": {"id": uid, "first_name": "U"}}})
+        return self.sent[-1]
+
+    def dm(self, uid, text, bot=BOT):
+        if self.app.TELEGRAM == "webhook": return super().dm(uid, text, bot)
+        self.tg.push(bot, self.update(text, uid))
+
+    def got(self, t):
+        """What the agent was given, in order."""
+        if not os.path.exists(t.R.tools.INBOX): return []
+        with open(t.R.tools.INBOX) as f: return [json.loads(line).get("text") for line in f]
+
+    def gets(self, t, *texts): wait_for(lambda: self.got(t) == list(texts), f"the agent to get {texts}")
+
+    def restart(self):
+        self.app.BOTS.pop(BOT).stop(); return self.app.start_telegram_bot(BOT)
+
+    def asks(self): return [p for p in self.tg.by(BOT, "getUpdates") if p.get("timeout") == str(self.poll.HOLD_S)]
+
+    def elsewhere(self, method, token=TOKEN, **p):
+        """Another program calls Telegram with this bot's token."""
+        return _post(f"http://127.0.0.1:{self.tg.server_address[1]}/bot{token}/{method}", "&".join(f"{k}={v}" for k, v in p.items()).encode())
+
+    def ended(self, t): t.poller._thread.join(40); self.assertFalse(t.poller._thread.is_alive(), "the loop still runs")
+
+    def told(self, part): return [x for x in self.lines if part in x]
+
+    # ------------------------------------------------------------ tests
+    def a_round(self):
+        """A message, what the agent gets of it, and its answer: (what the agent read, what the person sees, how)."""
+        t, tok = self.set_up(); before = len(self.tg.calls)
+        self.dm(OWNER, "What's the time?")
+        read = self.call(tok, "next_events", mcp_tool_timeout="2400000"); self.call(tok, "send", chat=str(OWNER), text="Noon")
+        return read, [p["text"] for p in self.tg.chat(BOT, OWNER).values()], {m for b, m, p in self.tg.calls[before:] if b == BOT and "chat_id" in p}
+
+    def test_a_round_is_the_same_as_by_webhook(self):
+        polled = self.a_round(); how = [m for b, m, _ in self.tg.calls if b == BOT]
+        self.assertIn("What's the time?", polled[0]); self.assertEqual(polled[1][-1], "Noon")
+        self.assertNotIn("setWebhook", how); self.assertLess(how.index("deleteWebhook"), how.index("getUpdates"))
+        self.assertEqual(self.asks()[0]["allowed_updates"], "[]")   # every kind of update that the webhook gets
+        self.tearDown(); super().setUp()
+        self.assertEqual(self.app.TELEGRAM, "webhook")   # what a server has that says nothing
+        self.assertEqual(self.a_round(), polled)
+        self.assertEqual(self.tg.by(BOT, "getUpdates"), []); self.assertTrue(self.tg.by(BOT, "setWebhook"))
+        self.assertFalse([f for f in os.listdir(self.app.BOTS[BOT].dir) if f.startswith("poll")])
+
+    def test_a_restart_repeats_nothing_and_loses_nothing(self):
+        t, _ = self.set_up(); self.dm(OWNER, "one"); self.dm(OWNER, "two"); self.gets(t, "one", "two")
+        t.stop(); self.tg.queue[BOT] = []; self.tg.push(BOT, *self.sent)   # it went down before Telegram heard what was handled
+        self.dm(OWNER, "three")   # and this came meanwhile
+        t = self.restart(); self.gets(t, "one", "two", "three")
+        # stopped in the middle of what one call brought: the update being handled is finished, the next one is left
+        begun, go, handle = threading.Event(), threading.Event(), t.R.handler.handle
+        def slow(u):
+            if u["message"]["text"] == "five": begun.set(); go.wait(30)
+            handle(u)
+        t.R.handler.handle = slow
+        self.tg.push(BOT, *map(self.update, ("four", "five", "six"))); self.assertTrue(begun.wait(40))
+        stopping = threading.Thread(target=t.stop); stopping.start(); stopping.join(0.3); self.assertTrue(stopping.is_alive())
+        go.set(); stopping.join(40); self.ended(t); self.assertEqual(self.got(t), ["one", "two", "three", "four", "five"])
+        t = self.restart(); self.dm(OWNER, "seven"); self.gets(t, "one", "two", "three", "four", "five", "six", "seven")
+
+    def test_what_could_not_be_delivered_comes_again_in_order(self):
+        t, _ = self.set_up(); sink, left = t.R.events.EMIT_SINK, [2]
+        def down(d, u):
+            if left[0]: left[0] -= 1; raise t.R.events.DeliveryError("down")
+            return sink(d, u)
+        t.R.events.set_emit(down); self.tg.push(BOT, self.update("one"), self.update("two")); self.gets(t, "one", "two")
+        self.assertEqual(left, [0])
+
+    def test_a_group_that_moved_is_known_before_its_messages(self):
+        """Telegram may list the new supergroup's first message before the one that says the group became it."""
+        t, _ = self.set_up(); did, handle, migrate = [], t.R.handler.handle, t.R.handler.migrate
+        t.R.handler.handle = lambda u: did.append(u["message"]["text"]) or handle(u)
+        t.R.handler.migrate = lambda *a, **k: did.append("moved") or migrate(*a, **k)
+        first, says = self.update("hi all"), self.update("")
+        first["message"]["chat"] = says["message"]["chat"] = {"id": -1009, "type": "supergroup", "title": "G"}
+        says["message"]["migrate_from_chat_id"] = -9; self.tg.push(BOT, first, says)
+        wait_for(lambda: "hi all" in did, "the message"); self.assertLess(did.index("moved"), did.index("hi all"))
+
+    def test_another_program_polls_the_bot(self):
+        t, _ = self.set_up(); gone = threading.Event()
+        def other():
+            while not gone.is_set(): self.elsewhere("getUpdates", timeout=1)
+        th = threading.Thread(target=other); th.start(); n = len(self.asks())
+        try: wait_for(lambda: len(self.asks()) >= n + 4, "it to be tried again and again")
+        finally: gone.set(); th.join(10)
+        self.poll.STEADY_S = 0; self.dm(OWNER, "hello"); self.gets(t, "hello")
+        wait_for(lambda: self.told("from Telegram again"), "the log to say that it's over")
+        self.assertEqual(len(self.told("another program is getting this bot's messages")), 1, self.lines)
+        self.assertEqual(len(self.told("from Telegram again")), 1); self.assertFalse(self.told("Traceback"), self.lines)
+
+    def test_another_server_sets_a_webhook(self):
+        t, _ = self.set_up(); self.elsewhere("setWebhook", url="https://other.test/")
+        wait_for(lambda: self.told("a webhook was set for it"), "the log to say why it's silent"); self.dm(OWNER, "hello")
+        self.elsewhere("deleteWebhook"); self.gets(t, "hello"); self.assertEqual(len(self.told("Polling stopped here")), 1, self.lines)
+
+    def test_it_stops_asking_after_a_409_and_stop_ends_the_wait(self):
+        t, _ = self.set_up(); self.poll.RETRY_S = 3600; wait_for(self.asks, "its first call")
+        def ended(): self.elsewhere("getUpdates"); return self.told("another program")
+        wait_for(ended, "the 409"); n = len(self.asks()); time.sleep(0.5); self.assertEqual(len(self.asks()), n)
+        t.stop(); self.ended(t)
+
+    def test_after_stop_the_next_server_has_the_bot(self):
+        """At once, though Telegram still holds the stopped one's call: what that one brings, a message or a 409, is nothing to it."""
+        t, _ = self.set_up(); n = len(self.asks()); self.dm(OWNER, "one"); self.gets(t, "one"); wait_for(lambda: len(self.asks()) > n, "its next call")
+        t0 = time.time(); t.stop(); self.assertLess(time.time() - t0, self.poll.HOLD_S / 2)
+        self.dm(OWNER, "two"); self.ended(t); self.assertEqual(self.got(t), ["one"])
+        n = len(self.asks()); t2 = self.restart(); self.gets(t2, "one", "two"); wait_for(lambda: len(self.asks()) > n + 1, "a call with nothing to bring")
+        t2.stop(); t3 = self.restart(); self.ended(t2); self.dm(OWNER, "three"); self.gets(t3, "one", "two", "three")
+        self.assertFalse(self.told("Polling stopped"), self.lines); self.assertEqual(self.tg.by(BOT, "setWebhook"), [])
+
+    def test_a_second_server_on_this_computer_is_refused(self):
+        t, _ = self.set_up(); n = len(self.tg.calls); real, C = t.R.config.API, self.poll
+        second = self.app.TelegramBot(BOT, TOKEN, t.dir, self.app.log, "poll"); self.addCleanup(second.stop)
+        second.R.config.API = real.replace(BOT, "9009")   # the fake lists its calls under another bot
+        with self.assertRaisesRegex(C.Taken, "another Switchboard server on this computer"): second.start("")
+        self.assertEqual([c for c in self.tg.calls[n:] if c[0] == "9009"], [])   # it did nothing to the bot
+        self.dm(OWNER, "hello"); self.gets(t, "hello")
+        # one that crashed is not in the way: the system lets go of its lock
+        t.stop(); hold = "import fcntl, sys; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); sys.stdin.read()"
+        crashed = subprocess.Popen([sys.executable, "-c", hold, os.path.join(t.dir, C.LOCK)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(lambda: (crashed.kill(), crashed.wait(), crashed.stdin.close(), crashed.stdout.close()))
+        self.assertEqual(crashed.stdout.readline(), b"held\n")
+        with self.assertRaises(C.Taken): second.start("")
+        crashed.kill(); crashed.wait(); second.R.config.API = real; second.start(""); self.dm(OWNER, "again"); self.gets(second, "hello", "again")
+
+    def test_a_new_token(self):
+        t, _ = self.set_up(); self.dm(OWNER, "one"); self.gets(t, "one"); new = f"{BOT}:rotated"; self.tg.current[BOT] = new
+        def refused(): self.elsewhere("getUpdates", new); return self.told("doesn't accept this bot's token")
+        wait_for(refused, "the old token to be refused"); self.poll.RETRY_S = 3600; n = t.poller._fails
+        wait_for(lambda: t.poller._fails > n, "the long wait"); self.assertEqual(len(self.told("doesn't accept")), 1)
+        self.managed_bot(OWNER)   # Telegram tells the manager bot: the server fetches the new one, and doesn't wait any longer
+        self.dm(OWNER, "two"); self.gets(t, "one", "two")
+        first = next(p for p in self.tg.with_token(new, "getUpdates") if p.get("timeout") == str(self.poll.HOLD_S))
+        self.assertEqual(int(first["offset"]), self.sent[-2]["update_id"] + 1)   # from where the old one was
+        self.assertEqual(self.tg.by(BOT, "setWebhook"), [])
+
+    def test_a_place_that_no_longer_counts(self):
+        """After a quiet week Telegram numbers a bot's updates anew, maybe lower: they aren't taken for handled ones. Nor by
+        another bot's place, or one that can't be read."""
+        t, _ = self.set_up(); at, seen = int(time.time()), []
+        for place in ({"bot": BOT, "next": 10 ** 9, "at": at - 8 * 86400}, {"bot": "77", "next": 10 ** 9, "at": at}, {"bot": BOT}, "?"):
+            self.app.BOTS[BOT].stop(); t.R.state.write_json(self.poll.PLACE, place); t = self.restart()
+            seen.append(f"after {place}"); self.dm(OWNER, seen[-1]); self.gets(t, *seen)
+        t.stop(); self.assertEqual(t.R.state.read_json(self.poll.PLACE)["next"], self.sent[-1]["update_id"] + 1)
+
+    def test_a_start_that_telegram_cut_short(self):
+        self.app.START_RETRY_S = (0.05,); self.tg.refuse, self.tg.retry_after = {"deleteWebhook"}, 1   # a 429: it goes away
+        self.managed_bot(OWNER); wait_for(lambda: len(self.tg.by(BOT, "deleteWebhook")) > 2, "more tries")
+        self.assertEqual(self.asks(), []); self.tg.refuse = (); wait_for(self.asks, "it to poll")
+        self.dm(OWNER, "/start"); wait_for(lambda: self.told("update 101:"), "the message"); self.assertEqual(self.tg.by(BOT, "setWebhook"), [])
+
+    def test_the_token_is_never_told(self):
+        t, _ = self.set_up(); self.poll.REPORT_S = 0; err, C, real = io.StringIO(), t.R.config, t.R.config.API
+        def said(sign):
+            def ended(): self.elsewhere("getUpdates"); return self.told(sign) or sign in err.getvalue()   # a call that's open ends
+            wait_for(ended, sign)
+        with contextlib.redirect_stderr(err):
+            for api, sign in ((f"http://127.0.0.1:1/bot{TOKEN}/", "Telegram unreachable"), (f"{C.BASE}/bot{TOKEN} /", "InvalidURL"),
+                              (f"nowhere/bot{TOKEN}/", "ValueError"), (f"{C.BASE}/bot{BOT}:old/", "doesn't accept this bot's token")):
+                self.tg.current[BOT] = TOKEN; C.API = api; said(sign)
+            C.API = real; self.poll.STEADY_S = 0; self.dm(OWNER, "hello"); self.gets(t, "hello"); said("another program")
+            self.tg.refuse = {"deleteWebhook"}; self.restart(); wait_for(lambda: self.told("start failed"), "a start that fails")   # with its traceback
+        self.assertNotIn("token-of", "\n".join(self.lines) + err.getvalue())
+        with self.assertRaises(OSError) as e: t.R.messenger.call("deleteWebhook")
+        self.assertNotIn("token-of", f"{e.exception!r} {vars(e.exception)} {e.exception.url}")   # Python's own has the whole address
+
+    def test_a_token_typed_wrong(self):
+        """Python's error for an address with a space or a line break in it shows the whole address."""
+        err = io.StringIO()
+        for typed in ("6001:made up", "6001:made\nup", "made-up", ""):
+            bot = self.app.TelegramBot("6001", typed, tempfile.mkdtemp(), self.app.log, "poll")
+            with contextlib.redirect_stderr(err), self.assertRaisesRegex(ValueError, "BotFather") as e: bot.start("")
+            self.assertNotIn("made", "".join(traceback.format_exception_only(type(e.exception), e.exception)) + err.getvalue())
+        self.assertEqual([c for c in self.tg.calls if c[0] == "6001"], [])
+        with self.assertRaisesRegex(ValueError, "webhook or poll"): self.app.TelegramBot("6001", TOKEN, tempfile.mkdtemp(), self.app.log, "pol")
+
+
+if __name__ == "__main__":
+    unittest.main()
