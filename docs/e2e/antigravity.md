@@ -26,7 +26,7 @@ A first-time user: a cloud chat in the browser and a new bot.
 
 1. **S1.** In a new remote chat, paste only the setup link.
    - It shows "Sign in to Switchboard". Sign in, and create the bot. The chat goes on by itself, without a code to paste or a "done".
-   - Pass: the chat says the bot is ready before it starts to listen, and the bot says so too. Everything happened in this one chat.
+   - Pass: the last line of the chat's turn says that the bot is ready, and the bot says so too. Everything happened in this one chat.
 2. **S2, S3.** Pass: each message is answered within about 20 seconds, the second as fast as the first.
 3. **Closed tabs.** Close every antigravity.google.com tab, and quit the Antigravity app if it's open. Wait 15 minutes, so the waiting command ends and starts again at least once. Send the bot a message. Pass: it answers as fast as before.
 4. **S5.**
