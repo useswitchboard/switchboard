@@ -168,7 +168,7 @@ class TestCloudWhatsApp(hosted_setups.WhatsApp, unittest.TestCase):
         from server.apps.whatsapp import bot as whatsapp_bot
         app, wa = self.app, self.wa
         key = wa.agent(777, name="Ann"); self.connect(key)
-        t = app.BOTS["wa777"]
+        t, owner = app.BOTS["wa777"], app.BOTS["wa777"].owner(); self.assertTrue(owner)
 
         # nothing rejected: nothing goes, however late it is
         app.forget_gone(time.time() + 10 * whatsapp_bot.FORGET_AFTER_S)
@@ -185,6 +185,7 @@ class TestCloudWhatsApp(hosted_setups.WhatsApp, unittest.TestCase):
         self.assertEqual(app._wa_agents(), {})
         self.assertNotIn("wa777", app._registry())
         self.assertIsNone(signin.agent_of(app, "wa777"))
+        self.assertNotEqual(app.analytics.wa_owner("wa777"), owner)   # nor who wrote to it, for the reports
 
     def test_one_of_an_older_bots_two_agents_is_deleted(self):
         """Older bots hold several agents: the deleted one goes, from the database too, or a deploy would bring it back."""

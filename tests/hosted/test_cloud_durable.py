@@ -123,6 +123,17 @@ class TestCloudDurable(unittest.TestCase):
         t2.muse.command("status", [])   # a read: no write
         self.assertEqual(len(db.writes), writes + 3)
 
+    def test_a_crash_after_a_bot_changed_hands(self):
+        """Grok Build took over Grok Bot's bot, on the connector they share. The next server, with only the database, knows."""
+        tg, db, router = FakeTG(), FakeDB(), Routine(); self.servers += [tg, router]
+        app1 = self._boot("cloud_app_hands_1", tg, db, "http://127.0.0.1:9", []); signin.sign_in(self._serve(app1), tg, 52, "3001", "grokbot")
+        wait_for(lambda: "3001" in app1.BOTS and app1.BOTS["3001"].username and app1.BOTS["3001"].agent == "Grok Bot", "Grok Bot's bot"); t = app1.BOTS["3001"]
+        t.call_tool("webhook_key", {}, None, "grokbot"); t.call_tool("set_router_webhook", {"url": router.url}, None, "grokbot"); app1.persist.save_all(force=True)
+        for _ in range(2): out = t.call_tool("listen", {"chat_id": "bc-1", "take_over": True}, None, "grokbot")   # the first says what to tell the person
+        self.assertTrue(out.startswith("LISTENING"), out[:200]); self.assertEqual(signin.agent_of(app1, "3001"), "Grok Build")
+        app2 = self._boot("cloud_app_hands_2", tg, db, "http://127.0.0.1:9", [])   # nothing was handed over
+        self.assertEqual(signin.agent_of(app2, "3001"), "Grok Build"); self.assertEqual(app2.BOTS["3001"].agent, "Grok Build")
+
     def test_a_server_that_cant_open_its_sign_ins_doesnt_start(self):
         """Saved with another CLOUD_KEY_SECRET. Running without them, it would save an empty list over them."""
         tg, db = FakeTG(), FakeDB(); self.servers.append(tg)
