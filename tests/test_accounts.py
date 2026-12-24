@@ -78,7 +78,7 @@ class TestTheWebServer(setups.OneBot, unittest.TestCase):
         self.assertIs(self.app.start_telegram_bot(BOT, lambda: self.fail("it runs: nobody needs its token")), t)
         self.app.stop_bot(BOT); self.assertEqual((t.stopped, self.app.BOTS), (True, {}))
         self.app.start_telegram_bot(BOT, lambda: f"{BOT}:made-up"); self.assertEqual(self.app.BOTS[BOT].owner(), str(OWNER))   # its state is still there
-        self.app.boot(); self.assertEqual(self.accounts.starts, 1)   # which bots a server starts, it asks too
+        self.app.bring_back(); self.assertEqual(self.accounts.starts, 1)   # which bots a server starts, it asks too
 
     def test_a_bot_that_is_given_nothing(self):
         self.app.stop_bot(BOT)
@@ -93,7 +93,7 @@ class TestTheWebServer(setups.OneBot, unittest.TestCase):
         self.app.stop_bot(BOT); self.saving.usable = False   # what's saved can't be used: the bot stays off, and so does the server
         self.assertIsNone(self.app.start_telegram_bot(BOT, f"{BOT}:made-up")); self.assertEqual(self.app.BOTS, {})
         self.assertIsNone(self.app.start_whatsapp_bot("wa1", keys=["made-up"])); self.assertEqual(self.app.BOTS, {})
-        self.assertRaises(SystemExit, self.app.boot); self.assertEqual(self.accounts.starts, 0)
+        self.assertRaises(SystemExit, self.app.bring_back); self.assertEqual(self.accounts.starts, 0)
 
     def test_who_calls(self):
         for path in ("/mcp", "/muse/status"):

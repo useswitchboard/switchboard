@@ -769,6 +769,11 @@ def boot():
     plugins.load(os.environ.get("CLOUD_PLUGINS"), log, _plugin_bots, _plugin_fetch, _plugin_profile,
                  chat_info=_plugin_chat_info, bot_groups=_plugin_bot_groups)
     take_over()
+    bring_back()
+
+
+def bring_back():
+    """The saved state, then ChatGPT's subscriptions, the bots, and what goes on while they run."""
     if not saving.restore(CLOUD_DIR, "cloud"):   # sign-ins and the bot list: no use running without them
         sys.exit("the cloud snapshot is sealed with another CLOUD_KEY_SECRET: set the one it was saved with")
     EVENTS.load()   # ChatGPT's event subscriptions, from the snapshot just restored (a deploy's disk starts empty)
@@ -1448,14 +1453,21 @@ def server_info():
     return {"name": NAME, "version": VERSION, "icons": [{"src": f"{PUBLIC}/icon.png", "mimeType": "image/png", "sizes": ["256x256"]}]}
 
 
-def main():
-    if not PUBLIC: sys.exit("set CLOUD_PUBLIC_URL (and MANAGER_BOT_TOKEN, DATABASE_URL)")
+def run(handler=WebHandler, start=bring_back):
+    """Starts this server and answers requests, until it's stopped. The start has handed in what it knows (hand_in). handler: a
+    WebHandler, or the start's own kind of one. start: bring_back, or what the start does around it."""
     port = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get("PORT", "8765"))
     host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"   # a platform-assigned $PORT means a public host
     os.makedirs(CLOUD_DIR, exist_ok=True)
-    boot()
+    start()
     log(f"switchboard cloud {VERSION} on {host}:{port}: {len(BOTS)} bot(s)")
-    Server((host, port), H).serve_forever()
+    Server((host, port), handler).serve_forever()
+
+
+def main():
+    """The hosted server's start."""
+    if not PUBLIC: sys.exit("set CLOUD_PUBLIC_URL (and MANAGER_BOT_TOKEN, DATABASE_URL)")
+    run(H, boot)
 
 
 if __name__ == "__main__":
