@@ -14,6 +14,7 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser signe
 - What matters is where the chat runs. A cloud chat shows the same in the browser and in the desktop app, but each signs in its own way: the desktop app gets the sign-in back on the computer (`http://localhost:8787/callback`). A chat on the computer answers only while the computer is on and awake, with Grok Build open.
 - The MCP server's address is `<server>/grok-build`. GrokBot's connector (`/mcp`) works too. A cloud chat sees the MCP servers added on the website, and none that were added only on the computer.
 - Grok Build can remember a sign-in by address. If the Sign In card doesn't show, remove every MCP server with that address and start a new chat.
+- What each case should look like, step by step, with the exact words: [What the person sees](../../server/agents/grokbuild/ARCHITECTURE.md#what-the-person-sees). If a run shows something else, fix that section too.
 
 ## Clean state
 

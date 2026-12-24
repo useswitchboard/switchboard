@@ -46,6 +46,125 @@ sequenceDiagram
 
 **On GrokBot's connector.** A connector GrokBot added is in Grok Build's list too, already signed in, and calls from the two apps look the same (`User-Agent: Cursor/1.0.0`, seen 2026-12-23). So Grok Build says who it is: it passes `agent: "grok-build"` to `prompt` and `add_bot`, and gets a new bot next to GrokBot's. A bot becomes Grok Build's, name and picture included, when its chat calls `listen` (`Grok.answers_for`).
 
+## What the person sees
+
+The exact experience, for each place a Grok Build chat can run and be opened. **This section is the source of truth for anything we write about Grok Build** (website, listings, posts, support answers): change it together with the texts it quotes. Text in quotes is what the screen says. `@your_bot` stands for the bot. Grok Build's own screens are as seen on 2026-12-23 and 24, and [what was tested](#what-was-tested) says which parts nobody has tried yet.
+
+| Where the chat runs | Opened in | Adds the MCP server | When the bot answers |
+|---|---|---|---|
+| **Cloud** (Premium plan or above) | Browser (cursor.com/agents) or desktop app: the same chat | On Grok Build's page, by typing a name and an address | All the time, with the app and the browser closed |
+| **This Mac** (the person's computer) | Desktop app only | In a filled-in screen the chat opens: one click | While the computer is on and awake, with Grok Build open |
+
+The person picks where the chat runs above the message box of a new chat. In the desktop app that menu is titled "Run on": **Cloud**, **This Mac** or **Remote Machine**. It showed Cloud selected.
+
+Every setup starts the same way. In a new chat, the person sends:
+
+```
+Set up https://mcp.useswitchboard.chat/setup.md
+```
+
+All of it happens in that one chat, and nothing is copied from Grok Build into Switchboard. The chat writes in its own words between the steps. The lines quoted here are the ones Switchboard gives it, and it may add a short sentence of its own.
+
+### Cloud chat, in the browser
+
+**With no Switchboard MCP server in the account:**
+
+1. The chat writes: "Open https://grok.com/dashboard/plugins?mcp=add, enter the name `Switchboard` and the URL `https://mcp.useswitchboard.chat/grok-build`, and click Add server. Then say done here."
+2. The link opens the "Add MCP server" window on Grok Build's Plugins page. The person fills in two fields, **Name** and **URL**, leaves the rest as it is, and clicks **Add server**.
+3. Back in the chat, they send "done".
+4. A sign-in card shows in the chat, with **Skip** and **Sign In**. They click **Sign In**, and [connect their bot](#connecting-the-bot).
+5. The chat goes on by itself, and writes: "@your_bot is ready, and this chat answers it from now on. What you write here waits while it listens, so use a new chat for anything else."
+6. The bot says "🟢 I'm ready. Grok Build is listening: say hi!" ([more](#connecting-the-bot)).
+
+**With Switchboard already there** (Grok Build's own, or the one Grok Bot added), there's nothing to add and no sign-in:
+
+1. If one of the person's connected bots has no agent answering it, the chat uses that bot, and goes straight to step 5 above.
+2. Otherwise it writes "[Create your bot](#connecting-the-bot), then come back here.", with the link, and waits. Once the person created or picked a bot in Telegram, it goes on by itself: they don't have to say "done".
+
+If the MCP server is there but isn't signed in, the chat shows the sign-in card and says "Click Sign In."
+
+### Cloud chat, in the desktop app
+
+It's the same chat, with the same steps and the same texts. A chat started in one shows in the other. Two things differ:
+
+- **Sign In** opens the sign-in page in the person's browser, and then hands over to the app on their computer.
+- The manager bot therefore says that the sign-in is "for the app at localhost (your computer)". In the browser it says "for the app at www.cursor.com".
+
+### Chat on the person's computer (This Mac), in the desktop app
+
+An MCP server added to the account doesn't reach this chat. It needs one on this computer, called Switchboard Local, once per computer.
+
+1. The chat first asks: "This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Grok Build open. Should I set it up here anyway? To have it answer all the time, start a new chat with Cloud selected (Premium plan or above), and paste the setup link there."
+2. Any kind of yes ("yes", "go", "sure") goes on. On a no, it sets up nothing.
+3. The app may ask before the chat opens the install screen: **Run**.
+4. The "Install MCP server?" screen opens over the app, filled in: the name Switchboard Local, and Switchboard's address. The chat writes: "Click Install, then say done here." The person clicks **Install**, goes back to the chat, and sends "done".
+5. A card shows above the message box: "Connect with Switchboard Local", with **Skip** and **Sign In**. They click **Sign In**, and [connect their bot](#connecting-the-bot) in their browser. The chat goes on by itself.
+6. **The app asks before each Switchboard step**, in a card with **Skip**, **Always Run** and **Run**. The cards are named "Get the setup steps", "List your bots", "Listen for the bot's messages", "Get the bot's new messages" and "Send a Telegram message". **Always Run** stops the app from asking about that step again.
+7. The chat writes: "@your_bot is ready, and this chat answers it from now on, while your computer is on and awake, with Grok Build open. What you write here waits while it listens, so use a new chat for anything else. If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you."
+8. The app asks once more, before the command that waits for messages. This card shows the command, with **Skip** and **Run**, and no **Always Run**. One **Run** lasts for as long as the chat listens.
+9. The first message to the bot brings up the last two cards, "Get the bot's new messages" and "Send a Telegram message". After **Always Run** on both, the bot answers with nobody at the computer.
+
+### Connecting the bot
+
+**The sign-in page** asks "Where do you want to chat?", with two cards: **Telegram** and **WhatsApp**. (On a server without WhatsApp it says "Log in with Telegram" and "Plug the cord into Telegram to connect Grok Build.") Once the bot is connected, the page says "Connected. Taking you back to Grok Build…".
+
+**Telegram** opens Switchboard's manager bot. The person taps **Start**, and one of these comes:
+
+| The person | The manager bot says | Buttons |
+|---|---|---|
+| has no bot it can offer | "Let's create a new Telegram bot for Grok Build. Tap the button, then Create, and Grok Build is connected to it." | **🤖 Create a new bot**, then **Create** in Telegram's own window |
+| has a bot that's free, or already Grok Build's | "Connect Grok Build to your bot: tap it below. Or create a new bot for Grok Build." | **✅ Use @your_bot**, or **🤖 Create a new bot instead** |
+| came from the chat's "Create your bot" link | "Grok Build asked for a Telegram bot. Which one should it run?" | **✅ Use @your_bot**, or **🤖 Create a new bot** |
+
+- Each of them also names the app that asks, and says to go on only if the person started it.
+- Picking a bot they already have at sign-in is asked once more: "Connect @your_bot to the app at www.cursor.com? It gets full control of the bot.", with **✅ Connect @your_bot**.
+- Then: "✅ Grok Build is connected to @your_bot." For a bot they already had, it adds: "Go back to Grok Build to finish the setup. @your_bot will message you when it's ready."
+- When the chat starts listening, the bot itself says "🟢 I'm ready. Grok Build is listening: say hi!" If the person never opened the bot's chat, Telegram doesn't let it write first, so the manager bot says it: "🟢 @your_bot is ready. Grok Build is listening: say hi!", with **💬 Open @your_bot**.
+- A new bot is called Grok Build and has its picture. A name the person chose stays.
+
+**WhatsApp** opens a guide on the sign-in page: **Add an agent** (in WhatsApp: Settings → Agents → Add agent), **Copy its API key**, **Paste it here** (only on that page, never in a chat), **Say hi to it**. The rest is in [WhatsApp](../../../docs/messaging-apps/whatsapp.md).
+
+### While the bot runs
+
+| | Cloud chat | Chat on the computer |
+|---|---|---|
+| An answer takes | 4 to 8 seconds (11 after an hour of quiet) | 4 to 6 seconds, once **Always Run** is chosen |
+| In Grok Build | The chat shows as working all the time, with "Waiting up to … for shell" and "Triggers 1" (its restart timer) | The same, with "Terminal 1" |
+| Closing the window, or the browser | The bot keeps answering | On a Mac, the bot keeps answering |
+| Quitting the app | The bot keeps answering | The app warns "Background terminal is still running. Stopping now will kill the background terminal.", with **Cancel** and **Quit Anyway**. Quitting stops the bot, and opening the app again doesn't start it |
+| The computer sleeps or is off | The bot keeps answering | The bot stops answering |
+| If the chat stopped | It starts again by itself within about 10 minutes. To restart it at once, the person opens it and sends "continue" | The person opens the chat and sends "continue". They may have to click **Run** once more. It answers the messages that waited |
+
+What the person writes in the chat itself waits while it listens. For other work they use another chat.
+
+**What the owner is told when it stops**, in Telegram or WhatsApp:
+
+- **Cloud**, once: "⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now. To restart it, open (the chat's link) and send: continue". Then: "✅ Grok Build is back and listening again."
+- **On the computer**, only when messages wait, once until the chat reads them, and at most once in 6 hours: "⚠️ Messages to this bot are waiting, and Grok Build isn't answering. It runs on your computer, and answers while the computer is on and awake, with Grok Build open. If it still doesn't answer then, open its chat in Grok Build: choose Always Run if it asks to run a step, or send: continue". A computer that sleeps with no messages waiting sends nothing, and nothing says that it's back.
+
+**`/status`** answers:
+
+- **Cloud**: "One Grok Build chat answers every chat with this bot: open it" (a link), and "If it doesn't answer, open it and send: continue".
+- **On the computer**: "One Grok Build chat on your computer answers every chat with this bot, while the computer is on and awake, with Grok Build open.", and "If it doesn't answer, open that chat in Grok Build and send: continue".
+
+**One chat runs one bot.** Another chat with the setup link gets another bot. To move a bot, the person asks for it in the new chat. If the bot is running elsewhere, the new chat asks before it takes it over, and the old chat says that it no longer runs the bot and stops.
+
+**Disconnecting**: in the manager bot, `/mybots`, then the bot, then **🔌 Disconnect Grok Build**. On WhatsApp, the person deletes the agent in WhatsApp.
+
+**What it can't do**: send files, or set a group's photo. Everything else is as in [Telegram](../../../docs/messaging-apps/telegram.md) and [WhatsApp](../../../docs/messaging-apps/whatsapp.md).
+
+### What was tested
+
+Live, on a test server, on 2026-12-23 and 24, with Telegram:
+
+| Where | Tested | Not tested |
+|---|---|---|
+| Cloud, browser | With no MCP server, and with Grok Build's (new bots). With one at GrokBot's address (a bot the person already had) | An MCP server that the Grok Bot app added itself |
+| Cloud, desktop app | With no MCP server, and with Grok Build's (a bot the person already had) | Creating a new bot |
+| Computer, desktop app | On a Mac: the whole setup (a bot the person already had), window closed, app quit, and "continue". The words "with Grok Build open" were added after this run | Windows and Linux. Creating a new bot. The computer sleeping while the chat waits for messages |
+
+Not tested with Grok Build: WhatsApp (its texts here come from the code), and **Remote Machine**.
+
 ## Why a chat that listens
 
 What we tried on 2026-12-23, in Switchboard's order of preference:
