@@ -24,6 +24,8 @@ env -u TELEGRAM_BOT_TOKEN python tests/run.py
 
 `tests/run.py` runs the test files in parallel; pass file names to run only those. CI runs the same tests on Python 3.10 to 3.13.
 
+After a change to the sign-in page (`server/static/`, or its HTML in `server/account/oauth.py`), also run `python tests/browser.py`: each way to sign in, in a real browser, in about two minutes. It needs `tests/requirements-browser.txt` and `python -m playwright install --only-shell chromium`; CI runs it as a job of its own, and `tests/run.py` never does ([CONTRIBUTING.md](CONTRIBUTING.md#the-sign-in-page-in-a-browser)).
+
 A test signs people in with `tests/signin.py`, never with `app.AUTH` or `server.account`: `tests/test_sign_in_apart.py` fails otherwise, and lists the sign-in's own tests, which may.
 
 After moving code between files, also run `python3 tests/lost_code.py <the server files>`: it deletes one statement at a time in a temporary copy and lists those no test notices ([CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test)). It takes about 5 minutes for a small file, one to two hours for all of them.
