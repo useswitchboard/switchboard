@@ -1,7 +1,7 @@
 """An agent listening for its bot's messages. A call that waits stays open, costs nothing and
 ends when a newer one opens; Claude Duet is woken once per batch; what came with a message holds back the answer to it; and
 when nobody listens, the bot's owner hears so. The server's clock is the test's, so nobody waits for real."""
-import os, shutil, sys, unittest
+import os, sys, unittest
 
 import inside as T
 import setups
@@ -110,8 +110,7 @@ class TestListening(setups.OwnBot, unittest.TestCase):
 
     def test_what_telegram_put_off_is_done_later(self):
         """Telegram allows a bot only so many renames and command menus: what it turned down for now is sent again."""
-        d = self.app.BOTS[BOT].dir; self.app.stop_bot(BOT); shutil.rmtree(d); self.tg.calls.clear()   # a new bot
-        self.tg.refuse, self.tg.retry_after = {"setMyName", "setMyCommands"}, 1; self.app.accounts.start_bots()
+        self.tg.refuse, self.tg.retry_after = {"setMyName", "setMyCommands"}, 1; self.anew()
         self.set_up(); T._until(lambda: any("commands not set" in l for l in self.logs), "the refused menu"); T._until(lambda: self.tg.by(BOT, "setMyName"))
         self.tg.refuse = (); names, menus = len(self.tg.by(BOT, "setMyName")), len(self.tg.by(BOT, "setMyCommands"))
         T._until(lambda: (self.clock.turn(), len(self.tg.by(BOT, "setMyName")) > names and len(self.tg.by(BOT, "setMyCommands")) > menus)[1])

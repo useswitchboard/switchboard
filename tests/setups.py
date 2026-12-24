@@ -158,6 +158,11 @@ class OwnBot:
         """A tool call that waits (inside.OpenCall)."""
         return OpenCall(self.base, KEY, tool, "/mcp/" + KEY, **a)
 
+    def anew(self):
+        """The bot's first start, now that the test changed what it meets. Returns the bot."""
+        d = self.app.BOTS[BOT].dir; self.app.stop_bot(BOT); shutil.rmtree(d); self.tg.calls.clear()
+        self.app.accounts.start_bots(); return self.app.BOTS[BOT]
+
     def restart(self):
         """The server's next start, for the bot: a new one, on what the last one kept. Returns it."""
         self.app.stop_bot(BOT); self.app.accounts.start_bots(); return self.app.BOTS[BOT]

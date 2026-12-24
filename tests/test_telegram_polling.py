@@ -1,7 +1,7 @@
 """Telegram messages by polling (server/apps/telegram/poll.py), for a server with no public address, against the fake
 Telegram: one person's bot, set up as with the webhook, whose messages the server asks for. The fake keeps an update until
 the bot asks for a later one, and answers 409 to a call that another one ends, as Telegram does."""
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, traceback, types, unittest
+import contextlib, io, json, os, subprocess, sys, tempfile, threading, time, traceback, types, unittest
 
 import inside
 import setups
@@ -80,10 +80,9 @@ class TestTelegramPolling(setups.OwnBot, unittest.TestCase):
 
     def by_webhook(self):
         """The bot again, new, on a server that Telegram can reach."""
-        d, fit_out = self.app.BOTS[BOT].dir, self.app.accounts.fit_out
+        fit_out = self.app.accounts.fit_out
         def and_no_poller(t): t.poller = types.SimpleNamespace(claim=lambda: None); fit_out(t); t.poller = None
-        self.app.stop_bot(BOT); shutil.rmtree(d); self.tg.calls.clear(); self.app.TELEGRAM, self.app.accounts.fit_out = "webhook", and_no_poller
-        self.app.accounts.start_bots(); t = self.app.BOTS[BOT]
+        self.app.TELEGRAM, self.app.accounts.fit_out = "webhook", and_no_poller; t = self.anew()
         def dm(uid, text):
             code = _post(f"{self.base}/tg/{BOT}/{t.webhook_path}", json.dumps(self.update(text, uid)).encode(), {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})[0]
             self.assertEqual(code, 200)
