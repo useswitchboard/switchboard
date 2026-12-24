@@ -79,7 +79,7 @@ It's the same chat, with the same steps and the same texts, once the person chos
    - "Yes, and always allow '…/sb'"
    - "No (tell the agent what to do instead)"
 
-   The sidebar moves the chat to "Needs Input" meanwhile. With "Yes, allow this time", the card came back before every answer. In the setup it came at some steps, and at more of them in a second chat on the same computer.
+   The sidebar moves the chat to "Needs Input" meanwhile. With "Yes, allow this time", the card came back before every answer. After "Yes, and always allow" for this conversation, the next message was answered with no card and nobody at the computer. In the setup it came at some steps, and at more of them in a second chat on the same computer.
 5. The chat writes: "@your_bot is ready, and this chat answers it from now on, while your computer is on and awake, with Antigravity open. Use a new chat for anything else." The bot says that it's ready, as above.
 
 A setup here takes a few minutes. Antigravity checks each step before it runs it (its Auto mode), 10 to 20 seconds each time.
@@ -109,7 +109,7 @@ A setup here takes a few minutes. Antigravity checks each step before it runs it
 
 | | Remote chat | Chat on the computer |
 |---|---|---|
-| An answer takes | 22 to 32 seconds, also after an hour of quiet | The chat reads the message 18 to 29 seconds after it was sent. Then it waits for **Submit**, unless the person chose "always allow" |
+| An answer takes | 22 to 32 seconds, also after an hour of quiet | The chat reads the message 18 to 29 seconds after it was sent. Then it waits for **Submit**, unless the person chose "always allow": then the answer took 15 seconds |
 | In Antigravity | "Started Switchboard Message Waiter", a helper under Subagents | "1 task running" |
 | Closing the window, or the browser | The bot keeps answering | The chat keeps reading messages. A permission card waits for the window to be opened |
 | Quitting the app | The bot keeps answering | The app quits without a warning, and the bot stops. **Opening the app again starts it by itself**: it read a message that waited about 45 seconds later |
@@ -140,9 +140,9 @@ Live, on a test server, on 2026-12-24, with Telegram, on a Google AI Pro account
 
 | Where | Tested | Not tested |
 |---|---|---|
-| Remote, browser | A new bot, from the link to the second message. An hour of quiet with everything closed. A server restart. Stop, the alert, and "continue". A group, and its privacy | |
+| Remote, browser | A new bot, from the link to the second message. An hour of quiet with everything closed. A server restart. Stop, the alert, and "continue". A group, and its privacy. `/stop` during a long answer, `/status`, and `/new` | |
 | Remote, desktop app | Started in the app, inside a project, with a bot the person already had. Its first message | Creating a new bot |
-| Computer, desktop app | On a Mac: yes and no to the question, a bot they already had, and a new one with the computer signed in already. A server restart, the window closed, the app quit and opened again, a card left open, and the alert. Two chats with a bot each | "Yes, and always allow". Windows and Linux. The computer really sleeping. A message sent during a move (a test covers it) |
+| Computer, desktop app | On a Mac: yes and no to the question, a bot they already had, and a new one with the computer signed in already. A server restart, the window closed, the app quit and opened again, a card left open, and the alert. "Yes, and always allow" in this conversation: the next message was answered in 15 seconds, untouched. Two chats with a bot each | Windows and Linux. The computer really sleeping. A message sent during a move (a test covers it) |
 
 Not tested with Antigravity: WhatsApp (its texts here come from the code), the free plan, and **SSH Host**.
 
