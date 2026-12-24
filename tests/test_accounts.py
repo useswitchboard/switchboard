@@ -1,6 +1,6 @@
 """What the web server (server/app.py) asks `accounts` and `saving`, with answers of this file's own instead of the hosted ones:
 the web server needs nothing else to know who calls, which bot a call is for, and what to keep."""
-import json, unittest
+import json, os, subprocess, sys, tempfile, unittest
 from http.client import HTTPConnection
 from unittest import mock
 
@@ -82,6 +82,21 @@ class TestTheWebServer(setups.WebServer, unittest.TestCase):
         self.assertIsNone(self.app.start_telegram_bot(BOT, f"{BOT}:made-up")); self.assertEqual(self.app.BOTS, {})
         self.assertIsNone(self.app.start_whatsapp_bot("wa1", keys=["made-up"])); self.assertEqual(self.app.BOTS, {})
         self.assertRaises(SystemExit, self.app.bring_back); self.assertEqual(self.accounts.starts, 0)
+
+    def test_what_is_brought_back_is_used(self):
+        """ChatGPT's subscriptions are read once the saved state is back, not only when the server's code is loaded."""
+        sub = {"grant": "one", "bot": BOT, "url": "https://8.8.8.8/hook", "exp": None}
+        def restore(folder, name):
+            if name == "cloud":
+                with open(self.app.EVENTS.path, "w") as f: json.dump({"sub_kept": sub}, f)
+            return True
+        self.saving.restore = restore; self.app.bring_back(); self.assertEqual(self.app.EVENTS.subs, {"sub_kept": sub})
+
+    def test_it_loads_from_any_folder(self):
+        """As a program (python3 server/app.py) only the file's own folder is on Python's path: it adds the one above."""
+        code = f"import runpy, sys; sys.path[:] = [p for p in sys.path if p not in ('', {inside.ROOT!r})]; runpy.run_path({os.path.join(inside.ROOT, 'server', 'app.py')!r})"
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        p = subprocess.run([sys.executable, "-c", code], cwd=tempfile.gettempdir(), env=env, capture_output=True, text=True, timeout=60); self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_who_calls(self):
         for path in ("/mcp", "/muse/status"):

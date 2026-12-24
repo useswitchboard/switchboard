@@ -29,6 +29,10 @@ class TestWhatsAppBot(setups.WebServer, unittest.TestCase):
         self.app.stop_bot("wa777"); self.assertEqual(self.app.BOTS, {})
         self.answers(self.app.start_whatsapp_bot("wa777"), "hello again")   # the key it kept, sealed
 
+    def test_a_muse_is_only_for_telegram(self):
+        """WhatsApp has a Muse of its own built in, so its messages don't offer one."""
+        for app, offered in (("telegram", True), ("whatsapp", False)): self.assertEqual("a new Muse chat" in self.app.bot_mod.connect_steps("https://cloud.test", app), offered, app)
+
     def test_the_agent_that_asked_for_it_names_it_until_the_start_knows(self):
         def fit_out(t): t.agent_fn = lambda: None
         self.accounts.fit_out = fit_out

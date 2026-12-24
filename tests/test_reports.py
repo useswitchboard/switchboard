@@ -3,7 +3,7 @@ that fails is logged and skipped: the message still reaches the agent, and the n
 import ast, contextlib, glob, io, os, sys, types, unittest
 
 import setups
-from inside import ROOT, http, wait_for
+from inside import ROOT, Clock, http, wait_for
 from setups import BOT, KEY, OWNER
 
 sys.path.insert(0, ROOT)
@@ -73,6 +73,23 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
         said = [ln for ln in err.getvalue().splitlines() if ln.startswith("[reports] ")]
         self.assertTrue(any(ln.startswith("[reports] Fails.message failed: RuntimeError (test_reports.py:") for ln in said), said[:5])
         self.assertNotIn(SAID, "".join(said)); self.assertNotIn("a made-up answer", "".join(said))
+
+    def test_whose_and_which_they_are(self):
+        """Each names its bot, a tool's run says how it went, and a group message that the agent may leave is marked."""
+        t = self.set_up(); hears = Hears(); self.app.reports.listen(hears); heard = lambda name: [(a, kw) for what, a, kw in hears.got if what == name]
+        self.assertTrue(self.call("send", chat=str(OWNER), text="hi").startswith("sent")); self.assertEqual({a[0].bot_id for a, _ in heard("outbound")}, {BOT})
+        (bot, kind, run), = [a for a, _ in heard("event") if a[1] == "tool"]
+        self.assertEqual((bot, kind, {k: v for k, v in run.items() if k != "seconds"}), (BOT, "tool", {"name": "send", "platform": "claude", "chat": str(OWNER), "ok": True}))
+        t.R.events.OBSERVER("emitted", {"chat_id": -5, "user_id": OWNER, "maybe_for_you": True}); self.assertIs(heard("message")[-1][1].get("smart_mode"), True)
+        t.R.events.OBSERVER("emitted", {"chat_id": -5, "user_id": OWNER}); self.assertNotIn("smart_mode", heard("message")[-1][1])
+        t.log("a made-up line"); self.assertIn((BOT, "log", {"line": "a made-up line"}), [a for a, _ in heard("event")])
+
+    def test_a_call_that_its_app_gave_up_on(self):
+        self.set_up(); hears = Hears(); self.app.reports.listen(hears); clock = Clock(sys.modules[self.app.Bot.__module__])
+        self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"); hears.got.clear()
+        call = self.open("next_events", wait_s=2000); wait_for(lambda: call.pings, "the call to wait"); call.cut()
+        def told(): clock.ahead += 16; return [(a[2], a[5]) for what, a, _ in hears.got if what == "tool_called"]   # it says that it's still there every 15 s
+        self.assertEqual(wait_for(told, "its report"), [("next_events", "cancelled")])
 
     def test_nor_a_setup_page_an_app_that_connects_or_a_tool_call(self):
         """And these reports hold fields of their own: nothing else of the request, which can hold a key or what someone wrote."""

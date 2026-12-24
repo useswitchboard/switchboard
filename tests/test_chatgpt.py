@@ -21,6 +21,8 @@ class TestChatGPTPieces(unittest.TestCase):
 class TestChatGPT(setups.OwnBot, unittest.TestCase):
     AGENT = "chatgpt"
 
+    def test_a_picture_nobody_asked_for(self): self.assertEqual(_post(self.base + f"/dot-avatar/{BOT}/made-up", b"x", {})[0], 404)
+
     def test_chatgpt_end_to_end(self):
         self.dm(OWNER, "/start claim_" + CLAIM)
 

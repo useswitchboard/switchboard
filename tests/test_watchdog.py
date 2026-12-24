@@ -1,6 +1,6 @@
 """The bot's owner hears when nobody listens, and when somebody does again: once per outage, not after a restart, and never of
 a session that was replaced."""
-import time, unittest
+import os, time, unittest
 
 import setups
 from setups import BOT, OWNER
@@ -47,6 +47,12 @@ class TestWatchdog(setups.OwnBot, unittest.TestCase):
         self.call("router_setup", session_id="session_B"); t._watchdog_tick()
         self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"); t._watchdog_tick()
         self.assertFalse([m for m in self.bot_says()[len(before):] if m.startswith(("⚠️", "✅"))])
+
+    def test_the_bot_stops_typing_once_nobody_listens(self):
+        """Nothing works on the message any more, so the chat doesn't go on showing that something does."""
+        t = self.set_up_day_one(); typing = lambda: os.listdir(t.R.config.TYP)
+        self.dm(OWNER, "one more"); self.assertEqual(typing(), [str(OWNER)])
+        t.last_poll = time.time() - 3600; t._watchdog_tick(); self.assertEqual(typing(), [])
 
     def test_failed_alert_is_not_retried(self):
         t = self.set_up_day_one()
