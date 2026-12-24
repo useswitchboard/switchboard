@@ -1475,7 +1475,7 @@ class OAuth:
         g = d.get("grants", {}).get(t.get("grant"))
         if not g: return None
         uris = (d["clients"].get(t.get("client_id")) or {}).get("redirect_uris") or []
-        host = (urllib.parse.urlsplit(uris[0]).hostname or "").lower() if uris else ""
+        host = self.app_host({"redirect_uri": uris[0]}) if uris else ""
         return {"id": t["grant"], "user": t["user"], "bots": list(g.get("bots") or []),
                 "platform": t.get("platform"), "host": host or "an unknown address", "app": g.get("app")}
 

@@ -71,7 +71,7 @@ class TestCloudAntigravity(ListeningChat, unittest.TestCase):
         told = lambda: [m["text"] for m in self.tg.by("3001", "sendMessage") if "Antigravity isn't answering" in m["text"]]
         away(); self.assertEqual(told(), [])   # a computer sleeps every night: nothing waits, so nothing is said
         self.message("hello"); wait_for(self.t.batch_waits, "the message"); away()
-        self.assertEqual(len(told()), 1); self.assertIn("with Antigravity open", told()[0]); self.assertIn('choose "Yes, and always allow"', told()[0]); self.assertNotIn("Grok", told()[0])
+        self.assertEqual(len(told()), 1); self.assertIn("with Antigravity open", told()[0]); self.assertIn('choose the "Yes, and always allow" that ends with "in this conversation"', told()[0]); self.assertNotIn("Grok", told()[0])
         got = self.call("messages")[0]; self.assertIn("hello", got); self.assertNotIn("NEXT WAKE", got)
         # it took the message, and stopped on a permission card: nobody is at the computer to see it
         with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r["computer_alerted"] = 0

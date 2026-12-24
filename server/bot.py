@@ -1056,7 +1056,7 @@ class Bot:
         build = str(sid).startswith(grokbuild.SESSION); who = "Grok Build" if build else "Antigravity"
         try: self._owner_alert(f"⚠️ Messages to this bot are waiting, and {who} isn't answering.\n\n"
                                f"It runs on your computer, and answers while the computer is on and awake, with {who} open. If "
-                               f"it still doesn't answer then, open its chat in {who}" + (": choose Always Run if it asks to run a step, or send: continue" if build else ": choose \"Yes, and always allow\" if it asks to allow a step, or send: continue"))
+                               f"it still doesn't answer then, open its chat in {who}" + (": choose Always Run if it asks to run a step, or send: continue" if build else ": if it asks to allow a Switchboard command, choose the \"Yes, and always allow\" that ends with \"in this conversation\", or send: continue"))
         except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
         self.save(); self.log("watchdog: the chat on the owner's computer is away, owner alerted")
 
