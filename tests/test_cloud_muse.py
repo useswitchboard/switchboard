@@ -1,25 +1,17 @@
 """Switchboard Cloud with Muse, offline: a Muse connection signing in with OAuth (dynamic registration, resource
 <cloud>/muse) and creating its bot through the manager bot, then the real `SB` (server/agents/muse/cli.py) in cloud
 mode: hooks that ask the bell, take, send, files, status.
-Uses the fake Telegram API from test_cloud.py; never a real token."""
-import base64, hashlib, json, os, secrets, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+Uses the fake Telegram API from inside.py; never a real token."""
+import http.client, json, os, socket, struct, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 import unittest.mock
 from http.server import ThreadingHTTPServer
-from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_cloud import MGR, FakeTG, _post, load_app  # noqa: E402
+import signin  # noqa: E402
+from inside import MGR, FakeTG, _post, load_app, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLI = os.path.join(ROOT, "server", "agents", "muse", "sb.py")   # the Muse-side SB the cloud serves at /muse/sb
-MUSE_CB = "https://muse.example/oauth/callback"   # whatever Muse registers: the resource, not the host, marks it
-
-
-def wait_for(pred, what):
-    for _ in range(100):
-        if pred(): return
-        time.sleep(0.1)
-    raise AssertionError(f"timed out waiting for {what}")
 
 
 class TestCloudMuse(unittest.TestCase):
@@ -40,39 +32,28 @@ class TestCloudMuse(unittest.TestCase):
         app.boot()
         muse_mod = sys.modules["server.agents.muse"]
         self.addCleanup(setattr, muse_mod, "HOLD", muse_mod.HOLD); muse_mod.HOLD = 0.2   # a bell with nothing new waits 15 s
-        logs = []; cap = lambda *a: logs.append(" ".join(str(x) for x in a))
-        app.log = cap; app.AUTH.log = cap   # bots get app.log when they start
+        logs = []; signin.log_to(app, lambda *a: logs.append(" ".join(str(x) for x in a)))
         slow = app.TelegramBot._privacy_off   # the setup after the webhook takes seconds in Telegram: as long here
         app.TelegramBot._privacy_off = lambda t: (time.sleep(1.5), slow(t))[1]
         self.addCleanup(setattr, app.TelegramBot, "_privacy_off", slow)
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_address[1]}"
-        mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
         self.assertNotIn("PLATFORM", "".join(k for k in os.environ if k == "RELAY_PLATFORM"))   # loading Muse's modules leaks no env
-
-        def mgr(n, **u): _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(dict(u, update_id=n)).encode(), mh)
 
         # Muse's connection registers itself and opens /authorize for the resource <cloud>/muse
         meta = json.loads(urllib.request.urlopen(f"{base}/.well-known/oauth-protected-resource/muse").read())
         self.assertEqual(meta["resource"], "https://cloud.test/muse")
-        _, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [MUSE_CB]}).encode(), {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]
-        v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": MUSE_CB, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s", "resource": "https://cloud.test/muse",
-                                    "scope": "switchboard"})
-        page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
+        lg = signin.open_page(base, "muse", scope="switchboard"); page = lg["html"]
         self.assertIn("Plug the cord into <b>Telegram</b> to connect Muse.", page)
         self.assertIn('href="/assets/muse-mark.svg"', page)
         self.assertIn(b"<title>Muse</title>", urllib.request.urlopen(f"{base}/assets/muse-mark.svg").read())
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
 
         # Ann (52) opens the manager bot from it and creates a bot: creating it is the approval
-        mgr(2, message={"chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": f"/start login_{nonce}"})
+        signin.say(base, tg, 52, f"/start login_{lg['nonce']}")
         ask = tg.by("1000", "sendMessage")[-1]
         self.assertTrue(ask["text"].startswith("Let's create a new Telegram bot for Muse"))
         self.assertIn("/muse_", json.loads(ask["reply_markup"])["inline_keyboard"][0][0]["url"])
-        mgr(3, managed_bot={"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}})
+        signin.create_bot(base, tg, 52, "3001")
         wait_for(lambda: "3001" in app.BOTS, "the new bot")
         t = app.BOTS["3001"]
         wait_for(lambda: tg.by("3001", "setWebhook"), "the webhook")
@@ -84,23 +65,15 @@ class TestCloudMuse(unittest.TestCase):
               "chat": {"id": 52, "type": "private"}, "from": {"id": 52}, "text": "/start"}}).encode(),
               {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})
         self.assertTrue(tg.by("3001", "sendMessage")[-1]["text"].startswith("⏳ Connecting Muse to me. Go back to Muse"))
-        go = json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
-        code = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
-        st, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,
-                                                                   "redirect_uri": MUSE_CB, "code_verifier": v}).encode(),
-                           {"Content-Type": "application/x-www-form-urlencoded"})
-        self.assertEqual(st, 200, tok)
-        toks = json.loads(tok); key = toks["access_token"]
-        self.assertEqual(app.AUTH.platform(f"Bearer {key}"), "muse")
-        wait_for(t.muse.active, "the Muse on"); self.assertEqual(app.AUTH.agent_of("3001"), "Muse")
+        me = signin.finish(base, lg); first_tokens = me["access"], me["refresh"]
+        self.assertEqual(signin.platform_of(app, me["access"]), "muse")
+        wait_for(t.muse.active, "the Muse on"); self.assertEqual(signin.agent_of(app, "3001"), "Muse")
         wait_for(lambda: tg.by("3001", "setMyName"), "the bot's name")
         self.assertEqual(tg.by("3001", "setMyName")[-1]["name"], "Muse"); self.assertEqual(t.agent, "Muse")
         wait_for(lambda: any(p.get("can_communicate_with_bots") == "true" for p in tg.by("3001", "setMySettings")), "bot-to-bot on")
         self.assertFalse(t.ready())   # until the Muse's hooks are set up
-        st, _, ref = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": toks["refresh_token"],
-                                                                   "client_id": cid}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        key = json.loads(ref)["access_token"]
-        self.assertEqual(app.AUTH.platform(f"Bearer {key}"), "muse")   # a refreshed token is still Muse's
+        self.assertEqual(signin.refresh(base, me)[0], 200); key = me["access"]
+        self.assertEqual(signin.platform_of(app, key), "muse")   # a refreshed token is still Muse's
         self.assertEqual(_post(f"{base}/mcp", b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
                                {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})[0], 403)
 
@@ -294,13 +267,19 @@ class TestCloudMuse(unittest.TestCase):
         # a hook that hangs up while it waits spends no wake: the next one hears of the message at once
         muse_mod.HOLD = 10; errors = []; srv.handle_error = lambda *a: errors.append(sys.exc_info()[1])
         gone = socket.create_connection(srv.server_address)
-        gone.sendall(f"GET /muse-bell/{t.muse.bell}/{t.muse.S.LANE}?dry=0 HTTP/1.1\r\nHost: x\r\n\r\n".encode()); time.sleep(0.3); gone.close()
+        gone.sendall(f"GET /muse-bell/{t.muse.bell}/{t.muse.S.LANE}?dry=0 HTTP/1.1\r\nHost: x\r\n\r\n".encode()); time.sleep(0.3)
+        gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); gone.close()   # cut off: reading it again would be an error in the logs
         dm["update_id"], dm["message"]["message_id"] = 23, 23
         _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(dm).encode(), hh)
         wait_for(lambda: any("muse: a hook hung up after 0s" in l for l in logs) or errors, "the hang-up to be noticed")
         muse_mod.HOLD = 0.2; self.assertTrue(hook().startswith('WAKE telegram {'))
         self.assertEqual(errors, []); self.assertNotIn(t.muse.bell, "\n".join(logs))
         sb("@bot3001", "queue"); sb("@bot3001", "send", "52", stdin="ok")
+        # looking whether a hook hung up leaves its connection as it was: the next request on it is answered too
+        c = http.client.HTTPConnection(*srv.server_address, timeout=10); c.connect(); used = c.sock
+        for _ in range(2):
+            c.request("GET", f"/muse-bell/{t.muse.bell}/{t.muse.S.LANE}?dry=0"); self.assertTrue(c.getresponse().read().startswith(b"silent\tnothing new")); time.sleep(0.2)
+        self.assertIs(c.sock, used); c.close()
         for f in os.listdir(os.path.join(req, "pending")):
             if f != files[0]: os.remove(os.path.join(req, "pending", f))
         # no /new in any menu (the owner's in each group too) or in /help
@@ -356,22 +335,7 @@ class TestCloudMuse(unittest.TestCase):
         st = _post(f"{base}/muse/status", b"{}", {"Authorization": "Bearer nope"})[0]
         self.assertEqual(st, 401)
         self.assertEqual(logs.count(no_such), 1)   # the same reason again within a minute: no second line
-        # a refused command says why, and whose it was when the token still says
-        def refused(headers, path="bots"):
-            n = len(logs); self.assertEqual(_post(f"{base}/muse/{path}", b"{}", headers)[0], 401)
-            return [ln for ln in logs[n:] if "NEEDS_LOGIN" in ln]
-        self.assertEqual(refused({}), ["oauth: muse bots refused, NEEDS_LOGIN: no token sent"])
-        self.assertEqual(refused({}), [])
-        h = app.AUTH._h(key); real = app.AUTH._load
-        def changed(**kw):   # the stored token as it would be then
-            d = json.loads(json.dumps(real())); d["tokens"][h].update(kw); return d
-        whose = f"(?, app '?', client {cid[:8]}; bots 3001)"
-        for kw, why in (({"exp": 1}, "expired"), ({"platform": "claude"}, "a claude token, not Muse's")):
-            with unittest.mock.patch.object(app.AUTH, "_load", lambda kw=kw: changed(**kw)):
-                self.assertEqual(refused({"Authorization": f"Bearer {key}"}), [f"oauth: muse bots refused, NEEDS_LOGIN {whose}: {why}"])
-        app.AUTH.refused.clear()
-        self.assertEqual(refused({}, "x%0Aforged"), ["oauth: muse ? refused, NEEDS_LOGIN: no token sent"])   # never a caller's text
-        for secret in (key, toks["access_token"], toks["refresh_token"], "/add?r="):
+        for secret in (key, *first_tokens, "/add?r="):
             self.assertFalse([ln for ln in logs if secret in ln])
 
         # after a restart the bot still spools for Muse; events left in an old lane move to the bot's one lane

@@ -2,8 +2,9 @@
 another as if nothing happened. Their sign-ins work, each bot has its owner, group, session and what was said, a message
 that came before is answered after, and nobody is told or asked anything.
 
-The people and bots are made up (make_people): Claude, Claude Duet, ChatGPT, Grok Bot and Muse on Telegram, and Claude
-and ChatGPT on WhatsApp. tests/data/made-up-saved-state.json is what the server of the commit it names saved for them.
+The people and bots are made up: Claude, Claude Duet, ChatGPT, Grok Bot and Muse on Telegram, and Claude and ChatGPT on
+WhatsApp (make_people); Dots, someone with two linked accounts, and one sign-in with bots on both apps (make_more_people).
+tests/data/made-up-saved-state.json is what the server of the commit it names saved for them.
 Every run starts this checkout's server on it (the update). For a rollback, CI doesn't have the old server's code, so
 the test reads what this server saved as the old one would: opens it the same way, and wants everything it had written.
 
@@ -13,22 +14,27 @@ Before a deploy, the real thing with the live server's code from git, old -> new
 
 After one, the file can be made again, so the next update is tested from there:
 
-    python3 tests/test_saved_state.py --make <the live commit>"""
-import base64, hashlib, hmac, json, os, re, subprocess, sys, tempfile, time, unittest, zlib
+    python3 tests/test_saved_state.py --make <the live commit>
 
-from outside import ROOT, SECRET, World, as_json, http, lines, until
+--add puts someone new in the file, saved by the commit it names, and leaves everyone who's there as they are."""
+import base64, collections, hashlib, hmac, json, os, re, subprocess, sys, tempfile, time, unittest, zlib
+
+import signin
+from outside import DOTS, ROOT, SECRET, World, as_json, http, lines, until
 
 FILE = os.path.join(ROOT, "tests", "data", "made-up-saved-state.json")
 GROUP, TEAM = -1001, "Made-up team"
 EVENT = {"name": "bot.inbox", "arguments": {"bot": "@bot4003"}, "delivery": {"mode": "webhook", "url": "https://chatgpt.test/callback",
          "secret": "whsec_" + "made/up/" * 4}}
+SENT = {"chatgpt": "chatgpt.test", "grokbot": "grok.test", "dots": "dots.test"}   # who is sent each message at once, and where; the others ask
 WAITING = "are you there?"   # written before a server is replaced, answered after
 
 
 # ---------------------------------------------------------------- the people
-def make_people(w, root, made_up=False):
-    """On the server in root, everyone signs in, sets their bot up and talks to it. Returns {who: what their app keeps}."""
-    w.start(root, **({"MADE_UP": "1"} if made_up else {}))
+def make_people(w, root, made_up=0):
+    """On the server in root, everyone signs in, sets their bot up and talks to it. Returns {who: what their app keeps}.
+    made_up: the number their tokens and ids start from, for state to commit."""
+    w.start(root, **({"MADE_UP": str(made_up)} if made_up else {}))
     keys = [w.wa.agent(777 + i, user=f"user:{65 + i}", name="Ann", key=f"made-up-whatsapp-key-{i}") for i in (0, 1)]
     w.wa.keys[keys[1]].seq = 5000   # its messages' numbers aren't the other's
     who = {"claude": w.sign_in("claude", 60, 4001), "duet": w.sign_in("claude", 61, 4002), "chatgpt": w.sign_in("chatgpt", 62, 4003),
@@ -36,7 +42,7 @@ def make_people(w, root, made_up=False):
            "claude on WhatsApp": w.sign_in_whatsapp("claude", keys[0]),
            "chatgpt on WhatsApp": w.sign_in_whatsapp("chatgpt", keys[1])}
     # like every real bot, they have been through a restart (a WhatsApp bot goes by its agent's name only after one)
-    w.start(root, **({"MADE_UP": "101"} if made_up else {}))
+    w.start(root, **({"MADE_UP": str(made_up + 100)} if made_up else {}))
     setup = {"claude": dict(session_id="cse_made_up_1"), "duet": dict(session_id="duet", agent="duet"), "chatgpt": dict(session_id="madeup"),
              "claude on WhatsApp": dict(session_id="cse_made_up_2"), "chatgpt on WhatsApp": dict(session_id="madeup2")}
     for name, args in setup.items(): said(w.call(who[name], "router_setup", **args), "RUNNING ")
@@ -58,10 +64,68 @@ def make_people(w, root, made_up=False):
     return who
 
 
-def leave_waiting(w, who):
-    """A message each agent hasn't taken yet. ChatGPT and Grok Bot have none: they're sent theirs at once."""
+def make_more_people(w, root, made_up=0, at=None):
+    """More people, on the server in root: Dots; "linked", who added a bot from a second Telegram account; and "both apps", with
+    two Telegram bots and two WhatsApp agents on one sign-in. Each more bot of a sign-in is an entry of its own ("on")."""
+    w.start(root, at, **({"MADE_UP": str(made_up)} if made_up else {}))
+    keys = [w.wa.agent(779 + i, user="user:71", name="Ann", key=f"made-up-whatsapp-key-{2 + i}") for i in (0, 1)]   # one number's
+    for i, key in enumerate(keys): w.wa.keys[key].seq = 7000 + 2000 * i
+    who = {"dots": dict(w.sign_in("chatgpt", 68, 4006), agent=DOTS),
+           "linked": dict(w.sign_in("claude", 69, 4007), several=True), "linked, from the second account": {"on": "linked", "user": 70, "bot": "4008"},
+           "both apps": dict(w.sign_in("claude", 72, 4009), several=True), "both apps, another bot": {"on": "both apps", "user": 72, "bot": "4010"},
+           "both apps, on WhatsApp": {"on": "both apps", "key": keys[0], "bot": "wa779"},
+           "both apps, another on WhatsApp": {"on": "both apps", "key": keys[1], "bot": "wa780"}}
+    who = with_sign_ins(who)
+    for me in who.values():
+        if "on" in me: add_bot(w, me)
+    w.start(root, w.up.now() if at else None, **({"MADE_UP": str(made_up + 100)} if made_up else {}))
+    for i, (name, me) in enumerate(who.items()):
+        if name == "dots":
+            said(w.call(me, "router_setup", session_id="madeup3", name="Pip"), "RUNNING ")
+            w.mcp(me["access"], "events/subscribe", DOTS, **dict(EVENT, arguments={"bot": "@bot4006"}, delivery=dict(EVENT["delivery"], url="https://dots.test/callback")))
+        else:
+            said(w.call(me, "router_setup", session_id=f"cse_made_up_{2 + i}"), "RUNNING ")
+            w.call(me, "next_events", mcp_tool_timeout="2400000", wait_s=1)
+    for name, me in who.items(): talk(w, name, me, "remember the number 7", "7, noted")
     for name, me in who.items():
-        if name not in ("chatgpt", "grokbot"): write(w, me, WAITING)
+        if "on" not in me: me["bots"] = w.bots(me)
+    return who
+
+
+def with_sign_ins(who):
+    """An entry that's "on" another one has that one's sign-in, as it is by then."""
+    return {name: collections.ChainMap(me, who[me["on"]]) if "on" in me else me for name, me in who.items()}
+
+
+def plain(who): return {name: me.maps[0] if "on" in me else me for name, me in who.items()}
+
+
+def add_bot(w, me):
+    """The agent asks for another bot, and the person adds it from the account that me names: a Telegram account of theirs, or
+    a WhatsApp agent. An account that's new to the sign-in gets its owner's Approve first, and is linked by that."""
+    sign_in, bot = me.maps[1], me["bot"]
+    rid = json.loads(said(w.call(sign_in, "add_bot"), "ADD ")[4:])["request"]
+    if "key" in me.maps[0]:
+        http(w.up.base + "/whatsapp/key", {"key": me["key"], "login": {"add": rid}}); w.write(me["key"], "hi"); asker = "The WhatsApp number ending"
+    else:
+        w.say(1000, me["user"], f"/start add_{rid}"); asker = "A Telegram account"
+        w.update(1000, managed_bot={"user": {"id": me["user"], "first_name": "Ann"}, "bot": {"id": int(bot), "username": f"bot{bot}"}})
+    question = lambda: next((m for m in w.tg.chat(1000, sign_in["user"]).values() if asker in m["text"] and '"lk:' in m.get("reply_markup", "")), None)
+    joined = lambda: json.loads(http(w.up.base + f"/add/poll?r={rid}")[2])["status"] == "done"
+    until(lambda: joined() or question(), "the bot to join, or the owner to be asked")   # a linked account's joins by itself
+    if not joined():
+        signin.tap(w.up.base, w.tg, sign_in["user"], json.loads(question()["reply_markup"])["inline_keyboard"][0][0]["callback_data"])
+    said(w.call(sign_in, "add_bot", request=rid), "ADDED ")
+    if "key" not in me.maps[0]: until(lambda: f'"@bot{bot}"' in w.bots(me), f"bot {bot} to start")
+
+
+def everyone(w, root): return {**make_people(w, root), **make_more_people(w, root)}
+
+
+def leave_waiting(w, who):
+    """A message each agent hasn't taken yet. ChatGPT, Dots and Grok Bot have none: they're sent theirs at once."""
+    for name, me in who.items():
+        if name not in SENT: write(w, me, WAITING)
     for a in w.wa.keys.values():   # the server asks for what comes after it
         until(lambda: any(f"offset={a.seq}&" in path + "&" for _, path, _ in list(w.wa.log)), "WhatsApp's message to be taken")
 
@@ -88,9 +152,9 @@ def hear(w, name, me, text):
     if name == "muse":
         until(lambda: http(f"{w.up.base}/muse-bell/{me['bell']}/{me['lane']}?dry=1")[2].startswith(b"wake"), "Muse's bell")
         return take(w, me), None
-    if name not in ("grokbot", "chatgpt"): return w.call(me, "next_events", wait_s=15), None
-    # sent to it, signed with the key it was given: to Grok Bot's routine, or to ChatGPT as an event
-    post = until(lambda: next((p for p in w.posts if text in p[2].decode()), None), f"{name} to be sent {text!r}")
+    if name not in SENT: return w.call(me, "next_events", wait_s=15), None
+    # sent to it, signed with the key it was given: to Grok Bot's routine, or to ChatGPT or Dots as an event
+    post = until(lambda: next((p for p in w.posts if p[0] == SENT[name] and text in p[2].decode()), None), f"{name} to be sent {text!r}")
     w.posts.remove(post); _, head, body = post; d = json.loads(body); mac = lambda key, over: hmac.new(key, over.encode() + body, "sha256")
     if name == "grokbot":
         t, sig = re.fullmatch(r"t=(\d+),v1=(\w+)", head["Authorization"]).groups()
@@ -120,18 +184,40 @@ def talk(w, name, me, text, reply, wrote=False):
     return got
 
 
+def asked(w, me):
+    """What the manager bot told them, or asked."""
+    return w.told(1000, me["user"]) if "user" in me else []
+
+
+def linked(w, user):
+    """The accounts /mybots shows as linked with this one."""
+    w.say(1000, user, "/mybots"); signin.tap(w.up.base, w.tg, user, "m:links:")
+    return [b[0]["callback_data"].split(":", 2)[2] for b in json.loads(w.tg.by(1000, "editMessageText")[-1]["reply_markup"])["inline_keyboard"] if "Unlink " in b[0]["text"]]
+
+
+def count(w, who):
+    """Before the server is replaced: how much each of them was told so far."""
+    for me in who.values(): me["told"], me["asked"] = len(told(w, me)), len(asked(w, me))
+
+
 def check(w, who, answer="7!"):
     """The server was replaced: everyone goes on as before."""
+    before = {name: me.pop("asked", 0) for name, me in who.items()}
     for name, me in who.items():
         n, last = me.pop("told", 0), me["last"]
         if w.bots(me) != me["bots"]: raise AssertionError(f"{name}: the bot is no longer the same: {w.bots(me)} was {me['bots']}")
         replies = [answer]
-        if name not in ("chatgpt", "grokbot"): talk(w, name, me, WAITING, "here", wrote=True); replies.insert(0, "here")
+        if name not in SENT: talk(w, name, me, WAITING, "here", wrote=True); replies.insert(0, "here")
         got = talk(w, name, me, "what number?", answer)
         if name != "muse" and last not in got: raise AssertionError(f"{name}: what was said before is gone: {got}")   # Muse has its own memory
         if told(w, me)[n:] != replies: raise AssertionError(f"{name}'s owner was told something else too: {told(w, me)[n:]}")
-        st, t = w.refresh(me)
+        if "on" in me: continue   # its sign-in was refreshed with the first bot's
+        st, t = signin.refresh(w.up.base, me)
         if st != 200 or w.bots(me) != me["bots"]: raise AssertionError(f"{name}: the sign-in's refresh answered {st} {t}")
+    for name, me in who.items():
+        if asked(w, me)[before[name]:]: raise AssertionError(f"the manager bot wrote to {name}'s owner: {asked(w, me)[before[name]:]}")
+    for user, want in ((69, {"tg:69", "tg:70"}), (70, {"tg:69", "tg:70"}), (72, {"tg:72", "wa:user:71"})):
+        if set(linked(w, user)) != want: raise AssertionError(f"{user}'s linked accounts aren't {want} any more: {linked(w, user)}")
     w.say(4001, 99, "let me in", name="Eve")   # not the owner: no answer, and the agent never hears of it
     w.say(4001, 67, "hello all", name="Bob", chat=GROUP, title=TEAM)
     got = w.call(who["claude"], "next_events", wait_s=15)
@@ -207,6 +293,7 @@ def load():
     """The committed state: ({row: {file: text}}, the rest of the file)."""
     with open(FILE, encoding="utf-8") as f: d = json.load(f)
     text = lambda v: json.dumps(v) if isinstance(v, dict) else "\n".join(v) if isinstance(v, list) else v
+    d["people"] = with_sign_ins(d["people"])
     return {row: {f: text(v) for f, v in files.items()} for row, files in d.pop("state").items()}, d
 
 
@@ -243,7 +330,7 @@ class TestSavedState(unittest.TestCase):
         """The same people set up on this server: it saves the files the old one did, with the same fields."""
         rows, d = load(); at_any_time = lambda files: {re.sub(r"\d{10,}", "<time>", f): v for f, v in parsed(files).items()}
         with World() as w:
-            leave_waiting(w, make_people(w, ROOT)); w.up.stop(); now = saved(w)
+            leave_waiting(w, everyone(w, ROOT)); w.up.stop(); now = saved(w)
         wrong = []
         for k in rows:
             was, new = at_any_time(rows[k]), at_any_time(now.get(k, {}))
@@ -259,39 +346,63 @@ def code_of(commit, folder):
     return folder
 
 
-def make(root, commit):
-    with World() as w:
-        who = make_people(w, root, made_up=True); leave_waiting(w, who); s = w.up; saved_at = s.now()
-        w.tg.names = {b: p["name"] for b, m, p in w.tg.calls if m == "setMyName"}; s.stop()
-        rows = saved(w)
-        wa = {k: {"id": a.id, "user": a.user, "next": a.seq} for k, a in w.wa.keys.items()}
+def saved_by(w, who):
+    """The server is stopped: what the file holds of these people."""
+    leave_waiting(w, who); saved_at = w.up.now()
+    w.tg.names = {b: p["name"] for b, m, p in w.tg.calls if m == "setMyName"}; w.up.stop()
     def shown(text):
         if text.startswith("{") and "\n" not in text and json.dumps(json.loads(text)) == text: return json.loads(text)
         return lines(text)
-    with open(FILE, "w", encoding="utf-8") as f:
-        f.write(as_json({"about": "Made up. Nobody's bots, chats or sign-ins: a test server saved this for the people in tests/test_saved_state.py, "
-                                  "who talk to fake Telegram and WhatsApp servers. Written by: python3 tests/test_saved_state.py --make " + commit[:7],
-                         "commit": commit, "saved_at": round(saved_at), "people": who, "names": w.tg.names, "whatsapp": wa,
-                         "state": {k: {n: shown(t) for n, t in files.items()} for k, files in rows.items()}}))
+    return {"saved_at": round(saved_at), "people": plain(who), "names": w.tg.names,
+            "whatsapp": {k: {"id": a.id, "user": a.user, "next": a.seq} for k, a in w.wa.keys.items()},
+            "state": {k: {n: shown(t) for n, t in files.items()} for k, files in saved(w).items()}}
+
+
+def write_file(d):
+    with open(FILE, "w", encoding="utf-8") as f: f.write(as_json(d))
     print("wrote", os.path.relpath(FILE, ROOT))
+
+
+def make(root, commit):
+    with World() as w: got = saved_by(w, {**make_people(w, root, 1), **make_more_people(w, root, 201)})
+    write_file({"about": "Made up. Nobody's bots, chats or sign-ins: a test server saved this for the people in tests/test_saved_state.py, "
+                         "who talk to fake Telegram and WhatsApp servers. Written by: python3 tests/test_saved_state.py --make " + commit[:7],
+                "commit": commit, **got})
+
+
+def add(root, commit):
+    """make_more_people into the file, next to who's there, on a server of their own at the time the others were saved."""
+    with open(FILE, encoding="utf-8") as f: d = json.load(f)
+    if commit != d["commit"]: sys.exit(f"the file is {d['commit'][:7]}'s: --add that one, or --make it all again")
+    with World() as w: got = saved_by(w, make_more_people(w, root, 201, d["saved_at"] - 120))
+    if got.pop("saved_at") > d["saved_at"]: sys.exit("that took too long: try again")
+    def join(old, new, where=""):
+        for k, v in new.items():
+            if k not in old: old[k] = v
+            elif isinstance(v, dict): join(old[k], v, f"{where} {k}")
+            elif isinstance(v, list): old[k] += [x for x in v if x not in old[k]]
+            elif v != old[k]: sys.exit(f"already in the file:{where} {k}")
+    join(d, got); write_file(d)
 
 
 def both_ways(root, commit):
     with World() as w:
-        who = make_people(w, root); print(f"{commit[:7]}: {len(who)} people set their bots up")
+        who = everyone(w, root); print(f"{commit[:7]}: {sum('on' not in me for me in who.values())} people set their {len(who)} bots up")
         for n, (to, what) in enumerate(((ROOT, "updated to this checkout"), (root, f"rolled back to {commit[:7]}"), (ROOT, "updated again"))):
             leave_waiting(w, who)
-            for me in who.values(): me["told"] = len(told(w, me))
+            count(w, who)
             s = w.start(to); check(w, who, f"7, answer {n}")
             if not any("handover: the previous server saved its state" in ln for ln in s.log): raise AssertionError("no handover: " + "".join(s.log[:20]))
             print(f"{what}: everyone goes on as before")
     with World() as w:
-        who = make_people(w, ROOT); leave_waiting(w, who); del who["muse"]["as_owner"]
-        for me in who.values(): me["told"] = len(told(w, me))
+        who = everyone(w, ROOT); leave_waiting(w, who); del who["muse"]["as_owner"]
+        count(w, who)
         w.start(root); check(w, who); print(f"people who set up on this checkout, rolled back to {commit[:7]}: everyone goes on as before")
 
 
+DO = {"--with": both_ways, "--make": make, "--add": add}
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("--with", "--make"): sys.exit("usage: python3 tests/test_saved_state.py --with|--make <commit>")
+    if len(sys.argv) != 3 or sys.argv[1] not in DO: sys.exit("usage: python3 tests/test_saved_state.py --with|--make|--add <commit>")
     commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "--verify", sys.argv[2] + "^{commit}"], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
-    with tempfile.TemporaryDirectory() as folder: (both_ways if sys.argv[1] == "--with" else make)(code_of(commit, folder), commit)
+    with tempfile.TemporaryDirectory() as folder: DO[sys.argv[1]](code_of(commit, folder), commit)

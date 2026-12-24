@@ -3,7 +3,7 @@ want of a sink by its chat and fields (server/app.py _result_kind, server/apps/e
 import contextlib, io, os, sys, tempfile, unittest
 
 from fake_telegram import ROOT
-from test_cloud import load_app
+from inside import load_app
 
 sys.path.insert(0, ROOT)
 from server.relay import Relay  # noqa: E402

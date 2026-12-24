@@ -169,15 +169,20 @@ def _unregister(bot_id):
     _write_registry(lambda reg: reg.pop(bot_id, None) is not None or True)
 
 
-def forget_bot(bot_id, why="bot was deleted in Telegram"):
+def forget_bot(bot_id, why="bot was deleted in Telegram", owner=None):
     """The bot was deleted in Telegram, a WhatsApp tenant lost its last key, or the tenant is named in CLOUD_FORGET:
-    stop it and drop its state, its sign-ins and its saved snapshot."""
-    bot_id = str(bot_id)
+    stop it and drop its state, its sign-ins and its saved snapshot. owner: whose it was, when that has changed since."""
+    bot_id = str(bot_id); t = BOTS.get(bot_id)
+    try:   # whatever goes wrong here, the bot is still forgotten
+        if t or bot_id in _registry():   # not one that's gone already (CLOUD_FORGET names it at every start)
+            analytics.bot_removed(owner or (t.owner() if t else None) or AUTH.creator(bot_id), bot_id, why,
+                                  analytics.platform_of(AUTH.agent_of(bot_id)))
+    except Exception as e: log(f"[{bot_id}] its removal wasn't reported:", type(e).__name__)
     with _start_lock(bot_id), _bots_lock: t = BOTS.pop(bot_id, None)   # not while it starts: it would be put back
     if t: t.stop()
     _unregister(bot_id)
     AUTH.forget_bot(bot_id)
-    if bot_id.startswith("wa"): _wa_unnote(lambda a, tid: tid == bot_id)   # and which agents it held
+    if bot_id.startswith("wa"): _wa_unnote(lambda a, tid: tid == bot_id); _wa_writers.pop(bot_id, None)   # and which agents it held
     try: persist.forget(f"bot:{bot_id}")
     except Exception as e: log(f"[{bot_id}] could not delete its snapshot:", type(e).__name__)
     try: shutil.rmtree(_bot_dir(bot_id), ignore_errors=True)
@@ -225,7 +230,7 @@ def start_telegram_bot(bot_id, token=None):
         except ValueError as e: log(e); return None
         if not persist.restore(d, f"bot:{bot_id}"): return None   # its sealed snapshot doesn't open: left as it is
         t = TelegramBot(bot_id, token, d, log)
-        t.on_ready = on_ready; t.on_agent = _new_agent
+        t.on_ready = on_ready; t.on_agent = _new_agent; t.save = lambda b=t.id: persist.save_now(f"bot:{b}")
         t.creator_fn = lambda b=bot_id: AUTH.creator(b)
         t.agent = AUTH.agent_of(bot_id)   # named before the webhook is up, for its "connecting…" replies
         with _bots_lock: BOTS[bot_id] = t
@@ -323,11 +328,12 @@ def start_whatsapp_bot(tid, keys=None, since=None, agent=None):
             if not keys: log(f"[{tid}] no WhatsApp key that opens with this CLOUD_KEY_SECRET; skipped"); return None
         os.makedirs(d, exist_ok=True)
         t = WhatsAppBot(tid, keys, d, log, since=since)
-        t.on_ready = on_ready; t.on_agent = _new_agent
+        t.on_ready = on_ready; t.on_agent = _new_agent; t.save = lambda b=t.id: persist.save_now(f"bot:{b}")
         t.on_code = _wa_code
         t.on_code_check = lambda t, code: AUTH.check_code(code, t.id)
         t.on_unlink = _wa_unlink
         t.on_owner = lambda t, sender: AUTH.wa_owner_known(t.id, sender)
+        t.on_first_dm = lambda t: AUTH.step(t.id, "first message to the bot", t.id)
         t.agent = AUTH.agent_of(tid) or agent   # agent: named while an add_bot request waits for its confirmation
         with _bots_lock: BOTS[tid] = t
     try:
@@ -440,10 +446,22 @@ def wa_login(tid, login):
     return agent
 
 
-def wa_attach(key, agent, since, login=None):
+_wa_writers = {}   # a new WhatsApp bot's id -> who wrote to it first: its owner, before the bot itself has read that message
+
+
+def _wa_owner(tid):
+    t = BOTS.get(tid)
+    return (t.owner() if t else None) or _wa_writers.get(tid)
+
+
+analytics.wa_owner = _wa_owner
+
+
+def wa_attach(key, agent, since, login=None, writer=None):
     """The onboarding page found the agent behind a pasted key: give it to its tenant. A known agent gets its new key
     ("updated"); a new one starts its own (one agent is one bot: "connected"). Pasted on a
-    connector's sign-in page (login), that sign-in is approved too ("other_agent" if the tenant answers another AI)."""
+    connector's sign-in page (login), that sign-in is approved too ("other_agent" if the tenant answers another AI).
+    writer: who wrote the agent's first message, for monitoring only (_wa_owner)."""
     agent = str(agent)
     known = _wa_agents().get(agent)
     if known and known in BOTS:
@@ -453,12 +471,14 @@ def wa_attach(key, agent, since, login=None):
                        "expired" if login.get("add") else "other_agent")
     tid = f"wa{agent}"
     _register(tid); _wa_note(agent, tid)
+    if writer: _wa_writers[tid] = writer
     adding = bool(login and login.get("add"))   # an /add request: named for its agent now, joins after the code
     req = AUTH.wa_add_open(str(login["add"])) if adding else None
     got = wa_login(tid, login) if login and not adding else None   # before it starts: its first reply names the agent
     t = start_whatsapp_bot(tid, keys=[key], since=since, agent=req[0] if req else None)
     if adding: got = wa_login(tid, login)   # after it starts: the code message names this agent
     if got == "Muse" and t: t.muse.activate()
+    analytics.capture("sb_bot_onboarded", analytics.person(tid), {"bot_id": tid, "platform": analytics.platform_of(AUTH.agent_of(tid))})
     persist.save_now(f"bot:{tid}")
     try: persist.save("cloud", force=True)
     except Exception as e: log("cloud save failed:", type(e).__name__)
@@ -533,7 +553,7 @@ def bot_changed(bot_id, user_id, username, before):
         old = before if before is not None else (t.owner() if t else None)
         if old and old != user_id:
             name = (t and t.username) or username
-            forget_bot(bot_id, "transferred to a new owner")
+            forget_bot(bot_id, "transferred to a new owner", owner=old)
             AUTH.set_creator(bot_id, user_id)
             AUTH.tell(old, f"@{name} now belongs to someone else, so Switchboard disconnected it and deleted its data.", what="bot transferred away")
             onboard(bot_id, user_id, username)
@@ -565,7 +585,9 @@ def on_connected(bot_id, agent):
 
 def on_ready(t, told=()):
     """The agent finished setting up this bot. The bot itself said so to whoever it could (told); if it couldn't
-    reach its creator (they never started it), the manager bot tells them instead."""
+    reach its creator (they never started it), the manager bot tells them instead. On WhatsApp, only the bot itself can."""
+    if t.APP == "whatsapp":
+        AUTH.step(t.id, f"{t.agent or 'agent'} set up, bot ready" + (", the bot told them" if told else ""), t.id); return
     who = AUTH.creator(t.id)
     if who: AUTH.step(who, f"{t.agent or 'agent'} set up, bot ready" + (", the bot told them" if str(who) in told else ""), t.id)
     if not who or not t.username or str(who) in told: return
@@ -1102,7 +1124,7 @@ class H(BaseHTTPRequestHandler):
                 if chosen:   # the menu is in Telegram now: wait for the tap right here, and only show the link if it's slow
                     args.pop("bot", None); args["request"] = json.loads(chosen[7:])["request"]
                     return self.tool_call(Picker(grant, key, chosen), mid, dict(p, arguments=args), platform, (grant["user"], None))
-            elif AUTH.tg_accounts(grant): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
+            if AUTH.tg_accounts(grant): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
         if not bid and not early:
             early = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, grant, BOTS, args.get("session_id")))
         if early:

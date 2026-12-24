@@ -10,7 +10,7 @@ whatsapp_page in server/app.py, the sign-in page's WhatsApp guide).
    without reading or marking anything). It's never shown again, logged, or returned.
 2. The page says "send hi to your agent". A thread polls the key (GET /updates) until an entry names the agent: right
    away when the agent already has messages (a new key for a known agent), or when the "hi" comes in.
-3. attach(key, agent, since) in server/app.py makes the agent's own tenant (one agent is one bot) (or gives the known agent its new key), whose own
+3. attach(key, agent, since, …) in server/app.py makes the agent's own tenant (one agent is one bot) (or gives the known agent its new key), whose own
    poller then answers the "hi" in WhatsApp. The page moves on by itself.
 "Connect another agent" shows the form again: that agent gets a tenant of its own, answered by its own agent session.
 """
@@ -49,9 +49,15 @@ def check_key(key):
     return "ok" if st < 300 else "unreachable"
 
 
+def _writer(js):
+    """Who wrote the first message in this GET /updates answer (only the agent's creator can), or None."""
+    return next((m["from"] for e in js.get("entry") or [] for c in e.get("changes") or []
+                 for m in (c.get("value") or {}).get("messages") or [] if m.get("from")), None)
+
+
 class Onboarding:
     def __init__(self, attach, log, has_key, login=None):
-        """attach(key, agent, since, login) -> (tenant id, "connected" | "updated" | "other_agent");
+        """attach(key, agent, since, login, writer) -> (tenant id, "connected" | "updated" | "other_agent");
         has_key(key) -> tenant id or None; login(tenant id, login) -> the agent a connector sign-in was approved for.
         `login` is {"nonce", "page"} when the key was pasted on the connector's sign-in page (server/account/oauth.py)."""
         self.attach, self.log, self.has_key, self.login = attach, log, has_key, login
@@ -100,7 +106,7 @@ class Onboarding:
             agent = next((str(e["id"]) for e in ((js or {}).get("entry") or []) if e.get("id")), None) if st == 200 else None
             if not agent: continue
             try:
-                tid, how = self.attach(key, agent, s["since"], login)
+                tid, how = self.attach(key, agent, s["since"], login, _writer(js))
             except Exception as e:
                 self.log("whatsapp onboarding: attach failed:", type(e).__name__); s["status"] = "error"; return
             s.update(status=how, tenant=tid, agent=agent, exp=time.time() + SESSION_TTL)

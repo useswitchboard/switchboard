@@ -1,0 +1,241 @@
+"""The server inside the test's own process: load_app imports server/app.py afresh, and a test looks into it and reaches
+it over HTTP. Around it are the fakes it talks to (Telegram, a Grok Bot routine, the database). For a test that only
+needs what users see, outside.py runs the server as a process of its own; to sign someone in, use signin.py."""
+import base64, importlib.util, json, os, socket, struct, sys, threading, time, urllib.error, urllib.request, zlib
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
+
+from fake_telegram import is_reply
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MGR = "1000:manager-token"
+
+
+# ---------------------------------------------------------------- the fakes
+class FakeTG(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), FakeH); self.calls = []; self.mids = {}; self.mid = 1; self.lock = threading.Lock(); self.deleted = set()
+        self.meanwhile = {}   # method -> what happens elsewhere while Telegram handles that call: f(bot, its parameters)
+        threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+
+    def handle_error(self, *a): pass
+
+    def by(self, bot, method):
+        """Calls of method to bot; "reply" is an agent's reply, rich or plain (see fake_telegram.is_reply)."""
+        return [p for b, m, p in self.calls if b == str(bot) and (m == method or method == "reply" and is_reply(m, p))]
+
+    def chat(self, bot, chat):
+        """What the person sees in their chat with a bot: {message id: its text and buttons, as last edited}."""
+        out = {}
+        for b, m, p in list(self.calls):
+            if b == str(bot) and p.get("chat_id") == str(chat) and m in ("sendMessage", "editMessageText"):
+                out[self.mids[id(p)] if m == "sendMessage" else int(p["message_id"])] = p
+        return out
+
+
+class FakeH(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def do_POST(self):
+        tok, method = self.path.split("/")[1:3]; bot = tok[3:].split(":")[0]
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        p = {} if self.headers.get("Content-Type", "").startswith("multipart/") else {k: v[0] for k, v in parse_qs(body.decode()).items()}
+        with self.server.lock: self.server.mid += 1; mid = self.server.mid; self.server.mids[id(p)] = mid; self.server.calls.append((bot, method, p))
+        self.server.meanwhile.get(method, lambda *a: None)(bot, p)
+        res = True
+        if method in getattr(self.server, "refuse", ()):   # a test makes Telegram turn this method down
+            wait = getattr(self.server, "retry_after", None)   # with a wait: a 429 (Too Many Requests); else a 400 (refuse_why)
+            out = json.dumps({"ok": False, "error_code": 429 if wait else 400, "description": "Too Many Requests" if wait else getattr(self.server, "refuse_why", "Bad Request"),
+                              **({"parameters": {"retry_after": wait}} if wait else {})}).encode()
+            self.send_response(429 if wait else 400); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
+        if method == "getManagedBotToken" and p["user_id"] in self.server.deleted:
+            out = json.dumps({"ok": False, "error_code": 403, "description": "Forbidden: user is deactivated"}).encode()
+            self.send_response(403); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
+        if method == "getMe": res = {"id": int(bot), "is_bot": True, "username": f"bot{bot}", "first_name": "Claude",
+                                     "can_read_all_group_messages": any(m == "setMySettings" for b, m, _ in self.server.calls if b == bot)}
+        elif method == "getManagedBotToken": res = f"{p['user_id']}:token-of-{p['user_id']}"
+        elif method == "getMyName":   # the last name set, else the one the bot was created with
+            set_ = [q["name"] for b, m, q in self.server.calls if b == bot and m == "setMyName"]
+            res = {"name": set_[-1] if set_ else getattr(self.server, "names", {}).get(bot, "Claude")}
+        elif method == "getChat":   # as Telegram: a bot sees only the chats in server.chats {(bot, chat_id): chat}
+            res = getattr(self.server, "chats", {}).get((bot, p.get("chat_id")))
+            if res is None:
+                out = json.dumps({"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}).encode()
+                self.send_response(400); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
+        elif method in ("getMyDescription",): res = {"description": ""}
+        elif method in ("getMyShortDescription",): res = {"short_description": ""}
+        elif method in ("sendMessage", "sendRichMessage", "sendDocument", "sendPhoto"): res = {"message_id": mid}
+        out = json.dumps({"ok": True, "result": res}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+
+
+class Routine(ThreadingHTTPServer):
+    """A fake Grok Bot routine webhook: records (Authorization, raw body)."""
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), _RoutineH); self.posts = []; self.status = 200
+        threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+
+    @property
+    def url(self): return f"http://127.0.0.1:{self.server_address[1]}/automations/webhook/x"
+
+
+class _RoutineH(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.server.posts.append((self.headers.get("Authorization"), body))
+        self.send_response(self.server.status); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
+
+
+class FakeDB:
+    """The snapshots table, as server/storage/persist.py queries it."""
+    def __init__(self): self.rows = {}; self.writes = []; self.table = False
+
+    def sql(self, query, params=()):
+        q = " ".join(query.split())
+        if q.startswith("CREATE TABLE IF NOT EXISTS snapshots"): self.table = True; return {}
+        if not self.table: raise OSError(f"no snapshots table yet: {q}")   # as a new database answers
+        if q.startswith("SELECT id FROM snapshots"): return {"rows": [{"id": k} for k in self.rows if k.startswith(params[0][:-1])]}
+        if q.startswith("SELECT data FROM snapshots"): return {"rows": [{"data": self.rows[params[0]]}] if params[0] in self.rows else []}
+        if q.startswith("INSERT INTO snapshots"): self.rows[params[0]] = params[1]; self.writes.append(params[0]); return {}
+        if q.startswith("DELETE FROM snapshots"): self.rows.pop(params[0], None); return {}
+        raise AssertionError(f"unexpected query {q}")
+
+    def attach(self, app):
+        """From now on a running server saves here."""
+        self.table, app.persist.DB, app.persist._sql = True, "postgresql://made-up@db.fake/db", self.sql; return self
+
+    def files(self, key, persist=None):
+        """What's saved for key, {file: base64}. persist: opens a sealed row."""
+        row = self.rows[key]
+        return json.loads(zlib.decompress(persist.keybox.open_bytes(row, persist.PURPOSE) if row.startswith("v1.") else base64.b64decode(row)))
+
+    def has_all(self, app, *keys):
+        """Whether the database has every file of these ("cloud", "bot:<id>") as it is now: a crash would lose nothing."""
+        return all(k in self.rows and self.files(k, app.persist) == app.persist._files(app.CLOUD_DIR if k == "cloud" else app._bot_dir(k[4:])) for k in keys)
+
+
+# ---------------------------------------------------------------- the server, and calling it
+def load_app(name):
+    """server/app.py, freshly imported. server.* modules read the environment when imported (e.g. the Telegram API
+    address), so drop any copy an earlier test in this process loaded, or it would still use that test's fake API."""
+    sys.path.insert(0, ROOT)
+    for m in [m for m in sys.modules if m == "server" or m.startswith("server.")]:
+        del sys.modules[m]
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "server", "app.py"))
+    app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
+    return app
+
+
+class Clock:
+    """The time, for one module of the server: later than it is (ahead, in seconds), and with a loop that waits for turn().
+    by_hand: how long that loop sleeps between its turns. Every load_app starts with the real time again."""
+    def __init__(self, module, by_hand=None):
+        self._real, self.ahead, self._by_hand, self._turns = module.time, 0, by_hand, threading.Semaphore(0); module.time = self
+
+    def __getattr__(self, name): return getattr(self._real, name)
+    def time(self): return self._real.time() + self.ahead
+    def sleep(self, s): self._turns.acquire() if s == self._by_hand else self._real.sleep(s)
+    def turn(self): self._turns.release()
+
+
+def _post(url, data=b"", headers=None, method="POST"):
+    req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r: return r.status, dict(r.headers), r.read()
+    except urllib.error.HTTPError as e: return e.code, dict(e.headers), e.read()
+
+
+def _mcp(base, token, method, params=None):
+    code, _, body = _post(f"{base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode(),
+                          {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    assert code == 200, (code, body)
+    text = body.decode()
+    if text.startswith("{"): return json.loads(text)
+    return json.loads([l for l in text.splitlines() if l.startswith("data: ")][-1][6:])
+
+
+def call(base, tok, tool, **args):
+    r = _mcp(base, tok, "tools/call", {"name": tool, "arguments": args})["result"]
+    return r["content"][0]["text"], r.get("isError", False)
+
+
+class OpenCall:
+    """A tool call that waits, as its app has it: the open answer. pings: how often the server said it's still there; answer:
+    the call's text, once it came; text() waits for it."""
+    def __init__(self, base, token, tool, **args):
+        c = HTTPConnection(base.split("//")[1], timeout=60)
+        c.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}),
+                  {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        self.pings, self.answer, self._sock, self._got = 0, None, c.sock, c.getresponse(); self.headers = self._got.headers
+        self._reader = threading.Thread(target=self._read, daemon=True); self._reader.start()
+
+    def _read(self):
+        for line in self._got:
+            if line == b": ping\n": self.pings += 1
+            elif line.startswith(b"data: "): self.answer = json.loads(line[6:])["result"]["content"][0]["text"]
+
+    def text(self): return wait_for(lambda: self.answer, "the call's answer")
+
+    def cut(self):
+        """The app goes away, without a goodbye."""
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        self._sock.shutdown(socket.SHUT_RDWR); self._reader.join(5); self._got.close(); self._sock.close()
+
+
+def http(url, data=None, headers=None, method=None, timeout=30):
+    """(status, headers, body) of one request; redirects are answers, not followed. A tool that waits keeps its call
+    alive, so the whole answer has timeout seconds, too."""
+    if isinstance(data, (dict, list)): data, headers = json.dumps(data).encode(), {"Content-Type": "application/json", **(headers or {})}
+    req = urllib.request.Request(url, data, headers or {}, method=method)
+    try:
+        with _OPEN.open(req, timeout=timeout) as r:
+            got, end = [], time.time() + timeout
+            while not got or got[-1]:
+                if time.time() > end: raise AssertionError(f"no answer from {url} in {timeout} s")
+                got.append(r.read1(65536))
+            return r.status, r.headers, b"".join(got)
+    except urllib.error.HTTPError as e:
+        with e: return e.code, e.headers, e.read()
+
+
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k): return None
+
+
+_OPEN = urllib.request.build_opener(_Stay, urllib.request.ProxyHandler({}))
+
+
+# ---------------------------------------------------------------- waiting
+def wait_for(cond, what="it", timeout=10):
+    """What cond returns once it's true."""
+    for _ in range(timeout * 10):
+        got = cond()
+        if got: return got
+        time.sleep(0.1)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+_until = wait_for
+
+
+def busy(seconds=0.4):
+    """How much of a processor core this process uses over the next moment. A loop that forgot to wait uses all of it."""
+    t, cpu = time.perf_counter(), time.process_time(); time.sleep(seconds)
+    return (time.process_time() - cpu) / (time.perf_counter() - t)
+
+
+def wait(cond, timeout=15, step=0.05):
+    """What cond returns once it's true, or false when the time is up: for the test to assert."""
+    end = time.time() + timeout
+    while time.time() < end:
+        v = cond()
+        if v: return v
+        time.sleep(step)
+    return cond()

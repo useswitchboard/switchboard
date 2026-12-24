@@ -1,12 +1,12 @@
 """Switchboard Cloud, offline: Claude Duet as a bot's agent. Duet can't create sessions, so router_setup with
 agent "duet" turns on solo mode: next_events returns ANSWER blocks (the events per chat, with each chat's recent
 conversation), and Duet replies itself with the send tool."""
-import base64, hashlib, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
+import base64, json, os, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
-from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T   # noqa: E402
+import inside as T   # noqa: E402
+import signin   # noqa: E402
 from fake_telegram import reply_text   # noqa: E402
 
 U = 60
@@ -21,7 +21,7 @@ class TestDuet(unittest.TestCase):
                    CLOUD_PUBLIC_URL="https://cloud.test", RELAY_CA_BUNDLE="/nonexistent", RELAY_SHARE="0")
         os.environ.clear(); os.environ.update(env)
         self.app = T.load_app("cloud_app_duet"); os.makedirs(self.app.CLOUD_DIR, exist_ok=True); self.app.boot()
-        self.app.bots.WAIT = 2   # a wait for a tap in Telegram
+        signin.wait_for_taps(self.app, 2)
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)
         threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
@@ -29,30 +29,13 @@ class TestDuet(unittest.TestCase):
     def tearDown(self):
         self.srv.shutdown(); os.environ.clear(); os.environ.update(self.saved)
 
-    def mgr(self, u):
-        T._post(f"{self.base}/tg-manager/{self.app.AUTH.mhook}", json.dumps(u).encode(),
-                {"X-Telegram-Bot-Api-Secret-Token": self.app.AUTH.mhook_header, "Content-Type": "application/json"})
+    def tap(self, button): signin.tap(self.base, self.tg, U, button["callback_data"])
 
     def login(self):
         """A sign-in from claude.ai (Duet uses the account's connector) that creates bot 4001. Returns the token."""
-        base = self.base
-        _, _, reg = T._post(f"{base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]; v = secrets.token_urlsafe(40)
-        ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": T.CB, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s"})
-        page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        self.mgr({"update_id": 1, "message": {"chat": {"id": U, "type": "private"}, "from": {"id": U}, "text": f"/start login_{nonce}"}})
-        self.mgr({"update_id": 3, "managed_bot": {"user": {"id": U}, "bot": {"id": 4001, "username": "bot4001"}}})
-        T._until(lambda: "4001" in self.app.BOTS)
-        poll = lambda: json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())
-        got = {}
-        T._until(lambda: got.update(poll()) or got.get("go"))
-        c = parse_qs(urllib.parse.urlsplit(got["go"]).query)["code"][0]
-        _, _, tok = T._post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": c, "client_id": cid,
-                            "redirect_uri": T.CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        return json.loads(tok)["access_token"]
+        tok = signin.sign_in(self.base, self.tg, U, "4001")["access"]
+        T._until(lambda: "4001" in self.app.BOTS and self.app.BOTS["4001"].username)   # Telegram said its name, which answers show
+        return tok
 
     def call(self, tok, name, args):
         return T._mcp(self.base, tok, "tools/call", {"name": name, "arguments": args})["result"]["content"][0]["text"]
@@ -447,7 +430,7 @@ class TestDuet(unittest.TestCase):
         menu = self.tg.by("1000", "sendMessage")[-1]
         tap = json.loads(menu["reply_markup"])["inline_keyboard"][0][0]
         self.assertEqual(tap["text"], "↪️ Move @bot4001 here")
-        self.mgr({"update_id": 9, "callback_query": {"id": "m", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 4}}})
+        self.tap(tap)
         return menu, self.call(tok, "router_setup", {"session_id": sid, "request": req})
 
     def test_a_claude_code_router_takes_over_from_duet(self):
@@ -486,23 +469,23 @@ class TestDuet(unittest.TestCase):
         self.call(tok, "router_setup", {"session_id": "session_A"})
         menus = lambda: [m for m in self.tg.by("1000", "sendMessage") if "needs a bot" in m["text"]]
         # session B: router_setup sends the menu and waits; the tap comes during that wait, so it returns RUNNING
-        self.app.bots.WAIT = 10
+        signin.wait_for_taps(self.app, 10)
         box = {}
         th = threading.Thread(target=lambda: box.update(out=self.call(tok, "router_setup", {"session_id": "session_B"})))
         th.start(); T._until(lambda: menus())
         tap = json.loads(menus()[-1]["reply_markup"])["inline_keyboard"][0][0]
-        self.mgr({"update_id": 11, "callback_query": {"id": "t1", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 5}}})
+        self.tap(tap)
         th.join(15)
         self.assertEqual(box["out"].splitlines()[0], "RUNNING @bot4001")
         self.assertEqual(t.R.router.config_()["session_id"], "session_B")
         # the same button again: expired, and nothing moves
-        self.mgr({"update_id": 12, "callback_query": {"id": "t2", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 5}}})
+        self.tap(tap)
         self.assertIn("expired", self.tg.by("1000", "answerCallbackQuery")[-1].get("text", ""))
         # session C's wait ends before the tap (it shows the link): its next plain router_setup picks the choice up
-        self.app.bots.WAIT = 1
+        signin.wait_for_taps(self.app, 1)
         self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_C"}).startswith("CHOOSE "))
         tap = json.loads(menus()[-1]["reply_markup"])["inline_keyboard"][0][0]
-        self.mgr({"update_id": 13, "callback_query": {"id": "t3", "data": tap["callback_data"], "from": {"id": U}, "message": {"chat": {"id": U}, "message_id": 6}}})
+        self.tap(tap)
         self.assertEqual(self.call(tok, "router_setup", {"session_id": "session_C"}).splitlines()[0], "RUNNING @bot4001")
         # and that choice moves the bot once: B asking again doesn't get it back
         self.assertTrue(self.call(tok, "router_setup", {"session_id": "session_B"}).startswith("CHOOSE "))

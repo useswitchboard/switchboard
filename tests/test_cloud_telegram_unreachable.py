@@ -1,8 +1,9 @@
 """The 10-minute deleted-bot check, while Telegram can't be reached: it stops at the first bot with one log line,
 instead of waiting for every bot's call to time out and logging a traceback for each."""
-import os, tempfile, unittest, urllib.error
+import contextlib, io, os, tempfile, unittest, urllib.error
 
-from test_cloud import MGR, load_app
+import signin
+from inside import MGR, FakeTG, load_app
 
 
 class TestDeletedBotCheckOffline(unittest.TestCase):
@@ -19,20 +20,22 @@ class TestDeletedBotCheckOffline(unittest.TestCase):
 
     def test_stops_at_the_first_network_error(self):
         app = self.app; asked = []; lines = []
-        class Auth:
-            def bot_deleted(self, bid):
-                asked.append(bid); raise urllib.error.URLError(OSError(101, "Network is unreachable"))
-        saved = app.BOTS.copy(), app.AUTH, app.log
-        try:
-            app.BOTS.clear(); app.BOTS.update({"111": object(), "222": object(), "333": object()})
-            app.AUTH = Auth(); app.log = lambda *a: lines.append(" ".join(map(str, a)))
-            app.forget_gone()
-        finally:
-            app.BOTS.clear(); app.BOTS.update(saved[0]); app.AUTH, app.log = saved[1], saved[2]
+        def unreachable(bid, ask): asked.append(bid); raise urllib.error.URLError(OSError(101, "Network is unreachable"))
+        signin.on_bot_token(app, unreachable)
+        app.BOTS.update({"111": object(), "222": object(), "333": object()})
+        app.log = lambda *a: lines.append(" ".join(map(str, a)))
+        app.forget_gone()
         self.assertEqual(len(asked), 1)   # not every bot, each waiting for its own timeout
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("deleted-bot check stopped: Telegram unreachable", lines[0])
         self.assertNotIn("Traceback", lines[0])
+
+    def test_the_log_says_when_telegram_is_gone_and_when_its_back(self):
+        app, tg, err = self.app, FakeTG(), io.StringIO(); self.addCleanup(tg.shutdown); app.log = lambda *a: None; app.BOTS["111"] = object()
+        with contextlib.redirect_stderr(err):
+            app.forget_gone(); app.forget_gone()
+            os.environ["TELEGRAM_API_BASE"] = f"http://127.0.0.1:{tg.server_address[1]}"; app.forget_gone(); app.forget_gone()
+        self.assertEqual([l.split(":")[0].split(" after")[0] for l in err.getvalue().splitlines()], ["Telegram unreachable", "Telegram reachable again"])
 
 
 if __name__ == "__main__":

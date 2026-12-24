@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import http.client
+import http.server
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from test_cloud import _mcp, load_app
+from inside import _mcp, load_app
 
 ROOT = Path(__file__).resolve().parents[1]
 CMD = [sys.executable, "-B", "review/run.py"]
@@ -154,6 +155,7 @@ run.start()
             self.assertFalse(accepts(EXPECTED - {"next_events"}, "Telegram simulation."))
             self.assertFalse(accepts(EXPECTED, "Regular bot"))
             self.assertTrue(accepts(EXPECTED, "Telegram simulation."))
+            self.assertEqual(connect.return_value.timeout, 5)
             response.status = 503
             self.assertFalse(demo.check_tools(5))
 
@@ -301,6 +303,16 @@ run.start()
             self.assertIn("fetch_file", {tool["name"] for tool in tools})
             self.assertTrue(next(tool["description"] for tool in tools if tool["name"] == "router_setup")
                             .startswith("Telegram simulation."))
+        # A sign-in ends when the reviewer says so, and the oldest one when there are too many.
+        first, second = sign_in(), sign_in()
+        signed_in = lambda cookie: b'name="password"' not in self.request("/review", Cookie=cookie)[2]
+        self.assertTrue(signed_in(first) and signed_in(second))
+        self.assertEqual(self.request("/review/logout", "", Origin=public, Cookie=second)[0], 303)
+        self.assertEqual((signed_in(first), signed_in(second)), (True, False))
+        for _ in range(32):
+            sign_in()
+        self.assertFalse(signed_in(first))
+        self.passes_calls_on(demo, token)
         regular = app.AUTH._issue(client, "88", "chatgpt", bot="111")["access_token"]
         rpc = json.dumps(dict(method="tools/list", id=1, jsonrpc="2.0"))
         self.assertEqual(self.request("/mcp", rpc, Authorization="Bearer " + regular, Cookie=sign_in())[0], 503)
@@ -320,6 +332,37 @@ run.start()
         app.DEMO = demo
         with patch.object(demo, "connection", side_effect=OSError):
             self.assertEqual(self.request("/mcp", rpc, Authorization="Bearer " + token)[0], 503)
+
+    def passes_calls_on(self, demo, token):
+        """The gateway's calls reach the demo as the client made them, and the answers come back the same way. Calls
+        that ended leave their place to others."""
+        seen = []
+
+        class Upstream(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                seen.append(self.headers)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Mcp-Session-Id", "from-the-demo")
+                self.end_headers()
+                self.wfile.write(b": ping\n\n")
+
+        client = {"User-Agent": "openai-mcp/1.0.0 (Codex)", "Mcp-Session-Id": "from-the-client", "MCP-Protocol-Version": "2025-06-18"}
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            with patch.object(demo, "connection", lambda: http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=12)):
+                for _ in range(10):
+                    status, headers, body = self.request("/mcp", "{}", Authorization="Bearer " + token, **client)
+                    self.assertEqual((status, body), (200, b": ping\n\n"))
+            server.shutdown()
+        self.assertEqual({k: seen[0][k] for k in client}, client)
+        self.assertEqual({k: headers[k] for k in ("Content-Type", "Cache-Control", "Connection", "Mcp-Session-Id")},
+                         {"Content-Type": "text/event-stream", "Cache-Control": "no-store", "Connection": "close",
+                          "Mcp-Session-Id": "from-the-demo"})
 
     def exercise(self):
         login = urlencode(dict(username="reviewer", password=self.env["REVIEW_PASSWORD"]))

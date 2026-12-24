@@ -18,11 +18,10 @@ Results are keywords and JSON, like next_events': code decides, and the guide sa
 """
 import json, time
 
+from server.agents import antigravity, grokbuild
 from server.connector import guides
 
 CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dots), as the server stores it
-GROKBUILD_SESSION = "grokbuild:"   # a Grok Build chat's
-ANTIGRAVITY_SESSION = "antigravity:"   # an Antigravity chat's
 AGENT_OF_PLATFORM = {"claude": "Claude", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "antigravity": "Antigravity", "muse": "Muse", "chatgpt": "ChatGPT"}   # a token's platform -> its agent (server/account/oauth.py AGENTS); no default
 
 
@@ -36,22 +35,10 @@ def session_where(session_id, duet=False):
     if duet: return "Claude Duet"
     sid = str(session_id or "")
     if sid.startswith(CHATGPT_SESSION): return f"a ChatGPT chat ({sid[len(CHATGPT_SESSION):]})"
-    if sid.startswith(ANTIGRAVITY_SESSION): return "an Antigravity chat" + (" on your computer" if on_computer(sid) else "")
-    if sid.startswith(GROKBUILD_SESSION): return grokbuild_chat(sid) or "a Grok Build chat on your computer"
+    if sid.startswith(antigravity.SESSION): return "an Antigravity chat" + (" on your computer" if antigravity.on_computer(sid) else "")
+    if sid.startswith(grokbuild.SESSION): return grokbuild.chat_link(sid) or "a Grok Build chat on your computer"
     return f"https://claude.ai/code/{sid}"
 
-
-def on_computer(session_id):
-    """Whether the bot's chat runs on the owner's own computer (Grok Build's cloud chats have a bc- id, and Antigravity's
-    chats on a computer a pc- one)."""
-    sid = str(session_id or "")
-    return sid.startswith(GROKBUILD_SESSION) and not sid.startswith(GROKBUILD_SESSION + "bc-") or sid.startswith(ANTIGRAVITY_SESSION + "pc-")
-
-
-def grokbuild_chat(session_id):
-    """The link to a Grok Build chat, or "" for one on the person's computer: it has none."""
-    chat = str(session_id)[len(GROKBUILD_SESSION):]
-    return f"https://cursor.com/agents/{chat}" if chat.startswith("bc-") else ""
 
 WAIT = 50   # an add_bot wait: under Claude Code's 60 s cut for a session without MCP_TOOL_TIMEOUT
 PING = 15

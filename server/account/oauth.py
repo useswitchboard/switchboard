@@ -1239,6 +1239,7 @@ class OAuth:
 <p class="lede" id="s">{"" if wa else f"Plug the cord into <b>Telegram</b> to connect {html.escape(agent)}."}</p>
 {SCENE if wa else ""}{self.choices(link, agent, wa=bool(c), alt=(
     f'Agent already connected to Switchboard? Send it <b>{c[:4]} {c[4:]}</b> in WhatsApp instead. Do this only if you started this sign-in yourself.') if c else "")}
+<div id="gone" class="step-view" data-h="This sign-in expired" data-l="Start again from {html.escape(agent)}." hidden></div>
 <script>const n={json.dumps(nonce)}, p={json.dumps(page)}; var SB={{nonce: n, page: p, agent: {json.dumps(agent)}}};</script>
 <script src="/assets/signin.js?v={ASSET_V}" defer></script>"""
         return 200, "text/html", self._page("Sign in" if wa else "Log in with Telegram", body, replay=lg)

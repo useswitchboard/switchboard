@@ -1,0 +1,651 @@
+{
+ "on Telegram": {
+  "the sign-in page": [
+   {
+    "event": "$identify",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$anon_distinct_id": "00000000-0000-4000-8000-000000000001",
+     "$geoip_disable": true
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "$identify",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$anon_distinct_id": "signin_(sign-in id)",
+     "$geoip_disable": true
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "platform": "claude",
+     "step": "signin_opened"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin",
+    "distinct_id": "signin_(sign-in id)",
+    "properties": {
+     "$geoip_disable": true,
+     "$process_person_profile": false,
+     "$raw_user_agent": "made-up browser",
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "site_cookie": true,
+     "step": "opened"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "step": "at_manager_bot"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin_page",
+    "distinct_id": "signin_(sign-in id)",
+    "properties": {
+     "$geoip_disable": true,
+     "$process_person_profile": false,
+     "$raw_user_agent": "made-up browser",
+     "action": "viewed",
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "status": "new",
+     "t": 1.5
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "a new bot, and the sign-in is over": [
+   {
+    "event": "sb_bot_onboarded",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "4001",
+     "platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "$set_once": {
+      "first_platform": "claude"
+     },
+     "bot_id": "4001",
+     "platform": "claude",
+     "step": "agent_connected"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "4001",
+     "platform": "claude",
+     "step": "agent_signed_in"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "4001",
+     "step": "bot_created"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_owner_new",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "$set_once": {
+      "first_platform": "claude"
+     },
+     "bot_id": "4001",
+     "platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "after_approval_s": "(seconds)",
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "step": "code_handed"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "after_handed_s": "(seconds)",
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "step": "code_traded"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "status": "approved",
+     "step": "page_asking"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "step": "approved"
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "the agent sets the bot up": [
+   {
+    "event": "$mcp_initialize",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "$mcp_client_name": "made-up-client",
+     "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
+     "$mcp_client_version": "1.0",
+     "$mcp_protocol_version": "2025-06-18",
+     "$mcp_server_name": "switchboard",
+     "$mcp_server_version": "(version)",
+     "$mcp_source": "posthog_mcp_analytics",
+     "$session_id": "(MCP session)",
+     "bot_id": "4001",
+     "sb_platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "$mcp_tool_call",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
+     "$mcp_duration_ms": "(milliseconds)",
+     "$mcp_is_error": false,
+     "$mcp_resource_name": "router_setup",
+     "$mcp_server_name": "switchboard",
+     "$mcp_server_version": "(version)",
+     "$mcp_source": "posthog_mcp_analytics",
+     "$mcp_tool_description": "(its description)",
+     "$mcp_tool_name": "router_setup",
+     "$session_id": "(MCP session)",
+     "bot_id": "4001",
+     "sb_platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "4001",
+     "bot_told_them": true,
+     "platform": "claude",
+     "step": "bot_ready"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_ready_notice",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "4001",
+     "ok": true,
+     "platform": "claude"
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "a message and its answer": [
+   {
+    "event": "$mcp_tool_call",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
+     "$mcp_duration_ms": "(milliseconds)",
+     "$mcp_is_error": false,
+     "$mcp_llm_model": "made-up-model",
+     "$mcp_llm_model_source": "self_reported",
+     "$mcp_resource_name": "send",
+     "$mcp_server_name": "switchboard",
+     "$mcp_server_version": "(version)",
+     "$mcp_source": "posthog_mcp_analytics",
+     "$mcp_tool_description": "(its description)",
+     "$mcp_tool_name": "send",
+     "$session_id": "(MCP session)",
+     "bot_id": "4001",
+     "sb_platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_message",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "4001",
+     "chat": "67622035d643",
+     "chat_type": "private",
+     "from_owner": true,
+     "outcome": "delivered",
+     "platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "4001",
+     "step": "first_dm"
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "another tool call": [
+   {
+    "event": "$mcp_tool_call",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
+     "$mcp_duration_ms": "(milliseconds)",
+     "$mcp_is_error": false,
+     "$mcp_resource_name": "bots",
+     "$mcp_server_name": "switchboard",
+     "$mcp_server_version": "(version)",
+     "$mcp_source": "posthog_mcp_analytics",
+     "$mcp_tool_description": "(its description)",
+     "$mcp_tool_name": "bots",
+     "$session_id": "(MCP session)",
+     "sb_platform": "claude"
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "a tool call that fails": [
+   {
+    "event": "$mcp_tool_call",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
+     "$mcp_duration_ms": "(milliseconds)",
+     "$mcp_error_type": "internal",
+     "$mcp_is_error": true,
+     "$mcp_resource_name": "send",
+     "$mcp_server_name": "switchboard",
+     "$mcp_server_version": "(version)",
+     "$mcp_source": "posthog_mcp_analytics",
+     "$mcp_tool_description": "(its description)",
+     "$mcp_tool_name": "send",
+     "$session_id": "(MCP session)",
+     "bot_id": "4001",
+     "sb_platform": "claude"
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "the bot is removed": [
+   {
+    "event": "sb_bot_removed",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "4001",
+     "platform": "claude",
+     "reason": "owner_deleted_data"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "tg:60",
+    "properties": {
+     "$geoip_disable": true,
+     "step": "opened_mybots"
+    },
+    "timestamp": "(time)"
+   }
+  ]
+ },
+ "on WhatsApp": {
+  "the sign-in page": [
+   {
+    "event": "sb_signin",
+    "distinct_id": "signin_(sign-in id)",
+    "properties": {
+     "$geoip_disable": true,
+     "$process_person_profile": false,
+     "$raw_user_agent": "made-up browser",
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "site_cookie": true,
+     "step": "opened"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin_page",
+    "distinct_id": "signin_(sign-in id)",
+    "properties": {
+     "$geoip_disable": true,
+     "$process_person_profile": false,
+     "$raw_user_agent": "made-up browser",
+     "action": "viewed",
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "status": "new",
+     "t": 1.5
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "a new bot, and the sign-in is over": [
+   {
+    "event": "$identify",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$anon_distinct_id": "00000000-0000-4000-8000-000000000001",
+     "$geoip_disable": true
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "$identify",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$anon_distinct_id": "signin_(sign-in id)",
+     "$geoip_disable": true
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_bot_onboarded",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "wa777",
+     "platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "$set_once": {
+      "first_platform": "claude"
+     },
+     "bot_id": "wa777",
+     "platform": "claude",
+     "step": "agent_connected"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "wa777",
+     "platform": "claude",
+     "step": "agent_signed_in"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "after_approval_s": "(seconds)",
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "step": "code_handed"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "after_handed_s": "(seconds)",
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "step": "code_traded"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "status": "approved",
+     "step": "page_asking"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_signin",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "platform": "claude",
+     "signin_id": "(sign-in id)",
+     "step": "approved"
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "the agent sets the bot up": [
+   {
+    "event": "$mcp_initialize",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "$mcp_client_name": "made-up-client",
+     "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
+     "$mcp_client_version": "1.0",
+     "$mcp_protocol_version": "2025-06-18",
+     "$mcp_server_name": "switchboard",
+     "$mcp_server_version": "(version)",
+     "$mcp_source": "posthog_mcp_analytics",
+     "$session_id": "(MCP session)",
+     "bot_id": "wa777",
+     "sb_platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "$mcp_tool_call",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
+     "$mcp_duration_ms": "(milliseconds)",
+     "$mcp_is_error": false,
+     "$mcp_resource_name": "router_setup",
+     "$mcp_server_name": "switchboard",
+     "$mcp_server_version": "(version)",
+     "$mcp_source": "posthog_mcp_analytics",
+     "$mcp_tool_description": "(its description)",
+     "$mcp_tool_name": "router_setup",
+     "$session_id": "(MCP session)",
+     "bot_id": "wa777",
+     "sb_platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "wa777",
+     "bot_told_them": true,
+     "platform": "claude",
+     "step": "bot_ready"
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "a message and its answer": [
+   {
+    "event": "$mcp_tool_call",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
+     "$mcp_duration_ms": "(milliseconds)",
+     "$mcp_is_error": false,
+     "$mcp_llm_model": "made-up-model",
+     "$mcp_llm_model_source": "self_reported",
+     "$mcp_resource_name": "send",
+     "$mcp_server_name": "switchboard",
+     "$mcp_server_version": "(version)",
+     "$mcp_source": "posthog_mcp_analytics",
+     "$mcp_tool_description": "(its description)",
+     "$mcp_tool_name": "send",
+     "$session_id": "(MCP session)",
+     "bot_id": "wa777",
+     "sb_platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_message",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "wa777",
+     "chat": "7c5666b82b6b",
+     "chat_type": "private",
+     "from_owner": true,
+     "outcome": "delivered",
+     "platform": "claude"
+    },
+    "timestamp": "(time)"
+   },
+   {
+    "event": "sb_onboard_step",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "bot_id": "wa777",
+     "step": "first_dm"
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "another tool call": [
+   {
+    "event": "$mcp_tool_call",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
+     "$mcp_duration_ms": "(milliseconds)",
+     "$mcp_is_error": false,
+     "$mcp_resource_name": "bots",
+     "$mcp_server_name": "switchboard",
+     "$mcp_server_version": "(version)",
+     "$mcp_source": "posthog_mcp_analytics",
+     "$mcp_tool_description": "(its description)",
+     "$mcp_tool_name": "bots",
+     "$session_id": "(MCP session)",
+     "sb_platform": "claude"
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "a tool call that fails": [
+   {
+    "event": "$mcp_tool_call",
+    "distinct_id": "wa:user:65",
+    "properties": {
+     "$geoip_disable": true,
+     "$mcp_client_user_agent": "openai-mcp/1.0.0 (Codex)",
+     "$mcp_duration_ms": "(milliseconds)",
+     "$mcp_error_type": "internal",
+     "$mcp_is_error": true,
+     "$mcp_resource_name": "send",
+     "$mcp_server_name": "switchboard",
+     "$mcp_server_version": "(version)",
+     "$mcp_source": "posthog_mcp_analytics",
+     "$mcp_tool_description": "(its description)",
+     "$mcp_tool_name": "send",
+     "$session_id": "(MCP session)",
+     "bot_id": "wa777",
+     "sb_platform": "claude"
+    },
+    "timestamp": "(time)"
+   }
+  ],
+  "the bot is removed": [
+   {
+    "event": "sb_bot_removed",
+    "distinct_id": "bot_wa777",
+    "properties": {
+     "$geoip_disable": true,
+     "$process_person_profile": false,
+     "bot_id": "wa777",
+     "platform": "claude",
+     "reason": "host"
+    },
+    "timestamp": "(time)"
+   }
+  ]
+ }
+}

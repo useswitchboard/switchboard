@@ -88,9 +88,9 @@
       })(t0);
     }, delay);
   }
-  var plugged = false, wantPower = false, mg = document.getElementById('mg');
+  var plugged = false, over = false, wantPower = false, mg = document.getElementById('mg');
   function plugIn() {
-    if (plugged) return; plugged = true; follow.on = false; if (mg) mg.classList.remove('off');
+    if (plugged || over) return; plugged = true; follow.on = false; if (mg) mg.classList.remove('off');
     var left = cords.filter(function (c) { return !c.seated; }).length; if (!left) { if (wantPower) power(); return; }
     cords.forEach(function (c, i) {
       if (c.seated) return;
@@ -121,7 +121,7 @@
     var cs = pick ? pick.querySelectorAll('.card') : [], a = sockAt(cs[0]), b = sockAt(cs[cs.length - 1]);
     return a && b ? { x: cords[1].out.x, y: Math.min(a.y, b.y) - 4 } : cords[1].loose;
   }
-  function track() {
+  function trail() {
     if (!follow.on) return;
     var c = cords[1], card = pick && !pick.hidden ? pick.querySelector('.card:hover') : null, t = null, ease = 0.16;
     if (card) { t = sockAt(card); ease = 0.24; }
@@ -130,7 +130,7 @@
       if (t) t.y = Math.min(Math.max(t.y, c.out.y + 34), r0.y); }
     t = t || rest();
     c.x += (t.x - c.x) * (reduce ? 1 : ease); c.y += (t.y - c.y) * (reduce ? 1 : ease); c.o += (0 - c.o) * 0.2;
-    draw(c); requestAnimationFrame(track);
+    draw(c); requestAnimationFrame(trail);
   }
   if (pick) {
     scene.classList.add('picking'); if (mg) mg.classList.add('off');
@@ -138,7 +138,7 @@
     main.addEventListener('pointermove', function (e) { if (e.pointerType !== 'touch') follow.mouse = { x: e.clientX, y: e.clientY }; });
     main.addEventListener('pointerleave', function () { follow.mouse = null; });
     var c1 = cords[1], r0 = rest(); c1.x = r0.x; c1.y = r0.y; c1.o = 0; draw(c1);
-    follow.on = true; requestAnimationFrame(track);
+    follow.on = true; requestAnimationFrame(trail);
   } else {   // one way in (Telegram): the agent is patched into the board from the start; Telegram's cord is the button
     setTimeout(function () { var c = cords[0]; if (c.seated || c.moving) return; move(c, { x: c.x, y: c.y }, c.to, 850, 0, function () { c.seated = true; hit(c.to); }); }, reduce ? 0 : 450);
     offer(document.getElementById('tg-link'));
@@ -154,13 +154,13 @@
     c.x = home.x; c.y = home.y; c.o = 1; draw(c);   // already dangling in place: nothing rises through the text
     var grab = el('circle', { class: 'grab', r: 18, cx: c.x, cy: c.y + R }, scene);
     function near(p) { return Math.hypot(p.x - c.to.x, p.y - (c.to.y + R)) < SNAP; }
-    function go() { if (!plugged) tg.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })); }
+    function go() { if (!plugged && !over) tg.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })); }
     function snapTo(p, snap, ease) {
       scene.classList.toggle('snap', snap); if (snap) { p = { x: c.to.x, y: c.to.y }; ease = 0.35; }
       c.x += (p.x - c.x) * (reduce ? 1 : ease); c.y += (p.y - c.y) * (reduce ? 1 : ease); c.o += (1 - c.o) * 0.2; draw(c);
     }
     function dangle(now) {
-      if (plugged) { grab.remove(); scene.classList.remove('offer', 'following', 'snap', 'dragging'); return; }
+      if (plugged || over) { grab.remove(); scene.classList.remove('offer', 'following', 'snap', 'dragging'); return; }
       var m = !drag && follow.mouse && svgPt(follow.mouse.x, follow.mouse.y);
       if (m && m.y > 180) m = null;   // the pointer is below the board, over the text: just dangle
       scene.classList.toggle('following', !!m);
@@ -223,7 +223,7 @@
     back: function () {   // choose again: unplug from the app and hang over the cards
       var c = cords[1]; c.seated = false; plugged = false; c.moving = (c.moving || 0) + 1;
       if (mg) mg.classList.add('off'); scene.classList.add('picking');
-      follow.on = true; requestAnimationFrame(track);
+      follow.on = true; requestAnimationFrame(trail);
     }
   };
 
@@ -276,6 +276,14 @@
     return;
   }
   if (SB.add) return addFlow();
+  function expired() {   // nothing on the page works any more, so nothing is left to press: only where to start again
+    var G = window.SBGuide, v = document.getElementById('gone'), link = document.getElementById('tg-link');
+    if (G && !G.show('gone')) return setTimeout(expired, 200);   // the page is still switching
+    if (!G) { document.querySelector('main h1').textContent = v.getAttribute('data-h'); say(v.getAttribute('data-l')); }
+    over = true; follow.on = false; clearTimeout(webTimer); webHints(false);
+    if (link) { link.removeAttribute('href'); link.style.pointerEvents = 'none'; }   // Telegram alone: its jack is the button
+    unplug(); scene.classList.add('bad');
+  }
   async function tick() {
     try {
       var r = await fetch('/authorize/poll?nonce=' + SB.nonce + '&page=' + SB.page), j = await r.json();
@@ -285,7 +293,7 @@
         var g = window.SBGuide && window.SBGuide.linked();
         if (!g) power();
         setTimeout(function () { track('going_back'); location.href = j.go; }, reduce ? 400 : g ? 4200 : 2600); return; }
-      if (j.status === 'expired') { track('expired_shown'); say('This sign-in expired. Start again from ' + agent + '.', 'bad'); unplug(); scene.classList.add('bad'); return; }
+      if (j.status === 'expired') { track('expired_shown'); return expired(); }
       if (j.status === 'waiting_bot') say('Create your bot in Telegram (or pick yours) to connect it.');
       if (j.status === 'waiting_bot' && !atBot) {   // they reached the bot: now the question is whether creating the bot works
         atBot = true; webHints(false); webLater(8000);

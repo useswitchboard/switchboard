@@ -22,14 +22,25 @@ State, in the tenant's state dir (saved with the rest of it): grokbuild.json = {
 """
 import base64, json, os, re, secrets, threading, time, urllib.parse
 
-from server.account import bots
 from server.agents import grokbot
 from server.connector import guides, prompts
 
 BUILD_FILE = "grokbuild.json"
+SESSION = "grokbuild:"   # a chat's session id, as the server stores it: this and the chat's own id
 HOLD = int(os.environ.get("CLOUD_GROKBUILD_HOLD_S", "50"))   # how long one bell request waits for a message
 AWAIT_MS = 7_140_000   # AwaitShell's longest wait, 119 minutes (its own description, 2026-12-23)
 CHECK_S = 600          # the chat's timer: how often it checks that it still listens
+
+
+def on_computer(session_id):
+    """Whether the bot's chat runs on the owner's own computer (cloud chats have a bc- id)."""
+    return str(session_id).startswith(SESSION) and not str(session_id).startswith(SESSION + "bc-")
+
+
+def chat_link(session_id):
+    """The link to a chat, or "" for one on the person's computer: it has none."""
+    chat = str(session_id)[len(SESSION):]
+    return f"https://cursor.com/agents/{chat}" if chat.startswith("bc-") else ""
 
 
 def command(url, limit=None):
@@ -81,7 +92,7 @@ def install_link(public):
 
 class GrokBuild:
     """One tenant's Grok Build side. Antigravity's (server/agents/antigravity/) is this too, with its own values here."""
-    AGENT, SESSION, FILE = "Grok Build", bots.GROKBUILD_SESSION, BUILD_FILE
+    AGENT, SESSION, FILE = "Grok Build", SESSION, BUILD_FILE
     BELL, PROMPTS = "/grok-build/bell/", "grokbuild"   # its bell's address, and its prompts' folder
     LASTING = True                                     # on the computer, one command prints every wake (lasting_command)
     APPROVE = " If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you."
@@ -162,7 +173,7 @@ class GrokBuild:
         if not self._session(): return "STOP: this chat no longer runs " + self.t.handle() + "."
         self.asked = time.time()
         out = self.t._next_events(ping, 2)
-        if not bots.on_computer(self._session()): return out
+        if self.in_cloud(self._session()[len(self.SESSION):]): return out
         with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r.pop("computer_told", None)   # the next ones that wait are told again
         if not self.LASTING: return out
         with self.t.R.state.editing(self.FILE) as b: b["wake"] = self.wake = self.wake + 1

@@ -3,10 +3,12 @@
 A session reads the guides for its own agent, and each bot's app rules come with its router_setup result. Claude
 Duet's guides are snapshots in tests/data/guides/, the rest hashes in layered.json: change them only on purpose, with
 the guide. Built for one agent and one app, a guide leaves the others out."""
-import json, os, sys, time, unittest, urllib.parse
+import json, os, sys, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tests"))
+import setups, signin  # noqa: E402
+from inside import _mcp, _post, wait, wait_for  # noqa: E402
 from server.connector import guides as g  # noqa: E402
 
 SNAPSHOTS = os.path.join(ROOT, "tests", "data", "guides")
@@ -160,25 +162,20 @@ class TestLayeredSnapshot(unittest.TestCase):
         self.assertEqual(changed, [], "these guides changed: if that's meant, run python3 -I tests/test_guide_layers.py --update")
 
 
-class TestLayeredConnector(unittest.TestCase):
+class TestLayeredConnector(setups.OneBot, unittest.TestCase):
     """The connector itself: tools/list per agent, router_setup's APP block and the ANSWER reminder."""
     def setUp(self):
-        import test_cloud_bots
-        self.h = test_cloud_bots.TestBots("test_one_connector_runs_a_bot_per_session"); self.h.setUp()
-        self.tok = self.h.login()["access_token"]
-
-    def tearDown(self):
-        self.h.tearDown()
+        super().setUp(); signin.wait_for_taps(self.app, 2)
+        self.tok = signin.sign_in(self.base, self.tg, 61, "5001")["access"]
+        wait_for(lambda: "5001" in self.app.BOTS and self.app.BOTS["5001"].username)
 
     def tools(self, client=None):
-        import test_cloud as T
         h = {"Authorization": f"Bearer {self.tok}", "Content-Type": "application/json"}
         if client: h["X-Anthropic-Client"] = client
-        _, _, body = T._post(f"{self.h.base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(), h)
+        _, _, body = _post(f"{self.base}/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(), h)
         text = body.decode()
         msg = json.loads(text) if text.startswith("{") else json.loads([l for l in text.splitlines() if l.startswith("data: ")][-1][6:])
         return {t["name"]: t for t in msg["result"]["tools"]}
-
 
     def test_claude_code_on_telegram(self):
         # a client lists the tools once and every session on the connector keeps that list, so it is the same for
@@ -191,20 +188,20 @@ class TestLayeredConnector(unittest.TestCase):
         for other in ("Loop (Dots)", "Loop (Codex)", "Setup (ChatGPT", "WhatsApp"): self.assertNotIn(other, d)
         self.assertNotIn("WhatsApp", own_app(cc["bots"]["description"])); self.assertIn("- CHOOSE", cc["bots"]["description"])
 
-        out = self.h.call(self.tok, "router_setup", {"session_id": "session_A"})
+        out = self.call(self.tok, "router_setup", session_id="session_A")
         self.assertTrue(out.startswith("RUNNING @bot5001\nTITLE "), out)
         self.assertIn("\nAPP telegram: this bot is in Telegram.", out); self.assertIn("/mybots", out)
-        self.assertIn("APP telegram: ", self.h.call(self.tok, "router_setup", {"session_id": "session_A"}))   # ALREADY_RUNNING
+        self.assertIn("APP telegram: ", self.call(self.tok, "router_setup", session_id="session_A"))   # ALREADY_RUNNING
 
-        bot = self.h.app.BOTS["5001"]
+        bot = self.app.BOTS["5001"]
         with open(bot.W.INBOX, "a") as f: f.write(json.dumps({"chat_id": 61, "from": "Ann", "text": "hi", "message_id": 5,
                                                                    "chat_type": "private", "user_id": 61}) + "\n")   # a DM arrives
-        out = self.h.call(self.tok, "next_events", {"wait_s": 3, "mcp_tool_timeout": "600000"})
+        out = self.call(self.tok, "next_events", wait_s=3, mcp_tool_timeout="600000")
         self.assertTrue(out.startswith(g.app_reminder("telegram") + "\nANSWER"), out[:300])
 
     def test_short_setup_page(self):
         import urllib.request
-        short = urllib.request.urlopen(f"{self.h.base}/setup.md").read().decode()
+        short = urllib.request.urlopen(f"{self.base}/setup.md").read().decode()
         self.assertNotIn("{{", short); self.assertIn("`https://cloud.test/mcp`", short); self.assertIn("(https://cloud.test/claude)", short)
         head = short
         self.assertLess(len(head.splitlines()), 46)
@@ -227,38 +224,29 @@ class TestLayeredConnector(unittest.TestCase):
         self.assertNotIn("Muse:", page.split("## Rules", 1)[1])   # Muse's steps are /setup-muse.md, not this page
 
     def test_environment_card_moves_to_router_setup(self):
-        out = self.h.call(self.tok, "router_setup", {"session_id": "session_A"})
+        out = self.call(self.tok, "router_setup", session_id="session_A")
         self.assertIn("\nENVIRONMENT once in this chat", out); self.assertIn('"MCP_TOOL_TIMEOUT": "2400000"', out)
-        self.assertNotIn("ENVIRONMENT", self.h.call(self.tok, "router_setup", {"session_id": "session_A"}))   # once
-        duet = self.h.call(self.tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertNotIn("ENVIRONMENT", self.call(self.tok, "router_setup", session_id="session_A"))   # once
+        duet = self.call(self.tok, "router_setup", session_id="duet", agent="duet")
         self.assertNotIn("ENVIRONMENT", duet)
 
     def test_instructions_per_platform(self):
-        app = self.h.app
+        app = self.app
         self.assertNotIn("If you are ChatGPT", app.instructions("claude"))
         on = app.instructions("chatgpt")
         self.assertIn("If you are ChatGPT", on); self.assertNotIn("Claude Duet", on); self.assertNotIn("WAKER", on)
 
 
-class TestLayeredWhatsApp(unittest.TestCase):
+class TestLayeredWhatsApp(setups.WhatsApp, unittest.TestCase):
     """A WhatsApp agent: its APP block, the reminder, the bots guide for a WhatsApp sign-in, and the
     clear error for what WhatsApp can't do."""
-    def setUp(self):
-        import test_cloud_whatsapp
-        self.h = test_cloud_whatsapp.TestCloudWhatsApp("test_onboarding_sign_in_rotation_and_a_second_agent"); self.h.setUp()
-
-    def tearDown(self):
-        self.h.tearDown()
-
     def test_whatsapp_agent(self):
-        from test_cloud import _mcp
-        import test_cloud_whatsapp as W
-        h, wa = self.h, self.h.wa
+        h, wa = self, self.wa
         key = wa.agent(778, name="Bo")
         _, j = h.paste(key); time.sleep(0.3); wa.say(key, "hi")
-        W.wait(lambda: h.status(j["page"]) if h.status(j["page"]) != "waiting" else None)
+        wait(lambda: h.status(j["page"]) if h.status(j["page"]) != "waiting" else None)
         token = h.sign_in(key)
-        self.assertEqual(h.app.AUTH.grant(f"Bearer {token}")["app"], "whatsapp")   # recorded with the sign-in
+        self.assertEqual(signin.grant_of(h.app, token)["app"], "whatsapp")   # recorded with the sign-in
 
         tools = {t["name"]: t for t in _mcp(h.base, token, "tools/list")["result"]["tools"]}
         bots = tools["bots"]["description"]
@@ -274,205 +262,6 @@ class TestLayeredWhatsApp(unittest.TestCase):
         r = _mcp(h.base, token, "tools/call", {"name": "edit", "arguments": {"chat": "778", "message_id": "wamid.x", "text": "x"}})
         text = "".join(c.get("text", "") for c in r["result"]["content"])
         self.assertIn("WhatsApp", text); self.assertIn("can't be edited", text)
-
-
-class TestOneSignInBothApps(unittest.TestCase):
-    """Step 5: one sign-in, bots in any app: add_bot links /add, where the person picks the app, then its own flow.
-    Unless the app itself shows it's the sign-in's own person, the page needs a code the sign-in's existing bot sends."""
-    def setUp(self):
-        import test_cloud_whatsapp
-        self.h = test_cloud_whatsapp.TestCloudWhatsApp("test_onboarding_sign_in_rotation_and_a_second_agent"); self.h.setUp()
-        self.h.app.bots.WAIT = 2
-
-    def tearDown(self):
-        self.h.tearDown()
-
-    def mgr(self, u):
-        from test_cloud import _post
-        A = self.h.app.AUTH
-        _post(f"{self.h.base}/tg-manager/{A.mhook}", json.dumps(u).encode(),
-              {"X-Telegram-Bot-Api-Secret-Token": A.mhook_header, "Content-Type": "application/json"})
-
-    def token_for(self, user, bot=None):
-        """A connector sign-in for `user` (a Telegram id, or a WhatsApp tenant's owner) holding `bot`."""
-        from test_cloud import CB, _post
-        _, _, reg = _post(f"{self.h.base}/register", json.dumps({"redirect_uris": [CB]}).encode(), {"Content-Type": "application/json"})
-        return self.h.app.AUTH._issue(json.loads(reg)["client_id"], user, "claude", bot=bot)["access_token"]
-
-    def wa_codes(self, key):
-        """{the bot it names: the 6-digit /add code} a WhatsApp agent sent its owner."""
-        import re
-        return {re.search(r"adds (.+?) to ", x).group(1): x[2:8] for x in self.h.texts(key) if "Switchboard page" in x}
-
-    def tg_codes(self, bot):
-        """{the bot it names: the 6-digit /add code} a Telegram bot sent its owner."""
-        import re
-        return {re.search(r"adds (.+?) to ", m["text"]).group(1): m["text"][2:8] for m in self.h.tg.by(bot, "sendMessage")
-                if "Switchboard page" in (m.get("text") or "")}
-
-    def wa_code(self, key, label):
-        import test_cloud_whatsapp as W
-        return W.wait(lambda: self.wa_codes(key).get(label))
-
-    def say_mgr(self, uid, text, n=[100]):
-        n[0] += 1
-        self.mgr({"update_id": n[0], "message": {"chat": {"id": uid, "type": "private"}, "from": {"id": uid}, "text": text}})
-
-    def new_bot(self, uid, bid, n=[400]):
-        n[0] += 1
-        self.mgr({"update_id": n[0], "managed_bot": {"user": {"id": uid}, "bot": {"id": bid, "username": f"bot{bid}"}}})
-
-    def add(self, tok):
-        out = self.h.tool(tok, "add_bot")
-        self.assertTrue(out.startswith("ADD "), out)
-        return json.loads(out[4:])
-
-    def code(self, rid, code):
-        from test_cloud import _post
-        return json.loads(_post(f"{self.h.base}/add/code", json.dumps({"r": rid, "code": code}).encode(), {"Content-Type": "application/json"})[2])
-
-    def status(self, rid):
-        import urllib.request
-        return json.loads(urllib.request.urlopen(f"{self.h.base}/add/poll?r={rid}").read())
-
-    def connect_wa(self, key, login=None, expect=("connected", "updated")):
-        import test_cloud_whatsapp as W
-        from test_cloud import _post
-        code, _, body = _post(f"{self.h.base}/whatsapp/key", json.dumps({"key": key, **({"login": login} if login else {})}).encode(),
-                              {"Content-Type": "application/json"})
-        self.assertEqual(code, 200, body); page = json.loads(body)["page"]; self.last_wa_page = page
-        time.sleep(0.3); self.h.wa.say(key, "hi")
-        self.assertIn(W.wait(lambda: self.h.status(page) if self.h.status(page) != "waiting" else None), expect)
-
-    def tg_sign_in(self, uid, bid):
-        import test_cloud as T
-        self.new_bot(uid, bid)
-        T._until(lambda: str(bid) in self.h.app.BOTS and self.h.app.BOTS[str(bid)].username)
-        return self.token_for(str(uid), str(bid))
-
-    def test_the_page_offers_each_app(self):
-        import urllib.request
-        tok = self.tg_sign_in(60, 5000)
-        req = self.add(tok)
-        self.assertTrue(req["link"].startswith("https://cloud.test/add?r=a_"), req)
-        page = urllib.request.urlopen(f"{self.h.base}/add?r={req['request']}").read().decode()
-        self.assertIn("A new bot for Claude at <b>claude.ai</b>. Only if you just asked Claude for this yourself.", page)
-        self.assertIn(f"https://t.me/bot1000?start=add_{req['request']}", page)
-        self.assertIn('id="wa-pick"', page); self.assertIn('id="wa-steps"', page)   # WhatsApp: the sign-in's guide, on this page
-        self.assertIn(f'add: "{req["request"]}"', page)   # its key goes in for this request (static/wa-guide.js)
-        self.assertIn('id="scene"', page); self.assertIn("/assets/signin.js", page)   # the sign-in's board and cords
-        self.assertIn('id="ask"', page); self.assertIn('id="no"', page)   # waiting for the owner's Approve, and their Decline
-        self.assertIn("It expired. Ask your agent for a new one.", urllib.request.urlopen(f"{self.h.base}/add?r=a_forged").read().decode())
-        tools = {t["name"]: t for t in __import__("test_cloud")._mcp(self.h.base, tok, "tools/list")["result"]["tools"]}
-        self.assertNotIn("app", tools["add_bot"]["inputSchema"]["properties"])
-        self.assertIn("- ADD ", tools["bots"]["description"]); self.assertNotIn("- CREATE ", tools["bots"]["description"])
-
-    def test_telegram_sign_in_adds_a_telegram_bot_in_one_go(self):
-        """Same app, same person: Telegram shows it's the sign-in's own user, so no code."""
-        h = self.h
-        tok = self.tg_sign_in(66, 5010)
-        req = self.add(tok)
-        self.say_mgr(67, f"/start add_{req['request']}")   # someone else opened the link first: that claims nothing
-        self.say_mgr(66, f"/start add_{req['request']}")
-        self.new_bot(66, 5011)
-        import test_cloud as T
-        T._until(lambda: "5011" in h.app.BOTS and h.app.BOTS["5011"].username)
-        self.assertEqual(h.tool(tok, "add_bot", request=req["request"]), "ADDED @bot5011")
-        self.assertEqual(self.tg_codes("5010"), {})
-
-    def test_telegram_sign_in_adds_a_whatsapp_agent(self):
-        import test_cloud_whatsapp as W
-        h, wa = self.h, self.h.wa
-        tok = self.tg_sign_in(61, 5001)
-        req = self.add(tok); rid = req["request"]
-        self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
-        key = wa.agent(779, name="Cy")
-        self.connect_wa(key, {"add": rid}, expect=("code",))   # on to /add, which shows the wait for the owner's Approve
-        asks = lambda: [m for m in h.tg.by("1000", "sendMessage") if str(m.get("chat_id")) == "61" and '"lk:' in (m.get("reply_markup") or "")]
-        W.wait(lambda: asks() or None)
-        self.assertEqual(len(asks()), 1); self.assertIn(' wants to add a WhatsApp agent tagged "', asks()[0]["text"])
-        tag = asks()[0]["text"].split('tagged "')[1].split('"')[0]   # the manager bot names what it adds
-        self.assertEqual(self.tg_codes("5001"), {})   # no code: the sign-in has Telegram, so Approve / Decline
-        import urllib.request
-        page = urllib.request.urlopen(f"{h.base}/add?r={rid}&p={self.last_wa_page}").read().decode()
-        self.assertIn(f"tagged <b>“{tag}”</b>", page)   # the page that got the key shows the same tag
-        self.assertEqual(self.status(rid), {"status": "ask"})   # nothing about the sign-in's bots, for whoever holds the link
-        self.connect_wa(wa.agent(785, name="Xo"), {"add": rid}, expect=("code",))   # someone else's agent waits too...
-        W.wait(lambda: len(asks()) == 2 or None)   # ...with its own request and tag
-        kb = lambda m: json.loads(m["reply_markup"])["inline_keyboard"][0]
-        def tap(data, n=[700]):
-            n[0] += 1
-            self.mgr({"update_id": n[0], "callback_query": {"id": f"c{n[0]}", "data": data, "from": {"id": 61},
-                                                         "message": {"chat": {"id": 61}, "message_id": 1}}})
-        tap(kb(asks()[1])[1]["callback_data"])   # declined: that one isn't theirs
-        self.assertEqual(self.status(rid), {"status": "ask"})
-        self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
-        tap(kb(asks()[0])[0]["callback_data"])
-        self.assertEqual(self.status(rid), {"status": "done"})
-        self.assertEqual(h.tool(tok, "add_bot", request=rid), "ADDED wa779")
-        import test_cloud as T
-        T._until(lambda: h.app.AUTH.agent_of("wa779") == "Claude")
-        self.assertIsNone(h.app.AUTH.agent_of("wa785"))
-        self.assertTrue(h.said(key, "Connecting Claude to me")); self.assertFalse(any("/setup.md" in x for x in h.texts(key)))
-
-        lines = {json.loads(l[4:])["bot"]: json.loads(l[4:]) for l in h.tool(tok, "bots").splitlines() if l.startswith("BOT ")}
-        self.assertEqual(lines["@bot5001"]["app"], "telegram"); self.assertEqual(lines["wa779"]["app"], "whatsapp")
-        self.assertIn("\nAPP telegram: ", h.tool(tok, "router_setup", session_id="s_tg", bot="@bot5001"))
-        out = h.tool(tok, "router_setup", session_id="s_wa", bot="wa779")
-        self.assertTrue(out.startswith("RUNNING "), out); self.assertIn("\nAPP whatsapp: ", out)
-
-    def test_whatsapp_sign_in_adds_a_telegram_bot(self):
-        h, wa = self.h, self.h.wa
-        key = wa.agent(780, name="Di"); self.connect_wa(key); tok = h.sign_in(key)
-        rid = self.add(tok)["request"]
-        self.say_mgr(62, f"/start add_{rid}")
-        self.new_bot(62, 5002)
-        code = self.wa_code(key, "the Telegram bot @bot5002")   # the sign-in's WhatsApp agent told its owner
-        import test_cloud as T
-        T._until(lambda: any("Type it on the Switchboard page" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
-        self.assertFalse(any("paste this link" in (m.get("text") or "") for m in h.tg.by("1000", "sendMessage")))
-        self.assertTrue(h.tool(tok, "add_bot", request=rid).startswith("WAITING"))
-        self.assertEqual(self.code(rid, code), {"status": "done"})
-        T._until(lambda: h.app.AUTH.agent_of("5002") == "Claude")
-        self.assertEqual(h.tool(tok, "add_bot", request=rid), "ADDED @bot5002")
-        self.assertEqual(h.app.BOTS["5002"].owner() or h.app.AUTH.creator("5002"), "62")   # each bot: its own app's owner
-        self.assertIn("\nAPP telegram: ", h.tool(tok, "router_setup", session_id="s_tg2", bot="@bot5002"))
-
-    def test_a_stranger_with_the_link_cant_finish_it(self):
-        """The link leaked (say, into a group): whoever opens it picks a bot, but without the code from the owner's
-        own bot it never joins the sign-in, and picking again doesn't reset the count."""
-        h, wa = self.h, self.h.wa
-        key = wa.agent(784, name="Hu"); self.connect_wa(key); tok = h.sign_in(key)
-        rid = self.add(tok)["request"]
-        self.say_mgr(65, f"/start add_{rid}")
-        self.new_bot(65, 5005)
-        code = self.wa_code(key, "the Telegram bot @bot5005")   # the owner sees it's not theirs
-        self.new_bot(65, 5006)   # another bot gets its own code; the count of tries doesn't reset
-        other = self.wa_code(key, "the Telegram bot @bot5006")
-        # Fake WhatsApp shows each message before the onboarding thread records its code.
-        import test_cloud_whatsapp as W
-        self.assertTrue(W.wait(lambda: all(c in h.app.AUTH.adds[rid]["cands"] for c in (code, other))))
-        wrong = next(x for x in ("000000", "111111", "222222") if x not in self.wa_codes(key).values())
-        for _ in range(2): self.assertEqual(self.code(rid, wrong), {"status": "wrong"})
-        self.assertEqual(self.code(rid, wrong), {"status": "expired"})
-        self.assertEqual(self.code(rid, code), {"status": "expired"})   # too late, even with the right code
-        self.assertEqual(h.tool(tok, "add_bot", request=rid), "EXPIRED")
-        self.assertIsNone(h.app.AUTH.agent_of("5005"))
-
-
-    def test_an_expired_add_is_not_connected(self):
-        h, wa = self.h, self.h.wa
-        key = wa.agent(783, name="Gi")
-        from test_cloud import _post
-        code, _, body = _post(f"{h.base}/whatsapp/key", json.dumps({"key": key, "login": {"add": "a_gone"}}).encode(), {"Content-Type": "application/json"})
-        page = json.loads(body)["page"]; time.sleep(0.3); wa.say(key, "hi")
-        import test_cloud_whatsapp as W
-        self.assertEqual(W.wait(lambda: h.status(page) if h.status(page) != "waiting" else None), "expired")
-        code, _, _ = _post(f"{h.base}/whatsapp/key", json.dumps({"key": key, "login": {"add": ["x"]}}).encode(), {"Content-Type": "application/json"})
-        self.assertEqual(code, 200)   # a malformed id is no request, not a server error
-        self.assertEqual(self.code(["x"], "1"), {"status": "expired"})
-        _, _, body = _post(f"{h.base}/add/code", b"[]", {"Content-Type": "application/json"})
-        self.assertEqual(json.loads(body), {"status": "expired"})
 
 
 class TestCommandMenuRetries(unittest.TestCase):
@@ -536,11 +325,6 @@ class TestMenuRetryThread(unittest.TestCase):
 
 class TestNoDefaults(unittest.TestCase):
     """No agent and no messaging app is the default: each sign-in and bot records its own."""
-    def test_a_bot_is_in_the_app_that_names_it(self):
-        from server.account.oauth import bot_app
-        self.assertEqual(bot_app("123"), "telegram"); self.assertEqual(bot_app("wa779"), "whatsapp")
-        for b in ("x1", "wa", "waX", "", None): self.assertIsNone(bot_app(b), b)
-
     def test_each_bot_kind_names_its_app(self):
         from server.bot import Bot
         from server.apps.telegram.bot import TelegramBot
@@ -548,29 +332,9 @@ class TestNoDefaults(unittest.TestCase):
         self.assertIsNone(Bot.APP)   # the shared base is no app's
         self.assertEqual((TelegramBot.APP, WhatsAppBot.APP), ("telegram", "whatsapp"))
 
-    def test_an_unknown_app_is_no_agent(self):
-        from server.account import bots
-        self.assertIsNone(bots.agent_of_grant({"platform": "somethingelse"}))
-        self.assertEqual(bots.agent_of_grant({"platform": "claude"}), "Claude")
-
     def test_analytics_names_each_app(self):
         from server import analytics
         self.assertEqual(analytics.person("42"), "tg:42"); self.assertEqual(analytics.person("user:7"), "wa:user:7")
-
-    def test_an_app_we_cant_tell_asks_which_ai(self):
-        import tempfile
-        from server.account.oauth import OAuth
-        A = OAuth(tempfile.mkdtemp(), "https://cloud.test", lambda: {}, lambda *a: None); A.manager_username = "bot1000"
-        code, reg = A.register(json.dumps({"redirect_uris": ["https://example.org/cb"]}).encode())
-        cid = reg["client_id"]
-        self.assertIsNone(A._platform_of(cid))
-        q = urllib.parse.urlencode({"client_id": cid, "redirect_uri": "https://example.org/cb", "response_type": "code",
-                                    "code_challenge_method": "S256", "code_challenge": "x" * 43, "state": "s"})
-        code, kind, page = A.authorize(q); page = page.decode() if isinstance(page, bytes) else page
-        self.assertIn("Which AI are you connecting?", page); self.assertIn("agent=chatgpt", page)
-        for name in ("Claude Duet", "Codex", "Dots", "Grok Bot", "Grok Build", "Muse"): self.assertIn(f'<span class="name">{name}</span>', page)   # every AI it runs
-        code, kind, page = A.authorize(q + "&agent=chatgpt")
-        self.assertEqual(next(v for v in A.logins.values() if v["client_id"] == cid)["agent"], "ChatGPT")
 
     def test_the_relay_names_its_app_and_agent(self):
         import subprocess
@@ -586,25 +350,6 @@ class TestNoDefaults(unittest.TestCase):
                            env=dict(env, RELAY_MESSENGER="telegram", RELAY_STATE_DIR=d),
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.stdout.strip(), "None Switchboard", r.stderr)   # no agent yet: not "Claude"
-
-    def test_old_records_get_their_agent_and_app_once(self):
-        import tempfile
-        from server.account.oauth import OAuth
-        d = tempfile.mkdtemp()
-        with open(os.path.join(d, "oauth.json"), "w") as f:
-            json.dump({"clients": {}, "creators": {}, "tokens": {"h": {"kind": "access", "user": "5", "grant": "g1", "exp": 9e9}},
-                       "grants": {"g1": {"user": "5", "bots": ["123"]}, "g2": {"user": "user:9", "platform": "chatgpt", "bots": ["wa77"]}}}, f)
-        OAuth(d, "https://cloud.test", lambda: {}, lambda *a: None)   # loading the records migrates them
-        stored = json.load(open(os.path.join(d, "oauth.json")))
-        self.assertEqual(stored["tokens"]["h"]["platform"], "claude")
-        self.assertEqual((stored["grants"]["g1"]["platform"], stored["grants"]["g1"]["app"]), ("claude", "telegram"))
-        self.assertEqual((stored["grants"]["g2"]["platform"], stored["grants"]["g2"]["app"]), ("chatgpt", "whatsapp"))
-
-
-def test_cloud_bots_user():
-    import test_cloud_bots
-    return test_cloud_bots.U
-
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--update"]:

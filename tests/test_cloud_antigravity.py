@@ -3,23 +3,29 @@ chat runs the bot as Grok Build's does (test_cloud_grokbuild.py), with its own n
 import json, os, re, shutil, subprocess, sys, tempfile, time, unittest, urllib.error, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud_grokbuild as gb  # noqa: E402
-from test_cloud_grokbot import wait_for  # noqa: E402
+import signin  # noqa: E402
+from inside import _post, wait_for  # noqa: E402
+from listening import JSON, ListeningChat  # noqa: E402
 
 LOCAL_CB, CLOUD_CB = "https://antigravity.google/oauth-callback", "https://antigravity.google.com/oauth/callback"
 
 
-class TestCloudAntigravity(unittest.TestCase):
-    for _n in ("setUp", "tearDown", "manager", "message", "approve", "rpc", "call", "listen", "wait", "done"):
-        locals()[_n] = getattr(gb.TestCloudGrokBuild, _n)
-    path = "/mcp"
+class TestCloudAntigravity(ListeningChat, unittest.TestCase):
+    platform, path = "antigravity", "/mcp"
 
     def sign_in(self, cb=CLOUD_CB):
-        return gb.TestCloudGrokBuild.sign_in(self, "Antigravity", "antigravity-mark.svg", cb, cb)
+        return super().sign_in("Antigravity", "antigravity-mark.svg", cb)
+
+    def approve(self, page):
+        """The person picks their bot in Telegram -> where the browser goes next."""
+        lg = {"nonce": page.split("start=login_")[1].split('"')[0], "page": page.split("p=")[1].split('"')[1]}
+        signin.say(self.base, self.tg, 52, f"/start login_{lg['nonce']}")
+        for verb in ("ok", "go"): signin.tap(self.base, self.tg, 52, f"{verb}:{lg['nonce']}:3001")
+        return signin.poll(self.base, lg)["go"]
 
     def test_both_callbacks(self):
         for cb in (LOCAL_CB, CLOUD_CB):
-            self.assertEqual(self.app.AUTH.platform(f"Bearer {self.sign_in(cb)}"), "antigravity")
+            self.assertEqual(signin.platform_of(self.app, self.sign_in(cb)), "antigravity")
 
     def test_end_to_end(self):
         self.tok = self.sign_in()
@@ -123,10 +129,10 @@ class TestCloudAntigravity(unittest.TestCase):
         with open(os.path.join(home, "login.json")) as f: self.assertNotEqual(json.load(f)["access"], old)
 
     def test_a_held_sign_in_is_only_for_who_has_its_state(self):
-        ask = lambda s: json.loads(gb._post(self.base + "/antigravity/code", json.dumps({"state": s}).encode(), gb.JSON)[2])
+        ask = lambda s: json.loads(_post(self.base + "/antigravity/code", json.dumps({"state": s}).encode(), JSON)[2])
         self.assertEqual(ask("x" * 43), {}); self.assertEqual(ask(""), {})
-        self.assertFalse(self.app.AUTH.hold_code("code=nope&state=" + "x" * 43)); self.assertEqual(ask("x" * 43), {})
-        self.app.AUTH.hold_code("error=access_denied&state=" + "y" * 43)
+        self.assertFalse(signin.hold_code(self.app, "code=nope&state=" + "x" * 43)); self.assertEqual(ask("x" * 43), {})
+        signin.hold_code(self.app, "error=access_denied&state=" + "y" * 43)
         self.assertEqual(ask("y" * 43), {"error": "refused"}); self.assertEqual(ask("y" * 43), {})   # once
 
     def test_a_bell_is_its_own_sides(self):

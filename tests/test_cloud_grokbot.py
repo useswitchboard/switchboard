@@ -1,14 +1,13 @@
 """Switchboard Cloud with Grok Bot, offline: a bot created through the manager bot, Grok Bot's connector signing in
 (it registers Cursor's OAuth callback), the server-issued routine keys, and signed wakes to fake routine webhooks.
-Uses the fake Telegram API from test_cloud.py; never a real token."""
-import base64, hashlib, hmac, importlib.util, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+Uses the fake Telegram API from inside.py; never a real token."""
+import hashlib, hmac, json, os, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_cloud import MGR, FakeTG, _mcp, _post, load_app, reply_text  # noqa: E402
-
-GROK_CB = "https://www.cursor.com/agents/mcp/oauth/callback"
+from fake_telegram import reply_text  # noqa: E402
+import signin  # noqa: E402
+from inside import MGR, FakeTG, Routine, _mcp, _post, call, load_app, wait_for  # noqa: E402
 
 
 def _rgba_png(w, h, rows):
@@ -21,43 +20,10 @@ def _rgba_png(w, h, rows):
 PNG = _rgba_png(2, 1, [[(0, 0, 0, 0), (255, 160, 0, 255)]])   # a transparent pixel and an orange one
 
 
-class Routine(ThreadingHTTPServer):
-    """A fake Grok Bot routine webhook: records (Authorization, raw body)."""
-    daemon_threads = True
-
-    def __init__(self):
-        super().__init__(("127.0.0.1", 0), _RoutineH); self.posts = []; self.status = 200
-        threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-
-    @property
-    def url(self): return f"http://127.0.0.1:{self.server_address[1]}/automations/webhook/x"
-
-
-class _RoutineH(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        self.server.posts.append((self.headers.get("Authorization"), body))
-        self.send_response(self.server.status); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
-
-
 def signed_ok(auth, body, key):
     parts = dict(p.split("=", 1) for p in auth.split(","))
     want = hmac.new(key.encode(), parts["t"].encode() + b"." + body, hashlib.sha256).hexdigest()
     return abs(time.time() - int(parts["t"])) < 60 and hmac.compare_digest(parts["v1"], want)
-
-
-def call(base, tok, tool, **args):
-    r = _mcp(base, tok, "tools/call", {"name": tool, "arguments": args})["result"]
-    return r["content"][0]["text"], r.get("isError", False)
-
-
-def wait_for(pred, what):
-    for _ in range(100):
-        if pred(): return
-        time.sleep(0.1)
-    raise AssertionError(f"timed out waiting for {what}")
 
 
 class TestCloudGrokBot(unittest.TestCase):
@@ -79,11 +45,9 @@ class TestCloudGrokBot(unittest.TestCase):
         app.boot()
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H); threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_address[1]}"
-        mh = {"X-Telegram-Bot-Api-Secret-Token": app.AUTH.mhook_header, "Content-Type": "application/json"}
 
         # Ann (52) creates a bot through the manager bot
-        upd = {"update_id": 1, "managed_bot": {"user": {"id": 52, "first_name": "Ann"}, "bot": {"id": 3001, "username": "bot3001"}}}
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps(upd).encode(), mh)
+        signin.create_bot(base, tg, 52, "3001")
         wait_for(lambda: "3001" in app.BOTS and app.BOTS["3001"].username, "the tenant")
         t = app.BOTS["3001"]
         hook_hdr = {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"}
@@ -91,34 +55,16 @@ class TestCloudGrokBot(unittest.TestCase):
         def to_bot(u): return _post(f"{base}/tg/3001/{t.webhook_path}", json.dumps(u).encode(), hook_hdr)[0]
 
         # Grok Bot's connector signs in: it registers Cursor's callback (and a localhost one, which is dropped)
-        code, _, reg = _post(f"{base}/register", json.dumps({"redirect_uris": [GROK_CB, "http://localhost:8787/callback"],
-                                                              "client_name": "Cursor"}).encode(), {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]
-        v = secrets.token_urlsafe(40); ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": GROK_CB, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s"})
-        page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-        self.assertIn("Plug the cord into <b>Telegram</b> to connect Grok Bot.", page)
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 2, "message": {"chat": {"id": 52, "type": "private"},
-              "from": {"id": 52}, "text": f"/start login_{nonce}"}}).encode(), mh)
+        lg = signin.open_page(base, "grokbot", signin.register(base, "grokbot", "Cursor", "http://localhost:8787/callback"))
+        self.assertIn("Plug the cord into <b>Telegram</b> to connect Grok Bot.", lg["html"])
+        signin.say(base, tg, 52, f"/start login_{lg['nonce']}")
         ask = tg.by("1000", "sendMessage")[-1]
         self.assertTrue(ask["text"].startswith("Connect Grok Bot to your bot"))
         kb = json.loads(ask["reply_markup"])["inline_keyboard"]
         self.assertEqual(kb[0][0]["text"], "✅ Use @bot3001"); self.assertEqual(kb[1][0]["text"], "🤖 Create a new bot instead")   # their bot, not connected to anything yet
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 3, "callback_query": {"id": "c", "data": kb[0][0]["callback_data"],
-              "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}}).encode(), mh)
-        _post(f"{base}/tg-manager/{app.AUTH.mhook}", json.dumps({"update_id": 4, "callback_query": {"id": "c", "data": "go:" + kb[0][0]["callback_data"][3:],
-              "from": {"id": 52}, "message": {"chat": {"id": 52}, "message_id": 3}}}).encode(), mh)   # confirmed
-        go = json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())["go"]
-        self.assertTrue(go.startswith(GROK_CB))
-        code = parse_qs(urllib.parse.urlsplit(go).query)["code"][0]
-        st, _, tok = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": cid,
-                                                                   "redirect_uri": GROK_CB, "code_verifier": v}).encode(),
-                           {"Content-Type": "application/x-www-form-urlencoded"})
-        self.assertEqual(st, 200, tok)
-        toks = json.loads(tok)
-        self.assertEqual(app.AUTH.platform(f"Bearer {toks['access_token']}"), "grokbot")
+        for data in (kb[0][0]["callback_data"], "go:" + kb[0][0]["callback_data"][3:]): signin.tap(base, tg, 52, data)   # confirmed
+        me = signin.finish(base, lg)
+        self.assertEqual(signin.platform_of(app, me["access"]), "grokbot")
         # approving names the bot GrokBot with Grok Bot's own mark, uploaded as it is (not a generated picture)
         for _ in range(100):
             if tg.by("3001", "setMyName") and tg.by("3001", "setMyProfilePhoto"): break
@@ -126,11 +72,10 @@ class TestCloudGrokBot(unittest.TestCase):
         self.assertEqual(tg.by("3001", "setMyName")[-1]["name"], "GrokBot")
         self.assertEqual(len(tg.by("3001", "setMyProfilePhoto")), 1)
         # a refreshed token is still Grok Bot's
-        st, _, ref = _post(f"{base}/token", urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": toks["refresh_token"],
-                                                                   "client_id": cid}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        st, ref = signin.refresh(base, me)
         self.assertEqual(st, 200, ref)
-        tok = json.loads(ref)["access_token"]
-        self.assertEqual(app.AUTH.platform(f"Bearer {tok}"), "grokbot")
+        tok = me["access"]
+        self.assertEqual(signin.platform_of(app, tok), "grokbot")
 
         # Grok Bot sees the Grok instructions and tools, not Claude's router
         init = _mcp(base, tok, "initialize", {"protocolVersion": "2025-11-25"})["result"]["instructions"]
@@ -294,10 +239,12 @@ class TestCloudGrokBot(unittest.TestCase):
         app.on_connected("3001", "Grok Bot")
         wait_for(lambda: t.reconnecting(), "the reconnect")
         self.assertIn('"state": "free"', call(base, tok, "bots")[0])
-        # its new routine makes it live again
+        # its new routine makes it live again, and the bot says so
+        says = lambda: [m["text"] for m in tg.by("3001", "sendMessage")]; n = len(says())
         call(base, tok, "webhook_key")
         self.assertEqual(call(base, tok, "set_router_webhook", url=router.url)[1], False)
         self.assertFalse(t.reconnecting()); self.assertIn('"state": "live"', call(base, tok, "bots")[0])
+        self.assertEqual([m for m in says()[n:] if m.startswith("🟢 I'm ready.")], ["🟢 I'm ready. SB Grok C is listening: say hi!"])
         srv.shutdown(); tg.shutdown(); router.shutdown()
 
 

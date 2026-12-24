@@ -1,12 +1,12 @@
 """Switchboard Cloud, offline: a bot that already worked with Claude, reconnected through a new sign-in that picks it
 (the connector was removed and added again, the old router is gone), then a new router session. Also the watchdog
 around it: a new router isn't reported down before its first poll, and a restart isn't reported as "back"."""
-import base64, hashlib, json, os, secrets, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
+import json, os, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
-from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_cloud as T   # noqa: E402
+import inside as T   # noqa: E402
+import signin   # noqa: E402
 
 U = 50
 
@@ -29,35 +29,11 @@ class TestReconnect(unittest.TestCase):
         self.srv.shutdown(); os.environ.clear(); os.environ.update(self.saved)
 
     # ------------------------------------------------------------ helpers
-    def mgr(self, u):
-        T._post(f"{self.base}/tg-manager/{self.app.AUTH.mhook}", json.dumps(u).encode(),
-                {"X-Telegram-Bot-Api-Secret-Token": self.app.AUTH.mhook_header, "Content-Type": "application/json"})
-
     def login(self, pick=None):
         """A Claude sign-in: a new bot (3001) is created, or `pick` is tapped. Returns the access token."""
-        base = self.base
-        _, _, reg = T._post(f"{base}/register", json.dumps({"redirect_uris": [T.CB]}).encode(), {"Content-Type": "application/json"})
-        cid = json.loads(reg)["client_id"]; v = secrets.token_urlsafe(40)
-        ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-        q = urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": T.CB, "code_challenge": ch,
-                                    "code_challenge_method": "S256", "state": "s"})
-        page = urllib.request.urlopen(f"{base}/authorize?{q}").read().decode()
-        nonce = page.split("start=login_")[1].split('"')[0]; pg = page.split("p=")[1].split('"')[1]
-        self.mgr({"update_id": 1, "message": {"chat": {"id": U, "type": "private"}, "from": {"id": U}, "text": f"/start login_{nonce}"}})
-        if pick:
-            for verb in ("ok", "go"):   # pick the bot, then confirm
-                self.mgr({"update_id": 2, "callback_query": {"id": "c", "data": f"{verb}:{nonce}:{pick}", "from": {"id": U},
-                                                             "message": {"chat": {"id": U}, "message_id": 9}}})
-        else:
-            self.mgr({"update_id": 3, "managed_bot": {"user": {"id": U}, "bot": {"id": 3001, "username": "bot3001"}}})
-            T._until(lambda: "3001" in self.app.BOTS)
-        poll = lambda: json.loads(urllib.request.urlopen(f"{base}/authorize/poll?nonce={nonce}&page={pg}").read())
-        got = {}
-        T._until(lambda: got.update(poll()) or got.get("go"))   # the page gets its redirect once
-        c = parse_qs(urllib.parse.urlsplit(got["go"]).query)["code"][0]
-        _, _, tok = T._post(f"{base}/token", urllib.parse.urlencode({"grant_type": "authorization_code", "code": c, "client_id": cid,
-                            "redirect_uri": T.CB, "code_verifier": v}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
-        return json.loads(tok)["access_token"]
+        tok = signin.sign_in(self.base, self.tg, U, pick or "3001", pick=bool(pick))["access"]
+        T._until(lambda: "3001" in self.app.BOTS and self.app.BOTS["3001"].username)   # Telegram said its name, which messages show
+        return tok
 
     def call(self, tok, name, **a):
         return T._mcp(self.base, tok, "tools/call", {"name": name, "arguments": a})["result"]["content"][0]["text"]
@@ -74,7 +50,7 @@ class TestReconnect(unittest.TestCase):
 
     def set_up_day_one(self):
         """A new bot and its session (session_A), chatting; then the session dies."""
-        tok = self.login(); self.dm("/start")
+        tok = self.tok = self.login(); self.dm("/start")
         self.call(tok, "router_setup", session_id="session_A")
         self.dm("hello")
         self.assertIn("ANSWER", self.call(tok, "next_events", wait_s=2, mcp_tool_timeout="2400000"))
@@ -152,6 +128,24 @@ class TestReconnect(unittest.TestCase):
         self.assertEqual(alerts()[-1], "back")
         t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(alerts(), ["down", "back", "down"])   # the same session down again: told again
+
+    def test_told_down_and_replaced_there_is_no_back(self):
+        """The router that stopped never comes back: another one took over, or the same session after a new sign-in. The
+        new one isn't down before its first poll either, however long the server has been up."""
+        t = self.set_up_day_one(); tok = self.tok
+        def gone(): t.last_poll = time.time() - 3600; t.watch = {"since": time.time() - 3600}; t._watchdog_tick()
+        for again in (False, True):
+            gone(); before = self.bot_says(); self.assertTrue(before[-1].startswith("⚠️"))
+            if again: tok = self.login(pick="3001"); T._until(lambda: t.reconnecting())
+            self.call(tok, "router_setup", session_id="session_B"); t._watchdog_tick()
+            self.call(tok, "next_events", wait_s=1, mcp_tool_timeout="2400000"); t._watchdog_tick()
+            self.assertFalse([m for m in self.bot_says()[len(before):] if m.startswith(("⚠️", "✅"))], again)
+
+    def test_each_new_sign_in_is_told_to_who_writes_meanwhile(self):
+        t = self.set_up_day_one()
+        for n in (1, 2):   # the second one before the first was set up
+            self.login(pick="3001"); T._until(lambda: t.reconnecting())
+            T._until(lambda: (self.dm("hi"), sum(m.startswith("⏳ Reconnecting") for m in self.bot_says()) == n)[1])
 
     def test_failed_alert_is_not_retried(self):
         t = self.set_up_day_one()

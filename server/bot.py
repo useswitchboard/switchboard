@@ -159,6 +159,7 @@ class Bot:
         self.grokbuild = GrokBuild(self)
         self.antigravity = Antigravity(self)
         self.on_agent = lambda t, agent: t.set_agent(agent)   # app.py also saves it: Grok Bot's and Grok Build's bots can change hands
+        self.save = lambda: None   # app.py sets it: saves this bot's state to the database now
         self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build", "Antigravity" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
@@ -271,6 +272,10 @@ class Bot:
     def owner(self):
         return str(self.R.access.load().get("owner") or "") or None
 
+    def _sender(self, d, dm):
+        """Who wrote a message. dm: its chat, when it's a private one: a DM's event names its chat, which is its sender."""
+        return d.get("user_id") or dm
+
     def _observe(self, kind, d):
         """server/events.observe: one sb_message per message that reached the bot, delivered to the agent or skipped
         (a group message that never got to it, and why). Ids, flags and the chat's type only (server/analytics.py)."""
@@ -279,7 +284,7 @@ class Bot:
         if cid is None: return
         owner = self.owner() or self.creator_fn()
         private = str(cid).lstrip("-").isdigit() and int(cid) > 0
-        sender = d.get("user_id") or (cid if private else None)   # a DM's event names its chat, which is its sender
+        sender = self._sender(d, cid if private else None)
         props = {"bot_id": str(self.id), "outcome": "delivered" if kind == "emitted" else "skipped",
                  "chat_type": "private" if private else "group",
                  "chat": hashlib.sha256(f"{self.id}:{cid}".encode()).hexdigest()[:12],
@@ -1042,12 +1047,12 @@ class Bot:
         if not down or not self.batch_waits() or r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S: return
         self._clear_activity()
         with self.R.state.editing(self.R.state.ROUTER) as w: w["computer_alerted"] = time.time(); w["computer_told"] = True
-        build = str(sid).startswith(bots.GROKBUILD_SESSION); who = "Grok Build" if build else "Antigravity"
+        build = str(sid).startswith(grokbuild.SESSION); who = "Grok Build" if build else "Antigravity"
         try: self._owner_alert(f"⚠️ Messages to this bot are waiting, and {who} isn't answering.\n\n"
                                f"It runs on your computer, and answers while the computer is on and awake, with {who} open. If "
                                f"it still doesn't answer then, open its chat in {who}" + (": choose Always Run if it asks to run a step, or send: continue" if build else " and send: continue"))
         except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
-        persist.save_now(f"bot:{self.id}"); self.log("watchdog: the chat on the owner's computer is away, owner alerted")
+        self.save(); self.log("watchdog: the chat on the owner's computer is away, owner alerted")
 
     def _watchdog_tick(self):
         st = self.R.state
@@ -1070,7 +1075,7 @@ class Bot:
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             self.log(f"watchdog: {who} missed a wake, owner alerted")
             return
-        if bots.on_computer(sid): return self._computer_tick(sid, r, down)
+        if grokbuild.on_computer(sid) or antigravity.on_computer(sid): return self._computer_tick(sid, r, down)
         never = self.waiting_for_waker()
         # Duet reading its messages because the person wrote to it isn't listening: with a waker, only the waker is
         back = bool(self.waker_poll) and not self.no_waker() if self.uses_waker() else bool(self.seen())
@@ -1089,11 +1094,11 @@ class Bot:
                                   ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
                     self._owner_alert(f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, {where} and send: continue")
-                elif str(sid).startswith(bots.ANTIGRAVITY_SESSION):
+                elif str(sid).startswith(antigravity.SESSION):
                     self._owner_alert("⚠️ Antigravity stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       "To restart it, open the Antigravity chat that runs it and send: continue")
-                elif str(sid).startswith(bots.GROKBUILD_SESSION):
-                    where = bots.grokbuild_chat(sid)
+                elif str(sid).startswith(grokbuild.SESSION):
+                    where = grokbuild.chat_link(sid)
                     self._owner_alert("⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, open {where} and send: continue")
                 else:
@@ -1105,7 +1110,7 @@ class Bot:
             persist.save_now(f"bot:{self.id}")
             self.log("watchdog: Duet's waker never started, owner told (once)" if never else "watchdog: router down, owner alerted (once)")
         elif not down and r.get("back_pending") and back:   # a real poll, not just a fresh start after a deploy
-            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(bots.GROKBUILD_SESSION) else "Antigravity" if str(sid).startswith(bots.ANTIGRAVITY_SESSION) else (self.chatgpt_name() if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
+            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else "Antigravity" if str(sid).startswith(antigravity.SESSION) else (self.chatgpt_name() if str(sid).startswith(bots.CHATGPT_SESSION) else "Your Claude agent")
             try: self._owner_alert(f"✅ {who} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too
