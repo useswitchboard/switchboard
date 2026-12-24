@@ -4,11 +4,11 @@ server, its routes come after the server's own, and no hook's data holds a token
 import importlib, io, json, os, sys, tempfile, threading, time, unittest, urllib.request
 from http.server import ThreadingHTTPServer
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import signin  # noqa: E402
 from inside import MGR, FakeTG, _post, load_app, wait_for  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
 

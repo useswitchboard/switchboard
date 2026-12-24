@@ -32,5 +32,5 @@ state.lock
 .impeccable/
 docs/plans/
 
-# what the pages showed when tests/browser.py failed
-/tests/browser-shots/
+# what the pages showed when tests/hosted/browser.py failed
+/tests/hosted/browser-shots/

@@ -4,25 +4,26 @@ that came before is answered after, and nobody is told or asked anything.
 
 The people and bots are made up: Claude, Claude Duet, ChatGPT, Grok Bot and Muse on Telegram, and Claude and ChatGPT on
 WhatsApp (make_people); Dots, someone with two linked accounts, and one sign-in with bots on both apps (make_more_people).
-tests/data/made-up-saved-state.json is what the server of the commit it names saved for them.
+tests/hosted/data/made-up-saved-state.json is what the server of the commit it names saved for them.
 Every run starts this checkout's server on it (the update). For a rollback, CI doesn't have the old server's code, so
 the test reads what this server saved as the old one would: opens it the same way, and wants everything it had written.
 
 Before a deploy, the real thing with the live server's code from git, old -> new -> old -> new, and new people -> old:
 
-    python3 tests/test_saved_state.py --with <the live commit>
+    python3 tests/hosted/test_saved_state.py --with <the live commit>
 
 After one, the file can be made again, so the next update is tested from there:
 
-    python3 tests/test_saved_state.py --make <the live commit>
+    python3 tests/hosted/test_saved_state.py --make <the live commit>
 
 --add puts someone new in the file, saved by the commit it names, and leaves everyone who's there as they are."""
 import base64, collections, hashlib, hmac, json, os, re, subprocess, sys, tempfile, time, unittest, zlib
 
-import signin
-from outside import DOTS, EVENT, ROOT, SECRET, SENT, World, as_json, chat_of, http, lines, said, take, talk, told, until, write
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # tests/
+import signin  # noqa: E402
+from outside import DOTS, EVENT, ROOT, SECRET, SENT, World, as_json, chat_of, http, lines, said, take, talk, told, until, write  # noqa: E402
 
-FILE = os.path.join(ROOT, "tests", "data", "made-up-saved-state.json")
+FILE = os.path.join(ROOT, "tests", "hosted", "data", "made-up-saved-state.json")
 GROUP, TEAM = -1001, "Made-up team"
 WAITING = "are you there?"   # written before a server is replaced, answered after
 
@@ -308,8 +309,8 @@ def write_file(d):
 
 def make(root, commit):
     with World() as w: got = saved_by(w, {**make_people(w, root, 1), **make_more_people(w, root, 201)})
-    write_file({"about": "Made up. Nobody's bots, chats or sign-ins: a test server saved this for the people in tests/test_saved_state.py, "
-                         "who talk to fake Telegram and WhatsApp servers. Written by: python3 tests/test_saved_state.py --make " + commit[:7],
+    write_file({"about": "Made up. Nobody's bots, chats or sign-ins: a test server saved this for the people in tests/hosted/test_saved_state.py, "
+                         "who talk to fake Telegram and WhatsApp servers. Written by: python3 tests/hosted/test_saved_state.py --make " + commit[:7],
                 "commit": commit, **got})
 
 
@@ -346,6 +347,6 @@ def both_ways(root, commit):
 DO = {"--with": both_ways, "--make": make, "--add": add}
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in DO: sys.exit("usage: python3 tests/test_saved_state.py --with|--make|--add <commit>")
+    if len(sys.argv) != 3 or sys.argv[1] not in DO: sys.exit("usage: python3 tests/hosted/test_saved_state.py --with|--make|--add <commit>")
     commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "--verify", sys.argv[2] + "^{commit}"], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
     with tempfile.TemporaryDirectory() as folder: DO[sys.argv[1]](code_of(commit, folder), commit)

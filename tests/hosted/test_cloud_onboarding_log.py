@@ -6,7 +6,7 @@ import io, json, os, re, secrets, sys, time, unittest
 from unittest import mock
 from urllib.parse import parse_qs
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import inside as T   # noqa: E402
 import setups, signin   # noqa: E402
 from setups import BOT, OWNER   # noqa: E402
