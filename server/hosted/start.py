@@ -26,6 +26,7 @@ from server.hosted.account.oauth import ASSET_V, OAuth  # noqa: E402
 from server.app import (BOTS, CLOUD_DIR, HANDED_OVER, INSTRUCTIONS, MCP_PATHS, PROTOCOLS, PUBLIC, STATIC_DIR, WebHandler, _any_bot,  # noqa: E402
                         _bot_dir, _passing, _start_again, _start_lock, bring_back, hand_in, log, muse_provider, run, server_info,
                         start_telegram_bot, start_whatsapp_bot, stop_bot)
+from server.agents import grokbuild  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp import onboard as whatsapp_onboard  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot  # noqa: E402
@@ -621,26 +622,31 @@ class Accounts:
         if platform == "muse": return self._muse_bot(caller, name, args)
         if platform in ("claude", "grokbot", "grokbuild", "chatgpt") and name in bot_tools.ACCOUNT_TOOLS: return None, Account(caller)
         key, duet = (caller["id"], session or ""), str(args.get("agent") or "").lower() == "duet"
-        setup = platform in SESSION_PLATFORMS and name == "router_setup"   # one session per bot, chosen with router_setup
+        setup, named = SETUP_TOOL.get(platform) == name, bool(args.get("bot"))   # one session per bot, chosen as it sets up
+        agent = "Grok Build" if setup and name == "listen" else None   # also on Grok Bot's connector
+        sid = bot_tools.setup_session(name, args) or ("duet" if duet else None)
         if setup and not args.get("request"):   # a choice made, not set up yet
-            rid = AUTH.done_pick(caller["id"], bots.session_where(args.get("session_id"), duet))
+            rid = AUTH.done_pick(caller["id"], bots.session_where(sid, duet))
             if rid: args["request"] = rid
-        if setup and args.get("request"): return None, Picker(caller, key)   # waiting for the person's tap
-        bid, said = bot_tools.resolve(caller, args, SESSIONS.get(key), BOTS, name)
+        if setup and args.get("request"): return None, Picker(caller, key, sid)   # waiting for the person's tap
+        # Grok Build's prompt call was for any bot (below), and its connector may be Grok Bot's too: no last bot for its listen
+        bid, said = bot_tools.resolve(caller, args, None if agent else SESSIONS.get(key), BOTS, name)
         if not bid and not said and platform in ("grokbot", "grokbuild") and name == "prompt" and args.get("name") == "setup":
             bid = caller["bots"][-1]   # the setup steps pick the bot themselves: any bot's copy will do
         if setup and said in (None, "NO_BOT"):
             # The person chooses the bot in Telegram when there's a choice to make: several bots, none, or one that runs
             # in another session right now. Without Telegram (WhatsApp), the session asks them (take_over then counts).
-            sid = (args.get("session_id") or "duet") if duet else args.get("session_id")
+            # A Grok Build chat that names a live bot hears LIVE_ELSEWHERE, unless its person asked to move it: a chat whose
+            # bot moved away still asks for it, on its timer, and must stop then, not send the person a menu.
             t = BOTS.get(bid) if bid else None
-            if not bid or (t and t.router_state(sid)[0] == "live"):
-                chosen = bots.choose(AUTH, caller, dict(BOTS), sid, duet=duet)
+            if not bid or (t and t.router_state(sid)[0] == "live" and not (agent and named and not args.get("take_over"))):
+                if agent and not (grokbuild.chat_link(sid) or args.get("on_computer")): return None, grokbuild.ON_COMPUTER   # asked first
+                chosen = bots.choose(AUTH, caller, dict(BOTS), sid, duet=duet, agent=agent)
                 if chosen:   # the menu is in Telegram now: wait for the tap right here, and only show the link if it's slow
                     args["request"] = json.loads(chosen[7:])["request"]
-                    return None, Picker(caller, key, chosen)
+                    return None, Picker(caller, key, sid, chosen)
             if AUTH.tg_accounts(caller): args.pop("take_over", None)   # a move is chosen in Telegram, never by the agent
-        if not bid and not said: said = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, caller, BOTS, args.get("session_id")))
+        if not bid and not said: said = "WHICH_BOT\n" + "\n".join(bots.lines(AUTH, caller, BOTS, args.get("session_id"), agent))
         if key[1] and bid in BOTS:
             if len(SESSIONS) > 20000: SESSIONS.clear()   # only a hint (calls can name their bot): never let it grow
             SESSIONS[key] = bid
@@ -850,7 +856,8 @@ class H(WebHandler):
 H.list_step, H.call_step = staticmethod(analytics.with_model_arg), staticmethod(analytics.take_model)
 
 SESSIONS = {}   # (grant id, Mcp-Session-Id) -> the bot that MCP session used last: its calls without `bot` go there
-SESSION_PLATFORMS = ("claude", "chatgpt")   # an agent session runs a bot and sets it up with router_setup
+# The call an agent session sets its bot up with, by platform. Grok Bot's own routine is no session: listen there is Grok Build's.
+SETUP_TOOL = {"claude": "router_setup", "chatgpt": "router_setup", "grokbot": "listen", "grokbuild": "listen"}
 
 
 class Account:
@@ -874,21 +881,19 @@ class Account:
 
 
 class Picker(Account):
-    """router_setup with a request: wait for the person's choice in Telegram, then set the chosen bot up here."""
-    def __init__(self, grant, key, chosen=None): self.grant, self.key, self.chosen = grant, key, chosen
+    """router_setup (or listen) with a request: wait for the person's choice in Telegram, then set the chosen bot up here."""
+    def __init__(self, grant, key, sid, chosen=None): self.grant, self.key, self.sid, self.chosen = grant, key, sid, chosen
 
     def call_tool(self, name, args, ping, platform):
         args = dict(args or {})
         rid = args.pop("request")
-        duet = str(args.get("agent") or "").lower() == "duet"
-        sid = (args.get("session_id") or "duet") if duet else args.get("session_id")
-        bid, early = bots.picked(AUTH, self.grant, lambda: dict(BOTS), ping, rid, sid)
+        bid, early = bots.picked(AUTH, self.grant, lambda: dict(BOTS), ping, rid, self.sid)
         if early: return self.chosen if (self.chosen and early.startswith("WAITING")) else early
         persist.save_now("cloud")
         args.pop("bot", None); args["take_over"] = True   # the person chose it in Telegram
         if self.key[1]: SESSIONS[self.key] = bid
-        out = BOTS[bid].call_tool("router_setup", args, ping, platform)
-        AUTH.use_pick(rid)
+        out = BOTS[bid].call_tool(name, args, ping, platform)
+        if BOTS[bid].router_state(self.sid)[0] == "this": AUTH.use_pick(rid)   # not yet: listen asks for a word to the person first (TELL_FIRST)
         return out
 
 

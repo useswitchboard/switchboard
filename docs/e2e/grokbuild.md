@@ -43,8 +43,8 @@ Run S1 and S2 in each. For the cases in the browser, start with only the connect
 | Where the chat runs | Opened in | Connector already in the account | Pass |
 |---|---|---|---|
 | Cloud | Browser | none | the regular run |
-| Cloud | Browser | Grok Build's | nothing to add and no sign-in. It shows the link to create the bot once, waits, and starts listening by itself |
-| Cloud | Browser | GrokBot's | the same. The new bot has Grok Build's name and picture, and GrokBot's own bot still answers as before |
+| Cloud | Browser | Grok Build's | nothing to add and no sign-in. If another chat answers its bot, the manager bot sends a menu: **↪️ Move @<bot> here** or **🤖 Create a new bot**. Tap one: the chat starts listening by itself. Run it once with each button |
+| Cloud | Browser | GrokBot's | the same, with GrokBot answering its bot. The menu says "Grok Build". After Move, the bot has Grok Build's name and picture, and GrokBot's routine isn't woken any more. After Create, the new bot has them, and GrokBot's own bot still answers as before |
 | Cloud | Browser | only one added on the computer | the chat doesn't see it, and goes on as with none |
 | Cloud | Desktop app | none, or one of the above | the same as in the browser. With none, click Sign In in the desktop app: once you connected, the chat there goes on by itself |
 | Computer | Desktop app | none on this computer | first it says that the bot will answer only while the computer is on and awake, with Grok Build open, and asks whether to go on or use a cloud chat. On yes, it opens the screen that adds the MCP server: click Install, then Sign In. The bot answers, and `/status` says the chat is on your computer |
@@ -60,4 +60,4 @@ The chat and the server are the same whichever way the bot was set up, so run th
 4. **S4**, **S6**, **S8** and **S9**.
 5. **S7.** Paste the setup link in the chat that listens. It's read only once the chat's turn ends, so press Stop first.
 6. **The computer asleep** (a chat on the computer). Let the computer sleep for 10 minutes, then send a message. Pass: the owner is told once that messages wait and why, and nothing before the message. Once the computer is awake, the message is answered.
-7. **S10.** In another new chat, paste the setup link and ask to move @<bot> there. Pass: the new chat answers, and the old one says it no longer runs the bot and stops.
+7. **S10.** In another new chat, paste the setup link and ask to move @<bot> there. Tap **↪️ Move @<bot> here** in the manager bot's menu. Pass: the new chat answers, and the old one says it no longer runs the bot and stops.
