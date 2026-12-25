@@ -1,46 +1,25 @@
-"""server/connector/local.py, offline: the local stdio server lists exactly what the hosted connector lists, and every tool call
-points to the hosted connector."""
-import json, os, subprocess, sys, tempfile, unittest
+"""server/connector/local.py lists what the hosted connector lists for a directory (the list-only token), but for the optional
+llm_model argument, which the hosted server adds to every tool. (tests/test_local_listing.py has the rest.)"""
+import unittest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, ROOT)
+from hosted_outside import World
+from inside import PUBLIC
+from outside import listing
 
-
-def run(*msgs):
-    """Start `python3 -m server.connector.local` with a bare environment, send the messages, return the responses by id."""
-    env = {"PATH": os.environ.get("PATH", ""), "HOME": tempfile.mkdtemp()}
-    p = subprocess.run([sys.executable, "-m", "server.connector.local"], cwd=ROOT, env=env, capture_output=True, text=True,
-                       input="".join(json.dumps(m) + "\n" for m in msgs), timeout=60)
-    return {r["id"]: r for r in map(json.loads, p.stdout.splitlines())}
+TOKEN = "made-up-list-token"
 
 
 class TestLocal(unittest.TestCase):
-    def test_lists_what_the_hosted_connector_lists(self):
-        out = run({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
-                  {"jsonrpc": "2.0", "method": "notifications/initialized"},
-                  {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        init = out[1]["result"]
-        self.assertEqual(init["protocolVersion"], "2025-06-18")
-        self.assertEqual(init["serverInfo"]["name"], "switchboard")
-        self.assertEqual(init["serverInfo"]["icons"][0]["src"], "https://mcp.useswitchboard.chat/icon.png")
-        from server.hosted import start as app
-        self.assertEqual(init["instructions"], app.INSTRUCTIONS.replace(app.PUBLIC + "/setup.md", app.HOSTED + "/setup.md"))
-        tools = {t["name"]: t["inputSchema"]["properties"] for t in out[2]["result"]["tools"]}; names = list(tools)
-        self.assertIn("next_events", names)
-        self.assertIn("skip", names); self.assertNotIn("forward_worker_message", names)
-        listed = json.dumps([init, out[2]["result"]], ensure_ascii=False)
-        self.assertIn("Set up https://mcp.useswitchboard.chat/setup.md", listed)   # the guides' setup link: the hosted one
-        for hidden in ("send_file", "start_polling"):
-            self.assertNotIn(hidden, names)
-        self.assertEqual(names[-2:], ["bots", "add_bot"]); self.assertIn("bot", tools["send"])   # the account's, as on the hosted one
-        for t in out[2]["result"]["tools"]: self.assertIn("llm_model", t["inputSchema"]["properties"], t["name"])
-
-    def test_tool_calls_point_to_the_hosted_connector(self):
-        out = run({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "send", "arguments": {}}},
-                  {"jsonrpc": "2.0", "id": 2, "method": "resources/list"})
-        self.assertTrue(out[1]["result"]["isError"])
-        self.assertIn("https://mcp.useswitchboard.chat/mcp", out[1]["result"]["content"][0]["text"])
-        self.assertEqual(out[2]["error"]["code"], -32601)
+    def test_lists_what_the_hosted_connector_lists_but_llm_model(self):
+        with World() as w:
+            w.start(CLOUD_LIST_TOKEN=TOKEN); w.sign_in("claude", 60, 4001)   # the listing needs a bot that runs
+            hosted = [w.mcp(TOKEN, "initialize", protocolVersion="2025-06-18")["result"], w.mcp(TOKEN, "tools/list")["result"]["tools"]]
+        out, wrong = listing({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, CLOUD_PUBLIC_URL=PUBLIC)
+        self.assertEqual(wrong, [])
+        for t in hosted[1]: self.assertTrue(t["inputSchema"]["properties"].pop("llm_model", None), t["name"])
+        self.maxDiff = None
+        self.assertEqual([out[1]["result"], out[2]["result"]["tools"]], hosted)
 
 
 if __name__ == "__main__":

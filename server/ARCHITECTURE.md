@@ -185,7 +185,7 @@ The hosted side also tells the web server things: start this bot, stop it (`stop
 
 ### Why the start command names the web server
 
-`python3 -u server/app.py` starts the hosted server, as it always has. Run as the main program, `app.py` does one thing: it calls `main()` in `hosted/start.py`, which imports `app.py` as `server.app`. So nothing is loaded twice. That line is the web server's only use of the hosted side, and it goes once the start command names the hosted start. The other place left is `connector/local.py`, which lists the hosted connector's tools for directories. `tests/data/border.json` lists both.
+`python3 -u server/app.py` starts the hosted server, as it always has. Run as the main program, `app.py` does one thing: it calls `main()` in `hosted/start.py`, which imports `app.py` as `server.app`. So nothing is loaded twice. That line is the core's only use of the hosted side, and it goes once the start command names the hosted start. `tests/data/border.json` lists it.
 
 `hosted/start.py` sets `CLOUD_PUBLIC_URL` from Render's own setting before it imports anything of `server/`: `connector/guides.py` reads the address as it's imported.
 

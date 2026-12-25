@@ -144,6 +144,35 @@ def command(home, *args, api="http://127.0.0.1:9", **more):
     return p.returncode, p.stdout
 
 
+WATCH = r'''
+import os, sys
+def hook(event, args):
+    if event.startswith("socket."): os.write(2, f"{event}\n".encode())
+sys.addaudithook(hook); os.write(2, b"watched\n")
+'''
+
+
+def listing(*messages, **env):
+    """python3 -m server.connector.local as an MCP directory runs it, with a bare environment, sent these JSON-RPC messages
+    -> ({id: response}, what's wrong: how it ended if not well, anything it did with the network, said on stderr or left behind)."""
+    with tempfile.TemporaryDirectory() as d:
+        watch, home = os.path.join(d, "watch"), os.path.join(d, "home"); os.mkdir(watch); os.mkdir(home)
+        with open(os.path.join(watch, "sitecustomize.py"), "w") as f: f.write(WATCH)   # Python runs it first
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": home, "TMPDIR": home, "PYTHONPATH": watch, "PYTHONDONTWRITEBYTECODE": "1", **env}
+        p = subprocess.Popen([sys.executable, "-m", "server.connector.local"], cwd=ROOT, env=env, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        late = threading.Timer(30, p.kill); late.start(); got = []
+        try:
+            for m in messages:
+                p.stdin.write(json.dumps(m) + "\n"); p.stdin.flush()
+                if "id" in m: got.append(p.stdout.readline())   # each answer comes before the next message is sent
+            more, said = p.communicate()
+        finally: late.cancel(); p.kill(); p.wait()
+        wrong = [f"ended with {p.returncode}"] * bool(p.returncode) + [f"left {x}" for x in os.listdir(home)]
+        if said != "watched\n": wrong.append(said)
+        return {r["id"]: r for r in map(json.loads, filter(None, got + more.splitlines()))}, wrong
+
+
 class World:
     """Everything around the server, and the people and apps that use it."""
     def __init__(self):
