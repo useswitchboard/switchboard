@@ -110,7 +110,7 @@ It also fails when an event holds a name, anything anyone wrote, a token or a se
 
 ### The border between the core and the hosted parts moved
 
-The core is the web server (`server/app.py`), messaging, the agents and the connector. The hosted parts are everything in `server/hosted/` (the hosted start, the sign-in, analytics, the plugins, saving to the database), and whatever names PostHog, Neon or Render. `tests/data/border.json` lists each place where the core uses a hosted part, and `tests/test_border.py` compares it with the code. Two are left: the start command, and the tool listing for directories (`server/connector/local.py`).
+The core is the web server (`server/app.py`), messaging, the agents and the connector. The hosted parts are everything in `server/hosted/` (the hosted start, the sign-in, analytics, the plugins, saving to the database), and whatever names PostHog, Neon or Render. `tests/data/border.json` lists each place where the core uses a hosted part, and `tests/test_border.py` compares it with the code. One is left: the start command.
 
 - **A new place**: don't add it to the list. Let `server/hosted/start.py` hand the core what it needs, as a function or a value. If you only moved or renamed code, change its entry.
 - **A place that's gone**: take its entry off the list, by hand. The list only gets shorter.

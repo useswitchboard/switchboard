@@ -2,9 +2,5 @@
  "server/app.py": [
   "(top): import server.hosted.start.main",
   "(top): main"
- ],
- "server/connector/local.py": [
-  "(top): import server.hosted.start.H",
-  "Listing: H"
  ]
 }

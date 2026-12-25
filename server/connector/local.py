@@ -2,10 +2,10 @@
 """Switchboard Chat's connector as a local stdio MCP server, for MCP directories that list a server by running it
 (Glama runs `python3 -m server.connector.local` in Docker to check it and score its tools).
 
-Switchboard Chat is a hosted service: the connector is at /mcp on the hosted address (server/config.py HOSTED). This server
-answers initialize and tools/list exactly as the hosted connector does (the same name, instructions, tools and descriptions,
-built from the same code), and every tool call answers how to connect the hosted connector. No bot, no network, no
-credentials: it only reads the repo.
+The connector it lists is the hosted service's, at /mcp on the hosted address (server/config.py HOSTED). This server answers
+initialize and tools/list exactly as that one does (the same name, instructions, tools and descriptions), from the web server
+(server/app.py) and the bots alone. Every tool call answers how to connect the hosted connector. No bot runs, and it needs no
+network and no credentials.
 
 Run it: python3 -m server.connector.local (newline-delimited JSON-RPC on stdin and stdout). Stdlib only.
 """
@@ -14,30 +14,22 @@ import json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from server.config import HOSTED  # noqa: E402
 
-STATE = tempfile.mkdtemp(prefix="switchboard-local-")
+STATE = tempfile.TemporaryDirectory(prefix="switchboard-local-")   # deleted when this ends
 os.environ.setdefault("CLOUD_PUBLIC_URL", HOSTED)   # the listing is the hosted connector's: its links and icon
-os.environ["CLOUD_STATE_DIR"] = STATE
+os.environ["CLOUD_STATE_DIR"] = STATE.name
 
 from server import app  # noqa: E402
-from server.hosted.start import H  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 
 CALL_TEXT = (f"Switchboard Chat runs as a hosted service, so this local copy only lists its tools. To use it, connect "
              f"{HOSTED}/mcp, or ask your agent to follow {HOSTED}/setup.md.")
 
 
-class Listing(H):
-    """What the hosted connector answers someone who may only list its tools (H.list_only), kept instead of sent."""
-    def __init__(self): self.list_only(b'{"id": 1, "method": "tools/list"}')
-    def _json(self, obj, extra=None): self.tools = obj["result"]["tools"]
-
-
 def tools():
-    """The tools Claude sees on the hosted connector: one offline bot's, as every bot lists the same ones."""
-    t = TelegramBot("0", "0:local", os.path.join(STATE, "bot"), lambda *a: None)
+    """The tools Claude sees: those of one bot that never starts, as every bot lists the same ones."""
+    t = TelegramBot("0", "0:local", os.path.join(STATE.name, "bot"), lambda *a: None)
     t.extra_tools, t.extra_args = app.ACCOUNT_EXTRAS   # as server/app.py hands every bot it starts
-    app.BOTS["0"] = t
-    return Listing().tools
+    return app.WebHandler.list_step(t.tools("claude"))
 
 
 def handle(msg, listed):

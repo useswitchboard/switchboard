@@ -121,11 +121,11 @@ class TestTheWebServer(setups.WebServer, unittest.TestCase):
         self.assertIn(f"bot{BOT}", self.ask("/muse/status", {"bot": f"@bot{BOT}"})[1])
 
     def test_a_start_that_sets_no_steps(self):
-        """llm_model is the hosted server's: without its two steps the tools list no such argument, and none is taken out."""
+        """Every tool also takes llm_model, never required, and it's taken out of a call before a tool sees it."""
         tools = json.loads(self.ask("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})[1])["result"]["tools"]
         self.assertIn("bots", [t["name"] for t in tools])
-        self.assertEqual([t["name"] for t in tools if "llm_model" in t["inputSchema"]["properties"]], [])
-        self.assertEqual(self.tool("add_bot", llm_model="made-up"), '["add_bot", {"llm_model": "made-up"}, "claude"]')
+        self.assertEqual([t["name"] for t in tools if list(t["inputSchema"]["properties"])[-1] != "llm_model" or "llm_model" in t["inputSchema"].get("required", [])], [])
+        self.assertEqual(self.tool("add_bot", llm_model="made-up", request="r"), '["add_bot", {"request": "r"}, "claude"]')
 
     def test_other_addresses(self):
         for path, answer in {"/first": "a=1", "/other": "a=1"}.items():

@@ -145,6 +145,7 @@ Everything is in `~/.switchboard`, readable only by you:
 - **The token** controls your bot. **The key** lets anyone who has it act as your agent: read what people send the bot, and answer. The connector's address has the key in it, so treat the whole address like a password. Never paste either into a chat, an issue or a screenshot.
 - The setup page (`/setup.md`) is open to everyone who knows your address. It never shows the key. A wrong key gets the same answer as an address that doesn't exist.
 - The server sends no analytics, and nothing to Switchboard. It talks to Telegram, and to your agent's service when that is how the agent gets its messages.
+- Every tool has an optional `llm_model` argument, where the agent can say which model it is. Your own server throws it away. The hosted service counts which models call it.
 - To keep the folder somewhere else, set `SWITCHBOARD_HOME` each time you run setup or the server.
 
 **To remove everything:** stop the server, delete the folder, remove the connector in your agent's app, and delete the bot in @BotFather.

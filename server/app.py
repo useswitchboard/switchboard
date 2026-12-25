@@ -293,10 +293,14 @@ class WebHandler(BaseHTTPRequestHandler):
     server_version = "switchboard"
     timeout = SOCKET_TIMEOUT   # each read or write on the connection: an idle or stalled client is dropped
 
-    # Two steps a start may set; as they are, they change nothing. list_step: every tool list, before an app gets it. call_step:
-    # a call's params, before any tool sees them; it returns (the AI model that called, how that's known) for the report.
-    list_step = staticmethod(lambda tools: tools)
-    call_step = staticmethod(lambda params: (None, None))
+    # Two steps, for the llm_model argument; a start that does something with the model sets its own. list_step: every tool list,
+    # before an app gets it. call_step: a call's params, before any tool sees them; it returns (the AI model that called, how
+    # that's known) for the report. Here the model is thrown away: no tool, log or report gets it.
+    @staticmethod
+    def list_step(tools): return [bot_mod.with_args(t, {"llm_model": bot_tools.MODEL_ARG}) for t in tools]
+
+    @staticmethod
+    def call_step(params): params["arguments"].pop("llm_model", None); return None, None
 
     def _body(self, path):
         """The request body, or None after an error reply: the length must be a plain number within the limit (only a
