@@ -195,13 +195,13 @@ Live, on a test server, on 2026-12-23 and 24, with Telegram:
 
 | Where | Tested | Not tested |
 |---|---|---|
-| Cloud, browser | With no MCP server, and with Grok Build's (new bots). With one at GrokBot's address (a bot the person already had) | An MCP server that the Grok Bot app added itself |
+| Cloud, browser | With no MCP server, and with Grok Build's (new bots). With one at GrokBot's address (a bot the person already had) | An MCP server that the Grok Bot app added itself: tried on 2026-12-25, see below |
 | Cloud, desktop app | With no MCP server, and with Grok Build's (a bot the person already had). With one at GrokBot's address that wasn't signed in: a new bot, created at the sign-in. The chat then asked for one more bot, because the person had written "with a new bot". After the fix, the same message with that same bot picked at the sign-in went through | Creating a bot and going through in one run, after that fix. In the GrokBot run, **Sign In** was clicked on the website, with the same chat open in the app |
 | Computer, desktop app | On a Mac: the whole setup (a bot the person already had), window closed, app quit, and "continue". The words "with Grok Build open" were added after this run | Windows and Linux. Creating a new bot. The computer really sleeping while the chat waits for messages: only its waiting command was tried, frozen for up to 25 s against a server on the same computer. It went on by itself, and printed the message sent meanwhile 5 s after it resumed |
 
 Not tested with Grok Build: WhatsApp (its texts here come from the code), and **Remote Machine**.
 
-**The menu in Telegram** ([Picking the chat's bot](#picking-the-chats-bot), added 2026-12-25) hasn't been tried with a real Grok Build yet, on either MCP server: only the tests have run it (`tests/hosted/test_cloud_grokbuild.py`). Its texts here come from the code. The runs above were made before it, with a chat that picked its bot itself.
+**The menu in Telegram** ([Picking the chat's bot](#picking-the-chats-bot), added 2026-12-25) was tried once with a real Grok Build, on a test server on 2026-12-25: a cloud chat in the browser, on an MCP server that the Grok Bot app had added itself, with one bot that GrokBot answered. The chat called `listen` with no bot, the menu came in Telegram 3 seconds later with **↪️ Move** and **🤖 Create a new bot**, and the tap on Move came 22 seconds after that, during the wait, so the chat showed no link. The bot took Grok Build's picture, the chat waited for messages, and it answered a message 10 seconds after it came. The chat wrote nothing between "pulling the setup steps" and the wait. Not tried with a real Grok Build: **✅ Use**, **🤖 Create a new bot**, a tap slow enough for the chat to show the link, Grok Build's own MCP server, and a chat on the computer. For those, only the tests have run it (`tests/hosted/test_cloud_grokbuild.py`), and their texts here come from the code.
 
 ## Why a chat that listens
 
