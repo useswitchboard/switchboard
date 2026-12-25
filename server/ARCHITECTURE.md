@@ -176,7 +176,7 @@ The other nine members are only used inside the hosted side: `forget_bot`, `set_
 
 The hosted side also tells the web server things: start this bot, stop it (`stop_bot`), and start none again (`HANDED_OVER`, after a handover). It reads which bots run (`BOTS`).
 
-A start sets `CLOUD_PUBLIC_URL` before it imports `server/app.py`: `connector/guides.py` reads the address as it's imported. `app.py` isn't a start, so it isn't run by itself.
+A start sets `CLOUD_PUBLIC_URL` before it imports `server/app.py`: `connector/guides.py` reads the address as it's imported. `app.py` isn't a start: run by itself, it says to run `python3 -m server` and stops.
 
 ### Saving and reports
 

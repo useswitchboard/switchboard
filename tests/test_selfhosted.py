@@ -275,6 +275,10 @@ class TestTheStart(Quiet):
         for x in SECRETS: self.assertNotIn(x, p.stdout)
         return p.stdout
 
+    def test_the_web_server_alone_says_how_to_start(self):
+        p = subprocess.run([sys.executable, "-u", "server/app.py"], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        self.assertEqual((p.returncode, p.stdout.strip()), (1, "server/app.py isn't a start. Run the server with: python3 -m server"))
+
     def test_a_folder_it_cannot_use(self):
         with tempfile.TemporaryDirectory() as home:
             config = os.path.join(home, "config.json")

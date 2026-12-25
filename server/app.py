@@ -3,7 +3,7 @@
 
 It knows nothing of accounts, sign-ins or databases. Whoever starts it hands that in (hand_in): `accounts` says who calls, which
 bot a call is for and which bots there are, and `saving` brings a saved folder back and keeps it. Then the start calls run().
-The start here is server/selfhosted/start.py: `python3 -m server`. This file isn't run by itself.
+The start here is server/selfhosted/start.py: `python3 -m server`. Run by itself, this file says so and stops.
 
 * Bots: each one's relay is server/bot.py. After a restart every bot comes back from its saved state.
 * POST /tg/<bot_id>/<secret>   that bot's Telegram webhook. A WhatsApp bot is polled from here (WhatsApp has no webhooks).
@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+if __name__ == "__main__": sys.exit("server/app.py isn't a start. Run the server with: python3 -m server")   # it used to start the hosted server
 from server import bot as bot_mod, reports  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.agents import grokbot, grokbuild  # noqa: E402
