@@ -107,10 +107,10 @@ An MCP server added to the account doesn't reach this chat. It needs one on this
 3. The app may ask before the chat opens the install screen: **Run**.
 4. The "Install MCP server?" screen opens over the app, filled in: the name Switchboard Local, and Switchboard's address. The chat writes: "Click Install, then say done here." The person clicks **Install**, goes back to the chat, and sends "done".
 5. A card shows above the message box: "Connect with Switchboard Local", with **Skip** and **Sign In**. They click **Sign In**, and [connect their bot](#connecting-the-bot) in their browser. The chat goes on by itself.
-6. **The app asks before each Switchboard step**, in a card with **Skip**, **Always Run** and **Run**. The cards are named "Get the setup steps", "List your bots", "Listen for the bot's messages", "Get the bot's new messages" and "Send a Telegram message". **Always Run** stops the app from asking about that step again.
+6. **The app asks before each Switchboard step**, in a card with **Skip**, **Always Run** and **Run**. The cards are named "Get the setup steps", "List your bots", "Listen for the bot's messages", "Get the bot's new messages" and "Send a message". **Always Run** stops the app from asking about that step again.
 7. The chat writes: "@your_bot is ready, and this chat answers it from now on, while your computer is on and awake, with Grok Build open. What you write here waits while it listens, so use a new chat for anything else. If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you."
 8. The app asks once more, before the command that waits for messages. This card shows the command, with **Skip** and **Run**, and no **Always Run**. One **Run** lasts for as long as the chat listens.
-9. The first message to the bot brings up the last two cards, "Get the bot's new messages" and "Send a Telegram message". After **Always Run** on both, the bot answers with nobody at the computer.
+9. The first message to the bot brings up the last two cards, "Get the bot's new messages" and "Send a message". After **Always Run** on both, the bot answers with nobody at the computer.
 
 ### Connecting the bot
 

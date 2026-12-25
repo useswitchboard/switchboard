@@ -89,7 +89,7 @@ class TestGrokBot(setups.OwnBot, unittest.TestCase):
         self.assertIn('"Authorization" header', out)   # named, so no Bot picks its own header
         self.assertTrue(self.ucall(None, "set_router_webhook", url="https://evil.example/hook")[1])
         self.assertTrue(self.ucall(None, "set_router_webhook", url="http://localhost/hook")[1])
-        self.assertEqual(self.ucall(None, "set_router_webhook", url=router.url), ("ok: Telegram events now wake that routine", False))
+        self.assertEqual(self.ucall(None, "set_router_webhook", url=router.url), ("ok: the bot's messages now wake that routine", False))
         ready = [m for m in self.tg.by(BOT, "sendMessage") if m["text"] == "🟢 I'm ready. SB Grok C is listening: say hi!"]   # the Bot's own name
         self.assertEqual(len(ready), 1)
         self.assertNotIn(key, json.dumps(self.mcp("tools/list")))

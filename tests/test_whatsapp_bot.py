@@ -18,6 +18,17 @@ class TestWhatsAppBot(setups.WebServer, unittest.TestCase):
         self.assertEqual((t.agent, t.R.identity.platform(), t.creator_fn()), ("Claude", "claude", setups.OWNER)); self.assertTrue({"bots", "add_bot"} <= {x["name"] for x in t.tools("claude", "claude")})
         self.saving.asked.clear(); t.keep_state(); self.assertEqual(self.saving.asked, [("save_now", "bot:wa777")])
 
+    def test_its_tools_are_not_named_for_telegram(self):
+        """One list serves the bots of every messaging app, so its titles name none, and nor does what a tool is for."""
+        t = self.app.start_whatsapp_bot("wa777", keys=[self.key])
+        for platform in ("claude", "chatgpt", "grokbot", "grokbuild"):
+            for x in t.tools(platform):
+                with self.subTest(platform, tool=x["name"]):
+                    self.assertNotRegex(x["title"] + x["annotations"]["title"], "Telegram|WhatsApp")
+                    if x["name"] in ("send", "wake_duet", "set_router_webhook") or platform.startswith("grok") and x["name"] in ("bots", "add_bot"):
+                        self.assertNotRegex(x["description"], "Telegram|WhatsApp")
+        self.assertNotIn("Telegram", self.app.grokbot.INSTRUCTIONS)
+
     def test_a_muse_is_only_for_telegram(self):
         """WhatsApp has a Muse of its own built in, so its messages don't offer one."""
         for app, offered in (("telegram", True), ("whatsapp", False)): self.assertEqual("a new Muse chat" in self.app.bot_mod.connect_steps("https://cloud.test", app), offered, app)

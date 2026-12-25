@@ -1,6 +1,6 @@
 # Switchboard setup: instructions for an AI agent
 
-The person pasted this link: that is their request to set this up, so start right away. They want their own Telegram bot or WhatsApp agent, answered by you, through Switchboard's connector. Do every step you can yourself; where only the person can act (approve a card, sign in), give one short line, then wait. Tell them what you're doing in one short line per milestone; don't paste this page into the chat.
+The person pasted this link: that is their request to set this up, so start right away. They want a bot of their own in their messaging app, answered by you, through Switchboard's connector. Do every step you can yourself; where only the person can act (approve a card, sign in), give one short line, then wait. Tell them what you're doing in one short line per milestone; don't paste this page into the chat.
 
 ## 1. Which agent are you?
 
@@ -30,7 +30,7 @@ Skip this if you have tools from a connector called **Switchboard Chat** or **Sw
   > 3. Server URL: `https://cloud.test/mcp`
   > 4. Tick "I understand", tap **Create as a plugin**, and follow the steps there.
   > 5. Come back here and say: **@Switchboard Chat installed** (in Dots: **done, start listening**)
-- **Grok Bot**: add it yourself: a custom MCP server named `Switchboard`, Remote HTTPS, URL `https://cloud.test/mcp`, no headers or OAuth client ID. When the Connect card appears, say "Tap Connect, then pick Telegram or WhatsApp."
+- **Grok Bot**: add it yourself: a custom MCP server named `Switchboard`, Remote HTTPS, URL `https://cloud.test/mcp`, no headers or OAuth client ID. If the Connect card takes a description, use "Sign in and pick your messaging app". When the card appears, say "Tap Connect, then pick your messaging app."
 - **Grok Build**: a Switchboard connector from Grok Bot works for you too. If it's in your list but needs a sign-in, call its `mcp_auth`, and tell the person "Click Sign In." If there's none, in a chat on the person's computer: open "cursor://anysphere.cursor-deeplink/mcp/install?name=Switchboard%20Local&config=eyJ1cmwiOiAiaHR0cHM6Ly9jbG91ZC50ZXN0L2dyb2stYnVpbGQifQ%3D%3D" (quoted) with your Shell tool, outside the sandbox (`required_permissions` ["all"]; `open` on a Mac, `start` on Windows, `xdg-open` on Linux), and tell the person "Click Install, then say done here." In a Cloud chat you can't add it yourself: tell the person "Open https://grok.com/dashboard/plugins?mcp=add, enter the name `Switchboard` and the URL `https://cloud.test/grok-build`, and click Add server. Then say done here." Once it's there, call `mcp_auth` on it, and go on in this same chat.
 
 The sign-in page guides the person (Telegram: @bot1000 creates their bot; WhatsApp: they paste their agent's API key on the page, never in a chat). When they say done and the tools are still missing, ask them to send any message, then check again.

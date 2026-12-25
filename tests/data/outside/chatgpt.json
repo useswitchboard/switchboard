@@ -29,7 +29,7 @@
  "tools": {
   "send": {
    "name": "send",
-   "description": "Send a Telegram reply: Rich Markdown (falls back to HTML, then plain text), a trailing 'BUTTONS: a | b' line, an 'APPROVAL' line (owner-only buttons), 'EFFECT: 🎉' (DM only) and 'FILE: name' <<< ... >>> blocks. Clears the typing indicator, Thinking… placeholder and progress message.",
+   "description": "Send a reply: Rich Markdown (falls back to HTML, then plain text), a trailing 'BUTTONS: a | b' line, an 'APPROVAL' line (owner-only buttons), 'EFFECT: 🎉' (DM only) and 'FILE: name' <<< ... >>> blocks. Clears the typing indicator, Thinking… placeholder and progress message.",
    "inputSchema": {
     "type": "object",
     "required": [
@@ -89,9 +89,9 @@
      }
     }
    },
-   "title": "Send a Telegram message",
+   "title": "Send a message",
    "annotations": {
-    "title": "Send a Telegram message",
+    "title": "Send a message",
     "readOnlyHint": false,
     "destructiveHint": true,
     "openWorldHint": true
@@ -551,9 +551,9 @@
      }
     }
    },
-   "title": "Wait for Telegram events",
+   "title": "Wait for new messages",
    "annotations": {
-    "title": "Wait for Telegram events",
+    "title": "Wait for new messages",
     "readOnlyHint": false,
     "destructiveHint": false,
     "openWorldHint": false
