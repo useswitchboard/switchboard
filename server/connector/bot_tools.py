@@ -64,6 +64,12 @@ def find(want, ids, running):
     return None
 
 
+def setup_session(name, args):
+    """The session that a setup call sets up, as the server stores it: router_setup's, or a Grok Build chat's (listen). Else None."""
+    if name == "listen": return grokbuild.session_id(args.get("chat_id"))
+    return args.get("session_id") if name == "router_setup" else None
+
+
 def resolve(grant, args, bound, running, name=None):
     """(bot id, None) for the bot this call is for, or (None, the result to return instead). Pops `bot` from args."""
     want, bots = args.pop("bot", None), grant["bots"]
@@ -71,8 +77,9 @@ def resolve(grant, args, bound, running, name=None):
         bid = find(want, bots, running)
         if bid: return bid, None
         return None, "NOT_CONNECTED " + json.dumps({"bot": str(want)})
-    if name == "router_setup" and args.get("session_id"):   # the bot this session already runs, if any
-        mine = [b for b in bots if running.get(b) and running[b].router_state(args["session_id"])[0] == "this"]
+    session = setup_session(name, args)
+    if session:   # the bot this session already runs, if any
+        mine = [b for b in bots if running.get(b) and running[b].router_state(session)[0] == "this"]
         if len(mine) == 1: return mine[0], None
     if bound in bots: return bound, None
     if len(bots) == 1: return bots[0], None

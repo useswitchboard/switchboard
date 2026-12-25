@@ -35,6 +35,8 @@ sequenceDiagram
 - **The timer.** A cloud chat sets one for itself with Grok Build's `subscribe_timer`. It starts the chat again if its turn ends, and the chat calls `listen` again. Grok Build removes such a timer after 7 days, and its tool has no setting for that. So after 5 days the server wakes the chat, and `messages` tells it to set a new one (`RENEW_TIMER`): one more wake in 5 days. While the chat listens, the timer's messages, and anything the person types there, are held until the turn ends: the chat is the bot's.
 - **Cloud, or the person's computer.** A cloud chat (Premium plan or above) is the better place, since a chat on the computer stops when the computer does. So the setup asks first: here, knowing that, or in a cloud chat. `listen` refuses a chat that isn't in the cloud until its person said yes (`ON_COMPUTER`).
 - **On the computer**, the app asks the person before each command that leaves its sandbox, with Run and no "always". So the chat runs one command that doesn't end (`lasting_command`), approved once: it prints `WAKE <number>` for each batch, and `messages` gives the number to wait for next (`AwaitShell`'s `pattern`). For the connector's tools the app offers Always Run, and the person is told to choose it. Closing Grok Build's window on a Mac changes nothing. Quitting the app kills the command, after a warning: the person then opens the chat and sends "continue". The chat's id is `$CURSOR_CONVERSATION_ID`. It has no `subscribe_timer`.
+- **Which bot a chat runs.** `listen` finds it, as `router_setup` does for Claude and ChatGPT, with the same code (`bots.choose`, `Picker`). When there's nothing to choose (one bot, and nothing answers it), the chat listens on it. When there is (several bots, or something else answers the bot right now), the manager bot sends the person a menu in Telegram, `listen` waits for the tap (`CHOOSE`, `WAITING`, `EXPIRED`), and the chat runs the bot they picked. Only the person moves a bot: `take_over` from a chat brings the menu and moves nothing. A sign-in with no Telegram account (WhatsApp only, none linked) and a server of your own have no menu: the chat asks, and `take_over` counts.
+- **A chat that names a bot hears `LIVE_ELSEWHERE`, not a menu,** if something else answers that bot. A cloud chat's timer calls `listen` with its bot's name, also after the bot moved to another chat. It must stop then, and not send the person a menu every 10 minutes. A chat that is being set up calls `listen` again without the name, or with `take_over` if the person asked to move that bot, and that brings the menu.
 - **One chat at a time.** A chat that takes the bot over gets a new bell. The old chat's command prints STOP, and that chat ends. The same chat calling `listen` again keeps its bell.
 - **If it stops**, the owner is told in Telegram or WhatsApp once, with a link to the chat (`Bot._watchdog_tick`). A computer sleeps every night, so for a chat there the owner is told only when messages wait for it, once until the chat reads them, at most once in 6 hours, and not that it's back (`_computer_tick`). A batch the command announced and the chat doesn't take, since it waits for the person's approval, counts as not listening too.
 
@@ -43,11 +45,12 @@ sequenceDiagram
 | Connector address | `<server>/mcp` | `<server>/grok-build`, or GrokBot's |
 | Who adds the connector | the Bot | the person (a chat on the computer opens a filled-in screen for them) |
 | What answers | a new routine run per message | the chat that listens |
+| When its bot is answered elsewhere | the Bot adds a new bot, and moves one only if the person asks | the person picks in Telegram: move it, use another, or create one |
 | Name and picture | the Bot's own | "Grok Build" and its mark |
 
 **Why its own address.** Both apps register the same OAuth callback (`www.cursor.com`), so the callback can't tell them apart. The address can: a sign-in for `<server>/grok-build` is Grok Build's (`OWN_URL` in `server/hosted/account/oauth.py`), as Muse's `/muse` is.
 
-**On GrokBot's connector.** A connector GrokBot added is in Grok Build's list too, already signed in, and calls from the two apps look the same (`User-Agent: Cursor/1.0.0`, seen 2026-12-23). So Grok Build says who it is: it passes `agent: "grok-build"` to `prompt` and `add_bot`, and gets a new bot next to GrokBot's. A bot becomes Grok Build's, name and picture included, when its chat calls `listen` (`Grok.answers_for`).
+**On GrokBot's connector.** A connector GrokBot added is in Grok Build's list too, already signed in, and calls from the two apps look the same (`User-Agent: Cursor/1.0.0`, seen 2026-12-23). So Grok Build says who it is: it passes `agent: "grok-build"` to `prompt` and `add_bot`, and only Grok Build calls `listen`. The menu there says "Grok Build" too, and offers GrokBot's bots on that connector: the person moves one, or creates a new one next to it. A bot becomes Grok Build's, name and picture included, when its chat calls `listen` (`Grok.answers_for`).
 
 **On a server of your own** (`python3 -m server`, [the guide](../../../docs/self-hosting.md)) the connector is at `<address>/mcp/<key>`, like every other agent's there, and `/grok-build` answers 404: the server has one agent, so nothing needs telling apart. The bell stays at `<address>/grok-build/bell/<bell>`. A Cloud chat reaches both from outside, so it needs a public address. A chat on the same computer doesn't: `python3 -m server setup` prints the command that opens the filled-in screen there. No real Grok Build has tried either yet.
 
@@ -83,8 +86,8 @@ All of it happens in that one chat, and nothing is copied from Grok Build into S
 
 **With Switchboard already there** (Grok Build's own, or the one Grok Bot added), there's nothing to add and no sign-in:
 
-1. If one of the person's connected bots has no agent answering it, the chat uses that bot, and goes straight to step 5 above.
-2. Otherwise it writes "[Create your bot](#connecting-the-bot), then come back here.", with the link, and waits. Once the person created or picked a bot in Telegram, it goes on by itself: they don't have to say "done".
+1. If the person has one bot there, and nothing answers it, the chat uses that bot, and goes straight to step 5 above.
+2. Otherwise the manager bot sends them [a menu in Telegram](#picking-the-chats-bot), and the chat waits. Once they tapped, it goes on by itself with step 5: they don't have to say "done". If they take longer than about a minute, the chat writes: "[Choose this session's bot in Telegram](#picking-the-chats-bot): the Switchboard manager bot sent you a menu.", with the link that opens the menu again.
 
 If the MCP server is there but isn't signed in, the chat shows the sign-in card, and the person [connects their bot](#connecting-the-bot). The chat then uses the bot they made or picked at the sign-in, also when they asked for "a new bot".
 
@@ -119,7 +122,7 @@ An MCP server added to the account doesn't reach this chat. It needs one on this
 |---|---|---|
 | has no bot it can offer | "Let's create a new Telegram bot for Grok Build. Tap the button, then Create, and Grok Build is connected to it." | **🤖 Create a new bot**, then **Create** in Telegram's own window |
 | has a bot that's free, or already Grok Build's | "Connect Grok Build to your bot: tap it below. Or create a new bot for Grok Build." | **✅ Use @your_bot**, or **🤖 Create a new bot instead** |
-| came from the chat's "Create your bot" link | "Grok Build asked for a Telegram bot. Which one should it run?" | **✅ Use @your_bot**, or **🤖 Create a new bot** |
+| came from a chat's "Create your bot" link (a chat set up with the older steps, or a WhatsApp sign-in) | "Grok Build asked for a Telegram bot. Which one should it run?" | **✅ Use @your_bot**, or **🤖 Create a new bot** |
 
 - Each of them also names the app that asks, and says to go on only if the person started it.
 - Picking a bot they already have at sign-in is asked once more: "Connect @your_bot to the app at www.cursor.com? It gets full control of the bot.", with **✅ Connect @your_bot**.
@@ -129,6 +132,33 @@ An MCP server added to the account doesn't reach this chat. It needs one on this
 - With an MCP server at GrokBot's address, the manager bot's sign-in messages say "Grok Bot", and a bot created there is called GrokBot. It becomes Grok Build, name and picture, when the chat starts listening.
 
 **WhatsApp** opens a guide on the sign-in page: **Add an agent** (in WhatsApp: Settings → Agents → Add agent), **Copy its API key**, **Paste it here** (only on that page, never in a chat), **Say hi to it**. The rest is in [WhatsApp](../../../docs/messaging-apps/whatsapp.md).
+
+### Picking the chat's bot
+
+When a chat sets up on a connector that's already signed in, and there's a choice to make, the manager bot sends this in Telegram. For example, when GrokBot answers the person's only bot:
+
+> Grok Build needs a bot for this session:
+> https://cursor.com/agents/bc-…
+>
+> Which bot should it run?
+>
+> Moving @your_bot here makes the session that runs it now stop answering it.
+>
+> For the Grok Build app at www.cursor.com. Only if you just set it up yourself.
+
+| Button | Shown for | After the tap |
+|---|---|---|
+| **↪️ Move @your_bot here** | each bot that something answers right now | "✅ @your_bot now runs in that Grok Build session. Its other session stops answering it." |
+| **✅ Use @your_bot** | each bot that nothing answers | "✅ @your_bot now runs in that Grok Build session." |
+| **🤖 Create a new bot** | always | Telegram's own window opens, with the name Grok Build filled in. Then: "✅ @your_new_bot now runs in that Grok Build session." |
+
+- For a chat on the computer, the second line says "a Grok Build chat on your computer", since it has no link.
+- The line about moving shows only when there's a bot to move.
+- The menu is the same on Grok Build's MCP server and on GrokBot's, and says "Grok Build" on both. On Grok Build's own, it offers no bot that another agent answers.
+- What answered a moved bot goes on until the new chat listens, which is right after the tap. Then it stops: GrokBot's routine isn't woken any more, and an older chat says that it no longer runs the bot.
+- A menu waits for 10 minutes. A tap after that says "This request has expired. Ask your agent again."
+
+**Without a Telegram account** (a WhatsApp sign-in with none linked) there's no menu, and the chat asks in its own words: move the bot here, or add a new one. For a new one it writes "[Create your bot](#connecting-the-bot), then come back here.", with the link.
 
 ### While the bot runs
 
@@ -153,7 +183,7 @@ What the person writes in the chat itself waits while it listens. For other work
 - **Cloud**: "One Grok Build chat answers every chat with this bot: open it" (a link), and "If it doesn't answer, open it and send: continue".
 - **On the computer**: "One Grok Build chat on your computer answers every chat with this bot, while the computer is on and awake, with Grok Build open.", and "If it doesn't answer, open that chat in Grok Build and send: continue".
 
-**One chat runs one bot.** Another chat with the setup link gets another bot. To move a bot, the person asks for it in the new chat. If the bot is running elsewhere, the new chat asks before it takes it over, and the old chat says that it no longer runs the bot and stops.
+**One chat runs one bot.** When the person pastes the setup link in another chat, [they pick its bot in Telegram](#picking-the-chats-bot): the same one, which moves, or another. After a move, the old chat says that it no longer runs the bot and stops.
 
 **Disconnecting**: in the manager bot, `/mybots`, then the bot, then **🔌 Disconnect Grok Build**. On WhatsApp, the person deletes the agent in WhatsApp.
 
@@ -165,11 +195,13 @@ Live, on a test server, on 2026-12-23 and 24, with Telegram:
 
 | Where | Tested | Not tested |
 |---|---|---|
-| Cloud, browser | With no MCP server, and with Grok Build's (new bots). With one at GrokBot's address (a bot the person already had) | An MCP server that the Grok Bot app added itself |
+| Cloud, browser | With no MCP server, and with Grok Build's (new bots). With one at GrokBot's address (a bot the person already had) | An MCP server that the Grok Bot app added itself: tried on 2026-12-25, see below |
 | Cloud, desktop app | With no MCP server, and with Grok Build's (a bot the person already had). With one at GrokBot's address that wasn't signed in: a new bot, created at the sign-in. The chat then asked for one more bot, because the person had written "with a new bot". After the fix, the same message with that same bot picked at the sign-in went through | Creating a bot and going through in one run, after that fix. In the GrokBot run, **Sign In** was clicked on the website, with the same chat open in the app |
 | Computer, desktop app | On a Mac: the whole setup (a bot the person already had), window closed, app quit, and "continue". The words "with Grok Build open" were added after this run | Windows and Linux. Creating a new bot. The computer really sleeping while the chat waits for messages: only its waiting command was tried, frozen for up to 25 s against a server on the same computer. It went on by itself, and printed the message sent meanwhile 5 s after it resumed |
 
 Not tested with Grok Build: WhatsApp (its texts here come from the code), and **Remote Machine**.
+
+**The menu in Telegram** ([Picking the chat's bot](#picking-the-chats-bot), added 2026-12-25) was tried once with a real Grok Build, on a test server on 2026-12-25: a cloud chat in the browser, on an MCP server that the Grok Bot app had added itself, with one bot that GrokBot answered. The chat called `listen` with no bot, the menu came in Telegram 3 seconds later with **↪️ Move** and **🤖 Create a new bot**, and the tap on Move came 22 seconds after that, during the wait, so the chat showed no link. The bot took Grok Build's picture, the chat waited for messages, and it answered a message 10 seconds after it came. The chat wrote nothing between "pulling the setup steps" and the wait. Not tried with a real Grok Build: **✅ Use**, **🤖 Create a new bot**, a tap slow enough for the chat to show the link, Grok Build's own MCP server, and a chat on the computer. For those, only the tests have run it (`tests/hosted/test_cloud_grokbuild.py`), and their texts here come from the code.
 
 ## Why a chat that listens
 

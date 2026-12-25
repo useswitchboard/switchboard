@@ -1,12 +1,12 @@
 """Grok Build on the hosted server, offline: signing in at its own address (its OAuth callback is Grok Bot's), another bot,
-and a bot that changes hands between Grok Build and Grok Bot. test_grokbuild.py has what a chat does with its bot.
+the menu in Telegram where its person picks a chat's bot, and a bot that changes hands between Grok Build and Grok Bot. test_grokbuild.py has what a chat does with its bot.
 Uses the fake Telegram API from inside.py; never a real token."""
 import base64, json, os, re, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.error, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
-import signin  # noqa: E402
+import hosted_setups, signin  # noqa: E402
 from inside import FakeTG, Routine, _post, wait_for  # noqa: E402
 from hosted_setups import load_app  # noqa: E402
 from signin import MGR  # noqa: E402
@@ -25,7 +25,7 @@ class TestCloudGrokBuild(unittest.TestCase):
                    CLOUD_GROKBUILD_HOLD_S="1")
         os.environ.clear(); os.environ.update(env)
         self.app = app = load_app("cloud_app_grokbuild_test")
-        os.makedirs(app.CLOUD_DIR, exist_ok=True); app.boot()
+        os.makedirs(app.CLOUD_DIR, exist_ok=True); app.boot(); signin.wait_for_taps(app, 1)
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.H)
         threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -58,9 +58,11 @@ class TestCloudGrokBuild(unittest.TestCase):
         self.assertEqual(st, 200, tok)
         return tok["access_token"]
 
+    session = {}   # the Mcp-Session-Id header, for an app that sends one
+
     def rpc(self, method, params=None):
         raw = _post(self.base + self.path, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode(),
-                    {"Authorization": f"Bearer {self.tok}", "Accept": "application/json, text/event-stream", **JSON})[2].decode()
+                    {"Authorization": f"Bearer {self.tok}", "Accept": "application/json, text/event-stream", **self.session, **JSON})[2].decode()
         return json.loads(next((l[6:] for l in raw.splitlines() if l.startswith("data: ")), raw))["result"]
 
     def call(self, tool, **args):
@@ -141,8 +143,23 @@ class TestCloudGrokBuild(unittest.TestCase):
 
         key = self.call("webhook_key")[0].split()[1]
         self.assertFalse(self.call("set_router_webhook", url=self.hook.url)[1])
-        self.assertTrue(self.call("listen", chat_id="bc-1")[0].startswith("LIVE_ELSEWHERE"))   # Grok Bot's routine answers it
-        _, cmd = self.listen(take_over=True)
+        rid = self.asked()   # Grok Bot's routine answers it: the person chooses
+        text, rows = self.menus()[-1]
+        self.assertEqual(text, "Grok Build needs a bot for this session:\nhttps://cursor.com/agents/bc-1234\n\nWhich bot should it run?\n\n"
+                               "Moving @bot3001 here makes the session that runs it now stop answering it.\n\n"
+                               "For the Grok Build app at www.cursor.com. Only if you just set it up yourself.")
+        self.assertEqual([r["text"] for r in rows], ["↪️ Move @bot3001 here", "🤖 Create a new bot"])
+        self.assertTrue(rows[1]["url"].endswith("?name=Grok%20Build"), rows[1])
+        self.assertEqual(self.asked(take_over=True), rid)   # the agent asking for it moves nothing, and sends no second menu
+        self.assertEqual(self.call("listen", chat_id="bc-1234", request=rid)[0], "WAITING " + json.dumps({"request": rid}))
+        self.assertEqual((self.t.agent, len(self.menus())), ("Grok Bot", 1))
+        self.message("not yet"); wait_for(lambda: self.hook.posts, "the routine's wake")
+        self.tap(rows[0])
+        self.assertEqual(signin.manager_chat(self.tg, 52)[-1], "✅ @bot3001 now runs in that Grok Build session. Its other session stops answering it.")
+        self.assertEqual(signin.agent_of(self.app, "3001"), "Grok Bot")   # until the chat listens
+        self.assertTrue(self.call("listen", chat_id="bc-1234", request=rid)[0].startswith("TELL_FIRST"))   # the choice outlives it
+        _, cmd = self.listen(request=rid); self.hook.posts.clear()
+        self.assertTrue(self.asked(chat_id="bc-2") != rid)   # it moved the bot once: another chat's person chooses again
         self.assertEqual((self.t.agent, signin.agent_of(self.app, "3001")), ("Grok Build", "Grok Build"))
         self.assertEqual(self.tg.by("3001", "setMyName")[-1]["name"], "Grok Build")
         self.message("hello"); self.assertEqual(self.done(self.wait(cmd)), "WAKE")
@@ -155,6 +172,92 @@ class TestCloudGrokBuild(unittest.TestCase):
         self.assertEqual((self.t.agent, signin.agent_of(self.app, "3001")), ("Grok Bot", "Grok Bot"))
         self.assertTrue(self.call("messages")[0].startswith("STOP"))
         self.message("again"); wait_for(lambda: self.hook.posts, "the wake")
+
+    # ------------------------------------------------------------ choosing the chat's bot in Telegram
+    def menus(self):
+        """The choose-a-bot menus the manager bot sent: (text, buttons)."""
+        return [(m["text"], [r[0] for r in json.loads(m["reply_markup"])["inline_keyboard"]])
+                for m in self.tg.by("1000", "sendMessage") if "needs a bot for this session" in m["text"]]
+
+    def tap(self, button): self.assertEqual(signin.tap(self.base, self.tg, 52, button["callback_data"]), "")
+
+    def asked(self, **args):
+        """The chat listens, and its person has to choose -> the request to wait with."""
+        out = self.call("listen", **{"chat_id": "bc-1234", **args})[0]
+        self.assertTrue(out.startswith("CHOOSE "), out)
+        d = json.loads(out[7:]); self.assertEqual(d["link"], f"https://t.me/bot1000?start=pick_{d['request']}")
+        return d["request"]
+
+    def test_another_chat_moves_the_bot_and_the_old_one_stops(self):
+        """On Grok Build's own connector. The old chat's timer still asks for its bot by name: it hears that it moved, and nobody gets a menu."""
+        self.tok = self.sign_in(); _, old = self.listen(chat_id="bc-1")
+        self.assertEqual(self.menus(), [])   # one bot, and nothing answers it: nothing to choose
+        rid = self.asked(chat_id="bc-2"); self.tap(self.menus()[-1][1][0])
+        p = self.wait(old); self.addCleanup(p.communicate); self.addCleanup(p.kill); time.sleep(0.3)
+        out, new = self.listen(chat_id="bc-2", request=rid)
+        self.assertTrue(out.startswith("LISTENING @bot3001\n"), out[:80])
+        self.assertTrue(self.call("messages")[0].startswith("NO ACTIONS")); p.kill()
+        with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(re.search(r"http://[^\"]+", old).group(0))
+        self.assertEqual(self.call("listen", chat_id="bc-1", bot="@bot3001")[0],
+                         "LIVE_ELSEWHERE " + json.dumps({"bot": "@bot3001", "session": "https://cursor.com/agents/bc-2"}))
+        self.assertTrue(self.listen(chat_id="bc-2")[0].startswith("LISTENING")); self.assertEqual(len(self.menus()), 1)
+        self.asked(chat_id="bc-1", bot="@bot3001", take_over=True); self.assertEqual(len(self.menus()), 2)   # its person wants it back: they choose
+        self.assertEqual(self.call("listen", chat_id="bc-1", bot="@nobody")[0], 'NOT_CONNECTED {"bot": "@nobody"}')
+
+    def test_a_new_bot_from_the_menu(self):
+        """On Grok Bot's connector: the bot is Grok Build's, by name too, and Grok Bot keeps its own. With several bots the
+        person chooses, also when one is free, and a chat that has one finds it again without a menu."""
+        self.path = "/mcp"; self.tok = self.sign_in("Grok Bot", "grokbot-mark.svg")
+        self.call("webhook_key"); self.call("set_router_webhook", url=self.hook.url)
+        rid = self.asked(); signin.create_bot(self.base, self.tg, 52, "3002")
+        wait_for(lambda: "3002" in self.app.BOTS and self.app.BOTS["3002"].username, "the new bot")
+        self.assertEqual(signin.manager_chat(self.tg, 52)[-1], "✅ @bot3002 now runs in that Grok Build session.")
+        self.assertTrue(self.listen(request=rid)[0].startswith("LISTENING @bot3002\n"))
+        self.assertEqual((signin.agent_of(self.app, "3002"), signin.agent_of(self.app, "3001"), self.t.agent), ("Grok Build", "Grok Bot", "Grok Bot"))
+        wait_for(lambda: self.tg.by("3002", "setMyName"), "its name"); self.assertEqual(self.tg.by("3002", "setMyName")[-1]["name"], "Grok Build")
+        self.assertTrue(self.listen()[0].startswith("LISTENING @bot3002\n")); self.assertEqual(len(self.menus()), 1)
+        self.app.BOTS["3002"].disconnect()   # nothing answers it now
+        self.session = {"Mcp-Session-Id": "s"}; self.call("prompt", name="setup", agent="grok-build")   # answered by a bot, which isn't a choice
+        self.asked(chat_id="bc-2"); rows = self.menus()[-1][1]
+        self.assertEqual([r["text"] for r in rows], ["↪️ Move @bot3001 here", "✅ Use @bot3002", "🤖 Create a new bot"])
+        self.tap(rows[1]); self.assertTrue(self.listen(chat_id="bc-2")[0].startswith("LISTENING @bot3002\n"))   # also without the request
+
+    def test_a_chat_on_the_computer_is_asked_about_that_first(self):
+        self.tok = self.sign_in(); self.listen(chat_id="bc-1")
+        for args in ({}, {"chat_id": "0a1b"}, {"chat_id": "0a1b", "take_over": True}):
+            self.assertTrue(self.call("listen", **args)[0].startswith("ON_COMPUTER"))
+        self.assertEqual(self.menus(), [])
+        rid = self.asked(chat_id="0a1b", on_computer=True); text, rows = self.menus()[-1]
+        self.assertIn("\na Grok Build chat on your computer\n", text); self.tap(rows[0])
+        self.assertTrue(self.listen(chat_id="0a1b", on_computer=True, request=rid)[0].startswith("LISTENING"))
+
+    def test_a_chat_set_up_with_the_older_steps(self):
+        """They add a bot when every one is taken, and listen on it by name: no menu comes in between."""
+        self.tok = self.sign_in(); self.listen(chat_id="bc-1")
+        rid = json.loads(self.call("add_bot", agent="grok-build")[0][4:])["request"]
+        signin.say(self.base, self.tg, 52, f"/start add_{rid}"); signin.create_bot(self.base, self.tg, 52, "3002")
+        wait_for(lambda: "3002" in self.app.BOTS and self.app.BOTS["3002"].username, "the new bot")
+        self.assertEqual(self.call("add_bot", request=rid)[0], "ADDED @bot3002")
+        self.assertTrue(self.listen(chat_id="bc-2", bot="@bot3002")[0].startswith("LISTENING @bot3002\n"))
+        self.assertEqual(self.menus(), [])
+
+
+class TestWithoutTelegram(hosted_setups.WhatsApp, unittest.TestCase):
+    def test_the_chat_asks_its_person_itself(self):
+        """A WhatsApp sign-in has no Telegram to choose in: the chat asks, and take_over is the person's answer."""
+        key = self.wa.agent(777, name="Ann"); self.connect(key); tok = self.sign_in(key, "grokbuild")
+        def listen(**args):
+            out = self.call_grok(tok, **args)
+            return self.call_grok(tok, **args) if out.startswith("TELL_FIRST") else out
+        self.assertTrue(listen(chat_id="bc-1").startswith("LISTENING "))
+        self.assertTrue(listen(chat_id="bc-2").startswith("LIVE_ELSEWHERE "))
+        self.assertTrue(listen(chat_id="bc-2", take_over=True).startswith("LISTENING "))
+        self.assertEqual(self.app.BOTS["wa777"].R.router.config_()["session_id"], "grokbuild:bc-2"); self.assertEqual(self.tg.by("1000", "sendMessage"), [])
+
+    def call_grok(self, tok, **args):
+        raw = _post(self.base + "/grok-build", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "listen", "arguments": args}}).encode(),
+                    {"Authorization": f"Bearer {tok}", **JSON})[2].decode()
+        return json.loads(next((l[6:] for l in raw.splitlines() if l.startswith("data: ")), raw))["result"]["content"][0]["text"]
 
 
 if __name__ == "__main__":
