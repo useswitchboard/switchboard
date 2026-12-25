@@ -1,6 +1,6 @@
 """Reports (server/reports.py): the core says what happened, and whoever started the server decides who listens. A listener
 that fails is logged and skipped: the message still reaches the agent, and the next listener still hears of it."""
-import ast, contextlib, glob, io, os, sys, types, unittest
+import contextlib, io, sys, types, unittest
 
 import setups
 from inside import ROOT, Clock, http, wait_for
@@ -9,7 +9,6 @@ from setups import BOT, KEY, OWNER
 sys.path.insert(0, ROOT)
 from server import reports  # noqa: E402
 
-CORE = ("server/bot.py", "server/relay.py", "server/apps/**/*.py", "server/connector/**/*.py", "server/agents/**/*.py")
 SAID = "a made-up question"
 
 
@@ -48,17 +47,6 @@ class TestReports(unittest.TestCase):
         hears = Hears(); broken = types.SimpleNamespace(event=lambda *a: None, enabled=lambda: 1 / 0); reports.listen(broken, hears)
         with contextlib.redirect_stderr(io.StringIO()) as err: reports.event("1", "log", {})
         self.assertEqual(hears.got, [("event", ("1", "log", {}), {})]); self.assertIn("SimpleNamespace.enabled failed: ZeroDivisionError (test_reports.py:", err.getvalue())
-
-    def test_the_core_knows_no_listener(self):
-        """test_border.py holds the analytics to it; this, the plugins too."""
-        found = []
-        for p in (p for where in CORE for p in glob.glob(os.path.join(ROOT, where), recursive=True)):
-            with open(p, encoding="utf-8") as f: tree = ast.parse(f.read())
-            for n in ast.walk(tree):
-                names = [a.name for a in n.names] if isinstance(n, ast.Import) else \
-                    [n.module or ""] + [f"{n.module}.{a.name}" for a in n.names] if isinstance(n, ast.ImportFrom) else []
-                found += [f"{os.path.relpath(p, ROOT)}:{n.lineno}" for x in names if x.startswith(("server.hosted.analytics", "server.hosted.plugins"))]
-        self.assertEqual(found, [], "the core reports what happened with server/reports.py")
 
 
 class TestAFailingListener(setups.OwnBot, unittest.TestCase):

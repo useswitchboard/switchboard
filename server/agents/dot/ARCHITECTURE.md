@@ -23,7 +23,7 @@ flowchart TB
     dot -- "send · progress · skip" --> tools
 ```
 
-**Which agent.** Dots signs in through ChatGPT's connector (OAuth callback `https://chatgpt.com/connector/oauth/<id>`), so its token is marked `chatgpt` (`_platform_of` in `server/hosted/account/oauth.py`). At `router_setup` the server knows Dots by its MCP client: plain User-Agent `openai-mcp/1.0.0` (seen 2026-12-15; `chatgpt_kind` in `server/app.py`; the model can't pass it).
+**Which agent.** Dots signs in through ChatGPT's connector (OAuth callback `https://chatgpt.com/connector/oauth/<id>`), so its token is marked `chatgpt` at sign-in. At `router_setup` the server knows Dots by its MCP client: plain User-Agent `openai-mcp/1.0.0` (seen 2026-12-15; `chatgpt_kind` in `server/app.py`; the model can't pass it).
 
 **Sessions.** ChatGPT opens a new MCP session for every tool call, so the server can't tell its chats apart by session: Dots passes `dot` as `session_id` to `router_setup`, stored as `chatgpt:<id>` (`chatgpt_session` in `server/app.py`).
 

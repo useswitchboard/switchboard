@@ -1,5 +1,5 @@
 """A bot whose agent goes, or is picked again: what the start asks of the bot (Bot.reconnect, Bot.disconnect) and what the people
-who write to it see meanwhile. On the hosted server a sign-in or /mybots starts it: hosted/test_cloud_reconnect.py, test_cloud_mybots.py."""
+who write to it see meanwhile."""
 import json, time, unittest
 
 import setups

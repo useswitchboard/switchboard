@@ -1,5 +1,5 @@
 """A WhatsApp bot on the web server (server/app.py) and what the start hands in. test_selfhosted_whatsapp.py has a whole server on
-WhatsApp, test_whatsapp.py what the bot does with messages, hosted/test_cloud_whatsapp.py how people connect one on the hosted server."""
+WhatsApp, test_whatsapp.py what the bot does with messages."""
 import unittest
 
 import setups

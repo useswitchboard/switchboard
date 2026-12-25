@@ -243,7 +243,7 @@ NAMES = tuple(t["name"] for t in TOOLS)
 SHARED = [dict(t, description="Only for Grok Build. " + t["description"]) for t in TOOLS if t["name"] != "prompt"]
 SHARED_NAMES = tuple(t["name"] for t in SHARED)
 
-# The account's tools (server/hosted/account/bots.py), described for Grok Build: what to do with their results is in the setup prompt.
+# The account's tools (`bots` and `add_bot`), described for Grok Build: what to do with their results is in the setup prompt.
 ACCOUNT_TOOLS = [
     dict(t, description=t["description"].replace("a Grok Bot's routine answers it", "a chat answers it").replace(
         "for this Grok Bot", "for Grok Build"), inputSchema=json.loads(json.dumps(t["inputSchema"]).replace(" Grok Bot leaves it out.", "")))

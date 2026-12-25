@@ -3,7 +3,7 @@
 
 It knows nothing of accounts, sign-ins or databases. Whoever starts it hands that in (hand_in): `accounts` says who calls, which
 bot a call is for and which bots there are, and `saving` brings a saved folder back and keeps it. Then the start calls run().
-The hosted server's start is server/hosted/start.py, and `python3 -u server/app.py [port]` runs that one.
+The start here is server/selfhosted/start.py: `python3 -m server`. Run by itself, this file says so and stops.
 
 * Bots: each one's relay is server/bot.py. After a restart every bot comes back from its saved state.
 * POST /tg/<bot_id>/<secret>   that bot's Telegram webhook. A WhatsApp bot is polled from here (WhatsApp has no webhooks).
@@ -22,9 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-if __name__ == "__main__":   # that start imports this file as server.app: the code below runs there, never here, so only once
-    from server.hosted.start import main
-    sys.exit(main())
+if __name__ == "__main__": sys.exit("server/app.py isn't a start. Run the server with: python3 -m server")   # it used to start the hosted server
 from server import bot as bot_mod, reports  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.agents import grokbot, grokbuild  # noqa: E402
@@ -83,7 +81,7 @@ ICON = open(os.path.join(STATIC_DIR, "switchboard.png"), "rb").read()   # switch
 # The setup page, served at /setup.md: connector/SETUP.md plus each agent's server/agents/<agent>/SETUP.md
 # (connector/setup_page.py).
 SETUP_MD = setup_page.page()
-MCP_PATHS = ("/mcp", "/grok-build")   # the connector; Grok Build's own address, which tells it from Grok Bot at sign-in (oauth.py OWN_URL)
+MCP_PATHS = ("/mcp", "/grok-build")   # the connector; Grok Build's own address, which tells it from Grok Bot at sign-in
 MUSE_SETUP = "muse/cloud_setup"
 MAX_BODY = 32 * 1024 * 1024   # a Muse file upload (20 MB, base64) fits: only for a signed-in Muse (/muse/<cmd>)
 SMALL_BODY = 1024 * 1024      # every other request: sign-in, webhooks, MCP calls

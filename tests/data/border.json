@@ -1,6 +1,1 @@
-{
- "server/app.py": [
-  "(top): import server.hosted.start.main",
-  "(top): main"
- ]
-}
+{}

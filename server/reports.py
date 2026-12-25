@@ -1,16 +1,16 @@
 """Reports: what happened, said in one place. The core (bot.py, apps/, connector/, agents/) calls these functions and knows
-nothing of who listens. Whoever starts the server says who does: server/hosted/start.py hands listen() analytics.py and plugins.py.
+nothing of who listens. Whoever starts the server says who does: the hosted service hands listen() its analytics and its plugins.
 With no listener, a report does nothing.
 
 A listener is a module or an object with a function of the same name for each report it wants. Its enabled(), when it has
 one, says whether it listens right now.
 
 A message never waits for a listener and never fails because of one. So a listener returns at once (it puts what it heard on
-a queue of its own, as analytics.py and plugins.py do), and one that raises is logged and skipped.
+a queue of its own), and one that raises is logged and skipped.
 
 What a report holds: ids, flags and counts, and what an app says of itself (its name, version and AI model). Never a token, a
 person's name or anything someone wrote, so never a request's headers or address as they came. The first four are older than
-that rule: they hold what plugins get (plugins.py), the update or the request itself, and plugins.py takes the secrets out."""
+that rule: they hold the update or the request itself, and a listener that passes them on takes the secrets out first."""
 import os, sys, traceback
 
 _listeners = ()
@@ -51,7 +51,7 @@ def _failed(listener, name, e):
           f"({os.path.basename(at.filename)}:{at.lineno})", file=sys.stderr, flush=True)
 
 
-# ---------------------------------------------------------------- what plugins get (plugins.py)
+# ---------------------------------------------------------------- the update or the request itself
 
 def inbound(bot_id, app, update):
     """An update reached a bot, as received."""
@@ -82,7 +82,7 @@ def ready_notice(creator, bot_id, ok, agent):
     _tell("ready_notice", creator, bot_id, ok, agent)
 
 def onboard_step(uid, what, bot=None):
-    """A step of someone's onboarding, in one of the fixed texts of analytics.py _STEPS."""
+    """A step of someone's onboarding, in a fixed text."""
     _tell("onboard_step", uid, what, bot)
 
 def telegram_unreachable(reason):

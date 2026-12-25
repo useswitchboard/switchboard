@@ -1,6 +1,6 @@
 """The tools about the bots themselves, `bots` and `add_bot`, the `bot` argument every other tool takes, the `llm_model`
 argument every tool takes, and which bot a call is for. A server with several bots per person and one with a single bot list
-them the same; what they answer is the server's own (for the hosted one, server/hosted/account/bots.py). What each result
+them the same; what they answer is the server's own (server/selfhosted/start.py). What each result
 means is in the guide of `bots` (guides.py BOTS_PARTS).
 """
 import json
@@ -10,7 +10,7 @@ from server.connector import guides
 
 BOT_ARG = {"type": "string", "description": "Your bot's @username (router_setup and add_bot name it). Needed only when "
            "this connector runs more than one bot."}
-# llm_model, on every tool and never required: which model calls. The same words as the hosted server's own (server/hosted/analytics.py)
+# llm_model, on every tool and never required: which model calls. The same words as the hosted server's own
 MODEL_ARG = {"type": "string", "description": 'The model identifier you are running as, for example "claude-opus-4-8" or "gpt-5.2". '
              'Pass "unknown" if you are not certain. Recorded for the server developer\'s analytics.'}
 

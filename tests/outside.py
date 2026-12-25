@@ -1,5 +1,5 @@
 """The server as its users meet it: python3 -m server, with one owner and one bot, runs as its own process, and a test talks to
-it over HTTP only. (hosted/hosted_outside.py runs the hosted server the same way.)
+it over HTTP only.
 
     with World() as w:
         me = w.start_own("claude")                      # this agent's server; me["access"] is the key
@@ -56,15 +56,11 @@ def reroute(self, req, *a, **k):
     return opened(self, req, *a, **k)
 def up(self): listen(self); say("LISTENING", self.server_address[1])
 socket.getaddrinfo, urllib.request.OpenerDirector.open, socketserver.TCPServer.server_activate = local, reroute, up
-if sys.argv[4:] == ["own"]:   # python3 -m server, which has one port unless $PORT is set: any free one here
+if sys.argv[4:] == ["own"]:   # Server.RUN: python3 -m server, which has one port unless $PORT is set: any free one here
     bind = socketserver.TCPServer.server_bind
     def anywhere(self): self.server_address = (self.server_address[0], 0); bind(self)
     socketserver.TCPServer.server_bind, sys.argv, sys.path[0] = anywhere, ["server"], root
     runpy.run_module("server", run_name="__main__", alter_sys=True)
-else:   # the hosted server
-    app = os.path.join(root, "server", "app.py")
-    sys.argv, sys.path[0] = [app, "0"], os.path.dirname(app)
-    runpy.run_path(app, run_name="__main__")
 '''
 
 
@@ -415,11 +411,10 @@ def probe(base, paths):
 
 def main():
     if sys.argv[1:] != ["--update"]: sys.exit("usage: python3 tests/outside.py --update")
-    sys.path.append(os.path.join(ROOT, "tests", "hosted"))
-    for f in sorted(glob.glob(os.path.join(ROOT, "tests", "**", "test_outside*.py"), recursive=True), key=os.path.basename):
+    for f in sorted(glob.glob(os.path.join(ROOT, "tests", "test_outside*.py"))):
         test = importlib.import_module(os.path.basename(f)[:-3])
         for name, text in test.record().items():
-            path = os.path.join(getattr(test, "RECORD", RECORD), name)
+            path = os.path.join(RECORD, name)
             with open(path, "w", encoding="utf-8") as out: out.write(text)
             print("wrote", os.path.relpath(path, ROOT))
 

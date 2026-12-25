@@ -23,26 +23,6 @@ Setup differs between cases, so the complete suite runs all of them. Once the bo
 
 The agent's file says what each one includes. If it doesn't yet, the regular run is S1, S2, S3 and S5, and the complete suite is every scenario the file marks.
 
-## Before this: the AI decision tests
-
-Much of what these scenarios check is a decision the AI makes from our tools and guides: what it says in a group, whether it takes a bot over, what it does after `/new`. One command checks those with a real Claude, with no browser, Telegram account or bot: a local server, the tests' fake Telegram, and the `claude` command line.
-
-```sh
-python3 tests/hosted/ai/run.py                        # every scenario, 3 runs each, on Sonnet
-python3 tests/hosted/ai/run.py group stop --runs 10   # only these, ten runs each
-python3 tests/hosted/ai/run.py --model haiku --runs 1
-python3 tests/hosted/ai/run.py --list                 # the scenarios
-```
-
-- **When:** after a change to anything the AI reads (the guides, tool descriptions, tool results) or to the code that builds it. Three runs of each scenario for a pull request, ten before a deploy.
-- **What you need:** the `claude` command line, version 2.1.280 or later, signed in (or `ANTHROPIC_API_KEY` set). It uses your own plan or money: every scenario three times on Sonnet took 2.5 minutes and $1.40 (December 2026), and once on Haiku 1 minute and $0.04. On a plan nothing is charged, but it counts toward your usage limit. A run that costs over $0.60 is stopped (`--budget`).
-- **Pass marks:** a scenario marked "must never fail" holds a rule, such as keeping the owner's DM out of a group: one broken run is a failure. The others may miss one run in ten.
-- **The result** is a table with passed runs, time and cost. For a failed run it also prints what Claude called and wrote, and what reached Telegram. "Couldn't run" (no login, a usage limit, the server didn't start) counts as neither passed nor failed.
-- **The guide's length:** Claude Code shortens long tool descriptions: to 16,384 characters with tool search, which is on by default, and to 4,096 without it. The tests use the first; `--guide-limit` sets another.
-- **Safety:** Claude gets no tools of its own and none of your settings or connectors. If it reports any other MCP server or tool, everything stops.
-
-It covers S2 to S6, S8 and S10 for Claude Code on Telegram, as far as the AI's part goes. It says nothing about the real apps: how an agent's own environment wakes, waits, or shows our tools, or what Telegram does. Those need the runs below.
-
 ## Goal and boundaries
 
 Reproduce a first-time user's experience. Follow the instructions actually shown by the setup page, the agent, the sign-in page and the messenger. Don't fill gaps with what you know about the code, coach the agent, call backend tools to rescue a flow, or quietly work around a missing instruction. Record an unclear, missing or wrong product instruction as a finding, and stop that flow.

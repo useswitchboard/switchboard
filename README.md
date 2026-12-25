@@ -162,8 +162,7 @@ Your agent runs on your own account.
 The core is, under the [AGPL-3.0](LICENSE): the server, every agent, the connector, and both messaging apps.
 That's everything you need to run your own server.
 The hosted service adds what it takes to run Switchboard for many people: sign-in and accounts, several bots per person, monitoring, and its deployment.
-Those parts are separate from the core. Your own server doesn't need them, and not all of them are in this repo.
-What is in this repo is under the AGPL-3.0.
+Those parts are separate from the core and aren't in this repo. Your own server doesn't need them.
 
 </details>
 <details>
