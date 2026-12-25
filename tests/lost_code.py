@@ -5,7 +5,6 @@ each one: a call, or an assignment to an attribute or an item (logging is left o
     python3 tests/lost_code.py                                # every file in the record
     python3 tests/lost_code.py server/app.py                  # one file (or several)
     python3 tests/lost_code.py server/app.py:430-480 -j 2     # some of its lines, two at a time
-    python3 tests/lost_code.py --public                       # with the public tests only, as if the hosted folders were gone
 
 What no test notices is either in the record, tests/data/lost-code.json, with the reason why that's fine, or a gap: write a
 test, or add it to the record. Stopped, it goes on where it was the next time, as long as the server and that test file
@@ -14,8 +13,7 @@ import argparse, ast, collections, concurrent.futures, hashlib, json, os, re, sh
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECORD = os.path.join("tests", "data", "lost-code.json")
-HOSTED = ("server/hosted/", "tests/hosted/", "review/")   # what only the hosted service needs: CI's public job deletes it, too
-SKIP = {"test_relay_mcp", "test_ai_runner"}   # unreliable when the computer is busy; about the AI tests' runner
+SKIP = {"test_relay_mcp"}   # unreliable when the computer is busy
 LOGGING = re.compile(r"(\w+\.)*_?(log|say|print)\(")
 Statement = collections.namedtuple("Statement", "file line text start end")   # start, end: where it is in the file's bytes
 RAN = '''def ran(n, seen=set()):
@@ -64,7 +62,7 @@ def marked(src, numbered, path):
 def tree(root):
     """The files the tests need: {path: bytes}."""
     paths = [f for f in os.listdir(root) if os.path.isfile(os.path.join(root, f))]
-    for top in ("server", "tests", "review", "docs"):
+    for top in ("server", "tests", "docs"):
         for d, dirs, files in os.walk(os.path.join(root, top)):
             dirs[:] = [x for x in dirs if x != "__pycache__"]
             paths += [os.path.relpath(os.path.join(d, f), root) for f in files]
@@ -86,12 +84,11 @@ class Tests:
     def __init__(self): self.live, self.lock, self.stopped = set(), threading.Lock(), False
 
     def passes(self, folder, name, limit=600):
-        """name: "test_x" in tests/, or "hosted/test_x"."""
         env = {k: v for k, v in os.environ.items() if k != "TELEGRAM_BOT_TOKEN"}
         env.update(PYTHONPATH=os.pathsep.join((folder, os.path.join(folder, "tests"))), PYTHONDONTWRITEBYTECODE="1", TMPDIR=os.path.join(folder, "tmp")); os.makedirs(env["TMPDIR"], exist_ok=True)
         with self.lock:
             if self.stopped: raise KeyboardInterrupt
-            p = subprocess.Popen([sys.executable, "-m", "unittest", "-f", os.path.basename(name)], cwd=os.path.join(folder, "tests", os.path.dirname(name)), env=env, start_new_session=True,
+            p = subprocess.Popen([sys.executable, "-m", "unittest", "-f", name], cwd=os.path.join(folder, "tests"), env=env, start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.live.add(p)
         try: good = p.wait(limit) == 0
@@ -129,12 +126,10 @@ class Kept:
         with self.lock, open(self.path, "a", encoding="utf-8") as f: self.known[h, s] = got; f.write(json.dumps([h, s, got]) + "\n")
 
 
-def check(root, wanted, jobs, kept_in, say=print, public=False):
-    """Delete each wanted statement ([(file, first line, last line)]) that isn't in the record, and run its tests (public: without
-    the hosted folders).
+def check(root, wanted, jobs, kept_in, say=print):
+    """Delete each wanted statement ([(file, first line, last line)]) that isn't in the record, and run its tests.
     Returns ([(statement, how many test files run it)] nobody noticed, the record's entries that aren't in the code)."""
     files, tests = tree(root), Tests()
-    if public: files = {p: d for p, d in files.items() if not p.startswith(HOSTED)}
     record = json.loads(files.get(RECORD.replace(os.sep, "/"), b"{}"))
     todo, gone = [], []; wanted = [(file, *lines) for file, *lines in wanted if file in files or file in record]
     for file, first, last in wanted:
@@ -142,8 +137,8 @@ def check(root, wanted, jobs, kept_in, say=print, public=False):
         todo += [s for s in found if s.text not in known and first <= s.line <= last]
         gone += [(file, text) for text in known if text not in {s.text for s in found}]
     moved = {text for _, text in gone}   # in the record under the file it was in before
-    names = sorted(p[6:-3] for p in files if re.fullmatch(r"tests/(hosted/)?test_\w+\.py", p) and os.path.basename(p)[:-3] not in SKIP)
-    shared = hashlib.sha256(repr([sys.version, [(p, d) for p, d in files.items() if p.startswith(("server/", "review/", "tests/")) and p[6:-3] not in names and p != RECORD]]).encode()).hexdigest()
+    names = sorted(p[6:-3] for p in files if re.fullmatch(r"tests/test_\w+\.py", p) and p[6:-3] not in SKIP)
+    shared = hashlib.sha256(repr([sys.version, [(p, d) for p, d in files.items() if p.startswith(("server/", "tests/")) and p[6:-3] not in names and p != RECORD]]).encode()).hexdigest()
     hashes = {n: hashlib.sha256(shared.encode() + files[f"tests/{n}.py"]).hexdigest()[:24] for n in names}
     kept = Kept(kept_in, set(hashes.values())); work = tempfile.mkdtemp(prefix="lost-code-"); folders = threading.local()
 
@@ -201,19 +196,18 @@ def check(root, wanted, jobs, kept_in, say=print, public=False):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-j", "--jobs", type=int, default=3, help="test files running at once (3)")
-    ap.add_argument("--public", action="store_true", help="the public tests only, without " + ", ".join(HOSTED))
     ap.add_argument("files", nargs="*", help="server files, or some lines of one: server/app.py:430-480 (default: every file in the record)")
     a = ap.parse_args(); wanted = []
     if not a.files:
-        with open(os.path.join(ROOT, RECORD), encoding="utf-8") as f: a.files = [x for x in json.load(f) if not (a.public and x.startswith(HOSTED))]
+        with open(os.path.join(ROOT, RECORD), encoding="utf-8") as f: a.files = list(json.load(f))
     for f in a.files:
         file, _, lines = f.partition(":"); first, _, last = lines.partition("-")
         wanted.append((os.path.relpath(os.path.abspath(file), ROOT).replace(os.sep, "/") if os.path.exists(file) else file, int(first or 1), int(last or first or 10 ** 9)))
     for sig in (signal.SIGTERM, signal.SIGHUP): signal.signal(sig, lambda *_: sys.exit("stopped"))
     os.nice(10)   # whatever else the computer does goes first
-    kept_in = os.path.join(tempfile.gettempdir(), f"switchboard-lost-code-{hashlib.sha256(ROOT.encode()).hexdigest()[:8]}{'-public' * a.public}.jsonl")
+    kept_in = os.path.join(tempfile.gettempdir(), f"switchboard-lost-code-{hashlib.sha256(ROOT.encode()).hexdigest()[:8]}.jsonl")
     print(f"What's known is kept in {kept_in}", flush=True)
-    try: lost, gone, moved = check(ROOT, wanted, max(1, a.jobs), kept_in, lambda x: print(x, flush=True), a.public)
+    try: lost, gone, moved = check(ROOT, wanted, max(1, a.jobs), kept_in, lambda x: print(x, flush=True))
     except KeyboardInterrupt: sys.exit("stopped: the same command goes on from here")
     print(f"\n{len(lost)} that no test notices" + (":" if lost else ", other than those in the record"))
     for s, n in lost:

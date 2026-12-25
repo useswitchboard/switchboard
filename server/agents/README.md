@@ -32,7 +32,7 @@ Every platform plugs into the same relay, so a new agent needs a small adapter o
 
 1. **Who calls.** The caller's platform picks the tools and instructions the agent sees (`server/app.py`). There are two ways in, and a new agent needs both:
    - **A server of your own** has a key, and one agent, which its owner named at setup. Add the agent to `AGENTS` and `NAMES` in `server/selfhosted/folder.py`, its last step to `CONNECT` in `server/selfhosted/setup.py` (and to `ON_THIS_COMPUTER`, if it can run on the same computer), and its platform's name to `AGENT` in `server/selfhosted/start.py`.
-   - **The hosted service** has a sign-in: the agent signs in with OAuth, and its token is marked with its platform (`_platform_of` in `server/hosted/account/oauth.py`).
+   - **The hosted service** has a sign-in: the agent signs in with OAuth, and its token is marked with its platform (the sign-in's code isn't in this repo).
 2. **Receive events.** Pick how events reach your agent:
    - **The agent can hold a connector call open** (like Claude and ChatGPT): it uses the `next_events` long poll. Keep the decisions in code, like `server/connector/router.py`, so the agent only makes the calls it's given.
    - **The agent is woken from outside** (like GrokBot): set the bot's event sink with `R.events.set_emit(fn)` and POST each event to the agent.

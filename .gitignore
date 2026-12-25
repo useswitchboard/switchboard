@@ -31,6 +31,3 @@ state.lock
 # local design-tool state
 .impeccable/
 docs/plans/
-
-# what the pages showed when tests/hosted/browser.py failed
-/tests/hosted/browser-shots/

@@ -1,5 +1,5 @@
 """ChatGPT as a bot's agent, a Work chat, a Codex thread or Dots: a chat sets the bot up with an id it made up, next_events
-never asks it for MCP_TOOL_TIMEOUT, and events wake it. test_cloud_chatgpt.py has how it signs in on the hosted server."""
+never asks it for MCP_TOOL_TIMEOUT, and events wake it."""
 import base64, hashlib, json, os, re, sys, threading, time, unittest
 from unittest import mock
 

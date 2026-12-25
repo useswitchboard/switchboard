@@ -40,7 +40,7 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
         return sorted(s["url"][-1] for s in subs.values())
 
     def test_what_ended_a_subscription_is_saved(self):
-        """A restart brings none of them back. (hosted/test_cloud_events.py: a deploy, neither.)"""
+        """A restart brings none of them back."""
         for chat in "ab": self.subscribe(chat)
         self.assertEqual(self.kept(), ["a", "b"]); self.assertEqual(os.stat(self.app.EVENTS.path).st_mode & 0o777, 0o600)   # it holds secrets
         self.assertEqual(self.subscribe("a", method="events/unsubscribe")["result"], {}); self.assertEqual(self.kept(), ["b"])

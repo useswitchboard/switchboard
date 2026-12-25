@@ -400,7 +400,7 @@ def _put_bots(d, acc, cid):
 
 def _skipped(R, m, cid, uid, reason, to_bot, has_media=None):
     """A group message that didn't get to the agent, and why: "not_addressed", "member_not_allowed", "bot_not_allowed",
-    "rate_limited" or "bot_loop_guard" (server/hosted/plugins.py "skipped"; server/hosted/analytics.py sb_message)."""
+    "rate_limited" or "bot_loop_guard"."""
     if has_media is None:
         has_media = bool(m.get("photo") or (m.get("document") or {}).get("mime_type", "").startswith("image/") or file_info(m))
     R.events.observe("skipped", {"chat_id": cid, "user_id": uid, "is_bot": bool(m["from"].get("is_bot")), "to_bot": bool(to_bot),

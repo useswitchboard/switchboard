@@ -1,5 +1,5 @@
 """Muse as a bot's agent: its setup page, and the real `SB` (server/agents/muse/cli.py) against the server: the bot's name,
-hooks that ask the bell, take, queue, send, files, status. test_cloud_muse.py has how it signs in on the hosted server."""
+hooks that ask the bell, take, queue, send, files, status."""
 import http.client, json, os, socket, struct, subprocess, sys, tempfile, threading, time, types, unittest, urllib.error, urllib.request
 import unittest.mock
 

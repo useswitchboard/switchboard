@@ -1,5 +1,5 @@
 """Grok Bot as a bot's agent: its tools and prompts, the bot's name and picture, the server-issued routine keys, and signed
-wakes to fake routine webhooks. test_cloud_grokbot.py has how it signs in on the hosted server."""
+wakes to fake routine webhooks."""
 import hashlib, hmac, json, os, time, unittest, urllib.error, urllib.parse
 
 import setups

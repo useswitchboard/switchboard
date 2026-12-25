@@ -1,6 +1,5 @@
 """Grok Build as a bot's agent: a chat that runs the bot, in the cloud or on its person's computer. Its bell (wake, wait or
-stop), the very command it waits with, its messages, and moving the bot. hosted/test_cloud_grokbuild.py has how it signs in
-on the hosted server, and how the bot changes hands between Grok Build and Grok Bot."""
+stop), the very command it waits with, its messages, and moving the bot."""
 import http.client, json, os, re, subprocess, time, unittest, unittest.mock, urllib.error, urllib.request
 
 import setups

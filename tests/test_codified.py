@@ -345,7 +345,7 @@ class TestSnapshotKeys(unittest.TestCase):
     def test_the_service_snapshot_key_stays_cloud(self):
         """Postgres holds the sign-ins and the bot list under the key "cloud" (each bot's under "bot:<id>"): renaming it
         would boot without them, so it stays "cloud" whatever the folders are called."""
-        app = read("server", "app.py")   # hosted/test_cloud_snapshots.py: the hosted start's
+        app = read("server", "app.py")
         keys = re.findall(r'(?:persist|saving)\.(?:save|save_now|restore)\((?:[^,()]+,\s*)?(f?"[^"]*")', app)
         self.assertIn('"cloud"', keys)
         self.assertEqual([k for k in keys if k != '"cloud"' and not k.startswith('f"bot:')], [])

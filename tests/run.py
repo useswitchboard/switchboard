@@ -1,6 +1,6 @@
 """Run the test suite fast: each test file in its own process, several at a time.
 
-    python tests/run.py                  # every test_*.py in tests/ and tests/hosted/, 8 at a time
+    python tests/run.py                  # every test_*.py in tests/, 8 at a time
     python tests/run.py -j 4             # 4 at a time
     python tests/run.py test_chatgpt test_duet
 
@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-FOLDERS = (HERE, os.path.join(HERE, "hosted"))   # hosted: what only the hosted service needs, server/hosted/
+FOLDERS = (HERE,)
 
 
 def found():

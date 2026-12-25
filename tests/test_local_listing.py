@@ -1,5 +1,5 @@
 """server/connector/local.py as an MCP directory runs it, from this repo alone: what the directory sees, and that it neither uses the
-network nor leaves anything behind. (tests/hosted/test_cloud_local.py compares it with the hosted connector.)"""
+network nor leaves anything behind."""
 import json, unittest
 
 from outside import listing
