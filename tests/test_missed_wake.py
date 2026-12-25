@@ -1,0 +1,225 @@
+"""Claude Duet's waker was told to wake it, and Duet didn't pick its messages up. Only the person can repair that, in their
+Claude account, so the bot's owner hears it, once, and nothing shows "typing" meanwhile. The server's clock is the test's."""
+import os, sys, time, unittest
+
+import inside as T
+import setups
+from fake_telegram import reply_text
+from fake_whatsapp import FakeWhatsApp
+from setups import BOT, CLAIM, OWNER as U
+
+
+class TestMissedWake(setups.OwnBot, unittest.TestCase):
+    AGENT, GROUP = "duet", -57
+    MISSED, STOPPED = "⚠️ Claude Duet didn't pick up new messages", "⚠️ Claude Duet's waker stopped"
+
+    def loaded(self):
+        self.logs = []; self.app.log = lambda *a: self.logs.append(" ".join(str(x) for x in a))
+        self.clock = T.Clock(sys.modules[self.app.Bot.__module__], by_hand=30)   # and the watchdog looks when a test says so
+
+    def duet(self):
+        """The bot, its waker started, and Duet done with everything so far."""
+        self.dm(U, "/start claim_" + CLAIM); self.call("router_setup", session_id="duet", agent="duet")
+        self.waker_starts(); self.call("next_events", mcp_tool_timeout="2400000", wait_s=1); return self.app.BOTS[BOT]
+
+    def waker_starts(self): self.assertTrue(self.call("wake_duet", project="chan_D").startswith("CHECK_TIMEOUT"))
+    def wake(self): self.assertTrue(self.call("wake_duet", mcp_tool_timeout="2400000").startswith("WAKE "))
+    def group(self, text): self.dm(U, "@bot3001 " + text, id=self.GROUP, type="group", title="Fam")
+    def takes(self, *texts):
+        out = self.call("next_events", mcp_tool_timeout="2400000", wait_s=1)
+        for text in texts: self.assertEqual(out.count(text), 1, out)
+    def answers(self, chat=U, text="done"): self.assertTrue(self.call("send", chat=str(chat), text=text).startswith("sent"))
+
+    def after(self, s):
+        """The watchdog looks, s seconds later. Returns the start of each alert so far."""
+        self.clock.ahead += s; self.app.BOTS[BOT]._watchdog_tick(); return self.alerts()
+
+    def alerts(self, chat=U):
+        said = [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(chat)]
+        return [next((a for a in (self.MISSED, self.STOPPED) if x.startswith(a)), x) for x in said if x.startswith(("⚠️", "✅ Claude"))]
+
+    def typing(self, chat=U):
+        """Whether the chat shows "typing" now."""
+        M = self.app.BOTS[BOT].R.messenger; n = len(self.tg.by(BOT, "sendChatAction"))
+        M._REFRESHED.clear(); M.activity_tick(str(chat)); return len(self.tg.by(BOT, "sendChatAction")) > n
+
+    def test_it_is_told_once_however_often_the_waker_calls(self):
+        t = self.duet(); saved = []; t.keep_state = lambda: saved.append(dict(t.R.router.config_()))
+        self.dm(U, "first"); self.wake()
+        self.assertEqual(self.after(60), []); self.assertTrue(self.typing()); self.assertIn("listening", t.status())
+        self.assertEqual(self.after(35), [self.MISSED]); self.assertFalse(self.typing())
+        self.assertEqual(t.status(), "Claude Duet connected, ⚠️ it didn't pick up new messages")
+        self.assertTrue(saved[-1].get("wake_missed")); self.assertTrue(any("Claude Duet missed a wake, owner alerted" in l for l in self.logs))
+        self.clock.ahead += 206
+        for _ in range(23):   # two hours: the waker is sent to wake Duet again every five minutes
+            self.wake(); self.assertEqual(self.after(301), [self.MISSED]); self.assertFalse(self.typing())
+        self.assertNotIn("listening", t.status())
+        self.takes("first")   # and nothing was lost
+
+    def test_it_is_told_once_when_the_waker_is_gone_too(self):
+        t = self.duet(); self.dm(U, "first"); self.wake()
+        self.assertEqual(self.after(95), [self.MISSED])
+        self.assertEqual(self.after(210), [self.MISSED]); self.assertIn("its waker isn't running", t.status())
+        self.assertTrue(t.away_note().startswith(self.STOPPED))   # the waker comes first: without it nothing is picked up
+        for _ in range(3): self.assertEqual(self.after(4600), [self.MISSED])   # not "stopped listening" as well
+
+    def test_a_duet_that_takes_its_messages_is_not_reported(self):
+        self.duet(); self.dm(U, "first"); self.wake(); self.assertEqual(self.after(44), [])
+        self.takes("first"); self.assertEqual(self.after(200), []); self.assertTrue(self.typing())   # it's on its answer
+        self.answers(); self.assertEqual(self.after(200), [])
+
+    def test_once_duet_takes_them_everything_is_as_before(self):
+        t = self.duet(); self.dm(U, "first"); self.wake(); self.assertEqual(self.after(95), [self.MISSED])
+        self.dm(U, "second"); self.assertFalse(self.typing())
+        self.takes("first", "second"); self.assertTrue(self.typing()); self.assertIn("listening", t.status()); self.assertIsNone(t.away_note())
+        self.answers(); self.assertEqual(self.after(30), [self.MISSED])   # the answer shows that it's back
+        self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
+        self.dm(U, "third"); self.wake(); self.assertEqual(self.after(60), [self.MISSED])
+        self.assertEqual(self.after(35), [self.MISSED] * 2)   # missed again: told again
+
+    def test_a_duet_that_stopped_in_the_middle_is_told_after_15_minutes(self):
+        """It took a message and never answered, and another one waits. The waker's calls don't start the time again."""
+        self.duet(); self.dm(U, "write a story"); self.wake(); self.takes("write a story"); self.dm(U, "how is it going?"); self.wake()
+        for _ in range(2): self.assertEqual(self.after(301), []); self.wake()
+        self.assertEqual(self.after(290), []); self.waker_starts(); self.assertEqual(self.after(20), [self.MISSED])
+        self.wake(); self.assertEqual(self.after(901), [self.MISSED])
+
+    def test_any_call_of_duets_shows_it_is_there(self):
+        """Its first next_events call may bring no messages, only a question."""
+        t = self.duet(); os.remove(t.R.state.path("client_timeout.json"))
+        with t.R.state.editing("client_timeout.json") as x: x["router_since"] = time.time()
+        self.dm(U, "first"); self.wake(); self.assertEqual(self.after(88), [])
+        self.assertTrue(self.call("next_events").startswith("CHECK_TIMEOUT"))
+        self.assertEqual(self.after(7), []); self.assertEqual(self.after(90), [self.MISSED])
+
+    def test_it_has_until_every_chat_is_answered(self):
+        self.duet(); self.dm(U, "tea?"); self.group("coffee?"); self.wake(); self.takes("tea?", "coffee?"); self.answers()
+        self.dm(U, "and cake"); self.wake(); self.assertEqual(self.after(95), [])   # it's still on the group's
+        self.answers(self.GROUP); self.assertEqual(self.after(60), []); self.assertEqual(self.after(35), [self.MISSED])
+
+    def test_a_skipped_chat_is_answered_too(self):
+        self.duet(); self.dm(U, "thanks"); self.wake(); self.takes("thanks"); self.call("skip", chat=str(U))
+        self.dm(U, "one more thing"); self.wake(); self.assertEqual(self.after(95), [self.MISSED])
+
+    def test_a_reply_held_back_answers_nothing(self):
+        """Newer messages came with the ones it answers, also from another chat: Duet has them all to answer now."""
+        self.duet(); self.dm(U, "tea?"); self.wake(); self.takes("tea?"); self.dm(U, "or coffee?"); self.group("sugar?")
+        out = self.call("send", chat=str(U), text="Tea"); self.assertTrue(out.startswith("NOT_SENT: "), out); self.assertIn("sugar?", out)
+        self.dm(U, "hm"); self.wake(); self.assertEqual(self.after(95), [])
+        self.answers(); self.assertEqual(self.after(95), [])   # the group's is still open
+        self.answers(self.GROUP); self.assertEqual(self.after(95), [self.MISSED])
+
+    def test_a_reply_that_was_refused_answers_nothing(self):
+        self.duet(); self.dm(U, "tea?"); self.wake(); self.takes("tea?"); self.clock.ahead += 10; self.dm(U, "hm"); self.wake()
+        self.tg.refuse, self.tg.refuse_why = {"sendMessage", "sendRichMessage"}, "Bad Request: message is too long"
+        self.assertIn("too long", self.call("send", chat=str(U), text="Tea")); self.tg.refuse = ()
+        self.assertEqual(self.after(95), []); self.answers(); self.assertEqual(self.after(95), [self.MISSED])
+
+    def test_a_restart_gives_the_waker_time_to_come_back(self):
+        self.duet(); self.dm(U, "first"); self.wake(); self.assertEqual(self.after(60), []); self.restart()
+        self.assertEqual(self.after(0), []); self.assertEqual(self.after(95), [])
+        self.clock.ahead += 22; self.wake(); self.assertEqual(self.after(80), []); self.assertEqual(self.after(15), [self.MISSED])
+        self.restart(); self.assertEqual(self.after(30), [self.MISSED]); self.assertFalse(self.typing())   # told before it: not again
+        self.wake(); self.assertEqual(self.after(95), [self.MISSED]); self.takes("first")
+
+    def test_messages_taken_after_a_restart(self):
+        """Only their text was kept, not whose they are: Duet is on them until it asks for more and there is nothing."""
+        self.duet(); self.dm(U, "first"); self.wake(); self.restart(); self.takes("first"); self.dm(U, "second"); self.wake()
+        self.assertEqual(self.after(95), []); self.takes("second"); self.answers(); self.restart(); self.dm(U, "third"); self.wake(); self.restart()
+        self.takes("third"); self.answers(); self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
+        self.dm(U, "fourth"); self.wake(); self.assertEqual(self.after(95), [self.MISSED])
+
+    def test_after_a_restart_with_no_waker_it_is_the_wakers_alert(self):
+        self.duet(); self.dm(U, "first"); self.wake(); self.restart()
+        self.assertEqual(self.after(290), []); self.assertEqual(self.after(15), [self.STOPPED])
+        self.assertEqual(self.after(4600), [self.STOPPED])
+
+    def test_messages_duet_was_not_woken_for_are_not_missed(self):
+        """Held by an earlier chat's event, or before a restart: an old wake's time says nothing about them."""
+        t = self.duet(); self.dm(U, "first"); self.wake(); self.takes("first"); self.answers(); self.clock.ahead += 1000
+        self.call("wake_duet", project="chan_D")   # the waker calls, and is only asked for its time limit
+        self.dm(U, "second"); self.assertTrue(t.batch_waits()); self.assertEqual(self.after(0), [])
+        self.wake(); self.assertEqual(self.after(60), []); self.assertEqual(self.after(35), [self.MISSED])
+
+    def test_setting_up_again_starts_over(self):
+        t = self.duet(); alerts = lambda: [a[:32] for a in self.alerts()]
+        self.dm(U, "first"); self.wake(); self.after(95); self.clock.ahead += 400
+        self.call("router_setup", session_id="duet", agent="duet"); self.assertTrue(t.waiting_for_waker())
+        self.assertEqual(self.after(300), [self.MISSED])   # the bot just said to tap Start: nothing else to do
+        self.after(4600); self.after(30); self.assertEqual(alerts()[1:], ["⚠️ Claude Duet's waker hasn't started"[:32]])
+        # what the last Duet chat had to answer isn't the new one's: its first miss is told in time
+        self.waker_starts(); self.takes("first"); self.clock.ahead += 400; self.call("router_setup", session_id="duet", agent="duet"); self.waker_starts()
+        self.dm(U, "second"); self.wake(); self.assertEqual(len(self.after(95)), 3)
+
+    def test_no_missed_wake_is_told_while_the_waker_is_awaited(self):
+        t = self.duet(); self.dm(U, "first"); self.wake(); self.clock.ahead += 400
+        self.call("router_setup", session_id="duet", agent="duet"); self.assertTrue(t.waiting_for_waker())
+        self.assertEqual(self.after(95), [])
+
+    def test_an_outage_the_older_server_told_is_not_told_again(self):
+        t = self.duet(); self.dm(U, "first"); self.wake()
+        with t.R.state.editing(t.R.state.ROUTER) as r: r.update(down_alerted="duet", back_pending=True)
+        self.restart(); self.assertEqual(self.after(400), [])
+        self.wake(); self.assertEqual(self.after(0), ["✅ Claude Duet is back and listening again."])
+        self.assertEqual(self.after(95)[1:], [self.MISSED])   # the waker is back, and Duet still doesn't take them: that's news
+
+    def test_an_agent_that_takes_the_bot_over_inherits_none_of_it(self):
+        t = self.duet(); move = lambda: self.assertTrue(self.call("router_setup", session_id="session_A", take_over=True).startswith("RUNNING"))
+        self.dm(U, "first"); self.wake(); move(); self.assertEqual(self.after(95), [])
+        self.clock.ahead += 300; self.call("router_setup", session_id="duet", agent="duet", take_over=True); self.waker_starts(); self.wake()
+        self.assertEqual(self.after(95), [self.MISSED]); self.assertFalse(self.typing())
+        move(); self.assertIsNone(t.away_note()); self.assertIn("Claude listening", t.status()); self.assertTrue(self.typing()); self.takes("first")
+
+    def test_an_album_is_not_split_while_messages_wait(self):
+        """The rest of it comes while Duet is already taking the messages, and nothing may hold that rest up."""
+        self.duet(); self.dm(U, "first"); self.wake(); self.assertEqual(self.after(95), [self.MISSED])
+        photo = lambda n, text: self.arrives(message={"message_id": n, "date": int(time.time()), "chat": {"id": U, "type": "private"},
+                                                      "from": {"id": U, "first_name": "U"}, "text": text, "media_group_id": "g"})
+        photo(900, "photo one"); took = self.open("next_events", wait_s=5); time.sleep(0.4); photo(901, "photo two")
+        out = took.text(); self.assertIn("first", out); self.assertIn("photo one", out); self.assertIn("photo two", out)
+
+    def test_a_groups_message_is_told_to_the_owner_only(self):
+        self.duet(); self.group("hello"); self.wake(); self.assertTrue(self.typing(self.GROUP)); n = len(self.tg.by(BOT, "sendMessage"))
+        self.assertEqual(self.after(95), [self.MISSED]); self.assertFalse(self.typing(self.GROUP)); self.group("anyone?")
+        self.assertEqual([p["chat_id"] for p in self.tg.by(BOT, "sendMessage")[n:]], [str(U)]); self.assertFalse(self.typing(self.GROUP))
+
+    def test_who_writes_meanwhile_is_told_at_most_once_a_minute(self):
+        t = self.duet(); a = t.R.access.load(); a["allowFrom"].append("77"); t.R.access.save(a)
+        self.dm(U, "first"); self.wake(); self.after(95)
+        self.dm(U, "hello?"); self.assertEqual(self.alerts(), [self.MISSED])   # the alert came just now
+        self.clock.ahead += 61; self.dm(U, "hello??"); self.dm(U, "hello???"); self.assertEqual(self.alerts(), [self.MISSED] * 2)
+        self.dm(77, "hi"); self.dm(77, "there"); self.assertEqual(self.alerts(77), [self.MISSED])
+        self.assertTrue(any("Claude Duet isn't getting messages: said so in a DM" in l for l in self.logs))
+        self.dm(78, "hey"); self.assertEqual(self.alerts(78), [])   # nobody let them in
+        note = next(p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == "77")
+        self.assertIn("send: check Switchboard", note); self.assertTrue(note.endswith("Your messages here are kept until then."))
+        self.dm(U, "/start"); self.assertIn("didn't pick up new messages", reply_text(self.tg.by(BOT, "reply")[-1]))
+
+    def test_an_alert_that_does_not_go_out_is_not_tried_again(self):
+        t = self.duet(); tries = []
+        def fail(text): tries.append(text); raise RuntimeError("refused")
+        t._owner_alert = fail; self.dm(U, "first"); self.wake(); self.after(95); self.after(30); self.after(30)
+        self.assertEqual(len(tries), 1); self.assertEqual(sum("watchdog alert failed: RuntimeError refused" in l for l in self.logs), 1)
+
+
+class TestMissedWakeOnWhatsApp(setups.WebServer, unittest.TestCase):
+    def setUp(self):
+        self.wa = FakeWhatsApp(hold=0.3); self.addCleanup(self.wa.shutdown)
+        self.ENV = {"WHATSAPP_API_BASE": self.wa.base, "CLOUD_KEY_SECRET": "a-test-secret-of-32-characters!!"}
+        super().setUp(); self.key = self.wa.agent(777, name="Ann")
+
+    def test_its_owner_is_told_in_their_chat_and_nothing_shows_typing(self):
+        clock = T.Clock(sys.modules[self.app.Bot.__module__], by_hand=30); t = self.app.start_whatsapp_bot("wa777", keys=[self.key])
+        call = lambda tool, **a: t.call_tool(tool, a, lambda: None, "claude")
+        said = lambda: [b["text"]["body"] for b in self.wa.sent(self.key) if b.get("type") == "text" and "didn't pick up new messages" in b["text"]["body"]]
+        typing = lambda: sum("typing_indicator" in b for b in self.wa.statuses(self.key))
+        self.wa.say(self.key, "hi"); T._until(t.owner); call("router_setup", session_id="duet", agent="duet"); call("wake_duet", project="chan_D")
+        self.wa.say(self.key, "first"); T._until(lambda: os.path.exists(f"{t.R.config.TYP}/777"))
+        self.assertTrue(call("wake_duet", mcp_tool_timeout="2400000").startswith("WAKE ")); tick = lambda: (t.R.messenger._REFRESHED.clear(), t.R.messenger.activity_tick("777"))
+        n = typing(); tick(); self.assertGreater(typing(), n)
+        clock.ahead += 95; t._watchdog_tick(); t._watchdog_tick(); self.assertEqual(len(said()), 1)
+        n = typing(); tick(); self.assertEqual(typing(), n)
+
+
+if __name__ == "__main__":
+    unittest.main()

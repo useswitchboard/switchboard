@@ -362,14 +362,14 @@ class TelegramBot(Bot):
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
 
     def _away_reply(self, u):
-        """A DM to Claude Duet while no waker runs: nothing hands it to Duet, so say so (away_note) instead of "typing"."""
+        """A DM to Claude Duet while no waker runs, or while it doesn't pick up its messages: say so (away_note) instead of "typing"."""
         m = self._private_dm(u); note = self.away_note() if m else None
         if not note: return
         chat = str(m["chat"]["id"])
         if chat not in self.R.access.load().get("allowFrom", []) and chat != str(self.creator_fn() or ""): return   # not answered anyway
         if not self.away_due(chat): return
         if self.waiting_for_waker(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once the waker starts
-        self.R.messenger.call("sendMessage", chat_id=chat, text=note); self.log("no waker running: said so in a DM")
+        self.R.messenger.call("sendMessage", chat_id=chat, text=note); self.log("Claude Duet isn't getting messages: said so in a DM")
 
     def webhook(self, headers, body):
         if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403

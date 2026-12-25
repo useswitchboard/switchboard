@@ -32,13 +32,21 @@ flowchart TB
 
 **Without a waker** (`no_waker` in server/bot.py: it never started, or hasn't called for 5 minutes, counted from a deploy too), nothing hands Duet its messages: it reads them only when the person writes to it. The bot says so, and never looks as if someone is working on them:
 
-- No typing, Thinking… or "Still working…". A DM is answered with what to do instead: tap Start on the waker card, or tell Claude Duet to restart Switchboard (`away_note`; at most once a minute per chat). `/start`, `/mybots` and joining a group say it too.
+- No typing, Thinking… or "Still working…". A DM is answered with what to do instead: tap Start on the waker card, or tell Claude Duet to restart Switchboard (`away_note`; at most once a minute per chat). `/start`, `/mybots` and joining a group (in the owner's "You added me to…" DM, never in the group) say it too.
 - When Duet does read its messages, `next_events` ends with `NO ACTIONS` and a `NO_WAKER` line, which asks Duet to offer the waker's Start card again, unless the person declined it.
 - A waker that starts puts all of this right by itself, and hands over the messages that waited.
 
 A Duet set up before the waker existed loops on `next_events` itself, so none of this is for it.
 
-**The watchdog** tells the owner once when neither the waker nor Duet has called for `CLOUD_WATCHDOG_DUET_S` (75 minutes): that the waker hasn't started, or, if it ran before, that Claude Duet stopped listening. Only a waker's call counts as "back and listening again": Duet reading its messages because the person wrote to it doesn't.
+**A wake Duet doesn't pick up.** After `WAKE`, the rest happens in the person's Claude account: the waker messages Duet, and Duet calls `next_events`. Now and then that call never comes (an approval nobody answered, for example), and the server can't see why. So when a batch still waits `CLOUD_DUET_MISSED_S` (90 s) after its first `WAKE`, the bot tells its owner, in their own chat with it: "⚠️ Claude Duet didn't pick up new messages…", and to send Duet "check Switchboard" (`_overdue` in server/bot.py; the watchdog looks every 30 s).
+
+- The 90 s start again at each call Duet itself makes, whatever it calls. The waker's calls don't count, and nor does a second `WAKE` for the same batch. While Duet has messages of a chat it hasn't answered (`in_hand`), it may be on a long task: then it gets 15 minutes (`RELAY_TYPING_TTL`, as long as "typing" lasts).
+- One alert per batch (`wake_missed` in `router.json`, so a restart doesn't repeat it), and while that batch waits, the watchdog's alert below doesn't come on top. If the waker is known to be gone by then, the text is the waker's (`DUET_STOPPED_NOTE`).
+- Until Duet takes the messages, nothing shows "typing", a DM is answered with the same note, and `/start`, `/mybots` and joining a group say it, as they do without a waker. A group itself only sees typing stop. Once Duet takes them, all of this ends by itself. There is no "back" message: the answer shows it.
+- After a restart the time counts from the next `WAKE`. If the waker doesn't come back, the alert comes after 5 minutes.
+- Not covered: a Duet that took a message and stopped, when no other message waits. And what Duet had to answer is only in memory, so a restart during a long answer can bring one alert too early.
+
+**The watchdog** also tells the owner once when neither the waker nor Duet has called for `CLOUD_WATCHDOG_DUET_S` (75 minutes): that the waker hasn't started, or, if it ran before, that Claude Duet stopped listening. Only a waker's call counts as "back and listening again": Duet reading its messages because the person wrote to it doesn't.
 
 **Approvals.** Duet sends without asking in the owner's own DM, which the ANSWER block marks `OWNER` (in a new channel Duet can't otherwise tell that the DM's sender is the person it works for). In a group, Duet's own rules may have it show the owner the reply first: that's Duet's policy, not Switchboard's.
 
@@ -94,7 +102,8 @@ sequenceDiagram
             S-->>W: NO WAKE
         end
     end
-    Note over S: a block Duet hasn't fetched after 5 min: WAKE again
+    Note over S: a block Duet hasn't fetched after 90 s: the owner is told, once
+    Note over S: after 5 min: WAKE again
 ```
 
 ## Measured (December 10, 2026)
