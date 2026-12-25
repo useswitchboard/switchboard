@@ -32,7 +32,7 @@ python tests/run.py
 
 `tests/run.py` runs the test files in parallel (about a minute; `-j` sets how many at once, and file names run only those). Each file needs a process of its own, so `unittest discover` over all of them doesn't work: 5 tests of `test_telegram_unreachable.py` fail after any file that loads the server again.
 
-CI runs the same tests on Python 3.10 to 3.13 on each pull request.
+CI runs the same tests on Python 3.10 to 3.14 on each pull request. Production runs 3.14.
 
 ### The sign-in page in a browser
 
