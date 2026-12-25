@@ -143,7 +143,7 @@ class Bot:
         self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet), and MCP events
         self.woken = (None, 0.0)   # the batch Claude Duet's waker was last sent to wake it for (its id), and when it first was
         self.duet_call = 0.0   # when Claude Duet last called any tool. Its waker's calls don't count
-        self.in_hand = set()   # the chats Claude Duet has messages of and hasn't answered yet; None in it: not known which
+        self.in_hand = False   # Claude Duet took messages and hasn't asked for more and got none (NO ACTIONS) since
         self.dot_upload = None   # (token, expires): the link router_setup gave Dots for its own picture
         self.dot_missed = 0.0   # the wake_at the owner was last told Dots missed
         self.inbox_lock = threading.Lock()   # next_events and wake_duet both read the inbox: one batch at a time
@@ -229,16 +229,17 @@ class Bot:
 
     def _overdue(self):
         """The id of the batch Claude Duet should have picked up by now, or None. Its time counts from the batch's first
-        WAKE, or from Duet's last call if that came later. While Duet still has messages to answer it may be on a long
-        task, so then it gets as long as "typing" does. A batch this server hasn't sent a WAKE for (it was held before a
-        restart) is late only once the waker has had its time to call again."""
+        WAKE, or from Duet's last call if that came later. Until Duet has heard NO ACTIONS it may be on a long task, also
+        after a reply ("I'll take it on"): then it gets as long as "typing" does, from its last call. A batch this server
+        hasn't sent a WAKE for (it was held before a restart) is late only once the waker has had its time to call again."""
         if not self.duet() or self.waiting_for_waker(): return None
         held = self._held_answer()
         if not held: return None
         batch, (woken, at) = _batch_of(held), self.woken
         if woken != batch: return batch if self.no_waker() else None
-        limit = self.R.replies._ttl() if self.in_hand else DUET_MISSED_S
-        return batch if time.time() - max(at, self.duet_call) > limit else None
+        now = time.time()
+        if self.in_hand and now - self.duet_call <= self.R.replies._ttl(): return None
+        return batch if now - max(at, self.duet_call) > DUET_MISSED_S else None
 
     def wake_missed(self):
         """Whether the messages that wait are the ones the owner was told Claude Duet didn't pick up. It ends by itself
@@ -499,7 +500,7 @@ class Bot:
             if time.time() - last_ping >= ping_every:
                 ping(); last_ping = time.time()
             self.rs.wait_new(seen, 1)
-        self.in_hand = set()   # it asked for more, so it's done with what it had
+        self.in_hand = False   # it asked for more, so it's done with what it had
         return "NO ACTIONS"
 
     def _on_arrival(self):
@@ -514,7 +515,7 @@ class Bot:
         chats = self.batch[1] if self.batch[0] == text else None
         self.handed = {"at": time.time(), "text": text, "chats": chats, "more": False} if chats and len(chats) == 1 else None
         if self.handed and len(self.W._lines()) > self.W._int_file(self.W.DONE): self.handed["more"] = True   # came just now
-        self.in_hand = set(chats or [None])
+        self.in_hand = True
         return text
 
     def sent_together(self, chat):
@@ -530,7 +531,6 @@ class Bot:
             if not any("chat_id" in d and self.R.router.key_of(d) == key for _, d in W.items_for(W._lines()[W._int_file(W.DONE):])): return None
             try: more = self._read_inbox(True, h["chats"])
             except self.R.router.NotSetUp: return None
-            if more: self.in_hand = set(self.batch[1])   # another chat's messages may have come with them
         if not more or more == h["text"]: return None
         self.log("a reply held back: newer messages came with the ones it answers")
         return self._ours(NOT_SENT + more)
@@ -824,7 +824,7 @@ class Bot:
             # the old one's "back" is moot
             self.last_poll = 0.0; self.watch = {"since": time.time()}
             with R.state.editing(R.state.ROUTER) as r: r.pop("back_pending", None)
-        self.in_hand = set()   # what an earlier chat had to answer isn't this one's
+        self.in_hand = False   # what an earlier chat had to answer isn't this one's
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
             with R.state.editing(TIMEOUT_FILE) as t: t["router_since"] = time.time()
@@ -917,7 +917,6 @@ class Bot:
             self.handed = None
             if refused: return refused
         out = self._call_tool(name, args, ping, platform)
-        if name in TURN_END_TOOLS: self.in_hand.discard(str(args.get("chat")))   # it went through: this chat has its answer
         if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
                 and platform not in GROK_PLATFORMS:
             out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
@@ -1108,7 +1107,7 @@ class Bot:
         if grokbuild.on_computer(sid): return self._computer_tick(sid, r, down)
         late = self._overdue()
         if late and r.get("wake_missed") != late and r.get("down_alerted") != sid:   # one alert for one outage
-            for k, _ in self.owner_chats(): self.away_told[str(k)] = time.time()   # the alert is their note too (away_due)
+            self.away_told[st.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
             with st.editing(st.ROUTER) as w: w["wake_missed"] = late   # before the alert: no typing under it
             try: self._owner_alert(DUET_STOPPED_NOTE if self.no_waker() else DUET_MISSED_NOTE)
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])   # as below: not tried again
