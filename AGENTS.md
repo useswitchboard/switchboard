@@ -23,7 +23,7 @@ python -m pip install -r tests/requirements-dev.txt
 env -u TELEGRAM_BOT_TOKEN python tests/run.py
 ```
 
-`tests/run.py` runs the test files of `tests/` and `tests/hosted/` in parallel; pass file names to run only those. CI runs the same tests on Python 3.10 to 3.13, and once more without `server/hosted/`, `tests/hosted/` and `review/`.
+`tests/run.py` runs the test files of `tests/` and `tests/hosted/` in parallel; pass file names to run only those. CI runs the same tests on Python 3.10 to 3.14 (production runs 3.14), and once more without `server/hosted/`, `tests/hosted/` and `review/`.
 
 After a change to the sign-in page (`server/static/`, or its HTML in `server/hosted/account/oauth.py`), also run `python tests/hosted/browser.py`: each way to sign in, in a real browser, in about two minutes. It needs `tests/hosted/requirements-browser.txt` and `python -m playwright install --only-shell chromium`; CI runs it as a job of its own, and `tests/run.py` never does ([CONTRIBUTING.md](CONTRIBUTING.md#the-sign-in-page-in-a-browser)).
 
