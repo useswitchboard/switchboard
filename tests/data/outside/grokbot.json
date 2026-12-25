@@ -530,7 +530,7 @@
   },
   "listen": {
    "name": "listen",
-   "description": "Only for Grok Build. This chat runs the bot from now on: returns LISTENING and how to wait for its messages and answer them. Call it again whenever you stopped listening, or lost track of how it works. LIVE_ELSEWHERE: something else answers this bot right now.",
+   "description": "Only for Grok Build. This chat runs the bot from now on: returns LISTENING and how to wait for its messages and answer them. Call it again whenever you stopped listening, or lost track of how it works. CHOOSE: the person picks this chat's bot in Telegram, where a menu waits for them: write them the link, then call it again with request to wait. LIVE_ELSEWHERE: something else answers this bot right now.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -545,6 +545,10 @@
      "take_over": {
       "type": "boolean",
       "description": "only after the user chose to move a live bot to this chat"
+     },
+     "request": {
+      "type": "string",
+      "description": "the request id from CHOOSE: wait for the person's choice in Telegram"
      },
      "bot": {
       "type": "string",

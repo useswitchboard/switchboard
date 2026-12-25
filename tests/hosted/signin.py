@@ -143,7 +143,8 @@ def sign_in(base, tg, user, bot, platform="claude", pick=False):
 def sign_in_whatsapp(base, wa, key, platform="claude"):
     """A whole sign-in approved in WhatsApp: the person sends the page's code to their agent, which names the app and asks,
     and says yes. Returns the app's tokens."""
-    app, agent = {"claude": ("Claude at claude.ai", "Claude"), "chatgpt": ("ChatGPT", "ChatGPT")}[platform]
+    app, agent = {"claude": ("Claude at claude.ai", "Claude"), "chatgpt": ("ChatGPT", "ChatGPT"),
+                  "grokbuild": ("Grok Build at www.cursor.com", "Grok Build")}[platform]
     heard = lambda part: wait_for(lambda: any(part in m["text"]["body"] for m in wa.sent(key) if m.get("type") == "text"), repr(part))
     lg = open_page(base, platform); wa.say(key, lg["code"]); heard("This code connects " + app)
     time.sleep(0.3); wa.say(key, "yes"); heard(f"✅ {agent} is connected to this agent")

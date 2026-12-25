@@ -106,6 +106,25 @@ class TestDuet(unittest.TestCase):
         rid = json.loads(self.call(tok, "add_bot", {"agent": "duet"})[4:])["request"]
         signin.say(self.base, self.tg, U, "/start add_" + rid)
         self.assertTrue(self.tg.by("1000", "sendMessage")[-1]["text"].startswith("Claude Duet asked for a Telegram bot. Which one should it run?\n\nFor the Claude app at "))
+    def test_duet_is_offered_the_bot_it_ran_before_a_new_sign_in(self):
+        """The connector was removed and added again, and the new sign-in took another bot, which a Claude Code session
+        runs. Duet's bot from before still has Duet's session on record: it's offered, and a tap brings it back."""
+        old = self.login(); t = self.app.BOTS["4001"]
+        self.assertTrue(self.call(old, "router_setup", {"session_id": "duet", "agent": "duet"}).startswith("RUNNING @bot4001"))
+        tok = signin.sign_in(self.base, self.tg, U, "4002")["access"]
+        T._until(lambda: "4002" in self.app.BOTS and self.app.BOTS["4002"].username)
+        self.assertEqual(signin.grant_of(self.app, tok)["bots"], ["4002"])
+        self.call(tok, "router_setup", {"session_id": "session_A", "bot": "@bot4002"})
+        out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet"})
+        self.assertTrue(out.startswith("CHOOSE "), out)
+        rows = [r[0] for r in json.loads(self.tg.by("1000", "sendMessage")[-1]["reply_markup"])["inline_keyboard"]]
+        self.assertEqual([r["text"] for r in rows], ["↪️ Move @bot4002 here", "✅ Use @bot4001", "🤖 Create a new bot"])
+        self.tap(rows[1])
+        out = self.call(tok, "router_setup", {"session_id": "duet", "agent": "duet", "request": json.loads(out[7:])["request"]})
+        self.assertIn("@bot4001", out.splitlines()[0])
+        self.assertEqual(signin.grant_of(self.app, tok)["bots"], ["4002", "4001"])
+        self.assertTrue(t.duet())
+        self.assertEqual(self.app.BOTS["4002"].R.router.config_()["session_id"], "session_A")   # the session's bot stayed its own
 
     def test_a_tap_during_the_wait_sets_the_bot_up_and_a_session_that_never_waited_gets_it_too(self):
         tok = self.login(); t = self.app.BOTS["4001"]

@@ -31,6 +31,9 @@ class TestWhichBot(unittest.TestCase):
         running = {"1": bot("ann_bot"), "2": bot("bob_bot", session="s")}
         self.assertEqual(self.pick(["1", "2"], {"session_id": "s"}, "1", running, "router_setup"), ("2", None))
         self.assertEqual(self.pick(["1", "2"], {"session_id": "s"}, "1", running, "next_events"), ("1", None))   # setup only
+        running["2"] = bot("bob_bot", session="grokbuild:bc-1")   # a Grok Build chat sets up with listen
+        self.assertEqual(self.pick(["1", "2"], {"chat_id": "bc-1"}, "1", running, "listen"), ("2", None))
+        self.assertEqual(self.pick(["1", "2"], {}, None, running, "listen"), (None, None))
 
     def test_the_last_one_used(self):
         self.assertEqual(self.pick(["1", "2"], bound="2"), ("2", None))
