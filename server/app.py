@@ -592,9 +592,8 @@ def chatgpt_session(session_id):
 
 
 def _any_bot():
-    """Every Telegram bot lists the same tools: any running one answers tools/list."""
-    return next((t for t in list(BOTS.values()) if isinstance(t, TelegramBot)), None) or \
-        next((t for t in list(BOTS.values()) if isinstance(t, Bot)), None)
+    """Every bot lists the same tools, in any messaging app: any running one answers tools/list."""
+    return next((t for t in list(BOTS.values()) if isinstance(t, Bot)), None)
 
 
 def _result_kind(res):

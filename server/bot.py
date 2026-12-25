@@ -1116,12 +1116,12 @@ NEXT_EVENTS_TOOL = {
     "inputSchema": {"type": "object", "properties": {
         "wait_s": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX},
         "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
-    "title": "Wait for Telegram events",
-    "annotations": {"title": "Wait for Telegram events", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
+    "title": "Wait for new messages",
+    "annotations": {"title": "Wait for new messages", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
 WAKE_DUET_TOOL = {
     "name": "wake_duet",
-    "description": "Claude Duet's waker only. Waits for Telegram messages to a bot Claude Duet answers (up to ~270 s) and "
+    "description": "Claude Duet's waker only. Waits for messages to a bot Claude Duet answers (up to ~270 s) and "
                    "returns WAKE, NO WAKE, CHECK_TIMEOUT, SUPERSEDED or NOT_DUET, as the guide below says. Never the "
                    "messages themselves. On WAKE, the waker wakes Claude Duet's session with Claude Code's own "
                    "session messaging, which the person approves.\n\n" + guides.WAKER,
