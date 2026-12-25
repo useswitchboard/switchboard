@@ -73,6 +73,22 @@ class TestManagerChat(ManagerChat, unittest.TestCase):
         self.assertEqual(self.steps(OWNER), ["started the manager bot, no bot yet", f"[{BOT}]: bot created", "started the manager bot, has 1 bot(s)", "opened /mybots"])
 
     # ------------------------------------------------------------ a sign-in's buttons
+    def test_a_sign_in_link_opened_twice_leaves_one_menu(self):
+        """The page's "Open again" sends the same link a second time: the chat keeps one menu, the newest, and it works."""
+        self.bot(OWNER)
+        before = len(self.chat(OWNER))
+        lg = self.open_sign_in(OWNER)
+        first = list(self.tg.chat("1000", OWNER))[-1]
+        self.say(OWNER, f"/start login_{lg['nonce']}")
+        ids = list(self.tg.chat("1000", OWNER))
+        self.assertEqual((len(ids), first in ids), (before + 1, False))   # the first menu is gone, the second is there
+        self.press(OWNER, f"✅ Use @bot{BOT}")   # the question replaces the menu, in the same message
+        self.say(OWNER, f"/start login_{lg['nonce']}")   # the link once more: the question goes, a menu comes
+        self.assertEqual(len(self.chat(OWNER)), before + 1)
+        self.press(OWNER, f"✅ Use @bot{BOT}"); self.press(OWNER, f"✅ Connect @bot{BOT}")
+        self.assertTrue(self.chat(OWNER)[-1].startswith(f"✅ Claude is connected to @bot{BOT}."))
+        self.assertEqual(len(self.chat(OWNER)), before + 1)
+
     def test_a_sign_in_that_is_over_says_so(self):
         self.bot(OWNER); self.steps(OWNER)
         lg = self.open_sign_in(OWNER); use = self.buttons(OWNER)[f"✅ Use @bot{BOT}"]
