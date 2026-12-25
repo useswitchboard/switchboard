@@ -47,10 +47,13 @@ flowchart LR
         direction TB
         telegram["💬 Telegram"]
         whatsapp["💬 WhatsApp"]
+        yourapp["➕&nbsp;your&nbsp;messaging&nbsp;app"]
     end
     relay["🎛️ Switchboard"]
     people <--> telegram & whatsapp
+    people <-.-> yourapp
     telegram & whatsapp <--> relay
+    yourapp <-.-> relay
     subgraph agents["🤖 AI agents"]
         direction TB
         claude["🤖 Claude"]
