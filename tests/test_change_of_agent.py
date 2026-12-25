@@ -52,7 +52,8 @@ class TestSessions(setups.OwnBot, unittest.TestCase):
     def test_disconnected(self):
         """Its session's open call ends, and nobody runs the bot. Its owner stays."""
         t = self.set_up(); self.next(1); self.assertIn("listening", t.status())
-        call = self.open("next_events", wait_s=30, mcp_tool_timeout="2400000"); wait_for(lambda: call.pings, "the call to wait"); t.waiting.add("77")
+        polled = t.last_poll; call = self.open("next_events", wait_s=30, mcp_tool_timeout="2400000")
+        wait_for(lambda: t.last_poll > polled, "the call to wait"); t.waiting.add("77")   # its first ping comes before it waits
         t0 = time.time(); t.disconnect(); call.text(); self.assertLess(time.time() - t0, 15)
         self.assertEqual((t.agent, t.ready(), t.waiting, t.owner()), (None, False, set(), str(OWNER))); self.assertEqual(t.status(), "no agent connected yet")
 
