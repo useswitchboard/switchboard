@@ -38,6 +38,12 @@ CHECK_S = 600          # the chat's timer: how often it checks that it still lis
 RENEW_S = int(os.environ.get("CLOUD_GROKBUILD_RENEW_S", "432000"))   # a new timer after 5 days: Grok Build removes one after 7 (the chat's Triggers list, 2026-12-24)
 
 
+def session_id(chat_id):
+    """A chat's session id, as the server stores it, or None without a chat id."""
+    chat = re.sub(r"[^\w-]", "", str(chat_id or ""))[:80]
+    return SESSION + chat if chat else None
+
+
 def on_computer(session_id):
     """Whether the bot's chat runs on the owner's own computer (cloud chats have a bc- id)."""
     return str(session_id).startswith(SESSION) and not str(session_id).startswith(SESSION + "bc-")
@@ -121,10 +127,9 @@ class GrokBuild:
     def t_listen(self, chat_id=None, take_over=False, on_computer=False):
         """This chat runs the bot from now on: LISTENING, the command that waits, and how to answer."""
         t = self.t
-        chat = re.sub(r"[^\w-]", "", str(chat_id or ""))[:80]
-        sid = SESSION + chat
-        cloud, same = chat.startswith("bc-"), bool(chat) and self._session() == sid
-        if not chat or not (cloud or on_computer or same): return ON_COMPUTER
+        sid = session_id(chat_id)
+        cloud, same = bool(chat_link(sid)), bool(sid) and self._session() == sid
+        if not sid or not (cloud or on_computer or same): return ON_COMPUTER
         state, where = t.router_state(sid)
         if state == "live" and not take_over:   # something else answers this bot right now: the person decides
             return "LIVE_ELSEWHERE " + json.dumps({"bot": t.handle(), "session": where})
@@ -220,11 +225,13 @@ TOOLS = [
      "inputSchema": _S(name={"type": "string", "enum": ["setup"]}, agent={"type": "string", "enum": [grokbot.BUILD]}),
      "title": "Get the setup steps", "annotations": {"title": "Get the setup steps", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
     {"name": "listen", "description": "This chat runs the bot from now on: returns LISTENING and how to wait for its messages "
-     "and answer them. Call it again whenever you stopped listening, or lost track of how it works. LIVE_ELSEWHERE: "
+     "and answer them. Call it again whenever you stopped listening, or lost track of how it works. CHOOSE: the person picks "
+     "this chat's bot in Telegram, where a menu waits for them: write them the link, then call it again with request to wait. LIVE_ELSEWHERE: "
      "something else answers this bot right now.",
      "inputSchema": _S(chat_id={"type": "string", "description": "this chat's own id: as cursor-cloud run-info gives it (bc-…), or in a chat on the person's computer, what `echo $CURSOR_CONVERSATION_ID` prints"},
                        on_computer={"type": "boolean", "description": "only after the user chose to run the bot in a chat on their computer"},
-                       take_over={"type": "boolean", "description": "only after the user chose to move a live bot to this chat"}),
+                       take_over={"type": "boolean", "description": "only after the user chose to move a live bot to this chat"},
+                       request={"type": "string", "description": "the request id from CHOOSE: wait for the person's choice in Telegram"}),
      "title": "Listen for the bot's messages", "annotations": {"title": "Listen for the bot's messages", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
     {"name": "messages", "description": "The bot's new messages, for the chat that listens, after its command printed WAKE: "
      "an ANSWER block, as listen's result explains, or NO ACTIONS.",

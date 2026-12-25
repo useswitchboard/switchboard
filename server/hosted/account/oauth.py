@@ -886,15 +886,16 @@ class OAuth:
         if self.on_connected: self.on_connected(a["bot"], a["agent"])
 
     # ------------------------------------------------------------ choosing a session's bot, in Telegram
-    def start_pick(self, grant, session, options, duet=False):
+    def start_pick(self, grant, session, options, duet=False, agent=None):
         """An agent session needs a bot and the person has to choose (server/hosted/account/bots.py choose): which of their bots it runs
         (moving one from another session, or one not running), or a new one. The choice is theirs, in the manager bot,
         so no agent can take a bot over by itself. The menu goes to every Telegram account of theirs (the sign-in's and
         each linked one), and the first tap counts. While a choice for this session waits, asking again gets the same
         one: no second menu, and the link the agent showed keeps working. options: [(bot id, @name, "move" | "use")].
+        agent: as in start_add_any.
         Returns {"id", "link"} (the link opens the menu again, from any of their accounts); raises ValueError when
         there's no Telegram to ask in."""
-        uids, agent = self.tg_accounts(grant), AGENTS[grant["platform"]]
+        uids, agent = self.tg_accounts(grant), agent or AGENTS[grant["platform"]]
         if not self.manager_username or not uids:
             raise ValueError("choosing a bot in Telegram needs a Telegram account")
         now = time.time()
@@ -953,13 +954,12 @@ class OAuth:
         if not ok:
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired. Ask your agent again."); return
         if self._refuse(a, uid, cq): return
-        agent = a["agent"]
-        if bid not in a["options"] or (bid not in dict(self.bots_of_people(a["grant"])) and bid not in self.grant_bots(a["grant"])) \
-                or self.agent_of(bid) not in (None, agent):
+        agent, held = a["agent"], bid in self.grant_bots(a["grant"])   # held: the sign-in has it already, for this agent or the one it shares it with (Grok)
+        if bid not in a["options"] or not (held or (bid in dict(self.bots_of_people(a["grant"])) and self.agent_of(bid) in (None, agent))):
             self._tg("answerCallbackQuery", callback_query_id=cq["id"], text="That bot isn't yours to connect."); return
         self._tg("answerCallbackQuery", callback_query_id=cq["id"])
         name, kind = a["options"][bid]
-        if not self.add_to_grant(a["grant"], bid, agent): a["status"] = "expired"; return
+        if not held and not self.add_to_grant(a["grant"], bid, agent): a["status"] = "expired"; return   # one it has changes agents once it's set up
         a.update(status="done", bot=bid, name=name)
         self.step(uid, ("moved a bot to a session of " if kind == "move" else "picked a bot for ") + a["label"]
                   + ("" if uid == a["user"] else ", from a linked account"), bid)
