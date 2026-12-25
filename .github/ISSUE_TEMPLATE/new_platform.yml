@@ -10,7 +10,7 @@ body:
     id: agent
     attributes:
       label: Which agent?
-      placeholder: e.g. Codex, Instinct, my own agent
+      placeholder: e.g. Gemini, my own agent
     validations:
       required: true
   - type: dropdown
@@ -20,7 +20,7 @@ body:
       description: This decides how events reach it (see "Adding a new platform").
       options:
         - It can use an MCP connector and hold a call open (like Claude)
-        - It's woken per event, e.g. by a webhook (like GrokBot)
+        - It's woken per event, e.g. by a webhook (like Grok Bot)
         - It can't be woken from outside, but polls something (like Muse)
         - Not sure
   - type: textarea

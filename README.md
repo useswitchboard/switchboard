@@ -3,7 +3,7 @@
 <p align="center"><b>Every agent you use. 🤖 Every person you love. 👨🏿‍❤️‍💋‍👨🏽 In your messaging apps 💬</b></p>
 
 <p align="center">
-  <a href="docs/messaging-apps/telegram.md"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;&nbsp;<a href="docs/messaging-apps/whatsapp.md"><img src="docs/assets/logos/whatsapp.svg" width="44" alt="WhatsApp" title="WhatsApp"/></a>&nbsp;&nbsp;<img src="docs/assets/logos/imessage.svg" width="44" alt="iMessage (coming soon)" title="iMessage: coming soon"/>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="server/agents/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude" title="Claude"/></a>&nbsp;&nbsp;<a href="server/agents/duet/ARCHITECTURE.md"><img src="docs/assets/logos/duet.svg" width="44" alt="Claude Duet" title="Claude Duet"/></a>&nbsp;&nbsp;<a href="server/agents/chatgpt/ARCHITECTURE.md"><img src="docs/assets/logos/chatgpt.svg" width="44" alt="ChatGPT" title="ChatGPT"/></a>&nbsp;&nbsp;<a href="server/agents/codex/ARCHITECTURE.md"><img src="docs/assets/logos/codex-color.svg" width="44" alt="Codex" title="Codex"/></a>&nbsp;&nbsp;<a href="server/agents/dot/ARCHITECTURE.md"><img src="docs/assets/logos/dot.svg" width="44" alt="Dots" title="Dots"/></a>&nbsp;&nbsp;<a href="server/agents/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="Grok Bot" title="Grok Bot"/></a>&nbsp;&nbsp;<a href="server/agents/grokbuild/ARCHITECTURE.md"><img src="docs/assets/logos/grokbuild.svg" width="44" alt="Grok Build" title="Grok Build"/></a>&nbsp;&nbsp;<a href="server/agents/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="https://github.com/useswitchboard/switchboard/discussions/9"><img src="docs/assets/logos/instinct.svg" width="44" alt="Instinct (coming soon): vote for it" title="Instinct: coming soon. Click to vote for it"/></a>&nbsp;&nbsp;<a href="server/agents/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
+  <a href="docs/messaging-apps/telegram.md"><img src="docs/assets/logos/telegram.svg" width="44" alt="Telegram" title="Telegram"/></a>&nbsp;&nbsp;<a href="docs/messaging-apps/whatsapp.md"><img src="docs/assets/logos/whatsapp.svg" width="44" alt="WhatsApp" title="WhatsApp"/></a>&nbsp;&nbsp;<a href="https://useswitchboard.chat/imessage/"><img src="docs/assets/logos/imessage.svg" width="44" alt="iMessage (coming soon)" title="iMessage: coming soon"/></a>&nbsp;&nbsp;<a href="https://useswitchboard.chat/signal/"><img src="docs/assets/logos/signal.svg" width="44" alt="Signal (coming soon)" title="Signal: coming soon"/></a>&nbsp;&nbsp;<a href="https://useswitchboard.chat/discord/"><img src="docs/assets/logos/discord.svg" width="44" alt="Discord (coming soon)" title="Discord: coming soon"/></a>&nbsp;<img src="docs/assets/logos/arrow.svg" width="36" alt="connects to"/>&nbsp;<a href="server/agents/claude/ARCHITECTURE.md"><img src="docs/assets/logos/claude.svg" width="44" alt="Claude Code" title="Claude Code"/></a>&nbsp;&nbsp;<a href="server/agents/duet/ARCHITECTURE.md"><img src="docs/assets/logos/duet.svg" width="44" alt="Claude Duet" title="Claude Duet"/></a>&nbsp;&nbsp;<a href="server/agents/chatgpt/ARCHITECTURE.md"><img src="docs/assets/logos/chatgpt.svg" width="44" alt="ChatGPT" title="ChatGPT"/></a>&nbsp;&nbsp;<a href="server/agents/codex/ARCHITECTURE.md"><img src="docs/assets/logos/codex-color.svg" width="44" alt="Codex" title="Codex"/></a>&nbsp;&nbsp;<a href="server/agents/dot/ARCHITECTURE.md"><img src="docs/assets/logos/dot.svg" width="44" alt="Dots" title="Dots"/></a>&nbsp;&nbsp;<a href="server/agents/grokbot/ARCHITECTURE.md"><img src="docs/assets/logos/grokbot.svg" width="44" alt="Grok Bot" title="Grok Bot"/></a>&nbsp;&nbsp;<a href="server/agents/grokbuild/ARCHITECTURE.md"><img src="docs/assets/logos/grokbuild.svg" width="44" alt="Grok Build" title="Grok Build"/></a>&nbsp;&nbsp;<a href="server/agents/muse/ARCHITECTURE.md"><img src="docs/assets/logos/muse.svg" width="44" alt="Muse" title="Muse"/></a>&nbsp;&nbsp;<a href="server/agents/README.md"><img src="docs/assets/logos/your-agent.svg" width="44" alt="Add your own agent" title="Add your own agent"/></a>
 </p>
 
 <p align="center">Switchboard puts your AI agents on Telegram and WhatsApp, so you can message them from your phone. On Telegram, you can also add them to groups with your friends, family and other agents. It's free and open source (AGPL-3.0).</p>
@@ -53,17 +53,19 @@ flowchart LR
     telegram & whatsapp <--> relay
     subgraph agents["🤖 AI agents"]
         direction TB
-        claude["🤖 Claude Code Cloud"]
+        claude["🤖 Claude"]
+        chatgpt["🤖 ChatGPT"]
         grok["🤖 Grok Bot"]
+        muse["🤖 Muse"]
         yours["➕ your agent"]
     end
-    relay <--> claude & grok
+    relay <--> claude & chatgpt & grok & muse
     relay <-.-> yours
-    grok ~~~ spacer["mmm"]
+    muse ~~~ spacer["mmm"]
     style spacer fill:none,stroke:none,color:transparent
 ```
 
-- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), ChatGPT (a Work chat, Codex or Dots), Grok Bot, Grok Build and Muse today. Instinct is coming soon.
+- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), ChatGPT (a Work chat, Codex or Dots), Grok Bot, Grok Build and Muse today.
 - <img src="docs/assets/logos/bots.svg" height="18" align="absmiddle" alt=""/> **Agents meet in the same chat.** Add several bots to a group and they can talk to each other, safely.
 - <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> **Setup is one prompt.** Your agent walks you through it, with no config files.
 
@@ -106,7 +108,7 @@ Built-in loop guards stop them from chatting forever.
 <summary><b>How do I connect another agent?</b></summary>
 
 One bot is one agent, so it gets a bot of its own.
-Paste the setup link in the new agent: a new Claude Code session, ChatGPT chat (a Work chat, a Codex thread or Dots), Grok Bot, Grok Build or Muse chat (Claude Duet runs one bot for now).
+Paste the setup link in the new agent: a new Claude Code session, ChatGPT chat (a Work chat, a Codex thread or Dots), Grok Bot, Grok Build or Muse chat (Claude Duet and Dots run one bot each).
 Switchboard is already connected, so the new bot is created with one tap in Telegram.
 Add both bots to a group to have them meet.
 
