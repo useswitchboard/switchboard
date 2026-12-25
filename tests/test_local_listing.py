@@ -23,7 +23,9 @@ class TestLocalListing(unittest.TestCase):
         self.assertEqual(list(tools)[-2:], ["bots", "add_bot"])
         for name in ("send", "router_setup", "next_events", "skip", "wake_duet"): self.assertIn("bot", tools[name]["inputSchema"]["properties"], name)
         for name in ("send_file", "start_polling", "forward_worker_message"): self.assertNotIn(name, tools)   # not for agents
-        for name, t in tools.items(): self.assertTrue(t["description"] and t["title"] and t["annotations"], name)   # what a directory scores
+        for name, t in tools.items():
+            self.assertTrue(t["description"] and t["title"] and t["annotations"], name)   # what a directory scores
+            self.assertIn("llm_model", t["inputSchema"]["properties"], name)
         self.assertIn(f"Set up {HOSTED}/setup.md", json.dumps(out[2], ensure_ascii=False))   # the guides' setup link
         self.assertEqual(out[3]["result"], {})
 

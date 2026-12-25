@@ -991,11 +991,11 @@ class Bot:
         extra = self.extra_tools(platform, agent, app)
         if platform in GROK_PLATFORMS:
             own = grokbuild.TOOLS if platform == "grokbuild" else GROK_TOOLS + grokbuild.SHARED
-            return [_with_args(t, self.extra_args) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + own] + extra
+            return [with_args(t, self.extra_args) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + own] + extra
         duet = agent in (None, "duet", "claude")
         own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
             ([WAKE_DUET_TOOL] if duet else [])
-        tools = [_with_args(t, self.extra_args) for t in own] + extra
+        tools = [with_args(t, self.extra_args) for t in own] + extra
         if platform == "chatgpt":
             # Sends can be irreversible, progress can replace a status, and moving a bot
             # ends the old session's subscriptions. Never mutate shared annotations.
@@ -1179,7 +1179,7 @@ def _with_guide(t, duet=True):
     return t
 
 
-def _with_args(t, more):
+def with_args(t, more):
     """A tool that also takes these arguments. Always a copy: what's done to one bot's tools stays off the shared ones."""
     schema = dict(t.get("inputSchema") or {"type": "object"})
     schema["properties"] = dict(schema.get("properties") or {}, **more)

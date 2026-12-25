@@ -2,10 +2,10 @@
 """Switchboard Chat's connector as a local stdio MCP server, for MCP directories that list a server by running it
 (Glama runs `python3 -m server.connector.local` in Docker to check it and score its tools).
 
-The connector it lists is the hosted service's, at /mcp on the hosted address (server/config.py HOSTED). The name, instructions,
-tools and descriptions are the same, as the web server (server/app.py) and the bots make them. One thing is missing: the
-optional llm_model argument, which the hosted service adds to every tool for its own statistics. Every tool call answers how
-to connect the hosted connector. No bot runs, and it needs no network and no credentials.
+The connector it lists is the hosted service's, at /mcp on the hosted address (server/config.py HOSTED). This server answers
+initialize and tools/list exactly as that one does (the same name, instructions, tools and descriptions), from the web server
+(server/app.py) and the bots alone. Every tool call answers how to connect the hosted connector. No bot runs, and it needs no
+network and no credentials.
 
 Run it: python3 -m server.connector.local (newline-delimited JSON-RPC on stdin and stdout). Stdlib only.
 """
@@ -29,7 +29,7 @@ def tools():
     """The tools Claude sees: those of one bot that never starts, as every bot lists the same ones."""
     t = TelegramBot("0", "0:local", os.path.join(STATE.name, "bot"), lambda *a: None)
     t.extra_tools, t.extra_args = app.ACCOUNT_EXTRAS   # as server/app.py hands every bot it starts
-    return t.tools("claude")
+    return app.WebHandler.list_step(t.tools("claude"))
 
 
 def handle(msg, listed):

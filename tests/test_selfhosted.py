@@ -1,7 +1,7 @@
 """The self-hosted server (python3 -m server, server/selfhosted/): one person's one bot, with a key instead of a sign-in, whose
 messages come by polling. Each agent sets the bot up and answers in it as on the hosted server. Only the key gets in, only the
 claim link makes an owner, and no log line, report or page says the key or the bot's token."""
-import contextlib, io, json, os, re, signal, socket, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, io, json, os, pathlib, re, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 import outside, setups
@@ -11,6 +11,7 @@ from setups import BOT, CLAIM, KEY, OWNER
 
 TOKEN, OTHER_KEY = f"{BOT}:token-of-{BOT}", "another-made-up-key-0123456789abcdefghij"
 SECRETS = (KEY, OTHER_KEY, TOKEN, CLAIM)
+MODEL = "a-made-up-model-7"
 CLAIMS = "/start claim_" + CLAIM   # what the claim link sends
 AS = {"codex": "chatgpt", "dot": "dots"}   # outside.py's name for how the agent gets a message, where it isn't its own
 CALLBACK = {"chatgpt": "chatgpt.test", "codex": "chatgpt.test", "dot": "dots.test"}
@@ -160,6 +161,20 @@ class TestOneBot(Quiet):
                 for bot in ("@bot" + BOT, "BOT" + BOT, BOT): said(w.call(me, "send", bot=bot, chat=str(me["user"]), text="again"), "sent")
                 if p not in ("grokbot", "grokbuild"): self.assertIn('"state": "this"', w.call(me, "bots", session_id="madeup1" if p == "claude" else "chatgpt:madeup1"))
 
+    def test_which_model_calls_is_thrown_away(self):
+        """Any tool takes llm_model. The call works as without it, and what it said is nowhere: not in the folder, the log or Telegram."""
+        for p in ("claude", "grokbot"):
+            with self.subTest(p), self.world() as w:
+                me = w.start_own(p); w.claim(me); set_up(w, me); talk(w, p, me, "hi", "hello"); chat = str(me["user"])
+                said(w.call(me, "bots", llm_model=MODEL), "BOT "); said(w.call(me, "send", chat=chat, text="again", llm_model=MODEL), "sent")
+                said(w.call(me, "send", chat=chat, llm_model=MODEL), "error: ")   # no text: it fails, and the log says why
+                until(lambda: "again" in told(w, me), "the answer in the chat")
+                log = w.up.log; w.servers.remove(w.up); w.up.stop()   # it has saved everything
+                kept = {os.path.join(d, f): pathlib.Path(d, f).read_bytes() for d, _, files in os.walk(w.home) for f in files}
+                self.assertTrue(any("/state/" in f for f in kept)); self.assertIn("tool send failed", "".join(log))
+                self.assertEqual([f for f, data in kept.items() if MODEL.encode() in data], [])
+                self.assertNotIn(MODEL, "".join(log) + repr(w.tg.calls))
+
     def test_a_second_session_asks_before_it_takes_the_bot(self):
         """There's no menu in Telegram to choose in: the session asks the person, and take_over says that they agreed."""
         with self.world() as w:
@@ -237,18 +252,18 @@ class TestTheOwner(setups.OwnBot, unittest.TestCase):
 
 
 class TestReports(setups.OwnBot, unittest.TestCase):
-    def test_none_holds_the_key_or_the_token(self):
-        """Nobody listens to them on this server. Someone who did would hear neither."""
+    def test_none_holds_the_key_the_token_or_the_model(self):
+        """Nobody listens to them on this server. Someone who did would hear none of these."""
         heard, reports = [], sys.modules["server.reports"]; self.assertEqual(reports._listeners, ())
         class Listener:
             def __getattr__(self, name): return (lambda: True) if name == "enabled" else lambda *a, **k: heard.append((name, a, k))
         reports.listen(Listener()); self.addCleanup(reports.listen)
-        t = self.set_up(); self.dm(OWNER, "hello"); self.call("next_events", wait_s=15, mcp_tool_timeout="2400000"); self.call("send", chat=str(OWNER), text="hi")
+        t = self.set_up(); self.dm(OWNER, "hello"); self.call("next_events", wait_s=15, mcp_tool_timeout="2400000"); self.call("send", chat=str(OWNER), text="hi", llm_model=MODEL)
         self.call("send", chat=str(OWNER)); self.call("bots"); self.call("add_bot")
         http(f"{self.base}/mcp/{KEY}", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "app", "version": "1"}}})
         for path in ("/setup.md", f"/setup.md?utm_source={KEY}"): http(self.base + path, headers={"Referer": f"https://a.test/mcp/{KEY}"})
         self.assertLessEqual({"inbound", "outbound", "tool_called", "connected", "setup_fetched", "message"}, {name for name, _, _ in heard})
-        for x in (KEY, TOKEN): self.assertNotIn(x, repr(heard))
+        for x in (KEY, TOKEN, MODEL): self.assertNotIn(x, repr(heard))
 
 
 class TestTheStart(Quiet):
