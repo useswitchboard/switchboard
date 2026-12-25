@@ -89,6 +89,24 @@ class TestDuet(unittest.TestCase):
         rows = [r[0] for r in json.loads(menu["reply_markup"])["inline_keyboard"]]
         self.assertTrue(rows[-1]["url"].endswith("?name=Claude%20Duet"), rows[-1])   # a new bot is named for Duet
 
+    def test_the_manager_bot_names_duet_when_duet_asks_for_a_bot(self):
+        tok = self.login()
+        signin.create_bot(self.base, self.tg, U, "4002")   # another bot of theirs, which the sign-in doesn't have
+        T._until(lambda: "4002" in self.app.BOTS and self.app.BOTS["4002"].username)
+        out = self.call(tok, "add_bot", {"bot": "@bot4002", "agent": "duet"})
+        self.assertTrue(out.startswith("CONFIRM "), out)
+        ask = self.tg.by("1000", "sendMessage")[-1]
+        self.assertEqual(ask["text"], "Connect @bot4002 to the Claude app at claude.ai? It gets full control of the bot.\n\n"
+                                      "Only if you just asked Claude Duet for this yourself.")
+        self.tap(json.loads(ask["reply_markup"])["inline_keyboard"][0][0])
+        self.assertEqual(self.call(tok, "add_bot", {"request": json.loads(out[8:])["request"]}), "ADDED @bot4002")
+        self.assertEqual(self.tg.by("1000", "editMessageText")[-1]["text"],
+                         "✅ Claude Duet is connected to @bot4002. Go back to Claude Duet to finish.")
+        # a new bot, or one picked from the link: the menu and the answer name Duet too
+        rid = json.loads(self.call(tok, "add_bot", {"agent": "duet"})[4:])["request"]
+        signin.say(self.base, self.tg, U, "/start add_" + rid)
+        self.assertTrue(self.tg.by("1000", "sendMessage")[-1]["text"].startswith("Claude Duet asked for a Telegram bot. Which one should it run?\n\nFor the Claude app at "))
+
     def test_a_tap_during_the_wait_sets_the_bot_up_and_a_session_that_never_waited_gets_it_too(self):
         tok = self.login(); t = self.app.BOTS["4001"]
         self.call(tok, "router_setup", {"session_id": "session_A"})

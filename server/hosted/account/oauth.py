@@ -452,10 +452,11 @@ class OAuth:
         return None
 
     # ------------------------------------------------------------ adding a bot to a grant, without signing in again
-    def start_add(self, grant, bot):
+    def start_add(self, grant, bot, duet=False):
         """The agent behind `grant` asks for one of the person's own bots, not in the grant (server/hosted/account/bots.py
         add_bot; a new bot is start_add_any): the manager bot asks the account of theirs that owns it (the sign-in's, or
-        a linked one) to confirm, naming the app and its host, as a sign-in does. Returns {"id", "bot"}; raises ValueError with what to tell the person."""
+        a linked one) to confirm, naming the app and its host, as a sign-in does. duet: Claude Duet asked, and the messages name it.
+        Returns {"id", "bot"}; raises ValueError with what to tell the person."""
         agent = AGENTS[grant["platform"]]
         uid = next((u for u in self.tg_accounts(grant) if bot in dict(self.bots_for(u))), None)   # the account that owns it
         if not self.manager_username or not self.tg_accounts(grant):
@@ -468,10 +469,10 @@ class OAuth:
         mine = dict(self.bots_for(uid)) if uid else {}
         if bot not in mine: raise ValueError(f"{bot} isn't one of your bots")
         if self.agent_of(bot) not in (None, agent): raise ValueError(f"@{mine[bot]} is connected to {self.agent_of(bot)}")
-        a.update(kind="existing", bot=bot, name=mine[bot])
+        a.update(kind="existing", bot=bot, name=mine[bot], bot_name="Claude Duet" if duet and agent == "Claude" else agent)
         self.adds[rid] = a
         r = self.tell(uid, f"Connect @{mine[bot]} to the {agent} app at {grant['host']}? It gets full control of the bot.\n\n"
-                           f"Only if you just asked {agent} for this yourself.", what="add-a-bot confirmation",
+                           f"Only if you just asked {a['bot_name']} for this yourself.", what="add-a-bot confirmation",
                       reply_markup={"inline_keyboard": [[{"text": f"✅ Connect @{mine[bot]}", "callback_data": f"add:{rid}"}]]})
         if not r.get("ok"): self.adds.pop(rid, None); raise ValueError("the Switchboard manager bot couldn't message you: open it in Telegram, tap Start, and try again")
         self.step(uid, f"asked {agent} to connect an existing bot", bot)
@@ -623,13 +624,18 @@ class OAuth:
         reuse = [(b, n) for b, n in self.bots_for(uid) if b not in have and self.agent_of(b) in (None, agent)]
         rows = [[{"text": f"✅ Use @{n}", "callback_data": f"ad:{rid}:{b}"}] for b, n in reuse]
         rows.append([{"text": "🤖 Create a new bot", "url": new}])
-        return self.tell(chat, f"{agent} asked for a Telegram bot. Which one should it run?\n\nFor the {agent} app at "
+        return self.tell(chat, f"{a['bot_name']} asked for a Telegram bot. Which one should it run?\n\nFor the {agent} app at "
                                f"{a['host']}. Only if you just asked for this yourself.", what="add menu",
                          reply_markup={"inline_keyboard": rows})
 
+    @staticmethod
+    def _asked(a):
+        """Who asked for the bot, as the person knows it: Claude Duet when it said so, else the agent."""
+        return a.get("bot_name") or a["agent"]
+
     def _tg_add_said(self, a, st, name):
         if (a["status"], a.get("name")) == ("done", name): st = "done"   # answered while the question was still being sent
-        if st == "done": return f"✅ {a['agent']} is connected to @{name}. Go back to {a['agent']} to finish."
+        if st == "done": return f"✅ {self._asked(a)} is connected to @{name}. Go back to {self._asked(a)} to finish."
         if st == "code": return (f"Last step: the bot already connected to {a['agent']} just sent its owner a code for "
                                  f"@{name}. Type it on the Switchboard page.")
         if st == "ask": return self.ASKED
@@ -882,7 +888,7 @@ class OAuth:
         self._tg("answerCallbackQuery", callback_query_id=cq["id"])
         if not self._finish_add(a, a["bot"], a["name"]): return
         self._tg("editMessageText", chat_id=(msg.get("chat") or {}).get("id"), message_id=msg.get("message_id"),
-                 text=f"✅ {a['agent']} is connected to @{a['name']}. Go back to {a['agent']} to finish.")
+                 text=f"✅ {self._asked(a)} is connected to @{a['name']}. Go back to {self._asked(a)} to finish.")
         if self.on_connected: self.on_connected(a["bot"], a["agent"])
 
     # ------------------------------------------------------------ choosing a session's bot, in Telegram
