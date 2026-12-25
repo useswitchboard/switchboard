@@ -103,7 +103,8 @@ def request(req, *args, **kwargs):
     payload = json.loads(req.data)
     with sqlite3.connect(sys.argv[1]) as db:
         db.row_factory = sqlite3.Row
-        rows = db.execute(payload["query"].replace("now()", "CURRENT_TIMESTAMP"), payload["params"])
+        params = {str(n): p for n, p in enumerate(payload["params"], 1)}   # $1 is a named parameter to SQLite: Python 3.14 refuses a list for it
+        rows = db.execute(payload["query"].replace("now()", "CURRENT_TIMESTAMP"), params)
         return io.BytesIO(json.dumps({"rows": [dict(r) for r in rows]}).encode())
 urllib.request.urlopen = request
 import run
