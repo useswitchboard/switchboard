@@ -105,7 +105,7 @@ def choose(auth, grant, running, session_id, duet=False, agent=None):
     options = []
     for line in lines(auth, grant, running, session_id, agent):
         d = json.loads(line[4:])
-        if d["state"] == "this": continue
+        if d["state"] == "this" and d["connected"]: continue   # one it ran before this sign-in is offered: the sign-in doesn't have it yet
         bid = find(d["bot"], [b for b, _ in auth.bots_of_people(grant)] + list(grant["bots"]), running)
         if bid: options.append((bid, d["bot"].lstrip("@"), "move" if d["state"] == "live" else "use"))
     where = session_where(session_id, duet)
