@@ -388,9 +388,12 @@ class OAuth:
         self.step(uid, f"opened a sign-in from {agent}" + (f", {len(reuse)} bot(s) of theirs offered" if reuse else ""))
         ask = (f"Connect {agent} to your bot: tap it below. Or create a new bot for {agent}." if reuse else
                f"Let's create a new Telegram bot for {agent}. Tap the button, then Create, and {agent} is connected to it.")
-        self.tell(m["chat"]["id"], ask +
-                  f"\n\nThis sign-in is for the app at {self.app_host(lg)}. Do this only if you just started it from {agent} yourself.",
-                  what="create-a-bot button", reply_markup={"inline_keyboard": rows})
+        r = self.tell(m["chat"]["id"], ask +
+                      f"\n\nThis sign-in is for the app at {self.app_host(lg)}. Do this only if you just started it from {agent} yourself.",
+                      what="create-a-bot button", reply_markup={"inline_keyboard": rows})
+        # The same link opened again (the page's "Open again", or a second look): one menu in the chat, the newest
+        with _lock: before, lg["menu"] = lg.get("menu"), [m["chat"]["id"], (r.get("result") or {}).get("message_id")]
+        if before and before[1]: self._tg("deleteMessage", chat_id=before[0], message_id=before[1])
         self.log(f"oauth: sign-in {lg.get('sid', '?')} at the manager bot, waiting for a bot to be created or picked")
         if nonce in self.pages: self.pages[nonce]["user"] = uid
         self._track(lg, "at_manager_bot")
