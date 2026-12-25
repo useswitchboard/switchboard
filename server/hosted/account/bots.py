@@ -8,7 +8,7 @@ call is for, is in server/connector/bot_tools.py; how they are answered for an a
 * `bots` lists the person's bots and who runs each.
 * `add_bot` adds one: a new bot from a t.me/newbot link (one tap in Telegram, no sign-in), or one of the person's
   other bots once they confirm it in Telegram. Its wait is a short long-poll, like next_events.
-* `choose`: a session's router_setup that can't simply run a bot (the person has several, or the one it would run is
+* `choose`: a session's router_setup (a Grok Build chat's listen) that can't simply run a bot (the person has several, or the one it would run is
   live in another session) asks the person in the manager bot instead: move a bot here, use one, or create a new one.
   Their tap decides, so no agent session takes a bot over by itself. router_setup then waits for the tap (`picked`).
   Without Telegram (a WhatsApp sign-in), the session asks them itself (WHICH_BOT, LIVE_ELSEWHERE).
@@ -99,16 +99,17 @@ def add_bot(auth, grant, running, ping, bot=None, request=None, agent=None):
     return "ADD " + json.dumps({"link": r["link"], "request": r["id"]})
 
 
-def choose(auth, grant, running, session_id, duet=False):
-    """Ask the person in Telegram which bot this session runs. "CHOOSE {link, request}", or None without Telegram."""
+def choose(auth, grant, running, session_id, duet=False, agent=None):
+    """Ask the person in Telegram which bot this session runs. "CHOOSE {link, request}", or None without Telegram.
+    agent: whose session it is, when it isn't the agent that signed in (Grok Build on Grok Bot's connector)."""
     options = []
-    for line in lines(auth, grant, running, session_id):
+    for line in lines(auth, grant, running, session_id, agent):
         d = json.loads(line[4:])
         if d["state"] == "this": continue
         bid = find(d["bot"], [b for b, _ in auth.bots_of_people(grant)] + list(grant["bots"]), running)
         if bid: options.append((bid, d["bot"].lstrip("@"), "move" if d["state"] == "live" else "use"))
     where = session_where(session_id, duet)
-    try: r = auth.start_pick(grant, where, options, duet=duet)
+    try: r = auth.start_pick(grant, where, options, duet=duet, agent=agent)
     except ValueError: return None
     return "CHOOSE " + json.dumps({"link": r["link"], "request": r["id"]})
 
