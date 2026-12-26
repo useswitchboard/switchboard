@@ -11,15 +11,24 @@ flowchart TB
         mcp["Switchboard connector<br/>reply and setup tools"]
     end
     subgraph grok["Grok Bot"]
-        routine["<img src='data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+R3Jva0JvdDwvdGl0bGU+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNSIgZmlsbD0iI2ZmZiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIuNCAyLjQpIHNjYWxlKC44KSIgZmlsbD0iIzAwMCIgZmlsbC1ydWxlPSJldmVub2RkIj48cGF0aCBkPSJNIDIxLjY3NSA4LjM2NCBDIDIyLjE4MSA5LjcxMSAyMi40MDEgMTEuMTYwIDIyLjMxOCAxMi41OTYgQyAyMi4yNDAgMTMuOTQ3IDIxLjg5MyAxNS4yODEgMjEuMzA1IDE2LjUwMCBDIDE5LjI4NiAyMC42NzQgMTQuNzA3IDIzLjAwMCAxMC4xNDUgMjIuMTY3IEMgOS4wNjQgMjEuOTcwIDguMDE1IDIxLjU5OSA3LjA0OSAyMS4wNzMgQyA2LjAxMCAyMC41MDYgNS4wNzAgMTkuNzU4IDQuMjgzIDE4Ljg3NCBDIDMuNDM4IDE3LjkyNyAyLjc3MiAxNi44MjQgMi4zMjUgMTUuNjM2IEMgMS44MTkgMTQuMjg5IDEuNTk5IDEyLjg0MCAxLjY4MiAxMS40MDQgQyAxLjc2MCAxMC4wNTMgMi4xMDcgOC43MTkgMi42OTUgNy41MDAgQyA0LjcxNCAzLjMyNiA5LjI5MyAxLjAwMCAxMy44NTUgMS44MzMgQyAxNC45MzYgMi4wMzAgMTUuOTg1IDIuNDAxIDE2Ljk1MSAyLjkyNyBDIDE3Ljk5MCAzLjQ5NCAxOC45MzAgNC4yNDIgMTkuNzE3IDUuMTI2IEMgMjAuNTYyIDYuMDczIDIxLjIyOCA3LjE3NyAyMS42NzUgOC4zNjQgWiBNIDEyLjAxMiA2LjEzNyBMIDEyLjMwOSA2LjEzOSBMIDEyLjU5OSA2LjE5OCBMIDEyLjg3MSA2LjMxNCBMIDEzLjExNCA2LjQ4NSBMIDEzLjMxMCA2LjcwNiBMIDEzLjQ5MCA2Ljk0MyBMIDEzLjY2NSA3LjE4MyBMIDEzLjgzOCA3LjQyMyBMIDE0LjAxMCA3LjY2NiBMIDE0LjE3OCA3LjkxMSBMIDE0LjM0NCA4LjE1NyBMIDE0LjUwOSA4LjQwNSBMIDE0LjY3MCA4LjY1MyBMIDE0LjgzMCA4LjkwMyBMIDE0Ljk4NiA5LjE1NSBMIDE1LjEyNCA5LjQxOCBMIDE1LjIwNiA5LjcwMyBMIDE1LjIyMiA5Ljk5OCBMIDE1LjE3MSAxMC4yOTAgTCAxNS4wNTIgMTAuNTYyIEwgMTQuODcyIDEwLjc5NyBMIDE0LjY0MSAxMC45ODIgTCAxNC4zNzQgMTEuMTA4IEwgMTQuMDgzIDExLjE2OCBMIDEzLjc4NyAxMS4xNjAgTCAxMy41MDAgMTEuMDg2IEwgMTMuMjM1IDEwLjk1NCBMIDEzLjAwMyAxMC43NjcgTCAxMi44MTcgMTAuNTM3IEwgMTIuNjU5IDEwLjI4NyBMIDEyLjQ5NyAxMC4wMzcgTCAxMi4zMzQgOS43OTAgTCAxMi4xNzAgOS41NDIgTCAxMi4wMDMgOS4yOTYgTCAxMS44MzcgOS4wNTEgTCAxMS42NjcgOC44MDcgTCAxMS40OTUgOC41NjUgTCAxMS4zMjIgOC4zMjMgTCAxMS4xNDggOC4wODQgTCAxMC45NzggNy44MzkgTCAxMC44NjkgNy41NjUgTCAxMC44MzkgNy4yNzEgTCAxMC44OTAgNi45NzkgTCAxMS4wMTYgNi43MTIgTCAxMS4yMDkgNi40ODYgTCAxMS40NDkgNi4zMTIgTCAxMS43MjEgNi4xOTUgWiBNIDE2LjM4NSA0LjA1NSBMIDE2LjY1MyA0LjA4MiBMIDE2LjkxMSA0LjE1OSBMIDE3LjE1NyA0LjI3MiBMIDE3LjM4NiA0LjQxMiBMIDE3LjYwMCA0LjU3NiBMIDE3Ljc5MyA0Ljc2NCBMIDE3Ljk3MiA0Ljk2NyBMIDE4LjE0NCA1LjE3NSBMIDE4LjMxMyA1LjM4NiBMIDE4LjQ3NSA1LjYwMSBMIDE4LjYzMyA1LjgxOCBMIDE4Ljc4NyA2LjA0MSBMIDE4LjkzNCA2LjI2NyBMIDE5LjA3NyA2LjQ5NSBMIDE5LjIxNCA2LjcyOCBMIDE5LjM0NyA2Ljk2MyBMIDE5LjQ3NCA3LjIwMCBMIDE5LjU5NCA3LjQ0MSBMIDE5LjY4NSA3LjY5NiBMIDE5LjczNiA3Ljk2MCBMIDE5LjczNCA4LjIyOSBMIDE5LjY1OSA4LjQ4NiBMIDE5LjQ4OCA4LjY5MiBMIDE5LjIzOSA4Ljc4OCBMIDE4Ljk3MSA4Ljc2OSBMIDE4LjcyMCA4LjY3MyBMIDE4LjQ5NCA4LjUyOCBMIDE4LjI5MyA4LjM0NyBMIDE4LjExOSA4LjE0MSBMIDE3Ljk3MiA3LjkxNSBMIDE3Ljg0NiA3LjY3NyBMIDE3LjcxNiA3LjQ0MiBMIDE3LjU4MiA3LjIwNiBMIDE3LjQ0MiA2Ljk3NiBMIDE3LjI5OCA2Ljc0OCBMIDE3LjE1MCA2LjUyMyBMIDE2Ljk5NyA2LjMwMCBMIDE2LjgzOCA2LjA4MyBMIDE2LjY3NiA1Ljg2OCBMIDE2LjUwOCA1LjY1NSBMIDE2LjMzNiA1LjQ0OSBMIDE2LjE1OCA1LjI0NSBMIDE2LjAwMSA1LjAyNiBMIDE1Ljg4NCA0Ljc4MyBMIDE1LjgzNyA0LjUxOSBMIDE1LjkxMSA0LjI2NCBMIDE2LjEyMSA0LjEwMSBaIj48L3BhdGg+PC9nPjwvc3ZnPg==' width='40' height='40'/><br/>Webhook ROUTINE<br/>the one agent: one run per event"]
+        routine["<img src='data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+R3Jva0JvdDwvdGl0bGU+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNSIgZmlsbD0iI2ZmZiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIuNCAyLjQpIHNjYWxlKC44KSIgZmlsbD0iIzAwMCIgZmlsbC1ydWxlPSJldmVub2RkIj48cGF0aCBkPSJNIDIxLjY3NSA4LjM2NCBDIDIyLjE4MSA5LjcxMSAyMi40MDEgMTEuMTYwIDIyLjMxOCAxMi41OTYgQyAyMi4yNDAgMTMuOTQ3IDIxLjg5MyAxNS4yODEgMjEuMzA1IDE2LjUwMCBDIDE5LjI4NiAyMC42NzQgMTQuNzA3IDIzLjAwMCAxMC4xNDUgMjIuMTY3IEMgOS4wNjQgMjEuOTcwIDguMDE1IDIxLjU5OSA3LjA0OSAyMS4wNzMgQyA2LjAxMCAyMC41MDYgNS4wNzAgMTkuNzU4IDQuMjgzIDE4Ljg3NCBDIDMuNDM4IDE3LjkyNyAyLjc3MiAxNi44MjQgMi4zMjUgMTUuNjM2IEMgMS44MTkgMTQuMjg5IDEuNTk5IDEyLjg0MCAxLjY4MiAxMS40MDQgQyAxLjc2MCAxMC4wNTMgMi4xMDcgOC43MTkgMi42OTUgNy41MDAgQyA0LjcxNCAzLjMyNiA5LjI5MyAxLjAwMCAxMy44NTUgMS44MzMgQyAxNC45MzYgMi4wMzAgMTUuOTg1IDIuNDAxIDE2Ljk1MSAyLjkyNyBDIDE3Ljk5MCAzLjQ5NCAxOC45MzAgNC4yNDIgMTkuNzE3IDUuMTI2IEMgMjAuNTYyIDYuMDczIDIxLjIyOCA3LjE3NyAyMS42NzUgOC4zNjQgWiBNIDEyLjAxMiA2LjEzNyBMIDEyLjMwOSA2LjEzOSBMIDEyLjU5OSA2LjE5OCBMIDEyLjg3MSA2LjMxNCBMIDEzLjExNCA2LjQ4NSBMIDEzLjMxMCA2LjcwNiBMIDEzLjQ5MCA2Ljk0MyBMIDEzLjY2NSA3LjE4MyBMIDEzLjgzOCA3LjQyMyBMIDE0LjAxMCA3LjY2NiBMIDE0LjE3OCA3LjkxMSBMIDE0LjM0NCA4LjE1NyBMIDE0LjUwOSA4LjQwNSBMIDE0LjY3MCA4LjY1MyBMIDE0LjgzMCA4LjkwMyBMIDE0Ljk4NiA5LjE1NSBMIDE1LjEyNCA5LjQxOCBMIDE1LjIwNiA5LjcwMyBMIDE1LjIyMiA5Ljk5OCBMIDE1LjE3MSAxMC4yOTAgTCAxNS4wNTIgMTAuNTYyIEwgMTQuODcyIDEwLjc5NyBMIDE0LjY0MSAxMC45ODIgTCAxNC4zNzQgMTEuMTA4IEwgMTQuMDgzIDExLjE2OCBMIDEzLjc4NyAxMS4xNjAgTCAxMy41MDAgMTEuMDg2IEwgMTMuMjM1IDEwLjk1NCBMIDEzLjAwMyAxMC43NjcgTCAxMi44MTcgMTAuNTM3IEwgMTIuNjU5IDEwLjI4NyBMIDEyLjQ5NyAxMC4wMzcgTCAxMi4zMzQgOS43OTAgTCAxMi4xNzAgOS41NDIgTCAxMi4wMDMgOS4yOTYgTCAxMS44MzcgOS4wNTEgTCAxMS42NjcgOC44MDcgTCAxMS40OTUgOC41NjUgTCAxMS4zMjIgOC4zMjMgTCAxMS4xNDggOC4wODQgTCAxMC45NzggNy44MzkgTCAxMC44NjkgNy41NjUgTCAxMC44MzkgNy4yNzEgTCAxMC44OTAgNi45NzkgTCAxMS4wMTYgNi43MTIgTCAxMS4yMDkgNi40ODYgTCAxMS40NDkgNi4zMTIgTCAxMS43MjEgNi4xOTUgWiBNIDE2LjM4NSA0LjA1NSBMIDE2LjY1MyA0LjA4MiBMIDE2LjkxMSA0LjE1OSBMIDE3LjE1NyA0LjI3MiBMIDE3LjM4NiA0LjQxMiBMIDE3LjYwMCA0LjU3NiBMIDE3Ljc5MyA0Ljc2NCBMIDE3Ljk3MiA0Ljk2NyBMIDE4LjE0NCA1LjE3NSBMIDE4LjMxMyA1LjM4NiBMIDE4LjQ3NSA1LjYwMSBMIDE4LjYzMyA1LjgxOCBMIDE4Ljc4NyA2LjA0MSBMIDE4LjkzNCA2LjI2NyBMIDE5LjA3NyA2LjQ5NSBMIDE5LjIxNCA2LjcyOCBMIDE5LjM0NyA2Ljk2MyBMIDE5LjQ3NCA3LjIwMCBMIDE5LjU5NCA3LjQ0MSBMIDE5LjY4NSA3LjY5NiBMIDE5LjczNiA3Ljk2MCBMIDE5LjczNCA4LjIyOSBMIDE5LjY1OSA4LjQ4NiBMIDE5LjQ4OCA4LjY5MiBMIDE5LjIzOSA4Ljc4OCBMIDE4Ljk3MSA4Ljc2OSBMIDE4LjcyMCA4LjY3MyBMIDE4LjQ5NCA4LjUyOCBMIDE4LjI5MyA4LjM0NyBMIDE4LjExOSA4LjE0MSBMIDE3Ljk3MiA3LjkxNSBMIDE3Ljg0NiA3LjY3NyBMIDE3LjcxNiA3LjQ0MiBMIDE3LjU4MiA3LjIwNiBMIDE3LjQ0MiA2Ljk3NiBMIDE3LjI5OCA2Ljc0OCBMIDE3LjE1MCA2LjUyMyBMIDE2Ljk5NyA2LjMwMCBMIDE2LjgzOCA2LjA4MyBMIDE2LjY3NiA1Ljg2OCBMIDE2LjUwOCA1LjY1NSBMIDE2LjMzNiA1LjQ0OSBMIDE2LjE1OCA1LjI0NSBMIDE2LjAwMSA1LjAyNiBMIDE1Ljg4NCA0Ljc4MyBMIDE1LjgzNyA0LjUxOSBMIDE1LjkxMSA0LjI2NCBMIDE2LjEyMSA0LjEwMSBaIj48L3BhdGg+PC9nPjwvc3ZnPg==' width='40' height='40'/><br/>Webhook ROUTINE<br/>one run per event"]
+        chat["The Bot's own conversation<br/>the one agent: answers and remembers"]
     end
     sink -- "every chat: the ANSWER block (signed)" --> routine
-    routine -- "send · progress · edit · react" --> mcp
+    routine -- "hands it over (WakeParent)" --> chat
+    chat -- "send · progress · edit · react" --> mcp
 ```
 
-Incoming events and replies take different paths. GrokBot has no session that stays alive: each event starts a fresh routine run, so the server pushes every event to a webhook. Each bot adds `sink.py` to its `R` as its event sink (`server/agents/grokbot/__init__.py`).
+Incoming events and replies take different paths. GrokBot has no session that stays alive: each event starts a fresh routine run, so the server pushes every event to a webhook. The run knows nothing of earlier messages, so it hands the event over to the Bot's own conversation in the app, which does. Each bot adds `sink.py` to its `R` as its event sink (`server/agents/grokbot/__init__.py`).
 
-**One bot is one agent.** The Bot the owner set Switchboard up in owns one webhook routine, and that routine answers every chat of the bot: the owner's DM, every group and every topic. Each wake carries the ANSWER block (`server/connector/router.py`): the chat's key, `OWNER` on the owner's DM, the chat's recent conversation (`HISTORY`) and the new event. A routine run starts fresh, so `HISTORY` is its memory of the chat; each `send` adds its reply to it. For another agent, the person creates another Bot in Grok Bot and pastes the setup link there: it gets a bot of its own.
+**One bot is one agent.** The Bot the owner set Switchboard up in owns one webhook routine, and that routine answers every chat of the bot: the owner's DM, every group and every topic. Each wake carries the ANSWER block (`server/connector/router.py`): the chat's key, `OWNER` on the owner's DM, and the new event. For another agent, the person creates another Bot in Grok Bot and pastes the setup link there: it gets a bot of its own.
+
+**The Bot remembers, not Switchboard.** A wake starts with `HAND OVER`: the run calls Grok Bot's `WakeParent` with the messages, and the Bot's own conversation in the app, the one the bot was set up in, answers them with `send`. Grok Bot keeps that conversation and shortens it itself, so Switchboard keeps and sends no history for the bot. What the wake says is up to the server, so it can change without a new setup.
+
+- **Shown to work first.** A routine that delivers to no one (`deliverTo: []`) can't wake the conversation, and the bot would go silent. So `set_router_webhook` gives the conversation a code, and the server sends the routine a check that asks for it: only a conversation that a handover reaches can answer, with `skip` (a run doesn't know the code). Until then the run answers itself, with the chat's recent conversation (`HISTORY`) in the block, as for the bots below. An unanswered check is sent again with a later message, 3 times at most.
+- **Bots set up before this** go on as they were: their run answers, with `HISTORY`. Their owner gets one DM asking to paste the setup link again, which moves the bot over. The server can't do that alone: the routine's text and where it delivers are the Bot's, and it rightly takes no setup changes from an incoming message. The log says `grokbot: memory: our history` at each start for a bot that hasn't moved. When none is left, `HISTORY` can go from here.
+- **At the move**, a chat's first handover carries what we kept of it (`EARLIER`), once, and it's then deleted.
+- **Long messages.** Grok Bot hands a run only about the first 4,000 characters of a webhook. A wake is at most 3,500: longer messages wait in the inbox, and the conversation fetches them with `messages`.
 
 The bookkeeping is code, not prompt: the server handles system events, `/status`, `/new` and `/stop` itself, and only wakes the routine for messages and group tasks.
 
@@ -29,9 +38,10 @@ The bookkeeping is code, not prompt: the server handles system events, `/status`
 |---|---|---|
 | `server/bot.py` | the server | One bot and its own relay, `R` (each app's side: `server/apps/telegram/bot.py`, `server/apps/whatsapp/bot.py`), with its access rules, typing indicator, Thinking…, loop guards and owner commands. |
 | `server/agents/grokbot/__init__.py` | the server | GrokBot's side of a bot: adds `sink.py` to the bot's `R` (`R.add`), makes it the event sink once the routine's webhook is set, signs every POST, and offers the setup tools (below). Until then, messages wait in the inbox, and a DM gets "⏳ Grok Bot is setting me up…" (on WhatsApp, "⏳ Connecting Grok Bot to me…"). |
-| `sink.py` (`R.grok_sink`) | the server | Answers `/status` itself, and POSTs `{"bot": "@<bot>", "answer": "<ANSWER block>"}` for every message and group task. System events, `/new` and `/stop` only update the chats and their history (`server/connector/router.py`), with no wake. A network error or a 5xx answer is tried 3 times, a 4xx once; then the server answers Telegram with an error, so Telegram sends the update again. |
-| The connector | the server | The reply tools (`send`, `progress`, `skip`, `claim`, `edit`, `react`, `fetch_image`, `fetch_file`, `set_group_description`) the setup tools (`prompt`, `identity`, `webhook_key`, `set_router_webhook`), and the account's `bots` and `add_bot`. Every bot tool takes an optional `bot`, so one connector can run several bots. A reply can only go to a chat that reached the bot. `webhook_key` returns a key once, when it issues it; no tool returns a webhook URL. |
-| **Webhook routine** | the setup Bot | Woken once per message, for every chat. Answers it with `send`, following [prompts/cloud_routine.md](prompts/cloud_routine.md). |
+| `sink.py` (`R.grok_sink`) | the server | Answers `/status` itself, and POSTs `{"bot": "@<bot>", "answer": "<ANSWER block>"}` for every message and group task. System events, `/new` and `/stop` only update the chats (`server/connector/router.py`), with no wake. A network error or a 5xx answer is tried 3 times, a 4xx once; then the server answers Telegram with an error, so Telegram sends the update again. |
+| The connector | the server | The reply tools (`send`, `progress`, `skip`, `claim`, `edit`, `react`, `fetch_image`, `fetch_file`, `set_group_description`) the setup tools (`prompt`, `identity`, `webhook_key`, `set_router_webhook`), `messages` for what is too long for a wake, and the account's `bots` and `add_bot`. Every bot tool takes an optional `bot`, so one connector can run several bots. A reply can only go to a chat that reached the bot. `webhook_key` returns a key once, when it issues it; no tool returns a webhook URL. |
+| **Webhook routine** | the setup Bot | Woken once per message, for every chat. Hands it over to the Bot's conversation, following [prompts/cloud_routine.md](prompts/cloud_routine.md); answers it itself while the handover isn't shown to work. |
+| **The Bot's conversation** in the app | the setup Bot | Answers every chat with `send`, and remembers them. |
 
 ## The loop
 
@@ -41,23 +51,26 @@ How a message is answered, once it runs:
 sequenceDiagram
     participant S as Switchboard
     participant R as Webhook routine
+    participant B as The Bot's conversation
     Note over S: a new message: the bot's sink.py builds the ANSWER block<br/>(/status, /new, /stop and group changes are handled in code)
     S->>R: POST {"bot", "answer"} (signed, a 5xx or network error is tried 3 times)
-    Note over R: one run, for every chat in the block
-    R->>S: send · progress · claim · skip, with "bot"
-    Note over R: the run ends
+    R->>B: WakeParent, with the messages (the run ends)
+    opt too long for a wake
+        B->>S: messages
+    end
+    B->>S: send · progress · claim · skip, with "bot"
 ```
 
 ## Session model
 
 | | GrokBot |
 |---|---|
-| Who answers | the bot's one webhook routine, every chat and topic |
+| Who answers | the setup Bot's own conversation, woken by the bot's one webhook routine: every chat and topic |
 | Key | `<chat_id>`, or `<chat_id>:<thread_id>` for a topic |
-| Event in | the server POSTs the `ANSWER` block to the routine |
-| Memory | `HISTORY` only: each run starts fresh |
+| Event in | the server POSTs the `ANSWER` block to the routine, which hands it over |
+| Memory | the Bot's own conversation. Until its handover is shown to work: `HISTORY`, as each run starts fresh |
 | Reply out | `send` |
-| `/new` | the chat's history is cleared (no wake) |
+| `/new` | no wake: the chat's next handover says that it starts over (`NEW`) |
 | `/stop`, or the Stop button | the relay drops what a running wake still sends there (no wake) |
 | `/status` | the server says the setup Bot answers |
 | Removed from a group | the group's history is forgotten |
@@ -84,7 +97,10 @@ sequenceDiagram
     S-->>B: the routine's signing key (once)
     B->>B: creates the "Switchboard @bot" routine (that key, prompt "routine")
     B->>S: set_router_webhook (the routine's URL)
+    S-->>B: ok, and a code
     Note over S: the bot says "🟢 I'm ready"
+    S->>B: a check, through the routine
+    B->>S: skip, with the code: from now on this conversation answers
 ```
 
 Paste `https://mcp.useswitchboard.chat/setup.md` into Grok Bot. That page is [server/connector/SETUP.md](../../connector/SETUP.md). Grok Bot adds the Switchboard connector (a remote HTTPS MCP server; it registers itself), and the user taps **Connect** and picks Telegram (the manager bot creates their new bot) or WhatsApp (they paste their agent's key on the sign-in page). Then Grok Bot calls the connector's `prompt` tool with name `setup` and follows [prompts/cloud_setup.md](prompts/cloud_setup.md):
@@ -92,8 +108,8 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into Grok Bot. That page is [se
 1. Pick the bot: `bots`, or `add_bot` for a new one. A bot another Bot's routine answers shows as `live`, and setup gets a new bot instead of taking it over. A sign-in where the person picked an existing bot in the manager bot marks that bot as reconnecting: `bots` shows it `free` until the new routine's `set_router_webhook`, so the new Bot sets it up. Grok Bot can't tell the server when a routine is deleted, so that pick is the person's say.
 2. `identity`: the bot takes the Bot's name and picture (a one-time upload link).
 3. `webhook_key`: the routine's signing key.
-4. Create the "Switchboard @<bot>" webhook routine with that key, and the prompt `prompt` returns for name `routine`. It answers through `send`, so it delivers nothing to the Bot's chat. An existing routine for the bot is updated in place.
-5. `set_router_webhook` with the routine's URL. From then on every Telegram event wakes that routine, and the bot says "🟢 I'm ready".
+4. Create the "Switchboard @<bot>" webhook routine with that key, and the prompt `prompt` returns for name `routine`. It must deliver to the Bot's chat (`deliverTo: ["app_chat"]`), or it can't hand messages over to it. An existing routine for the bot is updated in place.
+5. `set_router_webhook` with the routine's URL. From then on every Telegram event wakes that routine, and the bot says "🟢 I'm ready". A check of the handover follows ([above](#architecture)).
 
 **Bots set up before one routine per bot.** Their routine expected a routing handoff. At the first boot after the update, the server DMs the owner once: paste the setup link in that Grok Bot again, which replaces the routine's prompt in place. If Telegram refuses the DM because the owner can't get the bot's messages (chat not found, blocked, deleted account), it isn't tried again; any other refusal is tried again at the next boot. Messages wait meanwhile, and go to the routine once it's set up again. The chat Bots Switchboard created per group are no longer used; the owner can delete them in the app.
 

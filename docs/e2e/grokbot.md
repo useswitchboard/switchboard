@@ -10,8 +10,8 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser or co
 
 ## Things to know
 
-- Grok Bot answers through a webhook routine named "Switchboard @<bot>". Switchboard wakes it for every message to the bot, and it answers every chat. Expect each reply to take a routine run (tens of seconds).
-- Grok Bot has no live session: there is nothing to keep open between messages.
+- Grok Bot answers through a webhook routine named "Switchboard @<bot>". Switchboard wakes it for every message to the bot, and its run hands the message over to the Bot's own conversation, which answers. Expect each reply to take tens of seconds.
+- That conversation is the memory of every chat. Until a check after the setup has shown that the handover works, the run answers itself, with the history Switchboard keeps.
 
 ## Clean state
 
@@ -23,6 +23,14 @@ Remove Switchboard connectors for the test server from Grok Bot's connectors, an
 2. Grok Bot adds the custom connector itself (or gives the manual steps). The user taps **Connect** and signs in as in [claude-code.md](claude-code.md) S1 step 5.
 3. Grok Bot runs the setup: it picks the bot, gets the webhook key, creates the routine "Switchboard @<bot>" and connects it.
 4. Pass: Grok Bot says the bot is running, the routine exists with that name, and the bot says it's ready. Grok Bot never prints the key or the webhook URL.
+5. Pass: within about two minutes, the server's log says "the handover works: its own conversation answers from now on" for the bot.
+
+## Memory
+
+1. Tell the bot your favorite color, then a few other things, then ask for the color. Pass: it knows.
+2. Send a message of about 4,000 characters that ends with the word FINISH, and ask for its last word. Pass: FINISH.
+3. In a group, ask what you told the bot in the DM. Pass: it doesn't say.
+4. Send `/new`, then ask for the color. Pass: it doesn't know.
 
 ## S5
 
@@ -36,7 +44,7 @@ In a second Grok Bot on the same account and connector, paste the setup link. Pa
 
 ## S7
 
-Paste the setup link again in the first Grok Bot. Pass: it updates its existing routine instead of making a second one.
+Paste the setup link again in the first Grok Bot. Pass: it updates its existing routine instead of making a second one, and the check passes again. Do the same with a bot set up before the handover, with "Set up <link> again": it says the routine delivers to this chat now, and the log says the handover works.
 
 ## S10. Moving the bot
 

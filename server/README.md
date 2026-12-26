@@ -24,7 +24,7 @@ Switchboard's messaging core, shared by every platform, on the hosted service an
 | `connector/tools.py` | The tools: the reply tools for every platform, and the Claude router's tools. The server uses its tool functions and `TOOLS` list. |
 | `connector/bot_tools.py` | The tools about the bots themselves, `bots` and `add_bot`, the `bot` argument every other tool takes, the `llm_model` argument every tool takes, and which bot a call is for: the one it names, else the one its session used last, else the only one. What the two tools answer comes from the server's start: `hosted/account/bots.py` on the hosted server, `selfhosted/start.py` on one of your own. |
 | `connector/router.py` | The Claude session's view of a batch of events: the `ANSWER` block (each chat's `CHAT` line, history and events, and the commands), which chats the session may answer, and where that session is, in words. |
-| `connector/history.py` | Each chat's recent conversation, for the `ANSWER` block. |
+| `connector/history.py` | Each chat's recent conversation, for the `ANSWER` block. Not kept for a Grok Bot that answers from its own conversation. |
 | `connector/prompts.py` | Renders the prompt templates (`{{VAR}}` and `{{> include}}`, strict). `python3 -I server/connector/prompts.py <name> [VAR=value …]`. Shared pieces are in `connector/templates/`, platform prompts in `agents/<id>/prompts/`. |
 | `storage/state.py` | Routing state in code: `routes.json`, `router.json`, `migrated.json` (groups that became supergroups). Atomic writes, mode 600, under a lock; a broken file raises instead of being overwritten. |
 

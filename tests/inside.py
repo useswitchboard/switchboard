@@ -99,11 +99,12 @@ class FakeH(BaseHTTPRequestHandler):
 
 
 class Routine(ThreadingHTTPServer):
-    """A fake Grok Bot routine webhook: records (Authorization, raw body)."""
+    """A fake Grok Bot routine webhook: records (Authorization, raw body). checks: what came to check the setup, apart from
+    the messages (Grok.check)."""
     daemon_threads = True
 
     def __init__(self):
-        super().__init__(("127.0.0.1", 0), _RoutineH); self.posts = []; self.status = 200
+        super().__init__(("127.0.0.1", 0), _RoutineH); self.posts = []; self.checks = []; self.status = 200
         threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     @property
@@ -115,7 +116,7 @@ class _RoutineH(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        self.server.posts.append((self.headers.get("Authorization"), body))
+        (self.server.checks if b"A check of the setup of" in body else self.server.posts).append((self.headers.get("Authorization"), body))
         self.send_response(self.server.status); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
 
 

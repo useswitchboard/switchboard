@@ -306,6 +306,7 @@ class Bot:
         for f in (st.ROUTER, st.ROUTES, READY_FILE, TIMEOUT_FILE, LEGACY_FILE, GROK_FILE, MUSE_FILE):
             if os.path.exists(st.path(f)): os.remove(st.path(f))
         self.grok.P.WEBHOOK = None
+        self.grok.use_memory()
         self.muse.on, self.muse.bell = False, None
         R.events.set_emit(R.tools.event_sink)   # events wait in the inbox for the next agent
         self.agent = None
