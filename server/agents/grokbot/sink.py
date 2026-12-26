@@ -29,6 +29,7 @@ STATUS = ("**Status**\n\nOne Grok Bot answers every chat with this bot: the Bot 
           "in the Grok Bot app.")
 GROK_FILE = "grok.json"   # in the bot's state dir: see __init__.py
 MAX_BODY = 3500   # characters: Grok Bot hands a run only about the first 4,000 of a webhook's body (measured, not documented)
+READ = 3900   # so a longer body loses its end, and that's where the new message is when the run answers (not OWN)
 WORK = ("EVENT ", "GROUP PHOTO TASK ", "GROUP DESCRIPTION TASK ")   # lines a routine run is woken for
 
 
@@ -39,6 +40,11 @@ def bot():
 
 def auth_header(secret, body):
     """The Authorization value for a routine webhook: server/agents/grokbot/__init__.py sets it (a signed header)."""
+    raise NotImplementedError("set by server/agents/grokbot/__init__.py")
+
+
+def too_long(d):
+    """A message that a routine from before the handover would get cut off: server/agents/grokbot/__init__.py sets it (it asks to update)."""
     raise NotImplementedError("set by server/agents/grokbot/__init__.py")
 
 
@@ -83,7 +89,11 @@ def body(R, text):
 def wake(R, block, d=None, u=None):
     """Wake the routine for an ANSWER block. d, u: the one event in it, which waits in the inbox when it's too long to send."""
     P = R.grok_sink
-    if not P.OWN: return P._post(P.WEBHOOK, P.SECRET, P.body(block).encode())
+    if not P.OWN:
+        # set up with today's text, and its handover isn't shown to work yet: only as much history as fits
+        if R.state.read_json(GROK_FILE, {}).get("check"): block = P.shorten(block)
+        if d is not None and len(P.body(block)) > READ: return P.too_long(d)
+        return P._post(P.WEBHOOK, P.SECRET, P.body(block).encode())
     text, fits = P.hand_over(block)
     P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
     if not fits and d is not None: R.tools.note_more(u); R.tools.inbox_write(d)   # only now: when the wake fails, the update comes again
@@ -91,6 +101,17 @@ def wake(R, block, d=None, u=None):
     for k in keys: R.history.forget(k)
     if set(keys) & set(R.state.read_json(GROK_FILE, {}).get("new", [])):
         with R.state.editing(GROK_FILE) as g: g["new"] = [k for k in g.get("new", []) if k not in keys]
+
+
+def shorten(R, block):
+    """The block without the oldest of its history, until it fits in a wake."""
+    lines = block.splitlines()
+    while len(R.grok_sink.body("\n".join(lines))) > READ:
+        i = max((i for i, ln in enumerate(lines) if ln.startswith("HISTORY ")), key=lambda i: len(lines[i]), default=None)
+        if i is None: break
+        rows = json.loads(lines[i][len("HISTORY "):])[1:]
+        lines[i:i + 1] = ["HISTORY " + json.dumps(rows, ensure_ascii=False)] if rows else []
+    return "\n".join(lines)
 
 
 def _keys(block): return [ln.split(" ", 2)[1] for ln in block.splitlines() if ln.startswith("CHAT ")]

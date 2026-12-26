@@ -268,6 +268,30 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.assertTrue(self.wake("hello").startswith("ANSWER\n")); self.assertIn("HISTORY ", self.wake("again"))
         self.again(); self.assertTrue(self.wake("now?").startswith("HAND OVER: "))
 
+    def from_before(self):
+        """A bot that an older server set up, with a chat that got long."""
+        self.set_up()
+        with self.t.grok._edit() as g: [g.pop(k) for k in ("check", "own")]
+        self.t.grok.start()
+        for i in range(5): self.t.R.history.remember(str(OWNER), "you", f"{i} " + "blah " * 200); self.t.R.history.remember("-1009", "you", "blah " * 300)
+
+    def test_a_chat_too_long_for_the_old_version_asks_to_update(self):
+        self.from_before(); posts, said = len(self.router.posts), lambda: [reply_text(m) for m in self.tg.by(BOT, "reply")]
+        n = len(said()); self.dm(OWNER, "my city is Lisbon"); wait_for(lambda: len(said()) > n, "the notice")
+        self.assertIn("https://cloud.test/setup.md again", said()[-1]); self.assertIn("couldn't read your last message", said()[-1])
+        self.assertEqual(len(self.router.posts), posts)   # the run would answer without having seen it
+        # elsewhere: a short line there, and the owner is told how once a day
+        ask = lambda **more: self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": "hi", "message_id": 7, **more}, {"update_id": 9})
+        n = len(said()); ask(); ask(); ask(maybe_for_you=True)
+        new = self.tg.by(BOT, "reply")[n:]
+        self.assertEqual([m["chat_id"] for m in new], [str(OWNER), "-1009", "-1009"])
+        self.assertIn("in Team", reply_text(new[0])); self.assertNotIn("Set up", reply_text(new[1])); self.assertEqual(len(self.router.posts), posts)
+        # set up again: at once it works, before the check is answered too, and then it knows what was said
+        self.again(prove=False); wake = self.wake("which city?"); self.assertLessEqual(self.last, 3900)
+        self.assertTrue(wake.startswith("ANSWER\n")); self.assertIn("which city?", wake); self.assertIn("Lisbon", wake)
+        self.assertEqual(self.ucall(None, "skip", chat="check:" + self.code)[1], False)
+        wake = self.wake("and now?"); self.assertTrue(wake.startswith("HAND OVER: ")); self.assertIn("Lisbon", wake); self.assertLessEqual(self.last, 3500)
+
 
 if __name__ == "__main__":
     unittest.main()
