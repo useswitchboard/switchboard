@@ -15,6 +15,7 @@ PUBLIC = "https://cloud.test"   # the server's own address in links: it doesn't 
 # ---------------------------------------------------------------- the fakes
 class FakeTG(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 128   # bots that start together call at once: with the default 5 a busy computer resets some of the calls
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), FakeH); self.calls = []; self.mids = {}; self.mid = 1; self.lock = threading.Lock(); self.deleted = set()
