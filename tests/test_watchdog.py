@@ -135,5 +135,61 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
             self.assertFalse(never(e), e)
 
 
+class TestChatThatLoopsInItsTurn(setups.OwnBot, unittest.TestCase):
+    """A Codex thread, or a Work chat no event wakes, listens until ChatGPT ends its turn: many times a day. The owner hears it
+    only when messages wait, once until it's back, at most once in 6 hours, and never that it's back."""
+    def loops(self, agent="codex", app="codex"):
+        t = self.set_up(); self.assertTrue(t.t_router_setup("chatgpt:k7", agent=agent, app=app, take_over=True).startswith("RUNNING")); self.takes(t); return t
+
+    def takes(self, t): out = t._next_events(lambda: None, 1); t._watchdog_tick(); return out
+    def stops(self, t): t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
+    def told(self): return [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(OWNER) and p["text"].startswith(("⚠️", "✅"))]
+    def hours_pass(self, t, h):
+        with t.R.state.editing(t.R.state.ROUTER) as r: r["computer_alerted"] -= h * 3600
+
+    def test_only_when_messages_wait_and_never_back(self):
+        t = self.loops(); self.stops(t); self.assertEqual(self.told(), [])
+        self.dm(OWNER, "anyone?"); self.stops(t); self.assertEqual(len(self.told()), 1)
+        self.assertTrue(self.told()[0].startswith("⚠️ Codex stopped listening")); self.assertTrue(self.told()[0].endswith("open the bot's Codex thread in ChatGPT and send: continue"))
+        self.assertIn("anyone?", self.takes(t)); self.assertEqual(len(self.told()), 1)   # nothing was lost, and no "back"
+
+    def test_at_most_once_in_six_hours(self):
+        t = self.loops()
+        for i in range(5): self.dm(OWNER, f"m{i}"); self.stops(t); self.assertIn(f"m{i}", self.takes(t))
+        self.assertEqual(len(self.told()), 1)
+        self.dm(OWNER, "later"); self.hours_pass(t, 5); self.stops(t); self.assertEqual(len(self.told()), 1)
+        self.hours_pass(t, 1.1); self.stops(t); self.assertEqual(len(self.told()), 2)
+        self.hours_pass(t, 7); self.stops(t); self.assertEqual(len(self.told()), 2)   # the same outage: told already
+
+    def test_a_restart_does_not_tell_it_again(self):
+        t = self.loops(); self.dm(OWNER, "hi"); self.stops(t); self.hours_pass(t, 7)
+        t.last_poll = 0.0; t.watch = {"since": time.time()}; t._watchdog_tick()
+        t.watch = {"since": time.time() - 3600}; t._watchdog_tick(); self.assertEqual(len(self.told()), 1)
+
+    def test_an_outage_the_version_before_told_is_not_told_again(self):
+        t = self.loops(); self.dm(OWNER, "hi")
+        with t.R.state.editing(t.R.state.ROUTER) as r: r.update(down_alerted="chatgpt:k7", back_pending=True)
+        self.stops(t); self.assertEqual(self.told(), [])
+        self.assertIn("hi", self.takes(t)); self.assertEqual(self.told(), [])
+        self.dm(OWNER, "next"); self.hours_pass(t, 7); self.stops(t); self.assertEqual(len(self.told()), 1)
+
+    def test_nothing_shows_typing_in_an_outage_that_is_not_told(self):
+        t = self.loops(); self.dm(OWNER, "one"); self.stops(t); self.takes(t)
+        self.dm(OWNER, "two"); self.assertTrue(os.listdir(t.R.config.TYP)); self.stops(t); self.assertEqual(os.listdir(t.R.config.TYP), []); self.assertEqual(len(self.told()), 1)
+
+    def test_it_goes_another_way_or_waits_as_every_alert_does(self):
+        t = self.loops(); self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Bad Request: chat not found"; went = []
+        group = lambda text: self.dm(OWNER, "@bot3001 " + text, id=-57, type="group", title="Fam")
+        t.tell_through = lambda t_, text: (went.append(text), True)[1]
+        for i in range(3): group(f"g{i}"); self.stops(t); self.takes(t)
+        self.assertEqual(len(went), 1)
+        t.tell_through = lambda t_, text: False; self.hours_pass(t, 7); group("g4"); self.stops(t)
+        self.tg.refuse = (); self.tg.calls.clear(); self.dm(OWNER, "/start"); self.assertEqual(len(self.told()), 1)
+
+    def test_dots_is_always_told(self):
+        """Dots never loops: events wake it, so when it has none, something is wrong."""
+        t = self.loops("dot", None); self.stops(t); self.assertEqual(len(self.told()), 1); self.assertIn("stopped listening", self.told()[0])
+
+
 if __name__ == "__main__":
     unittest.main()

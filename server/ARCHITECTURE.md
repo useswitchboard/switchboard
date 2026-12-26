@@ -116,6 +116,8 @@ The session answers with the reply tools (`send`, `progress`, `skip`, `claim`) b
 
 A session's long poll dies with its container. When a bot has had no `next_events` call for 6 minutes (`CLOUD_WATCHDOG_S`), the bot DMs its owner once with a link to the session and how to restart it, and again when it's back. Events wait on the server meanwhile.
 
+Some chats stop as a matter of course: Grok Build on a computer that sleeps, and a ChatGPT chat that loops in its turn (a Codex thread, or a Work chat that didn't subscribe to events), which ChatGPT ends sooner or later. Their owner is told only when messages wait, once until the chat is back, at most once in 6 hours, and never that it's back (`_quiet_alert` in `bot.py`).
+
 In Telegram a bot can't write first to someone who never opened its chat, and an owner may only use it in a group. The alert then goes the way the start gives the bot (`tell_through`). With no such way, or when that fails too, it's kept (`alert_held` in `router.json`) and told once the owner opens the bot, if it's still true. The log says which of these happened, and "owner alerted" only when it was delivered. An owner who blocked the bot isn't told another way.
 
 ## State
