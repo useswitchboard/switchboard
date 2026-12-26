@@ -198,7 +198,8 @@ class World:
         try: asked = json.loads(body).get("type") == "verification"
         except ValueError: asked = False
         if asked: return 200, body   # ChatGPT's callback echoes the challenge
-        self.posts.append((host, headers, body)); return 200, b"{}"
+        if b"A check of the setup of" not in body: self.posts.append((host, headers, body))   # Grok Bot's check (Grok.check) is no message
+        return 200, b"{}"
 
     def start_own(self, name, user=60, **config):
         """Start the self-hosted server for this agent, on the folder as setup leaves it, with what the last one kept there. One

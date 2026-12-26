@@ -24,7 +24,7 @@ In ChatGPT's Plugins, remove custom MCP servers that point at the test server (o
 
 ## S1. First setup
 
-1. The user adds the connector: **Plugins → Add → Add custom MCP server**, the test server's `/mcp` URL, OAuth. The sign-in page opens with ChatGPT's mark (the OpenAI mark): on a server with WhatsApp sign-in it asks **Where do you want to chat?** (pick Telegram here); on a Telegram-only server it says **Plug the cord into Telegram to connect ChatGPT**. Log in with Telegram as in [claude-code.md](claude-code.md) S1 step 5; the manager bot must name ChatGPT and chatgpt.com.
+1. The user adds the connector: **Plugins → Add → Add custom MCP server**, the test server's `/mcp` URL, OAuth. The sign-in page opens with ChatGPT's mark (the OpenAI mark): on a server with WhatsApp sign-in it asks **Where do you want to chat?** (pick Telegram here); on a Telegram-only server it says **Log in with Telegram**, with the button **Open Telegram**. Log in with Telegram as in [claude-code.md](claude-code.md) S1 step 5; the manager bot must name ChatGPT and chatgpt.com.
 2. In a new Work chat with the connector on, send only: `Start Switchboard`.
 3. Pass: the chat calls `router_setup` with an id it made up, says the bot is running, and subscribes to `bot.inbox` without being asked (or, without events, keeps looping on `next_events`); the bot says it's ready and is named ChatGPT, with the OpenAI mark as its picture.
 
