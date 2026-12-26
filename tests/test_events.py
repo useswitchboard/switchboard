@@ -60,6 +60,28 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
             self.look(); self.assertEqual(len(self.events), n)
         self.assertEqual([l for l in self.logs if "events loop" in l], [])
 
+    def test_messages_nobody_picks_up_are_told_once(self):
+        """However often their event is sent again, and after a restart too. A new message then gets the same note at once, instead
+        of "typing". Once ChatGPT took them, the next ones it misses are told again."""
+        self.subscribe("a"); self.look(); self.dm(OWNER, "hello"); T.wait_for(lambda: self.events, "the event")
+        t = self.app.BOTS[BOT]; clock = self.clock(self.app.Bot)
+        def typing():
+            """Whether the chat shows "typing" when it's next due."""
+            n = len(self.tg.by(BOT, "sendChatAction")); t.R.messenger._REFRESHED.clear(); t.R.messenger.activity_tick(str(OWNER))
+            return len(self.tg.by(BOT, "sendChatAction")) > n
+        def notes(): return len([m for m in self.tg.by(BOT, "sendMessage") if "ChatGPT didn't pick up new messages" in m["text"]])
+        def later(s): clock.ahead += s; self.look(); t._watchdog_tick()
+        later(100); self.assertEqual(notes(), 0); self.assertTrue(typing())
+        later(60); self.assertEqual(notes(), 1); self.assertFalse(typing())
+        for n in (2, 3, 4):   # sent again, and missed again
+            later(301); T.wait_for(lambda: len(self.events) == n, "the event again"); later(160); self.assertEqual(notes(), 1)
+        self.dm(OWNER, "anyone?"); self.dm(OWNER, "hm"); self.assertEqual(notes(), 2); self.assertFalse(typing())   # at most once a minute
+        t = self.restart(); self.look(); later(160); later(301); later(160); self.assertEqual(notes(), 2)
+        self.assertIn("hello", self.use("next_events")); self.assertIsNone(t.away_note()); self.assertTrue(typing())
+        self.use("next_events"); n = len(self.events)
+        self.dm(OWNER, "and now?"); T.wait_for(lambda: len(self.events) > n, "the next event"); self.assertTrue(typing())
+        later(160); later(160); self.assertEqual(notes(), 3)
+
     def test_after_an_answer_events_wait_only_for_the_call_it_asked_for(self):
         """An answer asks the chat for one more next_events, which gets what comes next. Once that ended, or the chat just looked, events go on."""
         self.subscribe("a"); sys.modules[self.app.Bot.__module__].LINGER_DUE_S = 1000
