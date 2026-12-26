@@ -42,6 +42,15 @@ def unreachable(e):
     return e.code == 403 or (e.code == 400 and any(s in desc for s in ("chat not found", "user not found", "user is deactivated")))
 
 
+def never_opened(e):
+    """True when Telegram refused because this person never opened a chat with the bot. Not when they blocked it: they
+    chose to hear nothing from it."""
+    import urllib.error
+    if not isinstance(e, urllib.error.HTTPError): return False
+    desc = (getattr(e, "description", "") or str(e)).lower()
+    return (e.code == 403 and "can't initiate conversation" in desc) or (e.code == 400 and "chat not found" in desc)
+
+
 def no_network(e):
     """True when a call never reached the API: no route, refused, DNS, or a TLS handshake that timed out (urllib
     raises URLError for those, before the request goes out). Nothing was sent, so sending again later is safe.

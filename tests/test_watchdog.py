@@ -1,6 +1,6 @@
 """The bot's owner hears when nobody listens, and when somebody does again: once per outage, not after a restart, and never of
 a session that was replaced."""
-import os, time, unittest
+import os, time, unittest, urllib.error
 
 import setups
 from setups import BOT, OWNER
@@ -62,6 +62,77 @@ class TestWatchdog(setups.OwnBot, unittest.TestCase):
         t.last_poll = time.time() - 3600
         t._watchdog_tick(); t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(len(tries), 1)
+
+
+class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
+    """Telegram lets a bot write first only to someone who opened its chat. An owner who uses it in a group alone hears of an
+    outage another way, or when they open the bot; and the log never says they were told when they weren't."""
+    DOWN = "⚠️ Your Claude agent stopped listening"
+
+    def loaded(self): self.logs = []; self.app.log = lambda *a: self.logs.append(" ".join(str(x) for x in a))
+
+    def never_opened(self, other=None):
+        """The bot, set up, its owner's chat closed to it. other: what tell_through answers. Returns (bot, what went that way)."""
+        t = self.set_up(); self.shut(); went = []
+        if other is not None: t.tell_through = lambda t_, text: (went.append(text), other)[1]
+        return t, went
+
+    def shut(self): self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Bad Request: chat not found"
+    def opens(self, text="/start"): self.tg.refuse = (); self.tg.calls.clear(); self.dm(OWNER, text); return self.told()
+    def told(self): return [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(OWNER) and p["text"].startswith(("⚠️", "✅"))]
+    def down(self, t): t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
+    def back(self, t): t.last_poll = time.time(); t._watchdog_tick(); t._watchdog_tick()
+    def says(self, words): return sum(words in l for l in self.logs)
+
+    def test_it_goes_another_way_once_and_so_does_back(self):
+        t, went = self.never_opened(other=True)
+        self.down(t); self.assertEqual(len(went), 1); self.assertTrue(went[0].startswith(self.DOWN))
+        self.assertEqual(self.says("router down, owner alerted another way (once)"), 1); self.assertEqual(self.says("owner alerted (once)"), 0)
+        self.back(t); self.assertEqual(went[1:], ["✅ Your Claude agent is back and listening again."])
+        self.down(t); self.assertEqual(len(went), 3)   # the next outage too
+        self.assertEqual(self.opens(), [])   # they know already
+
+    def test_with_no_other_way_it_waits_until_they_open_the_bot(self):
+        for other in (None, False):
+            with self.subTest(other=other):
+                t, went = self.never_opened(other); self.down(t); self.assertEqual(len(went), 0 if other is None else 1)
+                self.assertGreaterEqual(self.says("router down, owner not alerted: kept until they open the bot"), 1); self.assertEqual(self.says("owner alerted"), 0)
+                t.last_poll = 0.0; t.watch = {"since": time.time()}   # a deploy in between
+                told = self.opens(); self.assertEqual(len(told), 1); self.assertTrue(told[0].startswith(self.DOWN))
+                self.assertEqual(self.opens("hello"), [])   # once
+                self.back(t); self.assertEqual(self.told(), ["✅ Your Claude agent is back and listening again."])
+                self.tearDown(); self.doCleanups(); self.setUp()
+
+    def test_another_way_that_breaks_is_no_way(self):
+        t, _ = self.never_opened()
+        def broken(t_, text): raise RuntimeError("no manager")
+        t.tell_through = broken; self.down(t)
+        self.assertEqual(self.says("telling the owner another way failed: RuntimeError no manager"), 1); self.assertEqual(len(self.opens()), 1)
+
+    def test_an_alert_that_is_no_longer_true_is_never_told(self):
+        t, _ = self.never_opened(); self.down(t)
+        self.tg.refuse = (); self.tg.calls.clear(); self.back(t); self.assertEqual(self.told(), [])   # not "back": they never heard that it stopped
+        self.assertEqual(self.opens(), [])
+        self.shut(); self.down(t); t.last_poll = time.time()   # it listens again, and the watchdog hasn't looked yet
+        self.assertEqual(self.opens(), [])
+        self.shut(); self.back(t); self.down(t); self.call("router_setup", session_id="session_B")   # another session took over
+        self.assertEqual(self.opens(), [])
+
+    def test_only_the_owner_is_told(self):
+        t, _ = self.never_opened(); self.down(t); self.tg.refuse = (); self.tg.calls.clear()
+        self.dm(77, "/start"); self.dm(OWNER, "@bot3001 hi", id=-57, type="group", title="Fam")
+        self.assertFalse([p for p in self.tg.by(BOT, "sendMessage") if p["text"].startswith("⚠️")]); self.assertEqual(len(self.opens()), 1)
+
+    def test_an_owner_who_blocked_the_bot_is_left_alone(self):
+        t, went = self.never_opened(other=True); self.tg.refuse_why = "Forbidden: bot was blocked by the user"
+        self.down(t); self.assertEqual(went, []); self.assertEqual(self.says("router down, owner not alerted"), 1); self.assertEqual(self.opens(), [])
+
+    def test_what_telegram_says_when_they_never_opened_it(self):
+        t = self.set_up(); never = t.R.config.never_opened
+        def no(code, why): return urllib.error.HTTPError("", code, why, None, None)
+        self.assertTrue(never(no(403, "Forbidden: bot can't initiate conversation with a user"))); self.assertTrue(never(no(400, "Bad Request: chat not found")))
+        for e in (no(403, "Forbidden: bot was blocked by the user"), no(403, "Forbidden: user is deactivated"), no(400, "Bad Request"), OSError("no route")):
+            self.assertFalse(never(e), e)
 
 
 if __name__ == "__main__":

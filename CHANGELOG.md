@@ -8,4 +8,5 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 - **No public address needed for Telegram.** A server can ask Telegram for its messages instead of being called by it (#136). Claude Code and Grok Build on the same computer need no public address at all.
 - **Grok Build** is a new agent: a chat listens for the bot and answers it (#114). On the hosted service, the person picks a chat's bot with buttons in Telegram, as for Claude and ChatGPT.
 - **What only the hosted service needs has left this repo**: its start, the sign-in, analytics, plugins, the database copy, their tests, `review/` and `render.yaml` (#162). `python3 -u server/app.py` starts nothing any more: it says to run `python3 -m server`, the one way to run this repo, and stops.
+- **A stopped agent is told even if you never opened the bot's own chat.** Telegram doesn't let a bot write first, so an owner who used it only in a group heard nothing. The warning now waits, and comes when you open the bot.
 - New: this changelog and a [code of conduct](CODE_OF_CONDUCT.md).
