@@ -50,7 +50,7 @@ When a turn of the chat ends, Antigravity folds everything it did into a line su
 
 ### The setup
 
-1. The chat first asks: "This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Antigravity open. Should I set it up here anyway? If so, when Antigravity asks to allow a Switchboard command, choose the "Yes, and always allow" that ends with "in this conversation": otherwise it asks again before every answer."
+1. The chat first asks: "This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Antigravity open. Should I set it up? If so, when Antigravity asks to allow a Switchboard command, choose the "Yes, and always allow" that ends with "in this conversation": otherwise it asks again before every answer."
 2. Any kind of yes ("yes", "go", "sure") goes on. On a no, it sets up nothing, and says so in its own words.
 3. The chat shows one link, "Sign in to Switchboard". They click it, and [connect their bot](#connecting-the-bot) in their browser. The chat goes on by itself: they don't have to say "done". If this computer is signed in already, there's no link. The chat then uses one of their bots that nothing answers yet, or writes "Create your bot, then come back here." with a link, and goes on by itself once the bot is there.
 4. **Antigravity may ask before a Switchboard command**, in a card with a title in its own words (such as "Allow send Telegram reply?"), a reason, the command, and four choices, then **Skip** and **Submit**:

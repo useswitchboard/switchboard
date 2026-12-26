@@ -44,7 +44,7 @@ class TestAntigravity(setups.OwnBot, unittest.TestCase):
         self.assertTrue(self.call("listen", on_computer=True).startswith("NO_CHAT_ID"))
         no = self.call("listen", chat_id="otter7"); said.append(no); self.assertIsNone(self.t.antigravity.bell)
         self.assertTrue(no.startswith("ON_COMPUTER: nothing was changed"))   # its person is asked first, and a cloud chat is told where to go
-        for text in (no, said[2]): self.assertIn("Should I set it up here anyway?", text); self.assertIn("Your bot can't run in a Remote chat", text)
+        for text in (no, said[2]): self.assertIn("Should I set it up?", text); self.assertIn("Your bot can't run in a Remote chat", text)
         out, cmd = self.listen(chat_id="otter7")
         self.assertTrue(out.startswith("LISTENING @bot3001\n"), out[:80]); said.append(out)
         self.assertIn('write only: "@bot3001 is ready, and this chat answers it from now on, while your computer is on', out)
