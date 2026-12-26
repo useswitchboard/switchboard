@@ -41,7 +41,7 @@ The core (the web server, messaging, the agents, the connector) is for everyone,
 - There is one way to run this repo: `python3 -m server`, with a key, one bot (Telegram or WhatsApp), and its messages by polling. Don't add a second one, such as a start over stdio.
 - No `if hosted:`. The code never asks which server it is. What differs lives in what each start hands the web server ([server/ARCHITECTURE.md](server/ARCHITECTURE.md#the-web-server-and-the-hosted-side)).
 - Don't add the hosted service's code here. `tests/test_border.py` fails when it comes back.
-- The hosted service's tests use the helpers in `tests/` (`inside.py`, `outside.py`, `setups.py`, the fakes, `run.py`), and its sign-in page is made of the files in `server/static/`. They look unused here: don't delete them.
+- The hosted service's tests use the helpers in `tests/` (`inside.py`, `outside.py`, `setups.py`, the fakes, `run.py`). Some look unused here: don't delete them.
 - Go on reading the state that an older version saved. The hosted service's tests check that when it takes a change, and no test here does.
 - Every agent works on a server of your own. A new agent, or a change to one, has to work there too.
 - Take the easiest method. Where nothing forces a difference, it works exactly as the hosted service does.
