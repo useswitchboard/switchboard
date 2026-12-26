@@ -119,11 +119,13 @@ Other work goes in another chat. What the person types while a command of ours w
 
 ### What was tested
 
-Live, on a test server, on 2026-12-24, with Telegram, on a Google AI Pro account and the default model:
+Live, on a test server, with Telegram, on 2026-12-24 and again with the version for the computer only on 2026-12-26, on a Google AI Pro account and the default model:
 
 | Tested on a Mac | Not tested |
 |---|---|
-| Yes and no to the question, a bot they already had, and a new one with the computer signed in already. A server restart, the window closed, the app quit and opened again, a card left open, and the alert. "Yes, and always allow" in this conversation: the next message was answered in 15 seconds, untouched. After the Mac had slept and woken, a message was answered in 16 seconds. Two chats with a bot each | Windows and Linux. Creating a new bot at the sign-in on a computer. An unused sign-in link, Stop, `/stop`, `/new` and groups (all passed in a cloud chat, with the same script). A message sent during a move (a test covers it). What a cloud chat says now |
+| Yes and no to the question, a bot they already had, and a new one with the computer signed in already. A server restart, the window closed, the app quit and opened again, a card left open, and the alert. "Yes, and always allow" in this conversation: the next message was answered in 15 seconds, untouched. After the Mac had slept and woken, a message was answered in 16 seconds. Two chats with a bot each. On 2026-12-26: the whole setup from the link, with a new sign-in and a bot moved from another chat (the old chat said that it no longer runs it), messages answered within a minute, `/status`, `/stop` during a long task, `/new`, and a group (no answer without a mention, and nothing from the private chat told there) | Windows and Linux. Creating a new bot at the sign-in on a computer. An unused sign-in link, and Stop followed by "continue" (both passed in a cloud chat, with the same script). A message sent during a move (a test covers it) |
+
+A cloud chat opened in the browser said only that the bot can't run there, with no sign-in link (2026-12-26).
 
 Not tested with Antigravity: WhatsApp (its texts here come from the code), the free plan, and **SSH Host**.
 
