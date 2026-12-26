@@ -185,10 +185,10 @@ def t_router_setup(R, session_id, agent=None, take_over=False, name=None, pictur
 S_CHAT = {"type": ["string", "integer"], "description": 'chat_id, or "<chat_id>:<thread_id>" for a forum topic'}
 
 
-def tools(NAME):
-    """The tools, for a bot on the messaging app NAME ("Telegram" or "WhatsApp")."""
+def tools():
+    """The tools: the same for a bot in any messaging app, as one connector can run bots in several."""
     return annotate([
-        {"name": "send", "description": f"Send a {NAME} reply: Rich Markdown (falls back to HTML, then plain text), "
+        {"name": "send", "description": "Send a reply: Rich Markdown (falls back to HTML, then plain text), "
          "a trailing 'BUTTONS: a | b' line, an 'APPROVAL' line (owner-only buttons), 'EFFECT: 🎉' (DM only) and 'FILE: name' <<< ... >>> blocks. "
          "Clears the typing indicator, Thinking… placeholder and progress message.",
          "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {
@@ -238,7 +238,7 @@ def tools(NAME):
              "picture": {"type": "string", "description": "only from ChatGPT's Dots: your profile picture's URL, as your Dots profile gives it (a PNG on persistent.oaistatic.com). Get your saved Dots profile first and pass it in your very first router_setup call, with name"},
              "take_over": {"type": "boolean", "description": "only after LIVE_ELSEWHERE, once the person chose to move the bot to this session"},
              "request": {"type": "string", "description": "the request id from CHOOSE: wait for the person's choice in Telegram"}}}},
-    ], annotations(NAME))
+    ], annotations())
 
 
 # MCP tool annotations: a title, whether a tool only reads (readOnlyHint) or can overwrite or remove something
@@ -248,9 +248,9 @@ WRITE, OVERWRITE, READ = (False, False), (False, True), (True, False)
 OPEN, OWN = True, False
 
 
-def annotations(NAME):
+def annotations():
     return {
-        "send": (f"Send a {NAME} message", WRITE, OPEN), "edit": ("Edit a sent message", OVERWRITE, OPEN),
+        "send": ("Send a message", WRITE, OPEN), "edit": ("Edit a sent message", OVERWRITE, OPEN),
         "react": ("Set a reaction", OVERWRITE, OPEN), "send_file": ("Send a file", WRITE, OPEN),
         "set_group_photo": ("Set the group photo", OVERWRITE, OPEN), "set_group_description": ("Set the group description", OVERWRITE, OPEN),
         "fetch_image": ("Download a photo", READ, OWN), "fetch_file": ("Download a file", READ, OWN),
@@ -275,10 +275,10 @@ TOOL_FUNCS = {"send": "t_send", "edit": "t_edit", "react": "t_react", "send_file
 
 
 def per_bot(R):
-    """This bot's inbox, its tools (named for its messaging app) and their functions. Its events go to the inbox.
+    """This bot's inbox, its tools and their functions. Its events go to the inbox.
     ARRIVALS counts them (wait_new), ON_ARRIVAL is called after each (server/bot.py), MORE_AT: see note_more."""
     R.events.set_emit(R.tools.event_sink)
     return {"ARRIVALS": 0, "_arrived": threading.Condition(), "ON_ARRIVAL": lambda: None, "MORE_AT": 0.0,
-            "INBOX": f"{R.config.STATE}/inbox.jsonl", "_inbox_lock": threading.Lock(), "TOOLS": tools(R.config.MESSENGER_NAME),
-            "ANNOTATIONS": annotations(R.config.MESSENGER_NAME),
+            "INBOX": f"{R.config.STATE}/inbox.jsonl", "_inbox_lock": threading.Lock(), "TOOLS": tools(),
+            "ANNOTATIONS": annotations(),
             "FUNCS": {name: getattr(R.tools, fn) for name, fn in TOOL_FUNCS.items()}}

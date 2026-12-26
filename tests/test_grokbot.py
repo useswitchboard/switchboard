@@ -1,0 +1,297 @@
+"""Grok Bot as a bot's agent: its tools and prompts, the bot's name and picture, the server-issued routine keys, and signed
+wakes to fake routine webhooks."""
+import hashlib, hmac, json, os, re, time, unittest, urllib.error, urllib.parse
+
+import setups
+from fake_telegram import reply_text
+from inside import Routine, _post, wait_for
+from setups import BOT, CLAIM, OWNER
+
+
+def _rgba_png(w, h, rows):
+    import struct, zlib
+    raw = b"".join(b"\x00" + bytes(c for p in r for c in p) for r in rows)
+    ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+
+
+PNG = _rgba_png(2, 1, [[(0, 0, 0, 0), (255, 160, 0, 255)]])   # a transparent pixel and an orange one
+
+
+def signed_ok(auth, body, key):
+    parts = dict(p.split("=", 1) for p in auth.split(","))
+    want = hmac.new(key.encode(), parts["t"].encode() + b"." + body, hashlib.sha256).hexdigest()
+    return abs(time.time() - int(parts["t"])) < 60 and hmac.compare_digest(parts["v1"], want)
+
+
+class TestGrokBot(setups.OwnBot, unittest.TestCase):
+    AGENT, ENV = "grokbot", {"RELAY_DIRECT_ALLOW_HTTP": "1"}
+
+    def test_grokbot_end_to_end(self):
+        router = Routine(); self.dm(OWNER, "/start claim_" + CLAIM); t = self.app.BOTS[BOT]
+
+        # Grok Bot sees the Grok instructions and tools, not Claude's router
+        init = self.mcp("initialize", {"protocolVersion": "2025-11-25"})["result"]["instructions"]
+        self.assertIn("Grok Bot", init); self.assertNotIn("ROUTER:", init)
+        tools = self.mcp("tools/list")["result"]["tools"]; names = {x["name"] for x in tools}
+        self.assertTrue(all(x.get("title") and all(h in x["annotations"] for h in ("readOnlyHint", "destructiveHint", "openWorldHint")) for x in tools))
+        self.assertEqual(names, {"send", "progress", "skip", "claim", "edit", "react", "fetch_image", "fetch_file",
+                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook", "identity", "bots", "add_bot",
+                                 "listen", "messages"})   # the last two: Grok Build, on this same connector
+        self.assertTrue(all("bot" in x["inputSchema"]["properties"] for x in tools if x["name"] not in ("bots", "add_bot")))
+        # setup starts by picking this Bot's bot: the connector's one bot, free (no routine answers it yet)
+        self.assertEqual(self.ucall(None, "bots")[0], 'BOT {"bot": "@bot3001", "state": "free", "session": "Grok Bot", "connected": true}')
+        self.assertTrue(self.ucall(None, "next_events")[1])   # not a Grok Bot tool
+        setup = self.ucall(None, "prompt", name="setup")[0]
+        self.assertIn("Switchboard bots", setup); self.assertIn("add_bot", setup); self.assertIn("set_router_webhook", setup); self.assertNotIn("cli.py", setup)
+        routine = self.ucall(None, "prompt", name="routine")[0]
+        another = next(l for l in routine.splitlines() if "connect another agent" in l)   # this server's link, not production's
+        self.assertIn("https://cloud.test/setup.md", another); self.assertNotIn("mcp.useswitchboard.chat", another)
+        self.assertNotIn("{{", routine); self.assertIn('"bot": "@bot3001"', routine); self.assertIn("OWNER", routine)
+
+        # the bot takes the Bot's own name, and its own picture from a one-time link (curl from the Bot's computer)
+        self.assertIn("Switchboard identity", setup)
+        photos = len(self.tg.by(BOT, "setMyProfilePhoto"))
+        out, err = self.ucall(None, "identity", name="  SB   Grok A ")
+        self.assertFalse(err, out)
+        self.assertEqual(self.tg.by(BOT, "setMyName")[-1]["name"], "SB Grok A")
+        self.assertEqual(len(self.tg.by(BOT, "setMyProfilePhoto")), photos + 1)   # Grok Bot's mark until the picture comes
+        link = next(l.split()[1] for l in out.splitlines() if l.startswith("UPLOAD "))
+        self.assertTrue(link.startswith("https://cloud.test/grok-avatar/3001/"), link)
+        up = lambda path, data: _post(f"{self.base}{path}", data, {"Content-Type": "application/octet-stream"})
+        path = urllib.parse.urlsplit(link).path
+        self.assertEqual(up("/grok-avatar/3001/wrong", PNG)[0], 404)
+        self.assertEqual(up(path, b"not a picture")[0], 415)   # spends the link
+        self.assertEqual(up(path, PNG)[0], 404)
+        path = urllib.parse.urlsplit(next(l.split()[1] for l in self.ucall(None, "identity", name="SB Grok A")[0].splitlines()
+                                          if l.startswith("UPLOAD "))).path
+        n = len(self.tg.by(BOT, "setMyProfilePhoto"))
+        code, _, body = up(path, PNG)
+        self.assertEqual((code, body.strip()), (200, b"picture set"))
+        self.assertEqual(len(self.tg.by(BOT, "setMyProfilePhoto")), n + 1)
+        saved = open(os.path.join(t.dir, "avatar.png"), "rb").read()
+        from server.agents import avatar as A
+        self.assertEqual(A._decode_png(saved)[2][0][0], (255, 255, 255, 255))   # transparent became white
+        self.assertEqual(up(path, PNG)[0], 404)   # once
+        self.assertTrue(self.ucall(None, "identity", name=" ")[1])
+        # a name an agent set is ours to change (another Bot takes the bot over); a name the owner chose always stays
+        self.ucall(None, "identity", name="SB Grok B")
+        self.assertEqual(self.tg.by(BOT, "setMyName")[-1]["name"], "SB Grok B")
+        with self.tg.lock: self.tg.calls.append((BOT, "setMyName", {"name": "Ann's helper"}))   # Ann renames it in @BotFather
+        n = len(self.tg.by(BOT, "setMyName"))
+        self.ucall(None, "identity", name="SB Grok C")
+        self.assertEqual(len(self.tg.by(BOT, "setMyName")), n)   # kept
+
+        # the router routine: the server issues the key, the Bot sends back only the URL
+        self.assertTrue(self.ucall(None, "set_router_webhook", url=router.url)[1])   # no key issued yet
+        out = self.ucall(None, "webhook_key")[0]
+        key = out.split()[1]; self.assertTrue(key.startswith("sbk_"))
+        self.assertIn('"Authorization" header', out)   # named, so no Bot picks its own header
+        self.assertTrue(self.ucall(None, "set_router_webhook", url="https://evil.example/hook")[1])
+        self.assertTrue(self.ucall(None, "set_router_webhook", url="http://localhost/hook")[1])
+        self.assertEqual(self.ucall(None, "set_router_webhook", url=router.url)[0].split(".")[0], "ok: the bot's messages now wake that routine")
+        ready = [m for m in self.tg.by(BOT, "sendMessage") if m["text"] == "🟢 I'm ready. SB Grok C is listening: say hi!"]   # the Bot's own name
+        self.assertEqual(len(ready), 1)
+        self.assertNotIn(key, json.dumps(self.mcp("tools/list")))
+
+        self.assertIn('"state": "live"', self.ucall(None, "bots")[0])
+        # /start gets the help text (handled in code, no wake); "hello" wakes the router, signed
+        self.dm(OWNER, "/start"); self.assertEqual(router.posts, [])
+        self.dm(OWNER, "hello")
+        wait_for(lambda: router.posts, "the router wake")
+        auth, body = router.posts[0]
+        self.assertFalse(auth.startswith("Bearer")); self.assertTrue(signed_ok(auth, body, key))
+        b = json.loads(body)
+        self.assertEqual((set(b), b["bot"]), ({"bot", "answer"}, "@bot3001"))
+        lines = b["answer"].splitlines()
+        self.assertEqual(lines[:2], ["ANSWER", 'CHAT 50 "U" OWNER'])
+        self.assertEqual(json.loads(lines[2][len("EVENT "):])["text"], "hello")
+
+        # the routine answers with send; the reply joins the chat's history, which the next wake carries (a routine
+        # run starts fresh every time)
+        self.assertTrue(self.ucall(None, "send", bot="@bot3001", chat=str(OWNER), text="Hi Ann!")[0].startswith("sent"))
+        self.dm(OWNER, "and again")
+        wait_for(lambda: len(router.posts) == 2, "the second wake")
+        lines = json.loads(router.posts[1][1])["answer"].splitlines()
+        self.assertEqual(json.loads(lines[2][len("HISTORY "):]), [{"from": "U", "text": "hello"}, {"from": "you", "text": "Hi Ann!"}])
+
+        # the same routine answers a group: its own CHAT, no OWNER; it can't send to a chat that never wrote
+        P = t.grok.P
+        self.assertTrue(self.ucall(None, "send", chat="-1009", text="hi")[1])   # not yet
+        P.deliver({"chat_id": "-1009", "group": "Team", "from": "Ann", "text": "hi all", "message_id": 7}, {"update_id": 9})
+        lines = json.loads(router.posts[-1][1])["answer"].splitlines()
+        self.assertEqual(lines[1], 'CHAT -1009 "Team"')
+        self.assertTrue(self.ucall(None, "send", chat="-1009", text="Hi team")[0].startswith("sent"))
+
+        # handled in code, no routine run: joining and leaving a group, /status, /new and /stop
+        n = len(router.posts)
+        self.assertIsNone(P.deliver({"group_added": "-2002", "group": "Ops", "added_by": "Ann"}, {"update_id": 10}))
+        self.assertTrue(P.deliver({"chat_id": "-1009", "group": "Team", "command": "status"}, {"update_id": 11}))
+        self.assertIn("One Grok Bot answers every chat", reply_text(self.tg.by(BOT, "reply")[-1]))
+        P.deliver({"chat_id": "-1009", "group": "Team", "command": "new"}, {"update_id": 12})
+        P.deliver({"chat_id": "-1009", "group": "Team", "command": "stop"}, {"update_id": 13})
+        P.deliver({"group_removed": "-1009"}, {"update_id": 14})
+        self.assertEqual(len(router.posts), n)
+        self.assertTrue(self.ucall(None, "send", chat="-1009", text="hi")[1])   # it left the group: no more replies there
+
+        # after a restart, a tenant with a routine webhook pushes to Grok Bot again
+        t.R.events.set_emit(None)
+        t.grok.start()
+        self.assertEqual(t.R.events.EMIT_SINK, t.grok.deliver)
+
+        # a routine set up before one routine answered every chat: its owner is asked once to paste the setup link again
+        with t.grok._edit() as g: g["v"] = 1
+        n = len(self.tg.by(BOT, "reply"))
+        t.grok.start(); t.grok.start()
+        sent = self.tg.by(BOT, "reply")[n:]
+        self.assertEqual(len(sent), 1); self.assertIn("https://cloud.test/setup.md", reply_text(sent[0]))
+        self.assertEqual(sent[0]["chat_id"], str(OWNER)); self.assertIn("Messages wait", reply_text(sent[0])); self.assertIn("```", reply_text(sent[0]))
+        def asked(): return sum(c[1] != "getUpdates" for c in self.tg.calls)   # what the bot sent: it also asks for messages, all the time
+        # Telegram's refusal says why, in the error and in the log; a refusal for good (the owner can't get the bot's
+        # messages) isn't asked again at every start, and one that may pass is
+        self.tg.refuse, self.tg.refuse_why = {"sendRichMessage", "sendMessage"}, "Bad Request: chat not found"
+        with self.assertRaises(urllib.error.HTTPError) as cm: t.R.messenger.call("sendMessage", chat_id=str(OWNER), text="x")
+        self.assertIn("chat not found", str(cm.exception)); self.assertEqual(cm.exception.code, 400)
+        self.assertEqual(json.loads(cm.exception.read())["error_code"], 400)   # the body is still there for retry_after
+        self.assertTrue(t.R.config.unreachable(cm.exception))
+        with t.grok._edit() as g: g.pop("update_sent")
+        n = asked(); t.grok.start(); tried = asked() - n
+        self.assertGreater(tried, 0); self.assertEqual(t.grok._load()["update_sent"], "unreachable")
+        n = asked(); t.grok.start(); self.assertEqual(asked(), n)   # not asked again
+        self.tg.refuse_why = "Bad Request: message is too long"   # not about the owner: tried again at the next start
+        with t.grok._edit() as g: g.pop("update_sent")
+        t.grok.start(); self.assertNotIn("update_sent", t.grok._load())
+        n = asked(); t.grok.start(); self.assertGreater(asked(), n)
+        self.tg.refuse = ()
+        t.grok.start(); self.assertIs(t.grok._load()["update_sent"], True)
+        # its old routine can't read today's events: they wait, and go to the new routine once it's set up
+        self.assertNotEqual(t.R.events.EMIT_SINK, t.grok.deliver)
+        n = len(router.posts)
+        self.dm(OWNER, "are you there?")
+        time.sleep(0.3); self.assertEqual(len(router.posts), n)
+        key2 = self.ucall(None, "webhook_key")[0].split()[1]
+        self.assertEqual(self.ucall(None, "set_router_webhook", url=router.url)[1], False)
+        self.assertEqual(t.grok._load()["v"], 2); self.assertNotIn("held_from", t.grok._load())
+        wait_for(lambda: len(router.posts) > n, "the held message")
+        auth, body = router.posts[-1]
+        self.assertTrue(signed_ok(auth, body, key2)); self.assertIn("are you there?", json.loads(body)["answer"])
+        self.assertEqual(t.R.events.EMIT_SINK, t.grok.deliver)
+
+        router.shutdown()
+
+
+class TestOwnMemory(setups.OwnBot, unittest.TestCase):
+    """The Bot's own conversation answers, with its own memory, once it has shown that a handover reaches it."""
+    AGENT, ENV = "grokbot", {"RELAY_DIRECT_ALLOW_HTTP": "1"}
+
+    def set_up(self, prove=True):
+        self.router = Routine(); self.addCleanup(self.router.shutdown)
+        self.dm(OWNER, "/start claim_" + CLAIM); self.t = self.app.BOTS[BOT]
+        self.again(prove)
+
+    def again(self, prove=True):
+        """The setup's last steps, and the check's answer."""
+        n = len(self.router.checks); self.ucall(None, "webhook_key")
+        out, err = self.ucall(None, "set_router_webhook", url=self.router.url); self.assertFalse(err, out)
+        self.code = re.search(r"code: (\w+)", out).group(1)
+        wait_for(lambda: len(self.router.checks) > n, "the check")
+        if prove: self.assertEqual(self.ucall(None, "skip", chat="check:" + self.code)[1], False)
+
+    def wake(self, text, chat=OWNER):
+        """What the routine gets for a message."""
+        n = len(self.router.posts); self.dm(chat, text)
+        wait_for(lambda: len(self.router.posts) > n, "the wake")
+        body = self.router.posts[-1][1].decode(); self.last = len(body)
+        return json.loads(body)["answer"]
+
+    def history(self):
+        d = os.path.join(self.t.dir, "history"); return os.listdir(d) if os.path.isdir(d) else []
+
+    def test_the_run_answers_until_a_handover_is_shown_to_work(self):
+        self.set_up(prove=False)
+        check = json.loads(self.router.checks[0][1])["answer"]
+        self.assertTrue(check.startswith("HAND OVER: ")); self.assertIn("WakeParent", check)
+        self.assertNotIn(self.code, check)   # a run can't answer it: only the conversation that did the setup knows the code
+        self.assertTrue(self.wake("hello").startswith("ANSWER\n"))
+        self.ucall(None, "send", chat=str(OWNER), text="Hi Ann!")
+        self.assertIn("HISTORY ", self.wake("again"))
+        for wrong in ("check:", "check:<code>", "check:00000000"): self.assertTrue(self.ucall(None, "skip", chat=wrong)[1])
+        self.assertIn("HISTORY ", self.wake("still you"))
+        # no answer to the check: it's asked again with a later message, a few times at most, and never at every message
+        self.assertEqual(len(self.router.checks), 1)
+        for n in (2, 3, 3):
+            with self.t.grok._edit() as g: g["check"]["at"] -= 601
+            self.wake("more"); time.sleep(0.2); self.assertEqual(len(self.router.checks), n)
+
+    def test_its_own_conversation_answers_and_no_history_is_kept(self):
+        self.set_up(prove=False); self.wake("my color is teal"); self.ucall(None, "send", chat=str(OWNER), text="Teal, noted")
+        self.assertEqual(self.ucall(None, "skip", chat="check:" + self.code)[1], False)
+        first = self.wake("which color?")
+        self.assertTrue(first.startswith("HAND OVER: ")); self.assertNotIn("HISTORY", first)
+        lines = first.splitlines()
+        self.assertIn('CHAT 50 "U" OWNER', lines); self.assertIn("which color?", next(l for l in lines if l.startswith("EVENT ")))
+        early = next(l for l in lines if l.startswith("EARLIER 50"))   # what was said before it took the bot over, this once
+        self.assertIn("my color is teal", early); self.assertIn("Teal, noted", early); self.assertNotIn("which color?", early)
+        self.ucall(None, "send", chat=str(OWNER), text="Teal")
+        second = self.wake("thanks"); self.assertNotIn("EARLIER", second); self.assertNotIn("teal", second.lower())
+        self.assertEqual(self.history(), [])
+        # it stays so after a restart
+        self.t.grok.P.OWN = False; self.t.R.history.KEPT = True; self.t.grok.start()
+        self.assertTrue(self.wake("still there?").startswith("HAND OVER: "))
+        # set up again: the run answers until this routine has shown it too
+        self.again(prove=False); self.assertTrue(self.wake("one").startswith("ANSWER\n")); self.assertIn("HISTORY", self.wake("two"))
+        self.assertEqual(self.ucall(None, "skip", chat="check:" + self.code)[1], False)
+        self.assertTrue(self.wake("three").startswith("HAND OVER: "))
+
+    def test_new_starts_the_chat_over(self):
+        self.set_up(); self.wake("a"); n = len(self.router.posts)
+        self.dm(OWNER, "/new"); time.sleep(0.3); self.assertEqual(len(self.router.posts), n)   # no wake for it alone
+        self.assertIn("NEW 50: ", self.wake("b")); self.assertNotIn("NEW 50: ", self.wake("c"))
+
+    def test_a_long_message_is_fetched_whole(self):
+        self.set_up(); long = "é" * 3900 + " FINISH"
+        wake = self.wake(long)
+        self.assertLessEqual(self.last, 3500); self.assertIn("call Switchboard messages", wake); self.assertNotIn("éé", wake)
+        got = self.ucall(None, "messages")[0]
+        self.assertIn(long, json.dumps(json.loads(next(l for l in got.splitlines() if l.startswith("EVENT "))[6:]), ensure_ascii=False)); self.assertNotIn("HISTORY", got)
+        self.assertEqual(self.ucall(None, "messages")[0], "NO ACTIONS")
+        self.assertIn("short", self.wake("short"))
+        # a wake that fails: the app sends the update again, so it isn't also left in the inbox
+        self.router.status = 400
+        with self.assertRaises(Exception): self.t.grok.deliver({"chat_id": str(OWNER), "from": "U", "text": long, "message_id": 9}, {"update_id": 99})
+        self.assertEqual(self.ucall(None, "messages")[0], "NO ACTIONS")
+
+    def test_a_bot_from_before_works_on_until_its_set_up_again(self):
+        self.set_up()
+        with self.t.grok._edit() as g: [g.pop(k) for k in ("check", "own")]   # as an older server saved it
+        n = len(self.tg.by(BOT, "reply")); self.t.grok.start(); self.assertEqual(len(self.tg.by(BOT, "reply")), n)   # an update alone tells nobody
+        self.assertTrue(self.wake("hello").startswith("ANSWER\n")); self.assertIn("HISTORY ", self.wake("again"))
+        self.again(); self.assertTrue(self.wake("now?").startswith("HAND OVER: "))
+
+    def from_before(self):
+        """A bot that an older server set up, with a chat that got long."""
+        self.set_up()
+        with self.t.grok._edit() as g: [g.pop(k) for k in ("check", "own")]
+        self.t.grok.start()
+        for i in range(5): self.t.R.history.remember(str(OWNER), "you", f"{i} " + "blah " * 200); self.t.R.history.remember("-1009", "you", "blah " * 300)
+
+    def test_a_chat_too_long_for_the_old_version_asks_to_update(self):
+        self.from_before(); posts, said = len(self.router.posts), lambda: [reply_text(m) for m in self.tg.by(BOT, "reply")]
+        n = len(said()); self.dm(OWNER, "my city is Lisbon"); wait_for(lambda: len(said()) > n, "the notice")
+        self.assertIn("https://cloud.test/setup.md again", said()[-1]); self.assertIn("couldn't read your last message", said()[-1])
+        self.assertEqual(len(self.router.posts), posts)   # the run would answer without having seen it
+        # elsewhere: a short line there, and the owner is told how once a day
+        ask = lambda **more: self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": "hi", "message_id": 7, **more}, {"update_id": 9})
+        n = len(said()); ask(); ask(); ask(maybe_for_you=True)
+        new = self.tg.by(BOT, "reply")[n:]
+        self.assertEqual([m["chat_id"] for m in new], [str(OWNER), "-1009", "-1009"])
+        self.assertIn("in Team", reply_text(new[0])); self.assertNotIn("Set up", reply_text(new[1])); self.assertEqual(len(self.router.posts), posts)
+        # set up again: at once it works, before the check is answered too, and then it knows what was said
+        self.again(prove=False); wake = self.wake("which city?"); self.assertLessEqual(self.last, 3900)
+        self.assertTrue(wake.startswith("ANSWER\n")); self.assertIn("which city?", wake); self.assertIn("Lisbon", wake)
+        self.assertEqual(self.ucall(None, "skip", chat="check:" + self.code)[1], False)
+        wake = self.wake("and now?"); self.assertTrue(wake.startswith("HAND OVER: ")); self.assertIn("Lisbon", wake); self.assertLessEqual(self.last, 3500)
+
+
+if __name__ == "__main__":
+    unittest.main()

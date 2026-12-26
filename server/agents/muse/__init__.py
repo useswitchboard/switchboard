@@ -11,7 +11,7 @@ How a Muse reaches the cloud:
   the cloud decides. The bell id is random and reveals nothing but those counts.
 * Everything else goes through POST /muse/<command> with an OAuth token. Muse's connections do OAuth with dynamic
   registration, so a Muse connection (custom.switchboard-cloud, or custom.switchboard-cloud-<host> off the hosted server) signs in with Telegram like Claude's connector; its
-  tokens are marked "muse" (server/hosted/account/oauth.py). The Muse's processes only see a surrogate in the Authorization header;
+  tokens are marked "muse". The Muse's processes only see a surrogate in the Authorization header;
   Muse's gateway swaps the token in (and refreshes it). The Muse's `SB` is server/agents/muse/sb.py,
   which the cloud serves at /muse/sb (the Muse saves it as ~/switchboard-cloud/sb).
 * Files travel in the request and response bodies (base64), as the Muse and the cloud share no disk.

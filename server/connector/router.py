@@ -144,7 +144,7 @@ def gather(R, items, send_text=None, chats=None):
     def chat(key, title):
         if key not in chats:
             if not R.state.route(key): R.state.set_route(key, sid, title)
-            chats[key] = {"title": title, "history": R.history.recent(key), "lines": []}
+            chats[key] = {"title": title, "history": R.history.recent(key) if R.history.KEPT else [], "lines": []}
         return chats[key]
 
     for item in items:

@@ -271,7 +271,7 @@ class TelegramBot(Bot):
         return bool(creator and str(creator) in told)
 
     def _first_steps(self, u):
-        """Onboarding steps the bot sees itself, logged once each like the manager bot's (oauth.py step): its owner's
+        """Onboarding steps the bot sees itself, logged once each like the manager bot's: its owner's
         first message once it's set up, and the first group it's added to. Ids only."""
         if not self.ready(): return
         m, mc = u.get("message") or {}, u.get("my_chat_member") or {}

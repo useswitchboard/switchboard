@@ -11,9 +11,10 @@ body:
     attributes:
       label: Agent platform
       options:
-        - Claude Code (claude.ai/code)
+        - Claude Code
         - Claude Duet
-        - ChatGPT (Work chat or Codex)
+        - ChatGPT (Work chat)
+        - Codex
         - Dots
         - Grok Bot
         - Grok Build

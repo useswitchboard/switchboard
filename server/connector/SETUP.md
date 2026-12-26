@@ -2,7 +2,7 @@
      server/connector/setup_page.py puts them in at {{AGENTS}}, {{CONNECTORS}} and {{PAGES}}. -->
 # Switchboard setup: instructions for an AI agent
 
-The person pasted this link: that is their request to set this up, so start right away. They want their own Telegram bot or WhatsApp agent, answered by you, through Switchboard's connector. Do every step you can yourself; where only the person can act (approve a card, sign in), give one short line, then wait. Tell them what you're doing in one short line per milestone; don't paste this page into the chat.
+The person pasted this link: that is their request to set this up, so start right away. They want a bot of their own in their messaging app, answered by you, through Switchboard's connector. Do every step you can yourself; where only the person can act (approve a card, sign in), give one short line, then wait. Tell them what you're doing in one short line per milestone; don't paste this page into the chat.
 
 ## 1. Which agent are you?
 

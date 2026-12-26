@@ -1,7 +1,7 @@
 """The server inside the test's own process: load_app imports the server afresh, and a test looks into it and reaches
-it over HTTP. Around it are the fakes it talks to (Telegram, a Grok Bot routine, the database). For a test that only
-needs what users see, outside.py runs the server as a process of its own; to sign someone in, use signin.py."""
-import base64, importlib, json, os, socket, struct, sys, threading, time, urllib.error, urllib.request, zlib
+it over HTTP. Around it are the fakes it talks to (Telegram, a Grok Bot routine). For a test that only needs what users
+see, outside.py runs the server as a process of its own; for a bot with its agent set up, use setups.py."""
+import importlib, json, os, socket, struct, sys, threading, time, urllib.error, urllib.request
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
@@ -9,7 +9,7 @@ from urllib.parse import parse_qs
 from fake_telegram import is_reply
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MGR = "1000:manager-token"
+PUBLIC = "https://cloud.test"   # the server's own address in links: it doesn't exist
 
 
 # ---------------------------------------------------------------- the fakes
@@ -34,6 +34,7 @@ class FakeTG(ThreadingHTTPServer):
         for b, m, p in list(self.calls):
             if b == str(bot) and p.get("chat_id") == str(chat) and m in ("sendMessage", "editMessageText"):
                 out[self.mids[id(p)] if m == "sendMessage" else int(p["message_id"])] = p
+            elif b == str(bot) and p.get("chat_id") == str(chat) and m == "deleteMessage": out.pop(int(p["message_id"]), None)
         return out
 
     def push(self, bot, *updates):
@@ -98,11 +99,12 @@ class FakeH(BaseHTTPRequestHandler):
 
 
 class Routine(ThreadingHTTPServer):
-    """A fake Grok Bot routine webhook: records (Authorization, raw body)."""
+    """A fake Grok Bot routine webhook: records (Authorization, raw body). checks: what came to check the setup, apart from
+    the messages (Grok.check)."""
     daemon_threads = True
 
     def __init__(self):
-        super().__init__(("127.0.0.1", 0), _RoutineH); self.posts = []; self.status = 200
+        super().__init__(("127.0.0.1", 0), _RoutineH); self.posts = []; self.checks = []; self.status = 200
         threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     @property
@@ -114,41 +116,13 @@ class _RoutineH(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        self.server.posts.append((self.headers.get("Authorization"), body))
+        (self.server.checks if b"A check of the setup of" in body else self.server.posts).append((self.headers.get("Authorization"), body))
         self.send_response(self.server.status); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
-
-
-class FakeDB:
-    """The snapshots table, as server/hosted/persist.py queries it."""
-    def __init__(self): self.rows = {}; self.writes = []; self.table = False
-
-    def sql(self, query, params=()):
-        q = " ".join(query.split())
-        if q.startswith("CREATE TABLE IF NOT EXISTS snapshots"): self.table = True; return {}
-        if not self.table: raise OSError(f"no snapshots table yet: {q}")   # as a new database answers
-        if q.startswith("SELECT id FROM snapshots"): return {"rows": [{"id": k} for k in self.rows if k.startswith(params[0][:-1])]}
-        if q.startswith("SELECT data FROM snapshots"): return {"rows": [{"data": self.rows[params[0]]}] if params[0] in self.rows else []}
-        if q.startswith("INSERT INTO snapshots"): self.rows[params[0]] = params[1]; self.writes.append(params[0]); return {}
-        if q.startswith("DELETE FROM snapshots"): self.rows.pop(params[0], None); return {}
-        raise AssertionError(f"unexpected query {q}")
-
-    def attach(self, app):
-        """From now on a running server saves here."""
-        self.table, app.persist.DB, app.persist._sql = True, "postgresql://made-up@db.fake/db", self.sql; return self
-
-    def files(self, key, persist=None):
-        """What's saved for key, {file: base64}. persist: opens a sealed row."""
-        row = self.rows[key]
-        return json.loads(zlib.decompress(persist.keybox.open_bytes(row, persist.PURPOSE) if row.startswith("v1.") else base64.b64decode(row)))
-
-    def has_all(self, app, *keys):
-        """Whether the database has every file of these ("cloud", "bot:<id>") as it is now: a crash would lose nothing."""
-        return all(k in self.rows and self.files(k, app.persist) == app.persist._files(app.CLOUD_DIR if k == "cloud" else app._bot_dir(k[4:])) for k in keys)
 
 
 # ---------------------------------------------------------------- the server, and calling it
 class App:
-    """The server, its two files as one: the start (server/hosted/start.py, or another) and the web server it starts
+    """The server, its two files as one: a start (server/selfhosted/start.py, or another) and the web server it starts
     (server/app.py). A name is the start's, else the web server's; setting it sets it in each file that has it."""
     __slots__ = ("name", "files")
     def __init__(self, name, *files): object.__setattr__(self, "name", name); object.__setattr__(self, "files", files)
@@ -164,13 +138,13 @@ class App:
     def __dict__(self): return {k: v for m in reversed(self.files) for k, v in vars(m).items()}   # where mock.patch.object looks
 
 
-def load_app(name, start="server.hosted.start"):
-    """The hosted server, or the one of another start, freshly imported. server.* modules read the environment when imported (e.g. the Telegram API
+def load_app(name, start="server.app"):
+    """The web server alone, or with a start, freshly imported. server.* modules read the environment when imported (e.g. the Telegram API
     address), so drop any copy an earlier test in this process loaded, or it would still use that test's fake API."""
     sys.path.insert(0, ROOT)
     for m in [m for m in sys.modules if m == "server" or m.startswith("server.")]:
         del sys.modules[m]
-    return App(name, importlib.import_module(start), sys.modules["server.app"])
+    return App(name, *dict.fromkeys((importlib.import_module(start), sys.modules["server.app"])))
 
 
 class Clock:
@@ -192,9 +166,10 @@ def _post(url, data=b"", headers=None, method="POST"):
     except urllib.error.HTTPError as e: return e.code, dict(e.headers), e.read()
 
 
-def _mcp(base, token, method, params=None, at="/mcp"):
+def _mcp(base, token, method, params=None, at="/mcp", ua=None):
+    """One MCP request -> its JSON-RPC message. at: the connector's address (the self-hosted server's holds the key). ua: the app's User-Agent."""
     code, _, body = _post(base + at, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode(),
-                          {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+                          {"Authorization": f"Bearer {token}", "Content-Type": "application/json", **({"User-Agent": ua} if ua else {})})
     assert code == 200, (code, body)
     text = body.decode()
     if text.startswith("{"): return json.loads(text)
@@ -209,9 +184,9 @@ def call(base, tok, tool, **args):
 class OpenCall:
     """A tool call that waits, as its app has it: the open answer. pings: how often the server said it's still there; answer:
     the call's text, once it came; text() waits for it."""
-    def __init__(self, base, token, tool, **args):
+    def __init__(self, base, token, tool, at="/mcp", **args):
         c = HTTPConnection(base.split("//")[1], timeout=60)
-        c.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}),
+        c.request("POST", at, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}),
                   {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
         self.pings, self.answer, self._sock, self._got = 0, None, c.sock, c.getresponse(); self.headers = self._got.headers
         self._reader = threading.Thread(target=self._read, daemon=True); self._reader.start()

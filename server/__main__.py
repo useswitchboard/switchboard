@@ -1,4 +1,4 @@
-"""python3 -m server: the self-hosted server, one person's one bot (selfhosted/start.py). The hosted one is server/app.py.
+"""python3 -m server: the self-hosted server, one person's one bot (selfhosted/start.py).
 python3 -m server setup: what to do before the first start (selfhosted/setup.py)."""
 import sys
 

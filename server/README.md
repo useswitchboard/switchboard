@@ -22,9 +22,9 @@ Switchboard's messaging core, shared by every platform, on the hosted service an
 | `apps/format.py` | Repairs a reply before it's rendered: a literal `\n`, and items joined with ` • `. `hard_breaks()` keeps single newlines as line breaks in Rich Markdown. |
 | `apps/whatsapp/format.py` | Markdown into WhatsApp's formatting, and a reply split into WhatsApp-sized messages. |
 | `connector/tools.py` | The tools: the reply tools for every platform, and the Claude router's tools. The server uses its tool functions and `TOOLS` list. |
-| `connector/bot_tools.py` | The tools about the bots themselves, `bots` and `add_bot`, the `bot` argument every other tool takes, and which bot a call is for: the one it names, else the one its session used last, else the only one. What the two tools answer comes from the server's start: `hosted/account/bots.py` on the hosted server, `selfhosted/start.py` on one of your own. |
+| `connector/bot_tools.py` | The tools about the bots themselves, `bots` and `add_bot`, the `bot` argument every other tool takes, the `llm_model` argument every tool takes, and which bot a call is for: the one it names, else the one its session used last, else the only one. What the two tools answer comes from the server's start: `hosted/account/bots.py` on the hosted server, `selfhosted/start.py` on one of your own. |
 | `connector/router.py` | The Claude session's view of a batch of events: the `ANSWER` block (each chat's `CHAT` line, history and events, and the commands), which chats the session may answer, and where that session is, in words. |
-| `connector/history.py` | Each chat's recent conversation, for the `ANSWER` block. |
+| `connector/history.py` | Each chat's recent conversation, for the `ANSWER` block. Not kept for a Grok Bot that answers from its own conversation. |
 | `connector/prompts.py` | Renders the prompt templates (`{{VAR}}` and `{{> include}}`, strict). `python3 -I server/connector/prompts.py <name> [VAR=value …]`. Shared pieces are in `connector/templates/`, platform prompts in `agents/<id>/prompts/`. |
 | `storage/state.py` | Routing state in code: `routes.json`, `router.json`, `migrated.json` (groups that became supergroups). Atomic writes, mode 600, under a lock; a broken file raises instead of being overwritten. |
 
@@ -32,7 +32,7 @@ How each platform uses it: see [server/agents/README.md](agents/README.md).
 
 ## The tools (`connector/tools.py`)
 
-Each bot's `R.tools` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The server lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `server/bot.py`). It adds `next_events`, and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. `server/app.py` hands each bot it starts the account's side (`extra_tools` and `extra_args` in `server/bot.py`): the tools `bots` and `add_bot`, and an optional `bot` argument on every tool of the bot (one connector may run several bots). A bot that is handed nothing lists only its own tools. A Grok Bot gets only the reply tools, plus its own routing tools (`server/agents/grokbot/__init__.py`); a Muse reaches the same code through `POST /muse/<command>` (`server/agents/muse/__init__.py`).
+Each bot's `R.tools` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The server lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `server/bot.py`). It adds `next_events`, and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. `server/app.py` hands each bot it starts the account's side (`extra_tools` and `extra_args` in `server/bot.py`): the tools `bots` and `add_bot`, and an optional `bot` argument on every tool of the bot (one connector may run several bots). A bot that is handed nothing lists only its own tools. In the tool list, every tool also takes an optional `llm_model`; the web server takes it out of each call before a tool sees it (`list_step` and `call_step` in `server/app.py`). A Grok Bot gets only the reply tools, plus its own routing tools (`server/agents/grokbot/__init__.py`); a Muse reaches the same code through `POST /muse/<command>` (`server/agents/muse/__init__.py`).
 
 Events reach the router through `inbox.jsonl`: `event_sink` appends each event as one JSON line, and `next_events` turns new ones into the router's tool calls with `server/agents/claude/wait.py`.
 
@@ -119,48 +119,24 @@ Without a folder that it can use, the server says why in one line and stops. It 
 
 **The address.** The server listens on this computer only (`127.0.0.1`). `$PORT` is the one way to choose another port than 8765. Set it for setup too, or the address that setup prints has the wrong one. With it set, as hosting services do, the server listens for everyone, not only this computer. An agent on the same computer reaches it at `http://localhost:<port>`. An agent that runs somewhere else needs a public address, such as a tunnel's, in `address`: the links that the server gives out are made from it. What the server sends out, ChatGPT's events and the wake-ups of a Grok Bot routine, works without one.
 
-## Plugins (`hosted/plugins.py`)
-
-A deployment can load modules of its own with `CLOUD_PLUGINS=<module>[,<module>…]`; the hosted service uses it for a private support viewer. Unset, nothing loads and every hook returns at once. Each module has `setup(api)`:
-
-| `api.` | Gets |
-|---|---|
-| `on_inbound(fn)` | `fn(bot_id, app, update)`: every update that reached a bot, as received (WhatsApp: `{"agent", "value"}` per change) |
-| `on_outbound(fn)` | `fn(bot_id, app, method, params, result)`: every API request a bot made, and its answer: a refusal in Telegram's shape (`{"ok": false, "error_code", "description"}`, plus `"error"`), a request that got no answer as `{"error"}`. Its fields only: never the URL, a token, a key or the webhook secret |
-| `on_event(fn)` | `fn(bot_id, kind, data)`: `emitted` and `skipped` (a message delivered to the agent, or not, with its `reason`: `not_addressed`, `member_not_allowed`, `bot_not_allowed`, `rate_limited` or `bot_loop_guard`), `tool` (name, platform, seconds, ok, and `chat` when the call names one), `wake` (a ChatGPT event POST and its status), `log` (a bot's log line) |
-| `route(prefix, fn)` | HTTP under `prefix` (like `/support/`), after every route of the server's own: `fn(req) -> (status, headers, body)` |
-| `bots()` | the running bots: `id`, `app`, `username`, `agent`, `owner`, `added` |
-| `fetch_file(bot_id, file_id)` | a file's bytes, through that bot |
-| `chat_info(bot_id, chat_id)` | `{"name", "username", "type"}`: a user's or group's public name, as that bot sees it (its owner, if the bot has never seen them, as the manager bot does) |
-| `bot_groups(bot_id)` | `{"mode", "groups"}`: the bot's default group mode, and per group its own mode and the other bots seen there |
-| `bot_profile(bot_id)` | `{"name", "photo"}`: the bot's display name and profile picture (bytes), from its app (WhatsApp: none) |
-
-The manager bot (it creates bots and signs people in) comes through `on_inbound` and `on_outbound` too, as `bot_id` `"manager"`: every update it receives, and its chats' requests (`sendMessage`, `editMessageText`, `editMessageReplyMarkup`, `answerCallbackQuery`, `deleteMessage`) with their answers. Its other requests never reach a plugin: `getManagedBotToken` (its answer is a bot's token), its webhook, its profile and its `getChat` lookups.
-
-The core doesn't know the plugins: it reports what happened (`reports.py`), and the hosted start (`hosted/start.py`) has them listen. The hooks put an item on a bounded queue and return; one thread hands it to the plugins, and a full queue drops it: delivery never waits. A plugin's exception is logged, never raised into the server. Fields are only added to this contract. Tests: `tests/test_cloud_plugins.py` (and the WhatsApp tests, which run with a plugin on).
-
 ## Tests
 
 ```bash
 python3 tests/run.py   # the test files in parallel, each in a process of its own
 ```
 
-The tests never use a real token. They run against a fake Telegram HTTP server (`TELEGRAM_API_BASE`), with a fake token. The tests of what only the hosted server has are in `tests/hosted/`, the others in `tests/`.
+The tests never use a real token. They run against a fake Telegram HTTP server (`TELEGRAM_API_BASE`), with a fake token. They start a server with a key and one bot ([CONTRIBUTING.md](../CONTRIBUTING.md#writing-a-test)).
 
 - `test_relay_mcp.py` covers the relay through the test harness's stdio MCP server (`tests/harness/`), as a subprocess: the handshake and tools, the relay's behaviour through it (owner claim and identity, group membership, access and rate limits, bot loop guards, rich messages, Thinking… and streaming, receipts, buttons and approvals, progress, owner commands, `/stop` dropping late replies, topics, group photo and description), the inbox mode with `start_polling`, the router's tools (`forward_worker_message` and the route tools), the poll lock, reply-only mode next to another poller, the 409 stop, token redaction, and the official MCP SDK client if `mcp` is installed (`pip install -r tests/requirements-dev.txt`).
 - `test_avatar.py` covers the avatar loader and every platform's generator.
 - `test_codified.py` covers what used to be prompt instructions and is now code: the reply formatter, the prompt templates (each renders; scripts and tools they name exist), the Claude router's planner and `wait.py`, the state files, the docs' env-var and command tables against the code, and that every state path the code uses is git-ignored and listed in the docs.
-- `test_cloud*.py` cover Switchboard Cloud, with each bot's relay inside it. They load the server into their own process (`inside.py`) and sign people in with `signin.py`.
-- `test_oauth.py` and the other files listed in `test_sign_in_apart.py` are the sign-in's own tests: only they use `server/hosted/account/` directly.
-- `test_outside*.py` and `test_saved_state.py` run the server as its own process and use it over HTTP only (`outside.py`): what agents and apps get from it is what `tests/data/outside/` records, and people set up with an older version go on with this one, and back ([CONTRIBUTING.md](../CONTRIBUTING.md#when-a-safety-test-fails)).
-- `test_monitoring.py` does the same with a fake PostHog: every event that's sent, from the sign-in to the bot's removal, is what `tests/hosted/data/monitoring.json` records, and none holds a message, a name or a token.
-- `test_addresses.py` covers who answers each address, with everything the server can have switched on (WhatsApp, the reviewer demo, a plugin), and how each answers once the server has handed over to a newer one. `/mcp/<anything>` is a 404.
+- `test_duet.py`, `test_chatgpt.py`, `test_grokbot.py`, `test_grokbuild.py` and `test_muse.py` cover each agent, and `test_events.py`, `test_listening.py`, `test_watchdog.py`, `test_telegram_polling.py` and `test_limits.py` what they share, on the self-hosted server in the test's own process (`OwnBot` in `setups.py`).
+- `test_outside*.py` run the server as its own process and use it over HTTP only (`outside.py`): what agents and apps get from it is what `tests/data/outside/` records ([CONTRIBUTING.md](../CONTRIBUTING.md#when-a-safety-test-fails)).
 - `test_bot_tools.py` starts a bot with nothing handed in: it lists its own tools, and no `bots`, `add_bot` or `bot`. `test_which_bot.py` covers which bot a call is for.
 - `test_accounts.py` runs the web server (`app.py`) with small stand-ins for `accounts` and `saving`: one caller, one bot, no sign-in, no database.
-- `test_selfhosted.py` covers the self-hosted server: each agent sets its bot up and answers, before and after a restart; who gets in; who becomes the owner; and that nothing says the key or the token. `test_outside_selfhosted.py` compares what its agents get with the hosted server's record. `test_selfhosted_setup.py` covers the setup command, that the server starts from what it wrote, and each agent's setup page. `test_selfhosted_whatsapp.py` covers setup and a server on WhatsApp, and `test_outside_selfhosted_whatsapp.py` what differs there from outside. They write its folder with `own_folder` and `own_whatsapp` in `setups.py`, which also has `OwnBot`, the server in the test's own process with a key where `OneBot` has a sign-in.
-- `test_border.py` reads the server's code: the core, with the web server (`app.py`), uses the hosted parts (everything in `hosted/`) only in the places that `tests/data/border.json` lists, and that list only gets shorter. It also loads the web server by itself, and no hosted part may come with it.
-- `test_reports.py` covers `reports.py`: a listener that fails is logged and skipped, and the message still reaches the agent, a setup page is still served, an app still connects and a tool still answers; what those last three reports hold; and no core file imports `hosted/analytics.py` or `hosted/plugins.py`. `test_reports_outbound.py`: every request a bot makes to Telegram or WhatsApp is reported with its answer, also one that's refused or gets none.
-- `browser.py` opens the sign-in page in a real browser and goes through each way to sign in, on a desktop and a phone size. It isn't part of `run.py`: it needs Playwright, and CI runs it as a job of its own ([CONTRIBUTING.md](../CONTRIBUTING.md#the-sign-in-page-in-a-browser)).
+- `test_selfhosted.py` covers the self-hosted server: each agent sets its bot up and answers, before and after a restart; who gets in; who becomes the owner; and that nothing says the key or the token. `test_outside_selfhosted.py` compares what its agents get with the hosted server's record. `test_selfhosted_setup.py` covers the setup command, that the server starts from what it wrote, and each agent's setup page. `test_selfhosted_whatsapp.py` covers setup and a server on WhatsApp, and `test_outside_selfhosted_whatsapp.py` what differs there from outside. They write its folder with `own_folder` and `own_whatsapp` in `setups.py`.
+- `test_border.py` keeps the hosted service's code out: there is no `server/hosted/`, nothing in the repo imports it, and the server's code names no PostHog, Neon or Render. `tests/data/border.json` lists the places left, and there are none.
+- `test_reports.py` covers `reports.py`: a listener that fails is logged and skipped, and the message still reaches the agent, a setup page is still served, an app still connects and a tool still answers; and what those last three reports hold. `test_reports_outbound.py`: every request a bot makes to Telegram or WhatsApp is reported with its answer, also one that's refused or gets none.
 
 # Reference
 
@@ -207,7 +183,6 @@ The relay's own settings. You don't set any of them. The server gives each bot i
 | `RELAY_BOT_MAX` | Most consecutive bot messages addressed to this bot per group before a human posts again. Default 5. |
 | `RELAY_STATE_DIR` | Where state files live. Default: the repo folder. The server gives each bot its own. |
 | `RELAY_CA_BUNDLE` | CA file for proxied environments. Default: `/root/.ccr/ca-bundle.crt` if it exists. |
-| `CLOUD_DEMO_ENABLED` | Off by default. See [isolated demo configuration](../review/README.md) for the separate HTTPS service and credentials. The regular setup page stays unchanged. |
 | `TELEGRAM_API_BASE` | Bot API base URL. Default `https://api.telegram.org`. Only the tests change it, to point at a fake API. |
 
 Telegram sends each bot's updates to the hosted server by webhook (`server/apps/telegram/bot.py`). A server of your own [polls for them](#telegram-by-polling-appstelegrampollpy).

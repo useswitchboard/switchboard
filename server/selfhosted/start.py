@@ -143,7 +143,15 @@ hand_in(Accounts(), Saving(), setup_md=setup_page.page(OWN["agent"]), muse_setup
 
 def main():
     """Runs until it's stopped (Ctrl-C, or SIGTERM)."""
-    for s in (signal.SIGINT, signal.SIGTERM): signal.signal(s, lambda *_: sys.exit(0))
+    stopping = []
+    def stop(*_):
+        if not stopping: stopping.append(True); sys.exit(0)   # only the first signal: another one must not cut short what's done below
+    def look(server):
+        if stopping: sys.exit(0)
+    for s in (signal.SIGINT, signal.SIGTERM): signal.signal(s, stop)
+    # Python drops an exit that's raised while it clears an object away, as it does after each request. So the web server's loop
+    # looks too, twice a second or more, from where nothing drops it.
+    app.Server.service_actions = look
     os.makedirs(STATE, mode=0o700, exist_ok=True)   # what people write is in there
     try: run(H)
     except poll.Taken as e: sys.exit(str(e))

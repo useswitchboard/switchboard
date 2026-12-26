@@ -4,7 +4,7 @@
 
 ## How you tested it
 
-<!-- e.g. ran the tests, tried it in a Telegram group with Claude Code Web -->
+<!-- e.g. ran the tests, tried it in a Telegram group with Claude Code -->
 
 ## Checklist
 

@@ -309,6 +309,7 @@ class Bot:
         for f in (st.ROUTER, st.ROUTES, READY_FILE, TIMEOUT_FILE, LEGACY_FILE, GROK_FILE, MUSE_FILE):
             if os.path.exists(st.path(f)): os.remove(st.path(f))
         self.grok.P.WEBHOOK = None
+        self.grok.use_memory()
         self.muse.on, self.muse.bell = False, None
         R.events.set_emit(R.tools.event_sink)   # events wait in the inbox for the next agent
         self.agent = None
@@ -995,11 +996,11 @@ class Bot:
         extra = self.extra_tools(platform, agent, app)
         if platform in GROK_PLATFORMS:
             own = {"grokbuild": grokbuild.TOOLS, "antigravity": antigravity.TOOLS}.get(platform) or GROK_TOOLS + grokbuild.SHARED
-            return [_with_args(t, self.extra_args) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + own] + extra
+            return [with_args(t, self.extra_args) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + own] + extra
         duet = agent in (None, "duet", "claude")
         own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
             ([WAKE_DUET_TOOL] if duet else [])
-        tools = [_with_args(t, self.extra_args) for t in own] + extra
+        tools = [with_args(t, self.extra_args) for t in own] + extra
         if platform == "chatgpt":
             # Sends can be irreversible, progress can replace a status, and moving a bot
             # ends the old session's subscriptions. Never mutate shared annotations.
@@ -1130,12 +1131,12 @@ NEXT_EVENTS_TOOL = {
     "inputSchema": {"type": "object", "properties": {
         "wait_s": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX},
         "mcp_tool_timeout": {"type": "string", "description": "Only after CHECK_TIMEOUT: what `echo ${MCP_TOOL_TIMEOUT:-0}` printed."}}},
-    "title": "Wait for Telegram events",
-    "annotations": {"title": "Wait for Telegram events", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
+    "title": "Wait for new messages",
+    "annotations": {"title": "Wait for new messages", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}
 
 WAKE_DUET_TOOL = {
     "name": "wake_duet",
-    "description": "Claude Duet's waker only. Waits for Telegram messages to a bot Claude Duet answers (up to ~270 s) and "
+    "description": "Claude Duet's waker only. Waits for messages to a bot Claude Duet answers (up to ~270 s) and "
                    "returns WAKE, NO WAKE, CHECK_TIMEOUT, SUPERSEDED or NOT_DUET, as the guide below says. Never the "
                    "messages themselves. On WAKE, the waker wakes Claude Duet's session with Claude Code's own "
                    "session messaging, which the person approves.\n\n" + guides.WAKER,
@@ -1193,7 +1194,7 @@ def _with_guide(t, duet=True):
     return t
 
 
-def _with_args(t, more):
+def with_args(t, more):
     """A tool that also takes these arguments. Always a copy: what's done to one bot's tools stays off the shared ones."""
     schema = dict(t.get("inputSchema") or {"type": "object"})
     schema["properties"] = dict(schema.get("properties") or {}, **more)

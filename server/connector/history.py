@@ -1,6 +1,7 @@
 """Each chat's recent conversation, for the one session that answers every chat of a bot (server/connector/router.py). It serves
 every chat at once, and its own context gets compacted (or, in Claude Duet, replaced every few hours), so it has no
-reliable history per chat of its own: next_events hands it this.
+reliable history per chat of its own: next_events hands it this. Not for an agent that keeps the chats itself: a Grok Bot that answers
+from its own conversation (server/agents/grokbot/sink.py) turns it off for its bot (KEPT).
 
     <state dir>/history/<key>.jsonl     one line per message: {"t", "from", "text"}; "you" is the bot
 """
@@ -18,8 +19,14 @@ def _path(R, key):
     return R.state.path(os.path.join("history", str(key).replace("-", "n").replace(":", "_") + ".jsonl"))
 
 
+def per_bot(R):
+    """KEPT: whether this bot's chats are kept here, and handed to its agent."""
+    return {"KEPT": True}
+
+
 def remember(R, key, who, text):
     """Add a message to a chat's recent conversation (who: the sender's name, or "you" for the bot)."""
+    if not R.history.KEPT: return
     p = R.history._path(key); os.makedirs(os.path.dirname(p), exist_ok=True)
     entry = {"t": int(time.time()), "from": str(who), "text": str(text)[:2000]}
     try:

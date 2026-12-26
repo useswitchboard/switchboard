@@ -13,7 +13,7 @@ import argparse, ast, collections, concurrent.futures, hashlib, json, os, re, sh
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECORD = os.path.join("tests", "data", "lost-code.json")
-SKIP = {"test_relay_mcp", "test_ai_runner"}   # unreliable when the computer is busy; about the AI tests' runner
+SKIP = {"test_relay_mcp"}   # unreliable when the computer is busy
 LOGGING = re.compile(r"(\w+\.)*_?(log|say|print)\(")
 Statement = collections.namedtuple("Statement", "file line text start end")   # start, end: where it is in the file's bytes
 RAN = '''def ran(n, seen=set()):
@@ -62,7 +62,7 @@ def marked(src, numbered, path):
 def tree(root):
     """The files the tests need: {path: bytes}."""
     paths = [f for f in os.listdir(root) if os.path.isfile(os.path.join(root, f))]
-    for top in ("server", "tests", "review", "docs"):
+    for top in ("server", "tests", "docs"):
         for d, dirs, files in os.walk(os.path.join(root, top)):
             dirs[:] = [x for x in dirs if x != "__pycache__"]
             paths += [os.path.relpath(os.path.join(d, f), root) for f in files]
@@ -84,12 +84,11 @@ class Tests:
     def __init__(self): self.live, self.lock, self.stopped = set(), threading.Lock(), False
 
     def passes(self, folder, name, limit=600):
-        """name: "test_x" in tests/, or "hosted/test_x"."""
         env = {k: v for k, v in os.environ.items() if k != "TELEGRAM_BOT_TOKEN"}
         env.update(PYTHONPATH=os.pathsep.join((folder, os.path.join(folder, "tests"))), PYTHONDONTWRITEBYTECODE="1", TMPDIR=os.path.join(folder, "tmp")); os.makedirs(env["TMPDIR"], exist_ok=True)
         with self.lock:
             if self.stopped: raise KeyboardInterrupt
-            p = subprocess.Popen([sys.executable, "-m", "unittest", "-f", os.path.basename(name)], cwd=os.path.join(folder, "tests", os.path.dirname(name)), env=env, start_new_session=True,
+            p = subprocess.Popen([sys.executable, "-m", "unittest", "-f", name], cwd=os.path.join(folder, "tests"), env=env, start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.live.add(p)
         try: good = p.wait(limit) == 0
@@ -138,8 +137,8 @@ def check(root, wanted, jobs, kept_in, say=print):
         todo += [s for s in found if s.text not in known and first <= s.line <= last]
         gone += [(file, text) for text in known if text not in {s.text for s in found}]
     moved = {text for _, text in gone}   # in the record under the file it was in before
-    names = sorted(p[6:-3] for p in files if re.fullmatch(r"tests/(hosted/)?test_\w+\.py", p) and os.path.basename(p)[:-3] not in SKIP)
-    shared = hashlib.sha256(repr([sys.version, [(p, d) for p, d in files.items() if p.startswith(("server/", "review/", "tests/")) and p[6:-3] not in names and p != RECORD]]).encode()).hexdigest()
+    names = sorted(p[6:-3] for p in files if re.fullmatch(r"tests/test_\w+\.py", p) and p[6:-3] not in SKIP)
+    shared = hashlib.sha256(repr([sys.version, [(p, d) for p, d in files.items() if p.startswith(("server/", "tests/")) and p[6:-3] not in names and p != RECORD]]).encode()).hexdigest()
     hashes = {n: hashlib.sha256(shared.encode() + files[f"tests/{n}.py"]).hexdigest()[:24] for n in names}
     kept = Kept(kept_in, set(hashes.values())); work = tempfile.mkdtemp(prefix="lost-code-"); folders = threading.local()
 

@@ -54,16 +54,6 @@ class TestLostCode(unittest.TestCase):
         for pid in pids: wait_for(lambda: self.ended(int(pid)), "what the test started to end")
         self.assertEqual(self.check(("server/app.py", 12, 12))[0], found[0][2:])
 
-    def test_the_hosted_folders_tests_count_too(self):
-        lost_code.write(self.root, {"tests/hosted/test_more.py": b"""import unittest
-from server import app
-
-
-class Test(unittest.TestCase):
-    def test_forget(self): app.kept["a"] = 1; app.forget("a"); self.assertEqual(app.kept, {})
-"""})
-        self.assertEqual(self.check(("server/app.py", 12, 12))[0], [])
-
     @staticmethod
     def ended(pid):
         try: os.kill(pid, 0)
