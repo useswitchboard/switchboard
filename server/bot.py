@@ -789,10 +789,13 @@ class Bot:
         if current != sid:
             if current: self.moved = (time.time(), session_where(sid, duet))
             if current and EVENTS: EVENTS.moved(self.id)   # the old chat's events stop waking it
-            # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
-            # the old one's "back" is moot
+        if current != sid or self.reconnecting():
+            # a new router, or the same session set up again after a sign-in (reconnect marked it as told down): its clock
+            # starts now, not at the last poll before this (which would alert at once), the earlier "back" is moot, and
+            # its next outage is told
+            if self.reconnecting(): self.waker_poll = 0.0   # Duet's old waker: the new one gets time to start
             self.last_poll = 0.0; self.watch = {"since": time.time()}
-            with R.state.editing(R.state.ROUTER) as r: r.pop("back_pending", None)
+            with R.state.editing(R.state.ROUTER) as r: r.pop("back_pending", None); r.pop("down_alerted", None)
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
             with R.state.editing(TIMEOUT_FILE) as t: t["router_since"] = time.time()
