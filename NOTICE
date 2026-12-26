@@ -34,26 +34,14 @@ owners, are not licensed under the AGPL, and their appearance does not imply end
   docs/assets/logos/telegram.svg             (Telegram)
   docs/assets/logos/whatsapp.svg             (Meta)
   server/static/chatgpt-avatar.png           (OpenAI)
-  server/static/chatgpt-mark.svg             (OpenAI)
-  server/static/claude-mark.svg              (Anthropic)
   server/static/codex-avatar.png             (OpenAI)
-  server/static/codex-mark.svg               (OpenAI)
   server/static/dot-avatar.png               (OpenAI)
-  server/static/dot-mark.svg                 (OpenAI)
   server/static/duet-avatar.png              (Anthropic)
-  server/static/duet-mark.svg                (Anthropic)
   server/static/grokbot-avatar.png           (xAI)
-  server/static/grokbot-mark.svg             (xAI)
   server/static/grokbuild-avatar.png         (xAI)
-  server/static/grokbuild-mark.svg           (xAI)
-  server/static/muse-mark.svg                (Meta)
-  server/static/telegram.svg                 (Telegram)
-  server/static/whatsapp.svg                 (Meta)
 
 Third-party software
 --------------------
-- Font: Poppins (server/static/poppins-*.woff2), under the SIL Open Font License 1.1; its license text is
-  server/static/OFL.txt.
 - Discord icon artwork: from Simple Icons, under CC0 1.0 (https://simpleicons.org).
 - Codex icon artwork: from LobeHub Icons, Copyright (c) LobeHub, under the MIT License
   (https://github.com/lobehub/lobe-icons/blob/master/LICENSE).

@@ -114,7 +114,7 @@ An MCP server added to the account doesn't reach this chat. It needs one on this
 
 ### Connecting the bot
 
-**The sign-in page** asks "Where do you want to chat?", with two cards: **Telegram** and **WhatsApp**. (On a server without WhatsApp it says "Log in with Telegram" and "Plug the cord into Telegram to connect Grok Build.") Once the bot is connected, the page says "Connected. Taking you back to Grok Build…".
+**The sign-in page** asks "Where do you want to chat?", with two buttons: **Telegram** and **WhatsApp**. (On a server without WhatsApp it says "Log in with Telegram", with one button: **Open Telegram**.) Once the bot is connected, the page says "You're connected. Taking you back to Grok Build…".
 
 **Telegram** opens Switchboard's manager bot. The person taps **Start**, and one of these comes:
 
