@@ -161,6 +161,7 @@ class GrokBuild:
 
     def t_messages(self, ping):
         """What woke the chat: the ANSWER block, or NO ACTIONS."""
+        if self.t.grok.P.OWN: return self.t._next_events(ping, 2)   # Grok Bot: messages too long for a wake (grokbot/sink.py)
         if not self._session(): return "STOP: this chat no longer runs " + self.t.handle() + "."
         out = self.t._next_events(ping, 2)
         if not on_computer(self._session()):
@@ -240,7 +241,8 @@ TOOLS = [
 ]
 NAMES = tuple(t["name"] for t in TOOLS)
 # On Grok Bot's connector: what Grok Build needs beyond Grok Bot's tools
-SHARED = [dict(t, description="Only for Grok Build. " + t["description"]) for t in TOOLS if t["name"] != "prompt"]
+SHARED = [dict(t, description={"messages": "Grok Bot: only when a wake says to call it. For Grok Build: "}.get(t["name"], "Only for Grok Build. ") + t["description"])
+          for t in TOOLS if t["name"] != "prompt"]
 SHARED_NAMES = tuple(t["name"] for t in SHARED)
 
 # The account's tools (`bots` and `add_bot`), described for Grok Build: what to do with their results is in the setup prompt.
