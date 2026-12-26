@@ -108,6 +108,6 @@ def connected(user, bot, app, app_version, **client):
 
 def tool_called(user, bot, tool, description, started, error, model, **client):
     """A tool call ended. bot: None for the account's own tools. error: None; "validation" when the agent sent
-    arguments the tool doesn't have, or left out a required one; "internal" for any other failure; "cancelled" when the app went
-    away. model: (the AI model that called, how that's known), or None."""
+    arguments the tool doesn't have, left out a required one, or wrote a chat in a form no chat has; "internal" for any other
+    failure; "cancelled" when the app went away. model: (the AI model that called, how that's known), or None."""
     _tell("tool_called", user, bot, tool, description, started, error, model, **client)

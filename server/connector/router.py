@@ -17,6 +17,10 @@ QUIET = ("owner_claimed", "pairing_request")   # the relay already handled these
 CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dots), as the server stores it
 
 
+class MalformedChat(ValueError):
+    """The agent wrote a chat in a form no chat has, such as with quotes around it: its own mistake (server/app.py tool_call)."""
+
+
 class NotSetUp(RuntimeError):
     """router.json has no session id yet: the session must call router_setup first."""
 
@@ -203,7 +207,7 @@ def remember_reply(R, target, text):
 def check_target(R, target):
     """The session may only answer chats that reached it. A group that became a supergroup is answered at its new id
     (the session may still know the old one)."""
-    if not state.valid_key(target): raise ValueError(f"not a chat target: {target!r}. Nothing was sent.")
+    if not state.valid_key(target): raise MalformedChat(f"not a chat target: {target!r}. Nothing was sent.")
     target = R.state.resolve(target)
     chats = {state.chat_of(k) for k in R.state.routes()}
     if state.chat_of(target) not in chats:
