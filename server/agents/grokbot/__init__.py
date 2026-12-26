@@ -16,8 +16,7 @@ Bot uploads its own avatar there from its computer (curl). Both are saved as nam
 as a Muse's are (server/agents/muse/__init__.py identity). Without a picture the bot keeps Grok Bot's mark.
 
 State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at"},
-"pending": {"router": key}, "v": VERSION, "update_sent": bool, "check": {"code", "at", "tries"}, "own": bool, "new": [chat keys],
-"upgrade_sent": bool}.
+"pending": {"router": key}, "v": VERSION, "update_sent": bool, "check": {"code", "at", "tries"}, "own": bool, "new": [chat keys]}.
 
 Whose memory (sink.py has both ways): a bot starts with the history we keep. After each setup we send the routine a check that
 its run hands over to the Bot's own conversation, which answers it with skip and the code that set_router_webhook gave it: a run
@@ -38,11 +37,6 @@ VERSION = 2   # 2: one routine answers every chat (the ANSWER block). A routine 
 UPDATE = ("🔄 **Switchboard update: one step needed**\n\n"
           "Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + "\n```\n"
           "Until then I can't answer. Messages wait, and I'll answer them right after.")
-UPGRADE = ("🔄 **An update for me is ready**\n\n"
-           "Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
-           "It takes about a minute. Then I use your Grok Bot's own memory, and long chats no longer cut your messages off. "
-           "Until then I keep working as I do now.")
-INVITE = os.environ.get("CLOUD_GROK_INVITE", "0").strip().lower() in ("1", "true", "yes", "on")   # whether to send UPGRADE
 CHECK = "check:"   # and a code: the "chat" that the Bot's conversation skips, to show that a handover reached it
 CHECK_AGAIN_S, CHECK_TRIES = 600, 3
 _lock = threading.Lock()
@@ -115,14 +109,25 @@ class Grok:
         if g.get("v", 1) >= VERSION:
             self._activate()
             self.t.log("grokbot: memory:", "its own conversation" if self.P.OWN else "our history")
-            if INVITE and not self.P.OWN and not g.get("check"): self._tell_owner("upgrade_sent", UPGRADE, "a routine from before the handover")
             return
         self.R.events.set_emit(self.R.tools.event_sink)   # the inbox: nothing wakes the old routine
         if not g.get("held_from"):   # what was in the inbox before is old: only what comes from now on waits
             self._inbox_read()
             with _lock, self._edit() as w: w["held_from"] = int(time.time())
         self.t.log("grokbot: routine from before one routine per bot: messages wait until it's set up again")
-        self._tell_owner("update_sent", UPDATE, "one routine per bot")
+        if not g.get("update_sent"):
+            owner = self.t.owner()
+            if not owner: return
+            try: self.R.messenger.send(owner, UPDATE, claim_pending=False)
+            except Exception as e:
+                if not self.R.config.unreachable(e):   # worth trying again at the next start
+                    self.t.log("grokbot: update DM failed:", self.R.config.describe(e)); return
+                # the owner can't get this bot's messages: asking again at every start fails the same way
+                self.t.log("grokbot: update DM failed for good, not asking again:", self.R.config.describe(e))
+                with _lock, self._edit() as w: w["update_sent"] = "unreachable"
+                return
+            with _lock, self._edit() as w: w["update_sent"] = True
+            self.t.log("grokbot: owner asked to set up again (one routine per bot)")
 
     def _inbox_read(self):
         """Everything in the inbox counts as read."""
@@ -130,21 +135,6 @@ class Grok:
         with self.t.inbox_lock:
             open(W.INBOX, "a").close()
             open(W.DONE, "w").write(str(len(W._lines())))
-
-    def _tell_owner(self, sent, text, why):
-        """One DM that asks the owner to set up again, once per bot. sent: its flag in grok.json."""
-        owner = self.t.owner()
-        if self._load().get(sent) or not owner: return
-        try: self.R.messenger.send(owner, text, claim_pending=False)
-        except Exception as e:
-            if not self.R.config.unreachable(e):   # worth trying again at the next start
-                self.t.log("grokbot: update DM failed:", self.R.config.describe(e)); return
-            # the owner can't get this bot's messages: asking again at every start fails the same way
-            self.t.log("grokbot: update DM failed for good, not asking again:", self.R.config.describe(e))
-            with _lock, self._edit() as w: w[sent] = "unreachable"
-            return
-        with _lock, self._edit() as w: w[sent] = True
-        self.t.log(f"grokbot: owner asked to set up again ({why})")
 
     def _activate(self):
         r = self._load()["router"]
@@ -221,7 +211,7 @@ class Grok:
             if not key: raise ValueError("call webhook_key first, and create the routine with that key")
             g["router"] = {"url": url, "key": key, "at": int(time.time())}
             g["v"] = VERSION; held = g.pop("held_from", None)
-            for k in ("update_sent", "upgrade_sent", "own", "check", "new"): g.pop(k, None)   # this routine has to show that it hands over
+            for k in ("update_sent", "own", "check", "new"): g.pop(k, None)   # this routine has to show that it hands over
         self.t.grokbuild.stand_down()   # a Grok Build chat that ran this bot until now
         self.answers_for("Grok Bot")
         self._activate()
