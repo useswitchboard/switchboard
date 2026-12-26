@@ -5,7 +5,7 @@ means is in the guide of `bots` (guides.py BOTS_PARTS).
 """
 import json
 
-from server.agents import grokbot, grokbuild
+from server.agents import antigravity, grokbot, grokbuild
 from server.connector import guides
 
 BOT_ARG = {"type": "string", "description": "Your bot's @username (router_setup and add_bot name it). Needed only when "
@@ -52,7 +52,7 @@ ACCOUNT_TOOLS = ("bots", "add_bot")
 
 def extra_tools(platform, agent=None, app=None):
     """What a bot lists after its own tools (Bot.extra_tools, set by server/app.py): bots and add_bot, for this platform."""
-    own = {"grokbot": grokbot, "grokbuild": grokbuild}.get(platform)
+    own = {"grokbot": grokbot, "grokbuild": grokbuild, "antigravity": antigravity}.get(platform)
     return list(own.ACCOUNT_TOOLS) if own else [bots_tool(agent, app), add_bot_tool()]
 
 
@@ -64,9 +64,11 @@ def find(want, ids, running):
     return None
 
 
-def setup_session(name, args):
-    """The session that a setup call sets up, as the server stores it: router_setup's, or a Grok Build chat's (listen). Else None."""
-    if name == "listen": return grokbuild.session_id(args.get("chat_id"))
+def setup_session(name, args, platform=None):
+    """The session that a setup call sets up, as the server stores it: router_setup's, or a Grok Build or Antigravity chat's (listen). Else None."""
+    if name == "listen":
+        if platform == "antigravity": return antigravity.session_id(args.get("chat_id"))
+        return grokbuild.session_id(args.get("chat_id"))
     return args.get("session_id") if name == "router_setup" else None
 
 
@@ -77,7 +79,7 @@ def resolve(grant, args, bound, running, name=None):
         bid = find(want, bots, running)
         if bid: return bid, None
         return None, "NOT_CONNECTED " + json.dumps({"bot": str(want)})
-    session = setup_session(name, args)
+    session = setup_session(name, args, grant.get("platform"))
     if session:   # the bot this session already runs, if any
         mine = [b for b in bots if running.get(b) and running[b].router_state(session)[0] == "this"]
         if len(mine) == 1: return mine[0], None

@@ -10,7 +10,7 @@ def call(R, method, **p):
     and its callers log it like any failed call."""
     return R.messenger.call(method, **p)
 
-PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "GrokBot", "grokbuild": "Grok Build", "muse": "Muse", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dot"}
+PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "GrokBot", "grokbuild": "Grok Build", "antigravity": "Antigravity", "muse": "Muse", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dot"}
 
 def platform(R):
     """The agent this relay answers for, from RELAY_PLATFORM (grok counts as grokbot), or None: no agent is the default

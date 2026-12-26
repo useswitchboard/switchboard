@@ -6,13 +6,13 @@ Agents are rolling out by country. If your WhatsApp has **Settings → Agents**,
 
 ## How it works
 
-- **Each agent is one chat, and one AI.** A WhatsApp agent is like a Telegram bot: one AI session (Claude Code, Claude Duet, ChatGPT, Codex, Dots, Grok Bot or Grok Build) answers it. For another AI, create another agent ("Claude · Website", "Grok · Home" …) and connect it from that AI's own session.
+- **Each agent is one chat, and one AI.** A WhatsApp agent is like a Telegram bot: one AI session (Claude Code, Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Grok Build or Antigravity) answers it. For another AI, create another agent ("Claude · Website", "Grok · Home" …) and connect it from that AI's own session.
 - **Only you can talk to your agents.** WhatsApp lets an agent talk only to the person who created it, so there are no groups, no other users and no pairing. Your first message makes you the owner.
 - Switchboard polls WhatsApp for you, on its server (one long poll per agent key). Your agent's key is stored sealed (encrypted), and never shown, logged or returned by a tool.
 
 ## Set it up
 
-1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT Work chat, Codex thread or Dots, Grok Bot, or a Grok Build chat:
+1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT Work chat, Codex thread or Dots, Grok Bot, a Grok Build chat, or a new Antigravity chat on your computer:
 
    ```
    Set up https://mcp.useswitchboard.chat/setup.md
@@ -23,7 +23,7 @@ Agents are rolling out by country. If your WhatsApp has **Settings → Agents**,
 4. In the agent's chat, copy its **API key**, and paste it on the sign-in page. Only there: never in a chat.
 5. Say hi to your agent. The first message makes you its owner. The sign-in page takes you back to your AI, which finishes the setup, and the agent tells you `🟢 I'm ready.` From then on, every message goes to your agent's session.
 
-**More agents.** Each agent gets its own AI session: create another agent in WhatsApp, start a new session (a new Claude Code session, ChatGPT Work chat, Grok Bot or Grok Build chat), paste the setup link there, and paste the new agent's key on its sign-in page.
+**More agents.** Each agent gets its own AI session: create another agent in WhatsApp, start a new session (a new Claude Code session, ChatGPT Work chat, Grok Bot, Grok Build chat, or Antigravity chat on your computer), paste the setup link there, and paste the new agent's key on its sign-in page.
 
 **Signing in again** (a new session, say) with an agent that's already connected: the sign-in page shows an 8-digit code. Send it to the agent in WhatsApp, and answer *yes* when it asks.
 

@@ -31,16 +31,20 @@ SESSION = "grokbuild:"   # a chat's session id, as the server stores it: this an
 HOLD = int(os.environ.get("CLOUD_GROKBUILD_HOLD_S", "5400"))   # how long one bell request waits for a message: Render ends a response after 100 minutes
 BEAT = float(os.environ.get("CLOUD_GROKBUILD_BEAT_S", "30"))   # it sends DOTS this often: proxies close a connection that stays silent for a minute or more
 DOTS = b"." * 64   # curl counts whole bytes a second, over 5 seconds: a single dot is no speed at all to it, and it gives up (tested)
-# One bell request, and its answer without the dots. No dots for three beats: the connection is dead, so curl gives it up.
-ASK = 'r=$(curl -sSN --speed-limit 1 --speed-time ' + str(max(3, int(BEAT * 3))) + ' -m ' + str(HOLD + 60) + ' -w " %{http_code}" "URL" 2>/dev/null | tr -d .); '
 AWAIT_MS = 7_140_000   # AwaitShell's longest wait, 119 minutes (its own description, 2026-12-23)
+LATE = int(os.environ.get("CLOUD_GROKBUILD_LATE_S", "30"))   # how long a replaced command waits before it ends
 CHECK_S = 600          # the chat's timer: how often it checks that it still listens
 RENEW_S = int(os.environ.get("CLOUD_GROKBUILD_RENEW_S", "432000"))   # a new timer after 5 days: Grok Build removes one after 7 (the chat's Triggers list, 2026-12-24)
 
 
+def clean(chat_id):
+    """A chat's id, as it goes into its session id: "" without one."""
+    return re.sub(r"[^\w-]", "", str(chat_id or ""))[:80]
+
+
 def session_id(chat_id):
     """A chat's session id, as the server stores it, or None without a chat id."""
-    chat = re.sub(r"[^\w-]", "", str(chat_id or ""))[:80]
+    chat = clean(chat_id)
     return SESSION + chat if chat else None
 
 
@@ -55,18 +59,27 @@ def chat_link(session_id):
     return f"https://cursor.com/agents/{chat}" if chat.startswith("bc-") else ""
 
 
+def ask(url):
+    """One bell request, and its answer without the dots. No dots for three beats: the
+    connection is dead, so curl gives it up."""
+    return (f'r=$(curl -sSN --speed-limit 1 --speed-time {max(3, int(BEAT * 3))} -m {HOLD + 60} -w " %{{http_code}}" "{url}" 2>/dev/null | tr -d .); ')
+
+
 def command(url):
     """The command that waits for messages: it prints WAKE or STOP, and ends. An unknown bell counts as STOP only after
-    two minutes of it: a server that is starting doesn't know its bots yet."""
-    return ("bash -c 'n=0; while :; do " + ASK.replace("URL", url) +
-            "case \"$r\" in wake*) echo WAKE; exit;; stop*) echo STOP; exit;; wait*) n=0;; "
+    two minutes of it: a server that is starting doesn't know its bots yet. REPLACED
+    (Antigravity): a newer copy waits. It says so late, so a chat that starts another one anyway can't do it in a fast loop.
+    A chat keeps the command it got for as long as it listens, through our deploys too. So never change what the bell answers
+    in a way that an older command doesn't understand: it would wait forever, and its bot would go silent."""
+    return ("bash -c 'n=0; while :; do " + ask(url) +
+            "case \"$r\" in wake*) echo WAKE; exit;; stop*) echo STOP; exit;; replaced*) sleep " + str(LATE) + "; echo REPLACED; exit;; wait*) n=0;; "
             "*\" 404\") n=$((n+1)); [ $n -ge 8 ] && { echo STOP; exit; }; sleep 15;; *) sleep 5;; esac; done'")
 
 
 def lasting_command(url):
     """The same for a chat on the person's computer, which approves it once: it prints WAKE and a number for each batch, and
     ends only on STOP. It tells the bell the last number it printed, so each batch is printed once."""
-    return ("bash -c 's=0; n=0; while :; do " + ASK.replace("URL", url + "?after=$s") +
+    return ("bash -c 's=0; n=0; while :; do " + ask(url + "?after=$s") +
             "case \"$r\" in wake*) s=${r#wake }; s=${s%%[!0-9]*}; echo \"WAKE $s\"; n=0;; stop*) echo STOP; exit;; wait*) n=0;; "
             "*\" 404\") n=$((n+1)); [ $n -ge 8 ] && { echo STOP; exit; }; sleep 15;; *) sleep 5;; esac; done'")
 
@@ -104,45 +117,74 @@ def install_link(connector):
 
 
 class GrokBuild:
-    """One tenant's Grok Build side."""
+    """One tenant's Grok Build side. Antigravity's (server/agents/antigravity/) is this too, with its own values here."""
+    AGENT, SESSION, FILE = "Grok Build", SESSION, BUILD_FILE
+    BELL, PROMPTS = "/grok-build/bell/", "grokbuild"   # its bell's address, and its prompts' folder
+    LASTING = True                                     # on the computer, one command prints every wake (lasting_command)
+    APPROVE = " If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you."
+    TELLS_FIRST = True                                 # its turn never ends while it listens: its person is told before that
+    OLD = "stop"                                       # what the bell tells a request that a newer one replaced
 
     def __init__(self, tenant):
         self.t = tenant
-        self.bell = tenant.R.state.read_json(BUILD_FILE, {}).get("bell")   # read on every bell request: kept here
-        self.wake = int(tenant.R.state.read_json(BUILD_FILE, {}).get("wake") or 1)   # the number of the next batch
-        self.timer = float(tenant.R.state.read_json(BUILD_FILE, {}).get("timer") or 0)   # when the cloud chat last set its timer
+        saved = tenant.R.state.read_json(self.FILE, {})
+        self.bell = saved.get("bell")   # read on every bell request: kept here
+        self.wake = int(saved.get("wake") or 1)   # the number of the next batch
+        self.timer = float(saved.get("timer") or 0)   # when the cloud chat last set its timer
         self.gen = 0   # the newest bell request: an older one that is still open ends
         self.told = None   # the chat that was asked to tell its person it's about to listen (t_listen)
         self.lock = threading.Lock()
 
     def _session(self):
         sid = str(self.t.R.router.config_().get("session_id") or "")
-        return sid if sid.startswith(SESSION) else None
+        return sid if sid.startswith(self.SESSION) else None
 
     # ------------------------------------------------------------ tools
     def t_prompt(self, name="setup", agent=None):
         if name != "setup": raise ValueError("the only prompt is setup")
-        return prompts.render("grokbuild/cloud_setup", self.t.R.config.MESSENGER)
+        return prompts.render(self.PROMPTS + "/cloud_setup", self.t.R.config.MESSENGER, **self.values())
+
+    def values(self):
+        """What its prompts need besides."""
+        return {}
+
+    def waiting(self, cloud, bell):
+        """What its listen prompt says about waiting, in the cloud or on the person's computer."""
+        fill = {"{command}": (command if cloud else lasting_command)(bell), "{await_ms}": str(AWAIT_MS), "{wake}": str(self.wake), "{bot}": self.t.handle()}
+        def filled(v):
+            for a, b in fill.items(): v = v.replace(a, b)
+            return v
+        return {k: filled(v) for k, v in (CLOUD if cloud else COMPUTER).items()}
+
+    def in_cloud(self, chat):
+        """Whether this chat runs in the agent's cloud, and not on the person's computer."""
+        return chat.startswith("bc-")
+
+    def refuse(self, chat, on_computer):
+        """Why this chat can't run the bot, or None. on_computer: its person chose a chat on their computer."""
+        return None if chat and (self.in_cloud(chat) or on_computer) else ON_COMPUTER
 
     def t_listen(self, chat_id=None, take_over=False, on_computer=False):
         """This chat runs the bot from now on: LISTENING, the command that waits, and how to answer."""
         t = self.t
-        sid = session_id(chat_id)
-        cloud, same = bool(chat_link(sid)), bool(sid) and self._session() == sid
-        if not sid or not (cloud or on_computer or same): return ON_COMPUTER
+        chat = clean(chat_id)
+        sid = self.SESSION + chat
+        cloud, same = self.in_cloud(chat), bool(chat) and self._session() == sid
+        no = self.refuse(chat, on_computer or same)
+        if no: return no
         state, where = t.router_state(sid)
         if state == "live" and not take_over:   # something else answers this bot right now: the person decides
             return "LIVE_ELSEWHERE " + json.dumps({"bot": t.handle(), "session": where})
-        if not same and self.told != sid:   # once it listens it writes nothing there, so its person is told before that
+        if self.TELLS_FIRST and not same and self.told != sid:   # once it listens it writes nothing there, so its person is told before that
             self.told = sid
             return (f"TELL_FIRST: not listening yet. Write the person this message now, outside any tool call: \"{t.handle()} is "
-                    "ready, and this chat answers it from now on" + ("" if cloud else ", while your computer is on and awake, with Grok Build open") +
+                    "ready, and this chat answers it from now on" + ("" if cloud else f", while your computer is on and awake, with {self.AGENT} open") +
                     ". What you write here waits while it listens, so use a new chat for anything else." +
-                    ("" if cloud else " If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you.") + "\" Then, in this same turn, call listen again with the same arguments: until you do, "
+                    ("" if cloud else self.APPROVE) + "\" Then, in this same turn, call listen again with the same arguments: until you do, "
                     "nobody answers the bot.")
         t.grok.stand_down()
-        t.grok.answers_for("Grok Build")
-        with t.R.state.editing(BUILD_FILE) as b:
+        t.grok.answers_for(self.AGENT)
+        with t.R.state.editing(self.FILE) as b:
             if not same or not b.get("bell"): b["bell"] = secrets.token_urlsafe(24)
             self.bell = b["bell"]
             b["timer"] = self.timer = time.time() if cloud else 0
@@ -150,13 +192,8 @@ class GrokBuild:
         t.last_poll = time.time()
         t.t_router_setup(sid, take_over=True)
         t.last_poll = time.time()   # t_router_setup starts a new router's clock at 0
-        fill = {"{command}": (command if cloud else lasting_command)(f"{t.public}/grok-build/bell/{self.bell}"),
-                "{await_ms}": str(AWAIT_MS), "{wake}": str(self.wake), "{bot}": t.handle()}
-        def filled(v):
-            for a, b in fill.items(): v = v.replace(a, b)
-            return v
-        text = prompts.render("grokbuild/cloud_listen", t.R.config.MESSENGER, BOT=t.handle(), SETUP=guides.SETUP_LINK,
-                              **{k: filled(v) for k, v in (CLOUD if cloud else COMPUTER).items()})
+        text = prompts.render(self.PROMPTS + "/cloud_listen", t.R.config.MESSENGER, BOT=t.handle(), SETUP=guides.SETUP_LINK,
+                              **self.values(), **self.waiting(cloud, f"{t.public}{self.BELL}{self.bell}"))
         return f"LISTENING {t.handle()}\n" + guides.for_app(text, t.app())
 
     def t_messages(self, ping):
@@ -164,12 +201,13 @@ class GrokBuild:
         if self.t.grok.P.OWN: return self.t._next_events(ping, 2)   # Grok Bot: messages too long for a wake (grokbot/sink.py)
         if not self._session(): return "STOP: this chat no longer runs " + self.t.handle() + "."
         out = self.t._next_events(ping, 2)
-        if not on_computer(self._session()):
+        if self.in_cloud(self._session()[len(self.SESSION):]):
             if not self.timer_due(): return out
-            with self.t.R.state.editing(BUILD_FILE) as b: b["timer"] = self.timer = time.time()
+            with self.t.R.state.editing(self.FILE) as b: b["timer"] = self.timer = time.time()
             return RENEW_TIMER.replace("{bot}", self.t.handle()) + out
-        with self.t.R.state.editing(BUILD_FILE) as b: b["wake"] = self.wake = self.wake + 1
         with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r.pop("computer_told", None)   # the next ones that wait are told again
+        if not self.LASTING: return out
+        with self.t.R.state.editing(self.FILE) as b: b["wake"] = self.wake = self.wake + 1
         return f"NEXT WAKE {self.wake}\n{out}"
 
     def timer_due(self):
@@ -183,19 +221,20 @@ class GrokBuild:
 
     # ------------------------------------------------------------ the bell
     def ring(self, after=None, open_=lambda: True):
-        """"wake" once messages wait for this bot's chat (at once if some do) or its timer is due (timer_due), "wait" after HOLD seconds without any,
-        or "stop": a newer request is open, or the bot is no longer this chat's.
+        """"wake" once messages wait for this bot's chat (at once if some do) or its timer is due (timer_due), "wait" after HOLD
+        seconds without any, "stop" once the bot is no longer this chat's, or OLD once a newer request is open.
         open_: asked every second. False (the chat's command is gone, or a newer server runs the bots) ends it with "wait".
         after (lasting_command): the last number it printed. It gets "wake <number>", once for each batch. A batch it was
         told of and the chat doesn't take is no sign of life, though the command still asks: the owner hears of it."""
         t = self.t
-        with self.lock: self.gen += 1; me = self.gen
+        with self.lock: self.gen += 1; me = self.gen; bell = self.bell
         end = time.time() + HOLD
         while True:
-            if self.gen != me or not self._session(): return "stop"
+            if not self._session() or self.bell != bell: return "stop"   # another chat listens now
+            if self.gen != me: return self.OLD
             if not open_(): return "wait"   # before it counts as a sign of life
             seen, wake = t.rs.ARRIVALS, self.wake
-            waits, told = t.batch_waits(), after == str(wake)
+            waits, told = not t.reconnecting() and t.batch_waits(), after == str(wake)   # moving to a new chat: that one gets them
             if not (waits and told): t.last_poll = time.time()
             if waits and not told: return "wake" if after is None else f"wake {wake}"
             if self.timer_due(): return "wake"
@@ -206,28 +245,29 @@ class GrokBuild:
     def stand_down(self):
         """Another agent runs this bot now: the chat's bell says stop."""
         self.bell = None
-        with self.t.R.state.editing(BUILD_FILE) as b: b.pop("bell", None)
+        with self.t.R.state.editing(self.FILE) as b: b.pop("bell", None)
         if self._session():
             with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r.pop("session_id", None)
 
 
-def bell_bot(tenants, bell):
-    """The bot this bell is for, or None."""
+def bell_bot(tenants, bell, side="grokbuild"):
+    """The bot this bell is for, or None. side: the tenant's attribute that holds it ("grokbuild" or "antigravity")."""
     for t in tenants:
-        b = getattr(getattr(t, "grokbuild", None), "bell", None)
+        b = getattr(getattr(t, side, None), "bell", None)
         if b and secrets.compare_digest(b, bell): return t
     return None
 
 
 _S = lambda **p: {"type": "object", "properties": p}
 _str = {"type": "string"}
+CHOOSE = ("CHOOSE: the person picks this chat's bot in Telegram, where a menu waits for them: write them the link, then call it "
+          "again with request to wait. ")
 TOOLS = [
     {"name": "prompt", "description": "The Switchboard setup steps. Start here when the user asks to set up Switchboard.",
      "inputSchema": _S(name={"type": "string", "enum": ["setup"]}, agent={"type": "string", "enum": [grokbot.BUILD]}),
      "title": "Get the setup steps", "annotations": {"title": "Get the setup steps", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
     {"name": "listen", "description": "This chat runs the bot from now on: returns LISTENING and how to wait for its messages "
-     "and answer them. Call it again whenever you stopped listening, or lost track of how it works. CHOOSE: the person picks "
-     "this chat's bot in Telegram, where a menu waits for them: write them the link, then call it again with request to wait. LIVE_ELSEWHERE: "
+     "and answer them. Call it again whenever you stopped listening, or lost track of how it works. " + CHOOSE + "LIVE_ELSEWHERE: "
      "something else answers this bot right now.",
      "inputSchema": _S(chat_id={"type": "string", "description": "this chat's own id: as cursor-cloud run-info gives it (bc-…), or in a chat on the person's computer, what `echo $CURSOR_CONVERSATION_ID` prints"},
                        on_computer={"type": "boolean", "description": "only after the user chose to run the bot in a chat on their computer"},

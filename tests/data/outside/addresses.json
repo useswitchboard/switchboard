@@ -25,6 +25,47 @@
     "status": "expired"
    }
   },
+  "GET /antigravity/bell/": {
+   "status": 404,
+   "Content-Type": "text/plain",
+   "Cache-Control": "no-store",
+   "body": "unknown\n"
+  },
+  "POST /antigravity/code": {
+   "status": 200,
+   "Content-Type": "application/json",
+   "Cache-Control": "no-store",
+   "body": {}
+  },
+  "GET /antigravity/connected": {
+   "status": 200,
+   "Content-Type": "text/html; charset=utf-8",
+   "page": [
+    "You&#x27;re connected · Switchboard",
+    "You&#x27;re connected"
+   ]
+  },
+  "GET /antigravity/not-connected": {
+   "status": 400,
+   "Content-Type": "text/html; charset=utf-8",
+   "page": [
+    "Can&#x27;t sign in · Switchboard",
+    "This sign-in isn&#x27;t plugged in"
+   ]
+  },
+  "GET /antigravity/sb": {
+   "status": 200,
+   "Content-Type": "text/x-python; charset=utf-8",
+   "Cache-Control": "no-store",
+   "body": "(long)"
+  },
+  "GET /antigravity/signed-in": {
+   "status": 302,
+   "Content-Type": "application/json",
+   "Location": "https://cloud.test/antigravity/not-connected",
+   "Cache-Control": "no-store",
+   "Referrer-Policy": "no-referrer"
+  },
   "GET /claude": {
    "status": 200,
    "Content-Type": "text/html; charset=utf-8",
@@ -121,6 +162,12 @@
    }
   },
   "GET /setup": {
+   "status": 200,
+   "Content-Type": "text/markdown; charset=utf-8",
+   "X-Robots-Tag": "noindex",
+   "body": "(long)"
+  },
+  "GET /setup-antigravity.md": {
    "status": 200,
    "Content-Type": "text/markdown; charset=utf-8",
    "X-Robots-Tag": "noindex",

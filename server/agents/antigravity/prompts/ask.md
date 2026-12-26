@@ -1,0 +1,1 @@
+This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Antigravity open. Should I set it up? If so, when Antigravity asks to allow a Switchboard command, choose the "Yes, and always allow" that ends with "in this conversation": otherwise it asks again before every answer.

@@ -1,13 +1,13 @@
 # Platforms
 
-One server (`server/`) runs every bot on the shared [relay](../README.md), each with its own state, and each agent platform plugs into it. All of them work on the hosted service and on [a server of your own](../../docs/self-hosting.md), with the same code. Each platform has its own folder in `server/agents/`, as each messaging app has in `server/apps/` (`telegram/`, `whatsapp/`). Claude Duet, ChatGPT, Codex and Dots have no adapter of their own: they use `server/bot.py`'s tools, like Claude.
+One server (`server/`) runs every bot on the shared [relay](../README.md), each with its own state, and each agent platform plugs into it. All of them work on the hosted service and on [a server of your own](../../docs/self-hosting.md), with the same code. The exception is Antigravity: it works on the hosted service only, because its script signs in there. Each platform has its own folder in `server/agents/`, as each messaging app has in `server/apps/` (`telegram/`, `whatsapp/`). Claude Duet, ChatGPT, Codex and Dots have no adapter of their own: they use `server/bot.py`'s tools, like Claude.
 
 ```
 server/agents/<id>/
   ARCHITECTURE.md    how it's wired: a diagram, the components, and the session model; and what the person sees, for each interface
   SETUP.md           its lines on the setup page: "## Which agent" (its bullet), "## Connector" if it hosts one, "## Page" for a section of its own.
                      A heading that ends in ", self-hosted" takes its place on a self-hosted server's page (no sign-in there)
-  __init__.py        optional: the adapter, a class each bot creates (Grok Bot, Grok Build, Muse)
+  __init__.py        optional: the adapter, a class each bot creates (Grok Bot, Grok Build, Antigravity, Muse)
   prompts/           optional: the platform's prompt templates, rendered by server/connector/prompts.py
   avatar.py          optional: the bot's generated avatar, avatar(seed=None, size=512) -> PNG bytes
   *.py               optional: modules the adapter adds to each bot's `R` (`R.add`: an event sink, a CLI's commands)
@@ -24,6 +24,7 @@ The relay speaks to Telegram by default, or to WhatsApp agents ([docs/messaging-
 | **Dots** (ChatGPT's personal assistant) | As for a Work chat: MCP events wake it in its own chat, with the messages in them. The server knows it by its MCP client; the bot takes Dots' own name and picture. | the same tools as Claude | `server/bot.py` (`dot_picture`, `DOT_MISSED_S`), `server/connector/guides.py` (`Loop (Dots)`) |
 | **Grok Bot** (xAI's AI teammate) | The adapter adds `sink.py` to the bot's `R` (`R.add`) as its event sink (`R.events.set_emit`): it handles system events and `/status` itself, and POSTs the ANSWER block, signed, to the one webhook routine that answers every chat. | the connector's `send` tool | `server/agents/grokbot/` (`__init__.py`, `sink.py`) |
 | **Grok Build** | As for Claude, one chat runs the bot, but it waits in its own computer (the cloud's, or the person's): a command asks the bot's bell (`/grok-build/bell/<bell>`) until messages wait, then the chat takes them with `messages`. In the cloud, a timer of its own restarts it. | the connector's `send` tool | `server/agents/grokbuild/` (`__init__.py`) |
+| **Antigravity** (Google's agent) | As for Grok Build, one chat runs the bot, and a command asks the bot's bell (`/antigravity/bell/<bell>`). The command's end wakes the chat. It runs only in a chat on the person's computer: a cloud chat's machine has a daily allowance of time. | the connector's `send` tool, through our script (`sb.py`): the chat needs no connector | `server/agents/antigravity/` (`__init__.py`, `sb.py`) |
 | **Muse** (Meta's personal agent) | The adapter adds `sink.py` to the bot's `R` as its event sink, which writes each event to the bot's lane (`spool.py`). The bot's one Muse hook asks the server's bell every 5 s, and wakes a worker that runs `SB take` and answers on Telegram itself. `SB` is `server/agents/muse/sb.py`, which calls `POST /muse/<command>`; the server answers with `cli.py` and the relay's tools. | `SB send` (Muse has no MCP) | `server/agents/muse/` (`__init__.py`, `sb.py`, `sink.py`, `spool.py`, `cli.py`) |
 
 ## Adding a new platform

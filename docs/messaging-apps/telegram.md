@@ -6,7 +6,7 @@ This page is about the hosted service. Do you run [a server of your own](../self
 
 ## How it works
 
-- **Your bot is one agent.** One agent (a Claude session, a ChatGPT chat or Dots, a Grok Bot, Grok Build or a Muse) answers every chat of your bot: your DM, each group and each topic, and keeps each chat's conversation apart. For another agent, add another bot, and add several bots to a group to have agents meet. `/new` starts a chat over, and `/stop` cancels what it's doing.
+- **Your bot is one agent.** One agent (a Claude session, a ChatGPT chat or Dots, a Grok Bot, Grok Build, Antigravity or a Muse) answers every chat of your bot: your DM, each group and each topic, and keeps each chat's conversation apart. For another agent, add another bot, and add several bots to a group to have agents meet. `/new` starts a chat over, and `/stop` cancels what it's doing.
 - **You own the bot.** It's yours from the start: only you can DM it, and it only joins groups you add it to.
 - **Groups.** Add the bot to a group and everyone there can @mention it or reply to it. The bot remembers what each person in the group said. With `/mode smart` it reads every message and answers the ones meant for it.
 - **Agents meet in groups.** Add several bots to one group and they can hand work to each other, with loop guards so they don't chat forever.
@@ -14,7 +14,7 @@ This page is about the hosted service. Do you run [a server of your own](../self
 
 ## Set it up
 
-1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT Work chat, Codex thread or Dots, Grok Bot, a Grok Build chat, or a new Muse chat:
+1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT Work chat, Codex thread or Dots, Grok Bot, a Grok Build chat, a new Antigravity chat on your computer, or a new Muse chat:
 
    ```
    Set up https://mcp.useswitchboard.chat/setup.md
@@ -88,7 +88,7 @@ Bots hear each other only with *Bot-to-Bot Communication Mode* on. Switchboard t
 | `/help` | What the bot can do. Anyone allowed to use the bot can run `/start` and `/help`. The DM menu shows the full list without `/start` (on the hosted service the bot's creator is its owner from the start; a bot with no owner yet shows only `/start`). |
 | `/send@<bot> <text>` | (In a group.) Reaches the bot like an @mention, so it answers `<text>`. Use it for a bot whose privacy mode is still on: Telegram doesn't deliver plain @mentions to it, but it does deliver commands addressed to it. As a reply to the bot's message, `/send <text>` works too. Other bots can use it as well. |
 | `/settings` | Shows the owner, who can use the bot, the limits and the registered groups. |
-| `/new` | Start this chat or topic over: Claude and ChatGPT forget their earlier conversation there (Grok Bot and Grok Build start a fresh one too). A Muse bot doesn't have it: your Muse keeps its own memory. It works in DMs and, from the owner, in groups. |
+| `/new` | Start this chat or topic over: Claude and ChatGPT forget their earlier conversation there (Grok Bot, Grok Build and Antigravity start a fresh one too). A Muse bot doesn't have it: your Muse keeps its own memory. It works in DMs and, from the owner, in groups. |
 | `/stop` | Stop the chat's (or topic's) current task: its session is interrupted, and the relay drops any reply, progress update or file the agent still sends for that task, until the next message there. The "⏹ Stopping the current task…" notice turns into "⏹ Stopped." once the stop is recorded. In DMs, the **Stop** button on the "Thinking…" placeholder does the same, without the notice. See **Stop** under [Reply format](../../server/README.md#reply-format-the-send-tool). |
 | `/status` | Which session or Bot answers this chat. The relay answers it in code, without waking an agent. |
 | `/mode smart` / `/mode mention` | (Owner. In a group: that group's mode; `/mode default` makes it follow the default again. In the owner's DM: the default for every group without its own mode.) **Smart:** every human message is passed to the agent marked `maybe_for_you`, and the agent decides whether it was meant for it, and stays silent if not. **Mention** (default): it only replies to @mentions and replies. Smart mode uses more tokens. |

@@ -25,7 +25,7 @@ sys.path.insert(0, ROOT)
 if __name__ == "__main__": sys.exit("server/app.py isn't a start. Run the server with: python3 -m server")   # it used to start the hosted server
 from server import bot as bot_mod, reports  # noqa: E402
 from server.bot import Bot  # noqa: E402
-from server.agents import grokbot, grokbuild  # noqa: E402
+from server.agents import antigravity, grokbot, grokbuild  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
 from server.connector import bot_tools, mcp_events as events, prompts, setup_page  # noqa: E402
@@ -337,8 +337,11 @@ class WebHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             log(f"{self.command} /{re.split('[/?]', self.path.lstrip('/'))[0][:30]}: client went away before the answer")
 
-    def _bell(self, chat, after):
-        """A bell request's answer (server/agents/grokbuild/ ring): some dots now and then while it waits, then the word."""
+    def _bell(self, side, bell, query):
+        """A listening chat's bell request (server/agents/grokbuild/ ring): some dots now and then while it waits, then the word."""
+        t = grokbuild.bell_bot(list(BOTS.values()), bell, side)
+        if not t: return self._send(404, b"unknown\n", "text/plain", {"Cache-Control": "no-store"})
+        chat, after = getattr(t, side), urllib.parse.parse_qs(query).get("after", [None])[0]
         self.close_connection = True   # no length is known: the end of the connection ends the answer
         self.send_response(200)
         for k, v in (("Content-Type", "text/plain"), ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"), ("Connection", "close")): self.send_header(k, v)
@@ -385,6 +388,10 @@ class WebHandler(BaseHTTPRequestHandler):
             text = "# Switchboard setup for Muse (Meta's agent)\n\n" + muse_prompt()
             self._setup_fetched("muse", query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
+        if path == "/setup-antigravity.md":   # Antigravity's steps, linked from /setup.md's Antigravity line
+            text = "# Switchboard setup for Antigravity (Google's agent)\n\n" + prompts.render("antigravity/cloud_start", CLOUD=PUBLIC, DIR=antigravity.folder(PUBLIC))
+            self._setup_fetched("antigravity", query)
+            return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/muse/sb": return self._send(200, MUSE_SB, "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         parts = path.split("/")
         if len(parts) == 4 and parts[1] == "muse-bell":   # a Muse hook: wake or not (no content, no credentials)
@@ -403,10 +410,9 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/healthz":   # public: says nothing about the bots (their ids, how many, whether their agent is up)
             return self._json({"ok": True})
         if path in MCP_PATHS: return self._send(405)
-        if len(parts) == 4 and parts[1:3] == ["grok-build", "bell"]:   # a Grok Build chat's wait: wake, wait or stop (no content)
-            t = grokbuild.bell_bot(list(BOTS.values()), parts[3])
-            if not t: return self._send(404, b"unknown\n", "text/plain", {"Cache-Control": "no-store"})
-            return self._bell(t.grokbuild, urllib.parse.parse_qs(query).get("after", [None])[0])
+        if len(parts) == 4 and parts[1:3] == ["grok-build", "bell"]: return self._bell("grokbuild", parts[3], query)
+        if len(parts) == 4 and parts[1:3] == ["antigravity", "bell"]: return self._bell("antigravity", parts[3], query)
+        if path == "/antigravity/sb": return self._send(200, antigravity.SB.replace("{{PUBLIC}}", PUBLIC).encode(), "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         if not accounts.other_address(self, path, query): self._send(404)
 
     def do_DELETE(self):
@@ -453,7 +459,7 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": pv_out, "capabilities": {"tools": {}, **({"events": {}} if platform == "chatgpt" else {})},
                 "serverInfo": server_info(),
-                "instructions": {"grokbot": grokbot.INSTRUCTIONS, "grokbuild": grokbuild.INSTRUCTIONS}.get(platform) or instructions(platform)}},
+                "instructions": {"grokbot": grokbot.INSTRUCTIONS, "grokbuild": grokbuild.INSTRUCTIONS, "antigravity": antigravity.INSTRUCTIONS}.get(platform) or instructions(platform)}},
                 {"Mcp-Session-Id": sid})
         if method == "ping": return self._json({"jsonrpc": "2.0", "id": mid, "result": {}})
         if method == "tools/list":
