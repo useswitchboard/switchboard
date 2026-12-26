@@ -330,6 +330,15 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         self.call("next_events", mcp_tool_timeout="60000", wait_s=1); t._watchdog_tick(); self.assertEqual(alerts()[2:], [stopped])
         self.waker_calls(); t._watchdog_tick(); self.assertEqual(alerts()[2:], [stopped, back])
 
+    def test_picked_again_its_new_waker_gets_time_to_start_and_is_watched(self):
+        """Every Duet chat sets up as "duet": signed in again, the old waker's silence isn't the new one's."""
+        t = self.set_up(); self.waker_calls(); T._until(lambda: self.said("🟢 I'm ready")); self.waker_stopped(t, 9000); t.last_poll = 0.0; t._watchdog_tick()
+        self.assertEqual(len(self.said("⚠️ Claude Duet stopped")), 1); t.reconnect()
+        self.call("router_setup", session_id="duet", agent="duet"); t._watchdog_tick()
+        self.assertEqual(self.said("⚠️ Claude Duet's waker hasn't"), []); self.assertEqual(len(self.said("⚠️ Claude Duet stopped")), 1)
+        self.waker_calls(); T._until(lambda: len(self.said("🟢 I'm ready")) == 2); self.waker_stopped(t, 9000); t.last_poll = 0.0; t._watchdog_tick()
+        self.assertEqual(len(self.said("⚠️ Claude Duet stopped")), 2)
+
     def test_a_bot_already_told_stopped_by_the_older_server_hears_no_false_back(self):
         t = self.set_up()
         with t.R.state.editing(t.R.state.ROUTER) as r: r.update(down_alerted="duet", back_pending=True)   # as that server left it
