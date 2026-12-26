@@ -79,6 +79,18 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
         def told(): clock.ahead += 16; return [(a[2], a[5]) for what, a, _ in hears.got if what == "tool_called"]   # it says that it's still there every 15 s
         self.assertEqual(wait_for(told, "its report"), [("next_events", "cancelled")])
 
+    def test_a_malformed_chat_is_the_agents_mistake_and_a_refused_one_is_not(self):
+        self.set_up(); hears = Hears(); self.app.reports.listen(hears)
+        def send(chat):
+            hears.got.clear()
+            _, _, body = http(f"{self.base}/mcp/{KEY}", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "send", "arguments": {"chat": chat, "text": "hi"}}})
+            self.assertIn(b"isError", body); self.assertIn(b"Nothing was sent.", body)
+            return [a[5] for what, a, _ in hears.got if what == "tool_called"]
+        for chat in ('"-100123:9"', "-100123:", "general", ""):   # the first: a chat with quotes around it, as an agent sent on 2026-12-26
+            with self.subTest(chat=chat): self.assertEqual(send(chat), ["validation"])
+        for chat in ("-100123:9", "999"):   # well formed, but it never wrote to this bot
+            with self.subTest(chat=chat): self.assertEqual(send(chat), ["internal"])
+
     def test_nor_a_setup_page_an_app_that_connects_or_a_tool_call(self):
         """And these reports hold fields of their own: nothing else of the request, which can hold a key or what someone wrote."""
         t = self.set_up(); fails, hears = Fails(), Hears(); self.app.reports.listen(fails, hears)
@@ -98,7 +110,7 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
         self.assertEqual(got[:4], [("setup_fetched", ("short", "made-up-app/1", "site.test", "somewhere"), {}), ("setup_fetched", ("muse", "made-up-app/1", None, None), {}),
                                    ("setup_fetched", ("short", "made-up-app/1", None, None), {}), ("connected", ("owner", BOT, "MadeUp", "1"), {**client, "session": sid})])
         told = {x["name"]: x["description"] for x in t.tools("claude")}
-        for (what, (user, bot, tool, description, started, error, model), said), want in zip(got[4:], [("bots", None, None, (None, None)), ("react", BOT, "internal", (None, None))], strict=True):
+        for (what, (user, bot, tool, description, started, error, model), said), want in zip(got[4:], [("bots", None, None, (None, None)), ("react", BOT, "validation", (None, None))], strict=True):
             self.assertEqual((what, user, tool, bot, error, model, said), ("tool_called", "owner", *want, {**client, "session": "s1"}))
             self.assertIn(description[:200], told[tool]); self.assertIsInstance(started, float)
         for secret in (KEY, "not-for-reports"): self.assertNotIn(secret, str(got))

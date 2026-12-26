@@ -29,7 +29,7 @@ from server.agents import grokbot, grokbuild  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
 from server.connector import bot_tools, mcp_events as events, prompts, setup_page  # noqa: E402
-from server.connector.router import CHATGPT_SESSION  # noqa: E402
+from server.connector.router import CHATGPT_SESSION, MalformedChat  # noqa: E402
 
 BASE = os.environ.get("CLOUD_STATE_DIR", "/tmp/switchboard-state")
 CLOUD_DIR = os.path.join(BASE, "_cloud")
@@ -543,7 +543,8 @@ class WebHandler(BaseHTTPRequestHandler):
             tenant.log(f"tool {name}: client went away after {time.time() - t0:.0f}s"); report("cancelled"); return
         except Exception as e:
             tenant.log(f"tool {name} failed:", traceback.format_exc(limit=3))
-            if isinstance(e, TypeError) and wrong_arguments(tenant, platform, name, args): failure = "validation"
+            if isinstance(e, MalformedChat) or (isinstance(e, TypeError) and wrong_arguments(tenant, platform, name, args)):
+                failure = "validation"
             res = {"content": [{"type": "text", "text": f"error: {tenant.describe(e)}"}], "isError": True}
         report(failure if res.get("isError") else None)
         reports.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),
