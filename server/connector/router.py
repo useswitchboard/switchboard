@@ -56,9 +56,7 @@ def session_where(session_id, duet=False):
     if duet: return "Claude Duet"
     sid = str(session_id or "")
     if sid.startswith(CHATGPT_SESSION): return f"a ChatGPT chat ({sid[len(CHATGPT_SESSION):]})"
-    if sid.startswith("antigravity:"):
-        from server.agents import antigravity
-        return "an Antigravity chat" + (" on your computer" if antigravity.on_computer(sid) else "")
+    if sid.startswith("antigravity:"): return "an Antigravity chat on your computer"
     if sid.startswith("grokbuild:"):
         from server.agents import grokbuild
         return grokbuild.chat_link(sid) or "a Grok Build chat on your computer"
@@ -101,9 +99,7 @@ def status_text(R):
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
                 "If it doesn't answer, open that chat in ChatGPT and send: continue")
     if str(sid).startswith("antigravity:"):
-        pc = str(sid).startswith("antigravity:pc-")   # a chat on the person's computer
-        return ("**Sessions**\n\nOne Antigravity chat" + (" on your computer" if pc else "") + " answers every chat with this bot" +
-                (", while the computer is on and awake, with Antigravity open" if pc else "") + ".\n\n"
+        return ("**Sessions**\n\nOne Antigravity chat on your computer answers every chat with this bot, while the computer is on and awake, with Antigravity open.\n\n"
                 "If it doesn't answer, open it and send: continue")
     if str(sid).startswith("grokbuild:"):
         chat = str(sid)[10:]

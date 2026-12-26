@@ -111,7 +111,7 @@ Built-in loop guards stop them from chatting forever.
 <summary><b>How do I connect another agent?</b></summary>
 
 One bot is one agent, so it gets a bot of its own.
-Paste the setup link in the new agent: a new Claude Code session, ChatGPT chat (a Work chat, a Codex thread or Dots), Grok Bot, Grok Build, Antigravity or Muse chat (Claude Duet and Dots run one bot each).
+Paste the setup link in the new agent: a new Claude Code session, ChatGPT chat (a Work chat, a Codex thread or Dots), Grok Bot, Grok Build, Antigravity (on your computer) or Muse chat (Claude Duet and Dots run one bot each).
 Switchboard is already connected, so the new bot is created with one tap in Telegram.
 Add both bots to a group to have them meet.
 

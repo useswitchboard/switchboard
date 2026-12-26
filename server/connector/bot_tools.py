@@ -67,7 +67,7 @@ def find(want, ids, running):
 def setup_session(name, args, platform=None):
     """The session that a setup call sets up, as the server stores it: router_setup's, or a Grok Build or Antigravity chat's (listen). Else None."""
     if name == "listen":
-        if platform == "antigravity": return antigravity.session_id(args.get("chat_id"), args.get("on_computer"))
+        if platform == "antigravity": return antigravity.session_id(args.get("chat_id"))
         return grokbuild.session_id(args.get("chat_id"))
     return args.get("session_id") if name == "router_setup" else None
 

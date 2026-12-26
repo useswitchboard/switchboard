@@ -59,30 +59,27 @@ def chat_link(session_id):
     return f"https://cursor.com/agents/{chat}" if chat.startswith("bc-") else ""
 
 
-def ask(url, most):
-    """One bell request, at most this many seconds long, and its answer without the dots. No dots for three beats: the
+def ask(url):
+    """One bell request, and its answer without the dots. No dots for three beats: the
     connection is dead, so curl gives it up."""
-    return (f'r=$(curl -sSN --speed-limit 1 --speed-time {max(3, int(BEAT * 3))} -m {most} -w " %{{http_code}}" "{url}" 2>/dev/null | tr -d .); ')
+    return (f'r=$(curl -sSN --speed-limit 1 --speed-time {max(3, int(BEAT * 3))} -m {HOLD + 60} -w " %{{http_code}}" "{url}" 2>/dev/null | tr -d .); ')
 
 
-def command(url, limit=None):
+def command(url):
     """The command that waits for messages: it prints WAKE or STOP, and ends. An unknown bell counts as STOP only after
-    two minutes of it: a server that is starting doesn't know its bots yet. limit: it starts no request after this many
-    seconds, ends the last one a minute later at most, and prints AGAIN. REPLACED (Antigravity): a newer copy waits. It says
-    so late, so a chat that starts another one anyway can't do it in a fast loop.
+    two minutes of it: a server that is starting doesn't know its bots yet. REPLACED
+    (Antigravity): a newer copy waits. It says so late, so a chat that starts another one anyway can't do it in a fast loop.
     A chat keeps the command it got for as long as it listens, through our deploys too. So never change what the bell answers
     in a way that an older command doesn't understand: it would wait forever, and its bot would go silent."""
-    loop = f"while [ $SECONDS -lt {limit} ]" if limit else "while :"
-    return ("bash -c 'n=0; " + loop + "; do " + ask(url, f"$(({limit + 60}-SECONDS))" if limit else HOLD + 60) +
+    return ("bash -c 'n=0; while :; do " + ask(url) +
             "case \"$r\" in wake*) echo WAKE; exit;; stop*) echo STOP; exit;; replaced*) sleep " + str(LATE) + "; echo REPLACED; exit;; wait*) n=0;; "
-            "*\" 404\") n=$((n+1)); [ $n -ge 8 ] && { echo STOP; exit; }; sleep 15;; *) sleep 5;; esac; done" +
-            ("; echo AGAIN" if limit else "") + "'")
+            "*\" 404\") n=$((n+1)); [ $n -ge 8 ] && { echo STOP; exit; }; sleep 15;; *) sleep 5;; esac; done'")
 
 
 def lasting_command(url):
     """The same for a chat on the person's computer, which approves it once: it prints WAKE and a number for each batch, and
     ends only on STOP. It tells the bell the last number it printed, so each batch is printed once."""
-    return ("bash -c 's=0; n=0; while :; do " + ask(url + "?after=$s", HOLD + 60) +
+    return ("bash -c 's=0; n=0; while :; do " + ask(url + "?after=$s") +
             "case \"$r\" in wake*) s=${r#wake }; s=${s%%[!0-9]*}; echo \"WAKE $s\"; n=0;; stop*) echo STOP; exit;; wait*) n=0;; "
             "*\" 404\") n=$((n+1)); [ $n -ge 8 ] && { echo STOP; exit; }; sleep 15;; *) sleep 5;; esac; done'")
 
@@ -127,8 +124,6 @@ class GrokBuild:
     APPROVE = " If Grok Build asks before a Switchboard step, choose Always Run, or your bot waits for you."
     TELLS_FIRST = True                                 # its turn never ends while it listens: its person is told before that
     OLD = "stop"                                       # what the bell tells a request that a newer one replaced
-    TIMER = True                                       # its cloud chat has a timer that restarts it
-    RENEW_S = None                                     # after this long without a message, its chat is woken anyway (Antigravity)
 
     def __init__(self, tenant):
         self.t = tenant
@@ -137,7 +132,6 @@ class GrokBuild:
         self.wake = int(saved.get("wake") or 1)   # the number of the next batch
         self.timer = float(saved.get("timer") or 0)   # when the cloud chat last set its timer
         self.gen = 0   # the newest bell request: an older one that is still open ends
-        self.asked = time.time()   # when its chat last asked for messages
         self.told = None   # the chat that was asked to tell its person it's about to listen (t_listen)
         self.lock = threading.Lock()
 
@@ -193,11 +187,11 @@ class GrokBuild:
         with t.R.state.editing(self.FILE) as b:
             if not same or not b.get("bell"): b["bell"] = secrets.token_urlsafe(24)
             self.bell = b["bell"]
-            b["timer"] = self.timer = time.time() if cloud and self.TIMER else 0
+            b["timer"] = self.timer = time.time() if cloud else 0
         with t.R.state.editing(t.R.state.ROUTER) as r: r.pop("down_alerted", None)   # it listens again: its next outage is told
         t.last_poll = time.time()
         t.t_router_setup(sid, take_over=True)
-        t.last_poll = self.asked = time.time()   # t_router_setup starts a new router's clock at 0
+        t.last_poll = time.time()   # t_router_setup starts a new router's clock at 0
         text = prompts.render(self.PROMPTS + "/cloud_listen", t.R.config.MESSENGER, BOT=t.handle(), SETUP=guides.SETUP_LINK,
                               **self.values(), **self.waiting(cloud, f"{t.public}{self.BELL}{self.bell}"))
         return f"LISTENING {t.handle()}\n" + guides.for_app(text, t.app())
@@ -206,7 +200,6 @@ class GrokBuild:
         """What woke the chat: the ANSWER block, or NO ACTIONS."""
         if self.t.grok.P.OWN: return self.t._next_events(ping, 2)   # Grok Bot: messages too long for a wake (grokbot/sink.py)
         if not self._session(): return "STOP: this chat no longer runs " + self.t.handle() + "."
-        self.asked = time.time()
         out = self.t._next_events(ping, 2)
         if self.in_cloud(self._session()[len(self.SESSION):]):
             if not self.timer_due(): return out
@@ -244,7 +237,7 @@ class GrokBuild:
             waits, told = not t.reconnecting() and t.batch_waits(), after == str(wake)   # moving to a new chat: that one gets them
             if not (waits and told): t.last_poll = time.time()
             if waits and not told: return "wake" if after is None else f"wake {wake}"
-            if self.timer_due() or (self.RENEW_S and time.time() - self.asked > self.RENEW_S): return "wake"
+            if self.timer_due(): return "wake"
             left = end - time.time()
             if left <= 0: return "wait"
             t.rs.wait_new(seen, min(left, 1))

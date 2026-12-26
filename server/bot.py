@@ -32,7 +32,7 @@ DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persi
 
 def paste_places(app):
     """The agents a person can paste the setup link into, as our messages name them (WhatsApp has its own Muse built in)."""
-    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build", "Antigravity"]
+    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build", "Antigravity (on your computer)"]
     if app == "telegram": places.append("a new Muse chat")
     return ", ".join(places[:-1]) + " or " + places[-1]
 
@@ -1081,7 +1081,7 @@ class Bot:
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             self.log(f"watchdog: {who} missed a wake, owner alerted")
             return
-        if grokbuild.on_computer(sid) or antigravity.on_computer(sid): return self._computer_tick(sid, r, down)
+        if grokbuild.on_computer(sid) or str(sid).startswith(antigravity.SESSION): return self._computer_tick(sid, r, down)
         never = self.waiting_for_waker()
         # Duet reading its messages because the person wrote to it isn't listening: with a waker, only the waker is
         back = bool(self.waker_poll) and not self.no_waker() if self.uses_waker() else bool(self.seen())
@@ -1100,9 +1100,6 @@ class Bot:
                                   ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
                     self._owner_alert(f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
                                       f"To restart it, {where} and send: continue")
-                elif str(sid).startswith(antigravity.SESSION):
-                    self._owner_alert("⚠️ Antigravity stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      "To restart it, open the Antigravity chat that runs it and send: continue")
                 elif str(sid).startswith(grokbuild.SESSION):
                     where = grokbuild.chat_link(sid)
                     self._owner_alert("⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now.\n\n"
@@ -1116,7 +1113,7 @@ class Bot:
             self.keep_state()
             self.log("watchdog: Duet's waker never started, owner told (once)" if never else "watchdog: router down, owner alerted (once)")
         elif not down and r.get("back_pending") and back:   # a real poll, not just a fresh start after a deploy
-            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else "Antigravity" if str(sid).startswith(antigravity.SESSION) else (self.chatgpt_name() if str(sid).startswith(CHATGPT_SESSION) else "Your Claude agent")
+            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else (self.chatgpt_name() if str(sid).startswith(CHATGPT_SESSION) else "Your Claude agent")
             try: self._owner_alert(f"✅ {who} is back and listening again.")
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too

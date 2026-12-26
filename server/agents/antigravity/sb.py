@@ -9,6 +9,8 @@ CLOUD; the setup saves it as ~/.switchboard-cloud/<host>/sb. Standalone (Python'
     sb <tool> ['<json>']   calls a tool. "-" reads the arguments from the input; pictures and files are saved, and
                            their paths printed
 
+In a cloud chat it does nothing: a bot can't run there.
+
 The sign-in returns to <cloud>/antigravity/signed-in, which keeps its code for this script (a code is worth nothing
 without the verifier in pending.json). The tokens stay in login.json, which only this user can read: never printed."""
 import base64, fcntl, hashlib, json, os, re, secrets, sys, time, urllib.error, urllib.parse, urllib.request
@@ -16,14 +18,11 @@ import base64, fcntl, hashlib, json, os, re, secrets, sys, time, urllib.error, u
 CLOUD = os.environ.get("SB_CLOUD") or "{{PUBLIC}}"
 ROOT = os.path.dirname(os.path.abspath(__file__))
 LOGIN, PENDING = os.path.join(ROOT, "login.json"), os.path.join(ROOT, "pending.json")
-WAIT, GIVE_UP = 500, 1500   # one `login wait` (Antigravity stops a command at 10 minutes), and when a link nobody used is given up
+WAIT, GIVE_UP = 500, 1500   # one `login wait`, and when a link nobody used is given up
 RETRY_503 = (5, 15, 45)   # Switchboard is restarting, and didn't run the call
 
 CLOUD_HOME = "/home/antigravity"   # the home folder of a cloud chat's computer (2026-12-23)
-ON_COMPUTER = ("ON_COMPUTER: nothing was changed. This chat runs on the person's computer. Unless they already chose that, ask them: "
-               "\"This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Antigravity open. Should I set it up here anyway? "
-               "If so, when Antigravity asks to allow a Switchboard command, choose the \"Yes, and always allow\" that ends with \"in this conversation\": otherwise it asks again before "
-               "every answer. To have your bot answer all the time, start a new chat with Remote instead of This Computer, and paste the setup link there.\" On any kind of yes (yes, go, sure), call listen again with \"on_computer\": true.")
+CLOUD_CHAT = "CLOUD_CHAT: nothing was changed. A cloud chat can't run the bot. Tell the person: \"{{CLOUD_CHAT}}\""
 
 
 class NeedsLogin(Exception): pass
@@ -141,6 +140,7 @@ def call(name, args):
 
 def main(argv):
     if not argv: print(__doc__); return 2
+    if os.path.expanduser("~") == CLOUD_HOME: print(CLOUD_CHAT); return 0
     try:
         if argv[0] == "login": print(login_wait() if argv[1:] == ["wait"] else login()); return 0
         if argv[0] == "tools":
@@ -150,7 +150,6 @@ def main(argv):
         raw = sys.stdin.read() if argv[1:] == ["-"] else argv[1] if argv[1:] else "{}"
         try: args = json.loads(raw)
         except ValueError as e: print(f"error: the arguments aren't JSON ({e})"); return 2
-        if argv[0] == "listen" and os.path.expanduser("~") != CLOUD_HOME and not args.get("on_computer"): print(ON_COMPUTER); return 0
         out, code = call(argv[0], args); print(out); return code
     except NeedsLogin: print("NEEDS_LOGIN: run sb login"); return 3
     except (OSError, ValueError) as e: print(f"error: {str(e)[:300]}"); return 1

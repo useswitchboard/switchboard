@@ -14,7 +14,7 @@ This page is about the hosted service. Do you run [a server of your own](../self
 
 ## Set it up
 
-1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT Work chat, Codex thread or Dots, Grok Bot, a Grok Build chat, a new Antigravity chat, or a new Muse chat:
+1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT Work chat, Codex thread or Dots, Grok Bot, a Grok Build chat, a new Antigravity chat on your computer, or a new Muse chat:
 
    ```
    Set up https://mcp.useswitchboard.chat/setup.md

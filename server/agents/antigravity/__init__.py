@@ -1,51 +1,37 @@
-"""Antigravity (Google's agent platform) on Switchboard Cloud: one of its chats runs the bot, and listens for it.
+"""Antigravity (Google's agent platform) on Switchboard Cloud: one of its chats, on the person's computer, runs the bot and listens for it.
 
 It works like Grok Build (server/agents/grokbuild/, whose bell and tools it shares), with one difference: the waiting command
-runs in the background, and its end wakes the chat, with every tab and app closed.
+runs in the background, and its end wakes the chat. Waiting makes no model calls.
 
-* In the cloud a command is stopped after 10 minutes, so it ends by itself before that (WAIT_S) and is started again. Each
-  start is a model call, so a small helper on Antigravity's lightest model does it, and wakes the chat only for a message:
-  the chat doing it itself used about half of a week's limit (ARCHITECTURE.md has the tests and the costs).
-* The helper's own context grows with every start, so after RENEW_S without a message the bell wakes the chat anyway, which
-  starts a new one.
-* On the person's computer a command isn't stopped: the chat waits with one, and no helper.
-* A chat in the cloud answers all the time. One on the person's computer answers while the computer is on and awake, with Antigravity open: the
-  person chooses that knowingly (ON_COMPUTER). Its id gets a "pc-" (chat ids here are made up by the chats themselves).
-* A chat can't add a connector by itself: a cloud chat not at all, and one on the computer ends with a code to paste. So the
-  setup saves a script, sb.py, in the chat's computer. It signs in (on the hosted service) and calls the
-  connector's tools. A chat that has the connector uses that.
+* It answers while the computer is on and awake, with Antigravity open: the person chooses that knowingly (ON_COMPUTER).
+* A cloud chat can't run a bot: its computer has a daily allowance of time, which a waiting command uses up, and nothing else
+  wakes it (ARCHITECTURE.md has the tests). The setup and the script say so, and set up nothing.
+* A chat can't add a connector by itself: that ends with a code to paste. So the setup saves a script, sb.py, on the
+  computer. It signs in (on the hosted service) and calls the connector's tools. A chat that has the connector uses that.
 * The hosted service tells its sign-in by its callback, so it uses the connector's usual address, /mcp.
 
-State, in the tenant's state dir: antigravity.json = {"bell"}, and router.json's session_id, "antigravity:<chat id>".
+State, in the tenant's state dir: antigravity.json = {"bell"}, and router.json's session_id, "antigravity:<chat id>" (the
+chats make up their ids themselves).
 """
 import json, os, re, urllib.parse
 
 from server.agents import grokbuild
 from server.connector import prompts
 
+CLOUD_CHAT = prompts.source("antigravity/cloud_chat")   # what a cloud chat tells its person
 NO_ID = "NO_CHAT_ID: nothing was changed. Call listen again with chat_id: a short random word you make up once for this chat, and keep."
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sb.py"), encoding="utf-8") as _f: SB = _f.read()   # served at /antigravity/sb
-WAIT_S = 500   # in the cloud: it starts no request after this, and the last one ends within a minute: under Antigravity's 10 minutes
-RENEW_S = 12 * 3600   # about 80 starts of the command
+ON_COMPUTER = ("ON_COMPUTER: nothing was changed. If this is a cloud chat (its home folder is /home/antigravity), it can't run the bot. "
+               "Tell the person: \"" + CLOUD_CHAT + "\" Otherwise it runs on their computer. Unless they already chose that, ask them: \"" +
+               prompts.source("antigravity/ask") + "\" On any kind of yes (yes, go, sure), call listen again with \"on_computer\": true.")
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sb.py"), encoding="utf-8") as _f:
+    SB = _f.read().replace("{{CLOUD_CHAT}}", CLOUD_CHAT)   # served at /antigravity/sb
 SESSION = "antigravity:"   # a chat's session id, as the server stores it: this and the chat's own id
-PC = "pc-"     # what the id of a chat on the person's computer starts with
 
 
-def own_id(chat_id, on_computer=False):
-    """A chat's id, which says whether it runs on the person's computer (PC)."""
-    chat = grokbuild.clean(chat_id)
-    return PC + chat if on_computer and not chat.startswith(PC) else chat
-
-
-def session_id(chat_id, on_computer=False):
+def session_id(chat_id):
     """A chat's session id, as the server stores it, or None without a chat id."""
-    chat = grokbuild.clean(own_id(chat_id, on_computer))
-    return SESSION + chat if chat not in ("", PC) else None
-
-
-def on_computer(session_id):
-    """Whether the bot's chat runs on the owner's own computer."""
-    return str(session_id).startswith(SESSION + PC)
+    chat = grokbuild.clean(chat_id)
+    return SESSION + chat if chat else None
 
 
 def folder(public):
@@ -58,29 +44,20 @@ class Antigravity(grokbuild.GrokBuild):
     AGENT, SESSION, FILE = "Antigravity", SESSION, "antigravity.json"
     BELL, PROMPTS = "/antigravity/bell/", "antigravity"
 
-    TIMER = False         # no timer of its own: RENEW_S below wakes it
-    TELLS_FIRST = False   # its turn ends while it waits: the last line of its first one says that the bot is ready (loop_*.md)
-    LASTING, APPROVE, OLD = False, "", "replaced"   # a helper may start the command twice: no reason for the chat to stop
-
-    @property
-    def RENEW_S(self):
-        return RENEW_S if self.in_cloud((self._session() or "")[len(self.SESSION):]) else None
+    TELLS_FIRST = False   # its turn ends while it waits: the last line of its first one says that the bot is ready (cloud_listen.md)
+    LASTING, APPROVE, OLD = False, "", "replaced"   # a chat may start the command twice: no reason for it to stop
 
     def waiting(self, cloud, bell):
-        return {"LOOP": prompts.render("antigravity/loop_" + ("cloud" if cloud else "computer"), BOT=self.t.handle(),
-                                       COMMAND=grokbuild.command(bell, WAIT_S if cloud else None))}
+        return {"COMMAND": grokbuild.command(bell)}
 
     def values(self):
         return {"SB": folder(self.t.public) + "/sb"}
 
     def in_cloud(self, chat):
-        return not chat.startswith(PC)
+        return False
 
     def refuse(self, chat, on_computer):
-        return None if chat not in ("", PC) else NO_ID
-
-    def t_listen(self, chat_id=None, take_over=False, on_computer=False):
-        return super().t_listen(own_id(chat_id, on_computer), take_over)
+        return NO_ID if not chat else None if on_computer else ON_COMPUTER
 
 
 def _own(tool):
@@ -89,7 +66,7 @@ def _own(tool):
     p = schema["properties"]
     p.pop("agent", None)
     if tool["name"] == "listen": p.pop("request")
-    if "on_computer" in p: p["on_computer"]["description"] = "whether this chat runs on the user's computer, and they chose that"
+    if "on_computer" in p: p["on_computer"]["description"] = "only after the user chose to run the bot in a chat on their computer"
     if "chat_id" in p: p["chat_id"]["description"] = "this chat's own id: a short random word you make up once, and keep"
     return dict(tool, inputSchema=schema, description=tool["description"].replace(grokbuild.CHOOSE, "").replace("Grok Build", "Antigravity"))
 

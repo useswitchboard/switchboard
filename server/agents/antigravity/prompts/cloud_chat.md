@@ -1,0 +1,1 @@
+Your bot can't run in a Remote chat: Antigravity stops those after some hours each day. Open the Antigravity app on your computer, start a new chat with This Computer selected, and paste the setup link there.
