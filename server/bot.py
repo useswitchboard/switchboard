@@ -104,7 +104,7 @@ DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots 
 DUET_MISSED_S = int(os.environ.get("CLOUD_DUET_MISSED_S", "90"))   # the same for Claude Duet (_overdue)
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
-COMPUTER_QUIET_S = 6 * 3600   # a chat on the owner's computer: how long until the owner may be told again that it's away
+COMPUTER_QUIET_S = 6 * 3600   # a chat on the owner's computer, or one that loops in its ChatGPT turn: how long until the owner may be told again that it's away
 WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
 DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
@@ -171,6 +171,7 @@ class Bot:
         self.public = ""           # this server's public URL (start)
         self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
+        self.tell_through = lambda t, text: False   # the app sets it: tell the owner another way, when they never opened this bot's chat. Returns whether it went
         self.agent_fn = lambda: None   # the app sets it: the agent that was connected to this bot, asked when it starts
         self.extra_tools = lambda platform, agent, app: []   # the app sets it: tools listed after the bot's own (tools())
         self.extra_args = {}       # the app sets it: arguments each of the bot's own tools also takes, {name: its schema}
@@ -282,8 +283,40 @@ class Bot:
         raise NotImplementedError
 
     def _owner_alert(self, text):
-        """The watchdog's notice to the owner."""
+        """The watchdog's notice to the owner, in their chat with the bot. False when nobody is known yet; raises when it's refused."""
         raise NotImplementedError
+
+    def _alert(self, text):
+        """Tell the owner that the agent stopped (_owner_alert). When they never opened the bot's chat, it goes another way
+        (tell_through), or else it's kept until they do (held_alert). Never tried again by itself. Returns what became of
+        it, for the log."""
+        st = self.R.state; went = other = kept = False
+        try: went = self._owner_alert(text) is not False
+        except Exception as e:   # e.g. a revoked WhatsApp key
+            self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
+            if self.R.config.never_opened(e):
+                try: other = bool(self.tell_through(self, text))
+                except Exception as x: self.log("telling the owner another way failed:", type(x).__name__, str(x)[:200])
+                kept = not other
+        if not went: self.away_told.pop(st.owner_chat(), None)   # that chat was told nothing yet (away_due)
+        with st.editing(st.ROUTER) as w:
+            w.pop("alert_held", None)   # an earlier outage's
+            if kept: w["alert_held"] = text
+        return ("owner alerted (once)" if went else "owner alerted another way (once): they never opened the bot" if other else
+                "owner not alerted: kept until they open the bot" if kept else "owner not alerted")
+
+    def held_alert(self):
+        """The alert that waits for the owner to open the bot's chat, taken out of the state: it's told once. None when there
+        is none, or when it's no longer true."""
+        st = self.R.state
+        if not self.R.router.config_().get("alert_held"): return None
+        with st.editing(st.ROUTER) as w: text = w.pop("alert_held", None); r = dict(w)   # two messages at once: one gets it
+        self.keep_state()
+        if not text or self.reconnecting(): return None
+        listens = time.time() - self.seen() <= self.watch_after()
+        told = r.get("computer_told") and (grokbuild.on_computer(r.get("session_id")) or not listens)   # _quiet_alert
+        true = told or self.wake_missed() or (r.get("down_alerted") == r.get("session_id") and not listens)
+        return text if true else None
 
     def _clear_activity(self):
         """Stop every chat's typing indicator and Thinking… placeholder (the agent is gone, so none is true)."""
@@ -832,7 +865,8 @@ class Bot:
             # its next outage is told
             if self.reconnecting(): self.waker_poll = 0.0   # Duet's old waker: the new one gets time to start
             self.last_poll = 0.0; self.watch = {"since": time.time()}
-            with R.state.editing(R.state.ROUTER) as r: r.pop("back_pending", None); r.pop("down_alerted", None)
+            with R.state.editing(R.state.ROUTER) as r:
+                for k in ("back_pending", "down_alerted", "computer_told"): r.pop(k, None)
         self.in_hand = False   # what an earlier chat had to answer isn't this one's
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
@@ -1083,14 +1117,43 @@ class Bot:
         """The watchdog for a chat on the owner's computer. That one sleeps every night, and may wake for seconds at a time:
         the owner is told only when messages wait for it, once until the chat takes them (GrokBuild.t_messages), at most
         once in COMPUTER_QUIET_S, and never that it's back."""
-        if not down or not self.batch_waits() or r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S: return
+        if down: self._quiet_alert(r, "the chat on the owner's computer is away",
+            "⚠️ Messages to this bot are waiting, and Grok Build isn't answering.\n\n"
+            "It runs on your computer, and answers while the computer is on and awake, with Grok Build open. If "
+            "it still doesn't answer then, open its chat in Grok Build: choose Always Run if it asks to run a step, or send: continue")
+
+    def _quiet_alert(self, r, what, text):
+        """The alert for a chat that stops as a matter of course: only when messages wait for it, once until it's back, and
+        at most once in COMPUTER_QUIET_S. computer_told and computer_alerted keep that, for ChatGPT too."""
+        if r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S or not self.batch_waits(): return
         self._clear_activity()
         with self.R.state.editing(self.R.state.ROUTER) as w: w["computer_alerted"] = time.time(); w["computer_told"] = True
-        try: self._owner_alert("⚠️ Messages to this bot are waiting, and Grok Build isn't answering.\n\n"
-                               "It runs on your computer, and answers while the computer is on and awake, with Grok Build open. If "
-                               "it still doesn't answer then, open its chat in Grok Build: choose Always Run if it asks to run a step, or send: continue")
-        except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
-        self.keep_state(); self.log("watchdog: the chat on the owner's computer is away, owner alerted")
+        told = self._alert(text)
+        self.keep_state(); self.log(f"watchdog: {what}, {told}")
+
+    def loops_in_turn(self, sid):
+        """A ChatGPT chat no event wakes (a Codex thread, or a Work chat that didn't subscribe): it listens only while its turn
+        runs, and ChatGPT ends every turn sooner or later. Dots always has events, so without them something is wrong."""
+        return str(sid).startswith(CHATGPT_SESSION) and self.chatgpt_kind() != "dot" and not self.events_on()
+
+    def _chatgpt_stopped(self):
+        who, where = ((self.chatgpt_name(), f"open {self.chatgpt_where()} in ChatGPT") if self.chatgpt_kind() else
+                      ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
+        return (f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
+                f"To restart it, {where} and send: continue")
+
+    def _loop_tick(self, sid, r, down):
+        """The watchdog for a chat that loops in its turn (loops_in_turn). It stops many times a day, so the owner is told as
+        for a chat on their computer (_quiet_alert), and never that it's back."""
+        if r.get("down_alerted") or r.get("back_pending"):   # from before this rule, or from when events woke it
+            with self.R.state.editing(self.R.state.ROUTER) as w:
+                if w.pop("down_alerted", None) == sid and down: w["computer_told"] = True; w["computer_alerted"] = time.time()   # this outage was told
+                w.pop("back_pending", None); r = dict(w)
+            self.keep_state()
+        if down: self._clear_activity(); self._quiet_alert(r, "router down", self._chatgpt_stopped())   # told or not, nothing shows "typing"
+        elif self.seen() and (r.get("computer_told") or r.get("alert_held")):   # a real poll, not just a fresh start after a deploy
+            with self.R.state.editing(self.R.state.ROUTER) as w: w.pop("computer_told", None); w.pop("alert_held", None)
+            self.keep_state(); self.log("watchdog: router back")
 
     def _watchdog_tick(self):
         st = self.R.state
@@ -1109,18 +1172,17 @@ class Bot:
             # event_tick wakes ChatGPT for the same one again every REWAKE_S, for as long as it waits
             self.away_told[st.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
             with st.editing(st.ROUTER) as w: w["wake_missed"] = _batch_of(held)   # kept, so a restart doesn't say it again
-            try: self._owner_alert(self.missed_note())
-            except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
-            self.keep_state(); self.log(f"watchdog: {self.chatgpt_name()} missed a wake, owner alerted (once)")
+            told = self._alert(self.missed_note())
+            self.keep_state(); self.log(f"watchdog: {self.chatgpt_name()} missed a wake, {told}")
             return
         if grokbuild.on_computer(sid): return self._computer_tick(sid, r, down)
+        if self.loops_in_turn(sid): return self._loop_tick(sid, r, down)
         late = self._overdue()
         if late and r.get("wake_missed") != late and r.get("down_alerted") != sid:   # one alert for one outage
             self.away_told[st.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
             with st.editing(st.ROUTER) as w: w["wake_missed"] = late   # before the alert: no typing under it
-            try: self._owner_alert(DUET_STOPPED_NOTE if self.no_waker() else DUET_MISSED_NOTE)
-            except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])   # as below: not tried again
-            self.keep_state(); self.log("watchdog: Claude Duet missed a wake, owner alerted (once)")
+            told = self._alert(DUET_STOPPED_NOTE if self.no_waker() else DUET_MISSED_NOTE)
+            self.keep_state(); self.log(f"watchdog: Claude Duet missed a wake, {told}")
             return
         never = self.waiting_for_waker()
         # Duet reading its messages because the person wrote to it isn't listening: with a waker, only the waker is
@@ -1128,36 +1190,31 @@ class Bot:
         # (a missed wake was this outage's alert, while its messages wait. A new setup whose waker never started is another)
         if down and r.get("down_alerted") != sid and (never or not self.wake_missed()):
             self._clear_activity()   # nothing is working on them now: no typing, and no "Still working…" over the alert
-            try:
-                if never:   # it never listened by itself, so it didn't stop
-                    self._owner_alert("⚠️ Claude Duet's waker hasn't started, so messages to this bot are answered only when you write to Claude Duet.\n\n"
-                                      "To start it, tell Claude Duet: restart Switchboard. Then tap Start on the waker card it shows.")
-                elif self.duet():
-                    self._owner_alert("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      "To restart it, tell Claude Duet: restart Switchboard" +
-                                      (". Then tap Start on the waker card it shows." if self.uses_waker() else ""))
-                elif str(sid).startswith(CHATGPT_SESSION):
-                    who, where = ((self.chatgpt_name(), f"open {self.chatgpt_where()} in ChatGPT") if self.chatgpt_kind() else
-                                  ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
-                    self._owner_alert(f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      f"To restart it, {where} and send: continue")
-                elif str(sid).startswith(grokbuild.SESSION):
-                    where = grokbuild.chat_link(sid)
-                    self._owner_alert("⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      f"To restart it, open {where} and send: continue")
-                else:
-                    self._owner_alert("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
-                                      f"To restart it, open https://claude.ai/code/{sid} and send: resume")
-            except Exception as e:   # e.g. a revoked WhatsApp key: marked as sent anyway, or it's retried every 30 s
-                self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
+            if never:   # it never listened by itself, so it didn't stop
+                text = ("⚠️ Claude Duet's waker hasn't started, so messages to this bot are answered only when you write to Claude Duet.\n\n"
+                        "To start it, tell Claude Duet: restart Switchboard. Then tap Start on the waker card it shows.")
+            elif self.duet():
+                text = ("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
+                        "To restart it, tell Claude Duet: restart Switchboard" +
+                        (". Then tap Start on the waker card it shows." if self.uses_waker() else ""))
+            elif str(sid).startswith(CHATGPT_SESSION):
+                text = self._chatgpt_stopped()
+            elif str(sid).startswith(grokbuild.SESSION):
+                where = grokbuild.chat_link(sid)
+                text = ("⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now.\n\n"
+                        f"To restart it, open {where} and send: continue")
+            else:
+                text = ("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
+                        f"To restart it, open https://claude.ai/code/{sid} and send: resume")
+            told = self._alert(text)
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = not never   # "I'm ready" follows a first start
             self.keep_state()
-            self.log("watchdog: Duet's waker never started, owner told (once)" if never else "watchdog: router down, owner alerted (once)")
+            self.log("watchdog:", "Duet's waker never started," if never else "router down,", told)
         elif not down and r.get("back_pending") and back:   # a real poll, not just a fresh start after a deploy
             who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else (self.chatgpt_name() if str(sid).startswith(CHATGPT_SESSION) else "Your Claude agent")
-            try: self._owner_alert(f"✅ {who} is back and listening again.")
-            except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
-            with st.editing(st.ROUTER) as w: w.pop("back_pending", None); w.pop("down_alerted", None)   # its next outage is told too
+            if not r.get("alert_held"): self._alert(f"✅ {who} is back and listening again.")   # they never heard that it stopped
+            with st.editing(st.ROUTER) as w:
+                for k in ("back_pending", "down_alerted", "alert_held"): w.pop(k, None)   # its next outage is told too
             self.keep_state(); self.log("watchdog: router back")
 
 TURN_END_TOOLS = {"send", "skip"}   # a ChatGPT chat with events hears MORE_WAITING or NEXT after these (call_tool)

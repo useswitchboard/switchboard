@@ -270,4 +270,5 @@ class WhatsAppBot(Bot):
 
     def _owner_alert(self, text):
         chat = self.R.state.owner_chat()
-        if chat: self.H.say(chat, text)
+        if not chat: return False
+        self.H.say(chat, text)

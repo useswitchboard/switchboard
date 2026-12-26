@@ -28,7 +28,7 @@ flowchart TB
 
 **Waits.** ChatGPT ends a connector call after about 120 s, so each `next_events` call waits up to `CLOUD_CHATGPT_WAIT` (default 90 s), with no `CHECK_TIMEOUT`. Each call counts as listening for the watchdog.
 
-**When the loop stops.** The watchdog DMs the owner when no `next_events` call has come for `CLOUD_WATCHDOG_S`: "Codex stopped listening, so messages to this bot aren't answered right now", with how to restart it (open the bot's Codex thread in ChatGPT and send "continue").
+**When the loop stops.** The watchdog DMs the owner when no `next_events` call has come for `CLOUD_WATCHDOG_S` and messages wait, at most once in 6 hours, and never says that it's back: "Codex stopped listening, so messages to this bot aren't answered right now", with how to restart it (open the bot's Codex thread in ChatGPT and send "continue").
 
 | Component | Where it runs | Role |
 |---|---|---|
@@ -97,5 +97,5 @@ With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is n
 
 ## Limits
 
-- **The bot answers only while the thread's turn runs.** A long turn is fine, but ChatGPT ends it eventually: in a test, a ChatGPT chat looped about 2 hours (165 calls) before ChatGPT ended the turn on its own. The owner then gets the watchdog's DM, and "continue" in that thread restarts it.
+- **The bot answers only while the thread's turn runs.** A long turn is fine, but ChatGPT ends it eventually: in a test, a ChatGPT chat looped about 2 hours (165 calls) before ChatGPT ended the turn on its own. The owner gets the watchdog's DM once messages wait, and "continue" in that thread restarts it.
 - **Models.** Use a model that keeps tool-calling in a long turn. Tests used GPT-6.2 Sol.

@@ -91,12 +91,11 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         self.ucall(CODEX_UA, "router_setup", session_id="k7f3qz", app="codex")
         self.assertEqual(t.agent, "Codex"); self.assertIn("Codex thread (k7f3qz)", t.R.router.status_text())
         wait_for(lambda: self.tg.by(BOT, "setMyName")[-1]["name"] == "Codex", "the Codex name")
-        # the watchdog names the Codex thread both when it stops listening and when it's back
+        # nothing waits for it: that its turn ended is no news, nor that it's back (test_watchdog.py: TestChatThatLoopsInItsTurn)
         def says(): return [m["text"] for m in self.tg.by(BOT, "sendMessage") if m["text"].startswith(("⚠️", "✅"))]
         saved = t.last_poll; t.last_poll = time.time() - 3600; t._watchdog_tick()
-        self.assertTrue(says()[-1].startswith("⚠️ Codex stopped listening"), says())
         t.last_poll = time.time(); t._watchdog_tick()
-        self.assertEqual(says()[-1], "✅ Codex is back and listening again.")
+        self.assertEqual(says(), [])
         t.last_poll = saved
         self.ucall(CODEX_UA, "router_setup", session_id="k7f3qz")   # a Work chat again: ChatGPT
         self.assertEqual(t.agent, "ChatGPT")

@@ -361,6 +361,17 @@ class TelegramBot(Bot):
         r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text)
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
 
+    def _held_reply(self, u):
+        """The owner opened the bot's chat: an alert that couldn't reach them before (held_alert) is told now."""
+        m = self._private_dm(u)
+        if not m or str(m["chat"]["id"]) != self.owner(): return
+        said = (m.get("text") or "").startswith("/start") and self.away_note()   # the /start reply says it itself (AWAY_NOTE)
+        text = self.held_alert()
+        if not text or said: return
+        self.away_due(self.owner())   # counts as this chat's note
+        self.R.messenger.call("sendMessage", chat_id=self.owner(), text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        self.log("the owner opened the bot: told what they couldn't be told before")
+
     def _away_reply(self, u):
         """A DM while the agent isn't getting its messages (away_note): say so instead of "typing"."""
         m = self._private_dm(u); note = self.away_note() if m else None
@@ -390,6 +401,8 @@ class TelegramBot(Bot):
             try: self._not_ready_reply(u)
             except Exception: self.log("not-ready reply failed:", traceback.format_exc(limit=2))
             return 200
+        try: self._held_reply(u)
+        except Exception: self.log("held alert failed:", traceback.format_exc(limit=2))
         if not ((u.get("message") or {}).get("text") or "").startswith("/"):
             try: self._away_reply(u)   # the message is still taken, for when the waker runs
             except Exception: self.log("waker note failed:", traceback.format_exc(limit=2))
@@ -434,4 +447,5 @@ class TelegramBot(Bot):
 
     def _owner_alert(self, text):
         owner = self.owner()
-        if owner: self.R.messenger.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        if not owner: return False
+        self.R.messenger.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
