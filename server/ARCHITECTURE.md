@@ -225,6 +225,7 @@ The server is stdlib only. It holds connections open for minutes, so it needs a 
 | `CLOUD_GROKBUILD_RENEW_S` | After how long a Grok Build cloud chat is told to set its restart timer again (default 432000 s, 5 days): Grok Build removes one after 7 days. |
 | `CLOUD_CHATGPT_WAIT` | How long `next_events` waits for a ChatGPT session (ChatGPT ends a connector call at ~120 s). Default 90 s. |
 | `CLOUD_DOT_MISSED_S`, `CLOUD_DOT_PICTURE_HOSTS` | Dots: a wake not picked up after this long counts as missed (default 150 s); the hosts its profile picture may come from (default `persistent.oaistatic.com`). |
+| `CLOUD_DUET_MISSED_S` | Claude Duet: messages it was woken for and hasn't picked up after this long count as missed, and the owner is told. Default 90 s. |
 | `CLOUD_EVENTS_TTL_S` | How long a ChatGPT MCP events subscription lasts unless ChatGPT asks for less. Default 86400 s. |
 | `CLOUD_SAVE_EVERY`, `CLOUD_HANDOVER_TIMEOUT` | How often state is snapshotted to Postgres (default 600 s), and how long a new server waits for the old one's `/_handover` save (default 90 s). |
 | `CLOUD_BOOT_THREADS` | How many bots a starting server checks, restores and starts at once (default 8). A deploy is down from the handover until they are all started. |
