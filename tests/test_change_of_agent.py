@@ -45,6 +45,29 @@ class TestSessions(setups.OwnBot, unittest.TestCase):
         t.reconnect(); self.assertNotIn("back_pending", t.R.router.config_()); self.assertEqual(t.R.router.config_()["down_alerted"], "session_A")
         t.reconnected(); t.last_poll = time.time(); t._watchdog_tick(); self.assertEqual(len(self.bot_says()), n)
 
+    def test_the_same_session_picked_again_is_watched_again(self):
+        """Told down, then signed in again and set up by the same session: it isn't down before its first listen, and its
+        next outage is told, as is its return."""
+        t = self.set_up(); self.next(1)
+        def gone(): t.last_poll = time.time() - 3600; t.watch = {"since": time.time() - 3600}; t._watchdog_tick()
+        for told_down in (True, False):   # also when nobody was told before the sign-in
+            with self.subTest(told_down=told_down):
+                if told_down: gone(); self.assertTrue(self.bot_says()[-1].startswith("⚠️"))
+                else: t.last_poll = time.time() - 3600
+                t.reconnect(); before = len(self.bot_says()); self.call("router_setup", session_id="session_A"); t._watchdog_tick()
+                self.next(1); t._watchdog_tick(); said = self.bot_says()[before:]
+                self.assertEqual([m[:12] for m in said], ["🟢 I'm ready."[:12]], said)
+                gone(); t._watchdog_tick(); said = self.bot_says()[before + 1:]
+                self.assertEqual(len(said), 1, said); self.assertIn("https://claude.ai/code/session_A", said[0])
+                self.next(1); t._watchdog_tick(); self.assertEqual(self.bot_says()[-1], "✅ Your Claude agent is back and listening again.")
+
+    def test_a_session_that_takes_its_bot_back_is_watched_again(self):
+        """Told down, replaced by another session, then set up again: its next outage is told."""
+        t = self.set_up(); self.next(1); t.last_poll = time.time() - 3600; t._watchdog_tick()
+        self.call("router_setup", session_id="session_B"); self.call("router_setup", session_id="session_A", take_over=True); self.next(1)
+        before = len(self.bot_says()); t.last_poll = time.time() - 3600; t._watchdog_tick()
+        said = self.bot_says()[before:]; self.assertEqual(len(said), 1, said); self.assertIn("session_A", said[0])
+
     def test_a_muse_takes_a_bot_that_runs(self):
         """What comes next is kept for its hooks, without a restart."""
         t = self.set_up(); t.muse.activate(); self.dm(OWNER, "for the Muse"); self.assertEqual(len(t.muse.S.pending(t.muse.S.LANE)), 1)

@@ -180,7 +180,7 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
         self.dm(U, "hello?"); self.assertEqual(self.alerts(), [self.MISSED])   # the alert came just now
         self.clock.ahead += 61; self.dm(U, "hello??"); self.dm(U, "hello???"); self.assertEqual(self.alerts(), [self.MISSED] * 2)
         self.dm(77, "hi"); self.dm(77, "there"); self.assertEqual(self.alerts(77), [self.MISSED])
-        self.assertTrue(any("Claude Duet isn't getting messages: said so in a DM" in l for l in self.logs))
+        self.assertTrue(any("the agent isn't getting messages: said so in a DM" in l for l in self.logs))
         self.dm(78, "hey"); self.assertEqual(self.alerts(78), [])   # nobody let them in
         note = next(p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == "77")
         self.assertIn("send: check Switchboard", note); self.assertTrue(note.endswith("Your messages here are kept until then."))

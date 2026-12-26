@@ -145,7 +145,6 @@ class Bot:
         self.duet_call = 0.0   # when Claude Duet last called any tool. Its waker's calls don't count
         self.in_hand = False   # Claude Duet took messages and hasn't asked for more and got none (NO ACTIONS) since
         self.dot_upload = None   # (token, expires): the link router_setup gave Dots for its own picture
-        self.dot_missed = 0.0   # the wake_at the owner was last told Dots missed
         self.inbox_lock = threading.Lock()   # next_events and wake_duet both read the inbox: one batch at a time
         self.lingering = 0   # open next_events calls after a reply (NEXT): new messages go to them, not to an event
         self.linger_due = 0.0   # until then, the call a reply just asked for (NEXT) is on its way
@@ -222,10 +221,15 @@ class Bot:
         return self.uses_waker() and time.time() - max(self.waker_poll, self.watch["since"]) >= WAKER_LIVE_S
 
     def away_note(self):
-        """What to tell someone who writes while no waker runs, or while Duet hasn't picked up what it was woken for, or
+        """What to tell someone who writes while no waker runs, or while the agent hasn't picked up what it was woken for, or
         None. While there is something to tell, nothing shows "typing"."""
         if self.no_waker(): return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
-        return DUET_MISSED_NOTE if self.wake_missed() else None
+        return self.missed_note() if self.wake_missed() else None
+
+    def missed_note(self):
+        if self.duet(): return DUET_MISSED_NOTE
+        return (f"⚠️ {self.chatgpt_name()} didn't pick up new messages to this bot.\n\n"
+                f"To have them answered, open {self.chatgpt_where()} in ChatGPT and send: continue")
 
     def _overdue(self):
         """The id of the batch Claude Duet should have picked up by now, or None. Its time counts from the batch's first
@@ -242,11 +246,12 @@ class Bot:
         return batch if now - max(at, self.duet_call) > DUET_MISSED_S else None
 
     def wake_missed(self):
-        """Whether the messages that wait are the ones the owner was told Claude Duet didn't pick up. It ends by itself
-        once Duet takes them."""
-        told = self.R.router.config_().get("wake_missed")   # first: activity_tick asks every second
+        """Whether the messages that wait are the ones the owner was told Claude Duet or ChatGPT didn't pick up. It ends by
+        itself once the agent takes them."""
+        r = self.R.router.config_(); told = r.get("wake_missed")   # first: activity_tick asks every second
         # without inbox_lock: next_events holds it while it waits for the rest of an album, and that rest asks this on its way in
-        return bool(told) and self.duet() and _batch_of(self._read_held()) == told
+        return (bool(told) and (self.duet() or str(r.get("session_id")).startswith(CHATGPT_SESSION))
+                and _batch_of(self._read_held()) == told)
 
     def away_due(self, chat):
         """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent."""
@@ -821,10 +826,13 @@ class Bot:
         if current != sid:
             if current: self.moved = (time.time(), session_where(sid, duet))
             if current and EVENTS: EVENTS.moved(self.id)   # the old chat's events stop waking it
-            # a new router: its clock starts now, not at the old router's last poll (which would alert at once), and
-            # the old one's "back" is moot
+        if current != sid or self.reconnecting():
+            # a new router, or the same session set up again after a sign-in (reconnect marked it as told down): its clock
+            # starts now, not at the last poll before this (which would alert at once), the earlier "back" is moot, and
+            # its next outage is told
+            if self.reconnecting(): self.waker_poll = 0.0   # Duet's old waker: the new one gets time to start
             self.last_poll = 0.0; self.watch = {"since": time.time()}
-            with R.state.editing(R.state.ROUTER) as r: r.pop("back_pending", None)
+            with R.state.editing(R.state.ROUTER) as r: r.pop("back_pending", None); r.pop("down_alerted", None)
         self.in_hand = False   # what an earlier chat had to answer isn't this one's
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
@@ -1096,14 +1104,14 @@ class Bot:
         # always seen with its own wake's time, never the last one's: that once alerted a second before the wake
         chatgpt = str(sid).startswith(CHATGPT_SESSION) and self.events_on()
         held = chatgpt and self._held_answer(); woke = self.wake_at
-        if chatgpt and woke and self.dot_missed != woke and time.time() - woke > DOT_MISSED_S and held:
-            # an event's wake is best effort: when it didn't come, say so every time, so the owner can send continue
-            self.dot_missed = woke
-            who, where = self.chatgpt_name(), self.chatgpt_where()
-            try: self._owner_alert(f"⚠️ {who} didn't pick up new messages to this bot.\n\n"
-                                   f"To have them answered, open {where} in ChatGPT and send: continue")
+        if chatgpt and woke and held and time.time() - woke > DOT_MISSED_S and r.get("wake_missed") != _batch_of(held):
+            # an event's wake is best effort: when it didn't come, say so, so the owner can send continue. Once per batch:
+            # event_tick wakes ChatGPT for the same one again every REWAKE_S, for as long as it waits
+            self.away_told[st.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
+            with st.editing(st.ROUTER) as w: w["wake_missed"] = _batch_of(held)   # kept, so a restart doesn't say it again
+            try: self._owner_alert(self.missed_note())
             except Exception as e: self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
-            self.log(f"watchdog: {who} missed a wake, owner alerted")
+            self.keep_state(); self.log(f"watchdog: {self.chatgpt_name()} missed a wake, owner alerted (once)")
             return
         if grokbuild.on_computer(sid): return self._computer_tick(sid, r, down)
         late = self._overdue()
