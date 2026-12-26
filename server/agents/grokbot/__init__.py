@@ -42,6 +42,7 @@ UPGRADE = ("🔄 **An update for me is ready**\n\n"
            "Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
            "It takes about a minute. Then I use your Grok Bot's own memory, and long chats no longer cut your messages off. "
            "Until then I keep working as I do now.")
+INVITE = os.environ.get("CLOUD_GROK_INVITE", "0").strip().lower() in ("1", "true", "yes", "on")   # whether to send UPGRADE
 CHECK = "check:"   # and a code: the "chat" that the Bot's conversation skips, to show that a handover reached it
 CHECK_AGAIN_S, CHECK_TRIES = 600, 3
 _lock = threading.Lock()
@@ -114,7 +115,7 @@ class Grok:
         if g.get("v", 1) >= VERSION:
             self._activate()
             self.t.log("grokbot: memory:", "its own conversation" if self.P.OWN else "our history")
-            if not self.P.OWN and not g.get("check"): self._tell_owner("upgrade_sent", UPGRADE, "a routine from before the handover")
+            if INVITE and not self.P.OWN and not g.get("check"): self._tell_owner("upgrade_sent", UPGRADE, "a routine from before the handover")
             return
         self.R.events.set_emit(self.R.tools.event_sink)   # the inbox: nothing wakes the old routine
         if not g.get("held_from"):   # what was in the inbox before is old: only what comes from now on waits

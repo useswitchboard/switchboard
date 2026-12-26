@@ -1,6 +1,6 @@
 """Grok Bot as a bot's agent: its tools and prompts, the bot's name and picture, the server-issued routine keys, and signed
 wakes to fake routine webhooks."""
-import hashlib, hmac, json, os, re, time, unittest, urllib.error, urllib.parse
+import hashlib, hmac, json, os, re, sys, time, unittest, urllib.error, urllib.parse
 
 import setups
 from fake_telegram import reply_text
@@ -261,10 +261,12 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         with self.assertRaises(Exception): self.t.grok.deliver({"chat_id": str(OWNER), "from": "U", "text": long, "message_id": 9}, {"update_id": 99})
         self.assertEqual(self.ucall(None, "messages")[0], "NO ACTIONS")
 
-    def test_a_bot_from_before_works_on_and_its_owner_is_asked_once(self):
+    def test_a_bot_from_before_works_on_and_its_owner_can_be_asked_once(self):
         self.set_up()
         with self.t.grok._edit() as g: [g.pop(k) for k in ("check", "own")]   # as an older server saved it
-        n = len(self.tg.by(BOT, "reply")); self.t.grok.start(); self.t.grok.start()
+        n = len(self.tg.by(BOT, "reply")); self.t.grok.start(); self.assertEqual(len(self.tg.by(BOT, "reply")), n)   # an update alone tells nobody
+        mod = sys.modules[type(self.t.grok).__module__]; mod.INVITE = True; self.addCleanup(setattr, mod, "INVITE", False)
+        self.t.grok.start(); self.t.grok.start()
         sent = self.tg.by(BOT, "reply")[n:]; self.assertEqual(len(sent), 1)
         self.assertIn("https://cloud.test/setup.md again", reply_text(sent[0])); self.assertIn("I keep working", reply_text(sent[0]))
         self.assertTrue(self.wake("hello").startswith("ANSWER\n")); self.assertIn("HISTORY ", self.wake("again"))
