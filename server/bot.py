@@ -14,7 +14,7 @@ from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
 from server.agents.grokbuild import GrokBuild
 from server.agents.muse import Muse
-from server.agents.claude import wait
+from server.agents.claude import computer, wait
 from server.agents import grokbuild
 from server.relay import Relay
 
@@ -111,6 +111,11 @@ DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
 # throttled background save, so a restart or deploy right after setup can't lose them.
 SAVE_NOW = {"router_setup", "webhook_key", "set_router_webhook", "listen"}
+
+
+def on_computer(session_id):
+    """Whether the bot's session runs on its owner's own computer: a Grok Build chat's, or Claude Code's."""
+    return grokbuild.on_computer(session_id) or computer.session(session_id)
 
 
 # ---------------------------------------------------------------- a bot's relay
@@ -329,7 +334,7 @@ class Bot:
         self.keep_state()
         if not text or self.reconnecting(): return None
         listens = time.time() - self.seen() <= self.watch_after()
-        told = r.get("computer_told") and (grokbuild.on_computer(r.get("session_id")) or not listens)   # _quiet_alert
+        told = r.get("computer_told") and (on_computer(r.get("session_id")) or not listens)   # _quiet_alert
         true = told or self.wake_missed() or (r.get("down_alerted") == r.get("session_id") and not listens)
         return text if true else None
 
@@ -942,6 +947,7 @@ class Bot:
                      "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex))." + ONLY_OLD_EVENT)
         if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
+        if computer.session(sid): return head + ("\n" + computer.CARD if not again else "")
         head += "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False)
         return head + ("\n" + guides.ENV_CARD if not again else "")   # the setup page leaves it to here
 
@@ -1130,8 +1136,16 @@ class Bot:
 
     def _computer_tick(self, sid, r, down):
         """The watchdog for a chat on the owner's computer. That one sleeps every night, and may wake for seconds at a time:
-        the owner is told only when messages wait for it, once until the chat takes them (GrokBuild.t_messages), at most
+        the owner is told only when messages wait for it, once until the chat takes them (GrokBuild.t_messages, or a Claude session's next call), at most
         once in COMPUTER_QUIET_S, and never that it's back."""
+        if computer.session(sid):
+            if down: self._quiet_alert(r, "the session on the owner's computer is away",
+                "⚠️ Messages to this bot are waiting, and Claude Code isn't answering.\n\n"
+                "It runs on your computer, and answers while the computer is on and awake, with Claude Code open. If "
+                "it still doesn't answer then, open its session in Claude Code: allow the step if it asks to run one, or send: resume")
+            elif self.seen() and r.get("computer_told") and not self.batch_waits():
+                with self.R.state.editing(self.R.state.ROUTER) as w: w.pop("computer_told", None)
+            return
         if down: self._quiet_alert(r, "the chat on the owner's computer is away",
             "⚠️ Messages to this bot are waiting, and Grok Build isn't answering.\n\n"
             "It runs on your computer, and answers while the computer is on and awake, with Grok Build open. If "
@@ -1190,7 +1204,7 @@ class Bot:
             told = self._alert(self.missed_note())
             self.keep_state(); self.log(f"watchdog: {self.chatgpt_name()} missed a wake, {told}")
             return
-        if grokbuild.on_computer(sid): return self._computer_tick(sid, r, down)
+        if on_computer(sid): return self._computer_tick(sid, r, down)
         if self.loops_in_turn(sid): return self._loop_tick(sid, r, down)
         late = self._overdue()
         if late and r.get("wake_missed") != late and r.get("down_alerted") != sid:   # one alert for one outage

@@ -1,0 +1,49 @@
+"""Claude Code on the person's own computer (the terminal, the desktop app, an editor), instead of a cloud session.
+
+It runs a bot the way a cloud session does (router_setup, then the next_events loop), but only while the computer is on and
+awake, with Claude Code open. So its person says yes to that first: the setup page has the session ask, and router_setup
+answers ON_COMPUTER to one that didn't. Its id is what Claude Code gives every session, CLAUDE_CODE_SESSION_ID: a UUID, where
+a cloud session's own id (get_session) starts with session_ or cse_. The desktop app has a get_session too, for its sessions on
+the computer, whose ids start with local_: so that tool says nothing, and CLAUDE_CODE_REMOTE is what tells the two apart. The
+server stores the id as claude-computer:<id>.
+"""
+import re
+
+SESSION = "claude-computer:"
+_OWN = re.compile(r"(local_)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+
+ASK = ("This session runs on your computer, so your bot will answer only while the computer is on and awake, with Claude Code open. "
+       "I recommend a cloud session, which answers all the time: start a new session at claude.ai/code (or in the Claude app, with "
+       "Cloud selected), and paste the setup link there. Or should I set it up here anyway?")
+ON_COMPUTER = ("ON_COMPUTER: nothing was changed. Run Bash `echo ${CLAUDE_CODE_REMOTE:-no}`. If it prints true, this is a cloud session: call "
+               "router_setup again with get_session's id. Otherwise this session runs on the person's computer. Unless they already "
+               "chose that, ask them: \"" + ASK + "\" If they want it here (yes, here, go), call router_setup again with "
+               "\"on_computer\": true. If they choose the cloud, set up nothing here.")
+# router_setup's result on a computer, in place of the cloud's environment card (guides.ENV_CARD). The settings file is the
+# person's own, and its `env` reaches a running session: they approve the edit as they approve any other.
+CARD = ("COMPUTER once in this session (skip what you did already): first write the person: \"If Claude Code asks before it uses "
+        "Switchboard, choose the option that doesn't ask again: otherwise your bot waits for you.\" Then run Bash `echo ${MCP_TOOL_TIMEOUT:-0}`. "
+        "If it prints less than 2400000, tell them \"I'm changing one Claude Code setting, so waiting for messages uses less of your "
+        "plan.\", and add \"MCP_TOOL_TIMEOUT\": \"2400000\" to \"env\" in ~/.claude/settings.json, keeping everything else in it. If "
+        "that's refused, go on without it. Then start the loop.")
+
+
+def session(session_id):
+    """Whether a stored session id is a Claude Code session on its owner's computer."""
+    return str(session_id or "").startswith(SESSION)
+
+
+def stored(session_id, chosen=False):
+    """A Claude Code session's id as the server stores it. chosen: it says it runs on the computer (on_computer)."""
+    sid = str(session_id or "").strip()
+    if session(sid): return sid
+    return SESSION + sid if sid and (chosen or _OWN.fullmatch(sid)) else session_id
+
+
+def refuse(name, args, running):
+    """What a Claude session's call hears instead of an answer, or None; its session_id becomes the stored one. running: the
+    session ids of the caller's bots. A session on the computer that runs one of them already isn't asked again."""
+    chosen = str(args.pop("on_computer", None)).lower() == "true"
+    if name not in ("router_setup", "bots") or not args.get("session_id") or str(args.get("agent") or "").lower() == "duet": return None
+    args["session_id"] = sid = stored(args["session_id"], chosen)
+    return ON_COMPUTER if name == "router_setup" and session(sid) and not chosen and sid not in running else None

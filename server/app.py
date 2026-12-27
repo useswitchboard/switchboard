@@ -26,6 +26,7 @@ if __name__ == "__main__": sys.exit("server/app.py isn't a start. Run the server
 from server import bot as bot_mod, reports  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.agents import grokbot, grokbuild  # noqa: E402
+from server.agents.claude import computer  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
 from server.connector import bot_tools, mcp_events as events, prompts, setup_page  # noqa: E402
@@ -480,7 +481,9 @@ class WebHandler(BaseHTTPRequestHandler):
             args["session_id"] = chatgpt_session(args.get("session_id"))
             if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
         elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
-        bid, said = accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
+        asked = computer.refuse(name, args, {BOTS[b].R.router.config_().get("session_id") for b in caller["bots"] if isinstance(BOTS.get(b), Bot)}) \
+            if platform == "claude" else None   # Claude Code on the person's computer: they say yes to that first
+        bid, said = (None, asked) if asked else accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
         if isinstance(said, str):
             log(f"[account] {name} for user {caller['user']}: {said.split(chr(10))[0][:80]}")
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": said}]}})

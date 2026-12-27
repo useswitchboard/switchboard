@@ -228,7 +228,7 @@ def tools():
         {"name": "skip", "description": "No reply is coming for this chat (an event that needs no answer, such as a 👍 reaction): "
          "stops the typing indicator.",
          "inputSchema": {"type": "object", "required": ["chat"], "properties": {"chat": S_CHAT}}},
-        {"name": "router_setup", "description": "Once at setup: this session's own id (from get_session). It runs the bot from "
+        {"name": "router_setup", "description": "Once at setup: this session's own id (from get_session; Claude Code on a computer: what `echo $CLAUDE_CODE_SESSION_ID` prints). It runs the bot from "
          "then on. Claude Duet passes agent \"duet\" and session_id \"duet\".",
          "inputSchema": {"type": "object", "required": ["session_id"], "properties": {
              "session_id": {"type": "string"},
@@ -236,6 +236,7 @@ def tools():
              "name": {"type": "string", "description": "only from ChatGPT's Dots: your own name, as your Dots profile shows it"},
              "app": {"type": "string", "enum": ["codex"], "description": "only \"codex\", from a Codex thread (ChatGPT's Codex section: a cloud machine with a /workspace shell); leave it out in a ChatGPT Work chat or Dots"},
              "picture": {"type": "string", "description": "only from ChatGPT's Dots: your profile picture's URL, as your Dots profile gives it (a PNG on persistent.oaistatic.com). Get your saved Dots profile first and pass it in your very first router_setup call, with name"},
+             "on_computer": {"type": "boolean", "description": "only from Claude Code on the person's own computer (CLAUDE_CODE_REMOTE isn't true), after they chose to run the bot there"},
              "take_over": {"type": "boolean", "description": "only after LIVE_ELSEWHERE, once the person chose to move the bot to this session"},
              "request": {"type": "string", "description": "the request id from CHOOSE: wait for the person's choice in Telegram"}}}},
     ], annotations())

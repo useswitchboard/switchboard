@@ -464,7 +464,7 @@
   },
   "router_setup": {
    "name": "router_setup",
-   "description": "Once at setup: this session's own id (from get_session). It runs the bot from then on. Claude Duet passes agent \"duet\" and session_id \"duet\". In Claude Code, its result also gives a title for this session, which the session sets as its own name.",
+   "description": "Once at setup: this session's own id (from get_session; Claude Code on a computer: what `echo $CLAUDE_CODE_SESSION_ID` prints). It runs the bot from then on. Claude Duet passes agent \"duet\" and session_id \"duet\". In Claude Code, its result also gives a title for this session, which the session sets as its own name.",
    "inputSchema": {
     "type": "object",
     "required": [
@@ -495,6 +495,10 @@
      "picture": {
       "type": "string",
       "description": "only from ChatGPT's Dots: your profile picture's URL, as your Dots profile gives it (a PNG on persistent.oaistatic.com). Get your saved Dots profile first and pass it in your very first router_setup call, with name"
+     },
+     "on_computer": {
+      "type": "boolean",
+      "description": "only from Claude Code on the person's own computer (CLAUDE_CODE_REMOTE isn't true), after they chose to run the bot there"
      },
      "take_over": {
       "type": "boolean",
