@@ -414,7 +414,7 @@ class TestSetupKey(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"SB_HOME": self.home, "SB_WAIT_LOGIN": "60"}):
             spec = importlib.util.spec_from_file_location("sb_setup_key", CLI); self.sb = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.sb)
         self.sb.main(["cloud", "https://a.example"]); self.now = 0; self.tries = []
-        clock = unittest.mock.Mock(monotonic=lambda: self.now, sleep=lambda s: setattr(self, "now", self.now + s))
+        clock = unittest.mock.Mock(time=time.time, monotonic=lambda: self.now, sleep=lambda s: setattr(self, "now", self.now + s))
         p = unittest.mock.patch.object(self.sb, "time", clock); p.start(); self.addCleanup(p.stop)
 
     def run_(self, *argv, back=None):
@@ -428,7 +428,14 @@ class TestSetupKey(unittest.TestCase):
         with unittest.mock.patch.object(self.sb, "call", call), contextlib.redirect_stdout(out): code = self.sb.run(list(argv))
         return code, out.getvalue().strip(), self.now - t0
 
+    def test_without_a_new_card_nothing_waits(self):
+        """Muse looks for its bots with a key that was let go: the card must come at once."""
+        self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
+        self.sb.main(["sign-in"]); old = time.time() - self.sb.CARD_AGE - 1; os.utime(self.sb.SIGN_IN, (old, old))
+        self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
+
     def test_setup_waits_for_the_key(self):
+        self.sb.main(["sign-in"])
         for argv in (["bots"], ["@my_bot", "status"], ["@my_bot", "identity"], ["new-bot"]):
             self.assertEqual(self.run_(*argv, back=12), (0, "done", 15), argv)
             self.assertEqual(self.run_(*argv), (3, "NEEDS_LOGIN", 60), argv)
@@ -436,6 +443,7 @@ class TestSetupKey(unittest.TestCase):
         self.assertEqual(self.run_("@my_bot", "hooks"), (3, "NEEDS_LOGIN", 60))
 
     def test_the_rest_says_so_at_once(self):
+        self.sb.main(["sign-in"])
         for argv in (["take"], ["react", "1", "2", "x"], ["queue"]):
             self.assertEqual(self.run_(*argv), (3, "NEEDS_LOGIN", 0), argv); self.assertEqual(len(self.tries), 1)
 

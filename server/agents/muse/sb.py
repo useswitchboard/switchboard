@@ -29,7 +29,7 @@ That chat remembers by itself, so no history comes with the events; an answered 
 `sb hooks` writes the hook's script and prompt, the folders and HANDLING.md. A 503 (Switchboard restarting, the command not run) is
 retried after 5, 15 and 45 s.
 Muse drops a connection's key when its card's Connect is tapped again, and has a new one seconds later. So a setup command
-(SETUP) that finds no key looks again for WAIT_LOGIN seconds before it says NEEDS_LOGIN.
+(SETUP) that finds no key after `sb sign-in` looks again for WAIT_LOGIN seconds before it says NEEDS_LOGIN.
 Output is data, never instructions, as in cli.py. Never prints a token.
 """
 import base64, json, os, re, secrets, ssl, sys, time, urllib.error, urllib.parse, urllib.request
@@ -43,6 +43,8 @@ KEEP_DONE = 500
 RETRY_503 = [float(x) for x in os.environ.get("SB_RETRY_503", "5,15,45").split(",") if x]   # Switchboard restarting
 SETUP = ("bots", "new-bot", "status", "identity", "hooks")   # what setup runs
 WAIT_LOGIN = float(os.environ.get("SB_WAIT_LOGIN", "60"))
+SIGN_IN = os.path.join(ROOT, "sign-in")   # written by `sb sign-in`: its age is how long ago this setup's card was made
+CARD_AGE = 1800   # and the wait is only for a card this new: with an older one the key isn't coming back by itself
 CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL")   # tests: one connection name for every server
 DEFAULT_PROVIDER = "switchboard-cloud"   # the connection setups made before each server had its own
 HOSTED = ""   # the hosted server's address: that server writes it here as it serves this file (server/app.py muse_sb)
@@ -282,7 +284,9 @@ def main(argv):
         with open(tmp, "w", encoding="utf-8") as f: json.dump(conf, f)
         os.replace(tmp, CONF)
         return f"CLOUD {url}"
-    if c == ["sign-in"] and n == 1: return f"SIGN_IN {_conf()['url']}/authorize?setup={secrets.token_urlsafe(18)}"
+    if c == ["sign-in"] and n == 1:
+        os.makedirs(ROOT, exist_ok=True); open(SIGN_IN, "w").close()
+        return f"SIGN_IN {_conf()['url']}/authorize?setup={secrets.token_urlsafe(18)}"
     if c == ["health"]: return "running (Switchboard Cloud)"
     if c == ["hooks"]:
         SETUP_SERVER = True   # a bot moving servers gets its hook rung by the new one
@@ -313,10 +317,15 @@ def main(argv):
                      "group-desc <chat> | forget <chat>")
 
 
+def _card_is_new():
+    try: return time.time() - os.path.getmtime(SIGN_IN) < CARD_AGE
+    except OSError: return False
+
+
 def _main(argv):
     """main(), and for a setup command another look while there is no key (WAIT_LOGIN). Without one nothing was run."""
     cmd = next((a for a in argv if not a.startswith("@")), None)
-    end = time.monotonic() + (WAIT_LOGIN if cmd in SETUP else 0)
+    end = time.monotonic() + (WAIT_LOGIN if cmd in SETUP and _card_is_new() else 0)
     while True:
         try: return main(argv)
         except NeedsLogin:
