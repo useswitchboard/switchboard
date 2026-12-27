@@ -97,7 +97,7 @@ def mode_tapped(R, cq):
     The relay's own buttons, so the agent never hears of it."""
     a = R.access.load(); cm = cq.get("message") or {}; mode = cq["data"][len(MODE_TAP):]
     ok = mode in ("smart", "mention") and str(cq["from"]["id"]) in a.get("allowFrom", []) and (cm.get("chat") or {}).get("type") == "private"
-    done = "🧠 Smart is on for all your groups." if mode == "smart" else "@ Mention is on for all your groups."
+    done = "🧠 Smart is on for all your groups." if mode == "smart" else "💬 Mention is on for all your groups."
     if ok: a["mode"] = mode; R.access.save(a)
     try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], text=done if ok else "Only the owner can choose this.")
     except Exception: pass
@@ -116,7 +116,7 @@ def owner_command(R, m, text):
             note = f"\n\nGroups with their own mode (`/mode default` there to follow this): {', '.join(own)}" if own else ""
             if arg in ("smart", "mention"):
                 a["mode"] = arg; R.access.save(a); R.handler.set_commands()
-                R.handler.send(chat, f"{'🧠' if arg == 'smart' else '📌'} Default mode for all groups: **{arg}**.{note}")
+                R.handler.send(chat, f"{'🧠' if arg == 'smart' else '💬'} Default mode for all groups: **{arg}**.{note}")
             else:
                 R.handler.send(chat, f"Default mode for all groups: **{default}**. Use `/mode smart` or `/mode mention` here to change it, or `/mode` inside a group for just that group.{note}")
             return True
@@ -124,7 +124,7 @@ def owner_command(R, m, text):
         if arg in ("smart", "mention"):
             g["mode"] = arg; R.access.save(a); R.handler.set_commands()
             R.handler.send(chat, "🧠 **Smart mode** on: I'll read every message and reply when I judge it's meant for me (mentions and replies still always work)." if arg == "smart"
-                 else "📌 **Mention mode** on: I only reply when @mentioned or replied to.")
+                 else "💬 **Mention mode** on: I only reply when @mentioned or replied to.")
         elif arg == "default":
             g.pop("mode", None); R.access.save(a)
             R.handler.send(chat, f"This group now follows the default mode: **{default}**.")
@@ -319,10 +319,10 @@ def channel_notice_owner(title):
 
 
 MODE_OFFER = ("When should I reply in groups?\n\n"
-              "🧠 Smart: I read everything and reply when it's for me\n"
-              "@ Mention: only when mentioned or replied to (current)")
-MODE_BUTTONS = json.dumps({"inline_keyboard": [[{"text": "Smart 🧠", "callback_data": MODE_TAP + "smart"},
-                                                {"text": "Mention @", "callback_data": MODE_TAP + "mention"}]]})
+              "💬 Mention: only when mentioned or replied to (current)\n"
+              "🧠 Smart: I read everything and reply when it's for me")
+MODE_BUTTONS = json.dumps({"inline_keyboard": [[{"text": "Mention 💬", "callback_data": MODE_TAP + "mention"},
+                                                {"text": "Smart 🧠", "callback_data": MODE_TAP + "smart"}]]})
 
 
 def _offers_mode(R, chat):
@@ -334,13 +334,14 @@ def _offers_mode(R, chat):
 
 def _welcome(R, chat, title, wname, owner, u, admin=False):
     """Greet a group the owner added, tell the owner, and emit group_added. With privacy mode on (and not an admin, who
-    gets every message anyway), @mentions never arrive: say so in the group, and tell the owner how to fix it.
+    gets every message anyway), @mentions never arrive: the group is told to use /send, and the owner how to fix it.
     The owner's notice for their first group also asks which mode they want, once (_offers_mode)."""
     sent = []
     hidden = not admin and R.handler.privacy_on()
-    hi = (f"👋 Hi! {wname} added me. My privacy mode is on, so I can't see @mentions yet: send /send@{R.handler.BOT} with your message, "
-          f"or reply to one of mine." if hidden else
-          f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")
+    # short, with an example to copy: people in groups didn't get that the bot needs a tag or a reply
+    hi = (f"👋 Hi! To talk to me, reply to me or use /send.\n\nTry it: /send@{R.handler.BOT} hi" if hidden else
+          f"👋 Hi! Just write here, and I'll answer when it's for me.\n\nTo be sure, tag me: @{R.handler.BOT} hi" if R.access.load().get("mode") == "smart" else
+          f"👋 Hi! I answer when you tag me or reply to me.\n\nTry it: @{R.handler.BOT} hi")
     try: sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=html.escape(hi, quote=False) + share.welcome_line(), parse_mode="HTML",
                                  link_preview_options=json.dumps({"is_disabled": True}))["result"]["message_id"]))
     except Exception:

@@ -4,7 +4,8 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
-- **The bot asks how it should reply in groups.** When you add it to its first group on Telegram, its DM has two buttons: Smart 🧠 (it reads everything and replies when a message is for it) or Mention @. Your choice is the default for all your groups. Without a tap it stays at mentions.
+- **The bot asks how it should reply in groups.** When you add it to its first group on Telegram, its DM has two buttons: Mention 💬 (only when mentioned or replied to) or Smart 🧠 (it reads everything and replies when a message is for it). Your choice is the default for all your groups. Without a tap it stays at mentions.
+- **A clearer hello in groups.** It says in one line how to get an answer, with an example to copy: `@yourbot hi`.
 - **A bot that isn't set up yet keeps answering its owner.** Write again a minute or more after the last note, and it says the setup is still in progress, that your message wasn't kept, and where to look.
 - **Muse hears of a Stop, as the other agents do.** The Stop button and `/stop` threw away the messages Muse hadn't collected yet, and Muse was never told. Now it gets them with the stop after them: it drops that work, and your next message can still refer to it. For every agent, a Stop when nothing is under way only clears the typing indicator, and one for an older draft is ignored.
 - **Run your own server.** `python3 -m server setup`, then `python3 -m server`: one person, one Telegram bot or WhatsApp agent, a key instead of a sign-in, and any of the eight agents (#144, #147, #149). The guide: [docs/self-hosting.md](docs/self-hosting.md).

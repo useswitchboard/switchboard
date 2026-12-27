@@ -422,7 +422,7 @@ class TestShare(Base):
                                                          "old_chat_member": {"status": "left"}, "new_chat_member": {"status": "member"}}},
                      gm(2, EVE, "/help@testbot"))
         self.start(); self.tg.wait_for("reply")
-        welcome = next(p for m, p in self.tg.calls if m == "sendMessage" and p["text"].startswith("👋 Hi! Ann added me"))
+        welcome = next(p for m, p in self.tg.calls if m == "sendMessage" and p["text"].startswith("👋 Hi!"))
         self.assertEqual(welcome["parse_mode"], "HTML"); self.assertIn("utm_medium=welcome", welcome["text"])
         self.assertIn("utm_medium=group", self.sent()[-1])
 
@@ -444,8 +444,8 @@ class TestShare(Base):
     def test_privacy_mode_on_warns_the_group_and_the_owner(self):
         self.tg.me = {"can_read_all_group_messages": False}
         texts = self.joined()
-        hi = next(t for t in texts if t.startswith("👋 Hi! Ann added me"))
-        self.assertIn("privacy mode is on", hi); self.assertIn("/send@testbot", hi)
+        hi = next(t for t in texts if t.startswith("👋 Hi!"))
+        self.assertTrue(hi.startswith("👋 Hi! To talk to me, reply to me or use /send.\n\nTry it: /send@testbot hi"), hi)
         owner = next(t for t in texts if t.startswith("⚠️ My privacy mode is on"))
         self.assertIn("“Fam”", owner); self.assertIn("/setprivacy → @testbot → Disable", owner)
 
@@ -454,7 +454,7 @@ class TestShare(Base):
             with self.subTest(status=status, me=me):
                 self.tearDown(); self.setUp(); self.tg.me = me
                 texts = self.joined(status)
-                self.assertTrue(any(t.startswith("👋 Hi! Ann added me. Mention me") for t in texts))
+                self.assertTrue(any(t.startswith("👋 Hi! I answer when you tag me or reply to me.\n\nTry it: @testbot hi") for t in texts))
                 self.assertFalse(any("privacy mode" in t for t in texts))
 
     def test_relay_share_off(self):
@@ -499,7 +499,7 @@ class TestGroups(Base):
         self.assertEqual(self.tg.find("leaveChat")[0]["chat_id"], "-2002")
         texts = self.sent()
         self.assertTrue(any("tried to add me" in t and "Spam" in t for t in texts))
-        self.assertTrue(any(t.startswith("👋 Hi! Ann added me") for t in texts))
+        self.assertTrue(any(t.startswith("👋 Hi! I answer when you tag me") for t in texts))
         self.assertEqual(self.acc()["groups"][str(GROUP)]["title"], "Team")
         self.tg.push(mcm(3, ANN, G, "administrator", "left"))
         ev = p.channel(); self.assertEqual((ev["meta"]["kind"], ev["meta"]["group_removed"]), ("group_removed", str(GROUP)))
@@ -516,10 +516,10 @@ class TestGroups(Base):
         self.tg.push(self.added(1, -1009, kind="channel", new="administrator"), self.added(2, -31))   # a channel isn't a group
         p = self.start(); p.channel(); p.channel()
         n, = self.notices(); self.assertEqual(str(n["chat_id"]), str(OWNER)); self.assertEqual(n["text"],
-            "✅ You added me to “T-31”. When should I reply in groups?\n\n🧠 Smart: I read everything and reply when it's for me\n"
-            "@ Mention: only when mentioned or replied to (current)")
-        smart, mention = json.loads(n["reply_markup"])["inline_keyboard"][0]
-        self.assertEqual((smart["text"], mention["text"]), ("Smart 🧠", "Mention @")); data = smart["callback_data"]
+            "✅ You added me to “T-31”. When should I reply in groups?\n\n💬 Mention: only when mentioned or replied to (current)\n"
+            "🧠 Smart: I read everything and reply when it's for me")
+        mention, smart = json.loads(n["reply_markup"])["inline_keyboard"][0]
+        self.assertEqual((mention["text"], smart["text"]), ("Mention 💬", "Smart 🧠")); data = smart["callback_data"]
         self.assertNotIn("mode", self.acc())   # only a tap changes it
         mine = {"id": OWNER, "type": "private"}
         self.tg.push(tap(3, EVE, data, G), tap(4, ANN, data, mine, text=n["text"]))   # EVE isn't the owner
@@ -534,15 +534,18 @@ class TestGroups(Base):
         self.assertEqual(p.channel()["meta"]["kind"], "group_added")
         self.assertEqual(p.channel()["meta"]["maybe_for_you"], "true")   # a group added later has it too
         self.assertEqual(self.notices()[1]["text"], "✅ You added me to “T-32”. I'm ready there.")
+        hi = [t for t in self.sent() if t.startswith("👋 Hi!")]   # the first group came before the tap, the second after it
+        self.assertTrue(hi[0].startswith("👋 Hi! I answer when you tag me or reply to me."), hi)
+        self.assertTrue(hi[1].startswith("👋 Hi! Just write here, and I'll answer when it's for me.\n\nTo be sure, tag me: @testbot hi"), hi)
 
     def test_a_tap_on_mention_keeps_groups_at_mentions(self):
         self.tg.push(self.added(1, -31)); p = self.start(); p.channel(); n, = self.notices()
-        data = json.loads(n["reply_markup"])["inline_keyboard"][0][1]["callback_data"]
+        data = json.loads(n["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
         self.tg.push(tap(2, ANN, data, {"id": OWNER, "type": "private"}, text=n["text"]),
                      gm(3, EVE, "what time do we meet", chat={"id": -31, "type": "group", "title": "T"}))
         self.tg.wait_for("editMessageText"); p.no_channel()   # neither the tap nor the unaddressed message
         self.assertEqual(self.acc()["mode"], "mention")
-        self.assertTrue(self.tg.find("editMessageText")[0]["text"].endswith("@ Mention is on for all your groups. Change it with /mode."))
+        self.assertTrue(self.tg.find("editMessageText")[0]["text"].endswith("💬 Mention is on for all your groups. Change it with /mode."))
 
     def test_the_mode_is_asked_once_and_not_to_who_has_a_group_or_chose_a_mode(self):
         self.tg.push(self.added(1, -31), self.added(2, -32), self.added(3, -31, "member", "left"), self.added(4, -32, "member", "left"),
