@@ -5,9 +5,10 @@ hook's worker relays them to the bot's Muse chat, which answers on Telegram (pro
 
 Handled here, with no agent: system events (owner_claimed, group_added, group_migrated, pairing_request); the bot
 leaving a chat (its history and waiting events are forgotten); /status; /new (older setups only:
-the chat's waiting events and history are dropped); /stop (the chat's waiting events are dropped; server/apps/telegram/handler.py drops late replies);
-the Stop button (late replies are dropped too, but waiting events are kept).
-Everything else goes to the lane as {"event": ...}. An edited message carries "edited": true.
+the chat's waiting events and history are dropped).
+Everything else goes to the lane as {"event": ...}. An edited message carries "edited": true. A stop (/stop or the Stop
+button) goes there too, after the messages it is about, with a note that says what it means: a Muse set up before
+prompts/handling.md explained it has only that. server/apps/telegram/handler.py drops late replies.
 """
 import sys
 
@@ -15,6 +16,8 @@ from server.agents.muse import spool
 from server.apps import events
 from server.storage import state
 
+STOP_NOTE = ("The person stopped the bot here. They no longer want what they asked before this, and expect no reply to it. "
+             "What they write after this is a new request, which may refer to the earlier messages.")
 SYSTEM = ("owner_claimed", "group_added", "group_removed", "group_migrated", "pairing_request")
 
 
@@ -41,7 +44,7 @@ def status_text(R, event):
     return "**Status**\n\nMy Muse answers this chat. Replies usually take under a minute."
 
 
-def handled_here(R, d, u=None):
+def handled_here(R, d):
     """True when the event needs no agent (and has been handled)."""
     if "group_removed" in d:
         chat = str(d["group_removed"])
@@ -57,18 +60,15 @@ def handled_here(R, d, u=None):
         return True
     if cmd == "new" and "chat_id" in d:   # older setups only (R.handler.NO_NEW)
         R.spool.drop_chat(d["chat_id"]); R.spool.forget_history(d["chat_id"]); return True
-    if cmd == "stop" and "chat_id" in d:  # the relay says "Stopped" and drops late replies
-        # The button's Stop often comes within a second of the person's next message: what waits is part of what they ask
-        if not (u or {}).get("stopped_message_generation"): R.spool.drop_chat(d["chat_id"])
-        return True
     return False
 
 
 def deliver(R, d, u):
     if not isinstance(d, dict): return
-    if R.muse_sink.handled_here(d, u): return True   # answered here (server/events.emit passes it on)
+    if R.muse_sink.handled_here(d): return True   # answered here (server/events.emit passes it on)
     if "chat_id" not in d: return
     if isinstance(u, dict) and "edited_message" in u and "message" not in u: d["edited"] = True
+    if d.get("command") == "stop": d = dict(d, note=STOP_NOTE)
     try: R.spool.put(spool.lane_of(d["chat_id"]), {"event": d})
     except OSError as e: raise events.DeliveryError(f"spool write failed: {e}")
 

@@ -421,10 +421,13 @@ def _skipped(R, m, cid, uid, reason, to_bot, has_media=None):
 def handle(R, u):
     smg = u.get("stopped_message_generation")
     if smg:
-        # One can arrive hours after the last draft (seen in production, cause unknown): it counts only for the draft on screen now
         cid = smg["chat"]["id"]; on_screen = R.messenger.thinking_id(cid)
-        if not on_screen or smg.get("draft_id", on_screen) != on_screen: return
-        R.messenger.clear_activity(cid); R.replies.mark_stopped(str(cid))
+        if on_screen and smg.get("draft_id", on_screen) != on_screen: return   # for an older draft: it can't stop newer work
+        working = on_screen or R.replies._pending(str(cid))
+        R.messenger.clear_activity(cid)
+        # One can arrive hours after the last draft (seen in production, cause unknown): nothing to stop, so later replies still go out
+        if not working: return
+        R.replies.mark_stopped(str(cid))
         R.events.emit({"command": "stop", "chat_id": cid, "from": "Stop button"}, u); return
     mcm = u.get("my_chat_member")
     if mcm:
