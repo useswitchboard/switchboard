@@ -310,6 +310,48 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         self.assertEqual(t.R.events.EMIT_SINK, t.muse.deliver)
 
 
+class TestStop(setups.OwnBot, unittest.TestCase):
+    """Telegram sends a Stop also when nobody pressed it: with the person's next message, or hours after the last draft."""
+    AGENT = "muse"
+
+    def setUp(self):
+        super().setUp()
+        self.dm(OWNER, "/start claim_" + CLAIM); self.t = self.app.BOTS[BOT]
+        wait_for(self.t.muse.active, "the Muse on")
+        self.t.muse.command("hooks", []); self.assertTrue(self.t.ready())
+
+    def stop(self, draft): self.arrives(stopped_message_generation={"chat": {"id": OWNER, "type": "private"}, "draft_id": draft})
+    def waiting(self): return [rec["event"]["text"] for _, rec in self.t.muse.S.pending(self.t.muse.S.LANE)]
+    def draft(self): return self.t.R.messenger.thinking_id(OWNER)
+    def answer(self, text): return self.t.R.messenger.send(str(OWNER), text)
+
+    def test_the_stop_button_keeps_what_muse_has_not_collected(self):
+        self.dm(OWNER, "a long question"); self.assertTrue(self.draft())
+        self.stop(self.draft())
+        self.assertIsNone(self.draft()); self.assertEqual(self.waiting(), ["a long question"])
+        self.assertEqual(self.answer("the answer to what was stopped"), [])   # the button still stops the work
+        self.dm(OWNER, "and one more thing")
+        self.assertEqual(self.waiting(), ["a long question", "and one more thing"])   # Muse gets both
+        self.assertTrue(self.answer("the answer to both"))
+
+    def test_a_stop_with_no_draft_on_screen_is_ignored(self):
+        self.dm(OWNER, "a question for later"); old = self.draft()
+        self.t.R.messenger.clear_activity(OWNER)   # as after RELAY_TYPING_TTL
+        self.stop(old)
+        self.assertEqual(self.waiting(), ["a question for later"])
+        self.assertTrue(self.answer("the answer, hours later"))
+
+    def test_a_stop_for_an_older_draft_leaves_the_new_message_alone(self):
+        self.dm(OWNER, "first"); old = self.draft(); self.t.R.messenger.clear_activity(OWNER)
+        self.dm(OWNER, "second"); self.assertNotEqual(self.draft(), old)
+        self.stop(old)
+        self.assertTrue(self.draft()); self.assertEqual(self.waiting(), ["first", "second"]); self.assertTrue(self.answer("both"))
+
+    def test_a_typed_stop_drops_what_waits(self):
+        self.dm(OWNER, "never mind this"); self.dm(OWNER, "/stop")
+        self.assertEqual(self.waiting(), []); self.assertEqual(self.answer("too late"), [])
+
+
 class TestServerPerBot(unittest.TestCase):
     """One Muse computer, bots on different servers: each bot's commands go to the server its hook rings, signed in
     with that server's connection; setup (and `sb hooks`) uses the server `sb cloud` chose last."""

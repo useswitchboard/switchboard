@@ -5,7 +5,8 @@ hook's worker relays them to the bot's Muse chat, which answers on Telegram (pro
 
 Handled here, with no agent: system events (owner_claimed, group_added, group_migrated, pairing_request); the bot
 leaving a chat (its history and waiting events are forgotten); /status; /new (older setups only:
-the chat's waiting events and history are dropped); /stop (the chat's waiting events are dropped; server/apps/telegram/handler.py drops late replies).
+the chat's waiting events and history are dropped); /stop (the chat's waiting events are dropped; server/apps/telegram/handler.py drops late replies);
+the Stop button (late replies are dropped too, but waiting events are kept).
 Everything else goes to the lane as {"event": ...}. An edited message carries "edited": true.
 """
 import sys
@@ -40,7 +41,7 @@ def status_text(R, event):
     return "**Status**\n\nMy Muse answers this chat. Replies usually take under a minute."
 
 
-def handled_here(R, d):
+def handled_here(R, d, u=None):
     """True when the event needs no agent (and has been handled)."""
     if "group_removed" in d:
         chat = str(d["group_removed"])
@@ -57,13 +58,15 @@ def handled_here(R, d):
     if cmd == "new" and "chat_id" in d:   # older setups only (R.handler.NO_NEW)
         R.spool.drop_chat(d["chat_id"]); R.spool.forget_history(d["chat_id"]); return True
     if cmd == "stop" and "chat_id" in d:  # the relay says "Stopped" and drops late replies
-        R.spool.drop_chat(d["chat_id"]); return True
+        # The button's Stop often comes by itself, with the person's next message: what waits is part of what they ask
+        if not (u or {}).get("stopped_message_generation"): R.spool.drop_chat(d["chat_id"])
+        return True
     return False
 
 
 def deliver(R, d, u):
     if not isinstance(d, dict): return
-    if R.muse_sink.handled_here(d): return True   # answered here (server/events.emit passes it on)
+    if R.muse_sink.handled_here(d, u): return True   # answered here (server/events.emit passes it on)
     if "chat_id" not in d: return
     if isinstance(u, dict) and "edited_message" in u and "message" not in u: d["edited"] = True
     try: R.spool.put(spool.lane_of(d["chat_id"]), {"event": d})
