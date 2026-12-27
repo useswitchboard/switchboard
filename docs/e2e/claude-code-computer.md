@@ -19,7 +19,7 @@ As in [claude-code.md](claude-code.md#clean-state). A hosted test server's conne
 
 ## C2. Setup
 
-1. Answer `yes, here`. Follow only what Claude and the pages say. Record each thing the user had to do: every link, permission prompt, `/reload-plugins` or new session.
+1. Answer `yes, here`. Follow only what Claude and the pages say. Record each thing the user had to do: every link, permission prompt, reload (Cmd+R in the desktop app, `/reload-plugins` in a terminal) or new session.
 2. Pass: Claude says to choose the option that doesn't ask again. It says so before it changes `MCP_TOOL_TIMEOUT`, and nothing else in the settings file changes. The bot says it's ready.
 
 ## C3. Answers with nobody there

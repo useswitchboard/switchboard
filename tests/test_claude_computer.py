@@ -36,6 +36,11 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
         self.assertTrue(out.startswith("ALREADY_RUNNING @"), out); self.assertNotIn("COMPUTER", out)
         self.assertIn('"state": "this"', self.call("bots", session_id=SID))
 
+    def test_the_desktop_app_is_reloaded(self):
+        """/reload-plugins does nothing there for a connector that was added in the browser (seen 2026-12-27)."""
+        app, rest = SETUP.read_text().split("`claude-desktop`, the desktop app:", 1)[1].split("Anything else:", 1)
+        self.assertIn("Cmd+R", app); self.assertNotIn("/reload-plugins", app); self.assertIn("/reload-plugins", rest)
+
     def test_a_cloud_session_is_as_before(self):
         self.dm(OWNER, "/start claim_" + setups.CLAIM)
         for sid in ("session_A", "cse_01abc"):
