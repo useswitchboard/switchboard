@@ -11,7 +11,7 @@ import json, os, re, secrets, threading, time, traceback
 
 from server import reports
 from server.apps.telegram import poll
-from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, Bot, load_relay)
+from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
 
@@ -317,7 +317,7 @@ class TelegramBot(Bot):
                 if self.ready() or self.stopped or creator in self.noted: return
             try: self.R.messenger.call("sendMessage", chat_id=creator, text=self._not_ready_text())
             except Exception: continue   # mostly "bot can't initiate conversation": they haven't started it yet
-            with self.gen_lock: self.noted.add(creator); self.waiting.add(creator)
+            with self.gen_lock: self.noted[creator] = time.time(); self.waiting.add(creator)
             self.log("setting-up note sent"); return
 
     def waker_note(self):
@@ -326,7 +326,7 @@ class TelegramBot(Bot):
             try:
                 self.R.messenger.call("sendMessage", chat_id=chat, text=DUET_WAKER_NOTE); self.log(f"waker note to {chat}: sent")
                 self.away_due(chat)   # counts as this chat's note: a message right after it isn't told the same again
-                with self.gen_lock: self.noted.add(chat); self.waiting.add(chat)   # told "I'm ready" once the waker starts
+                with self.gen_lock: self.noted[chat] = time.time(); self.waiting.add(chat)   # told "I'm ready" once the waker starts
             except Exception as e: self.log(f"waker note to {chat} failed: {_tg_error(e)}")
 
     def _not_ready_text(self):
@@ -353,10 +353,13 @@ class TelegramBot(Bot):
         """Before the agent is set up, nothing would answer: say so in DMs instead of taking the message."""
         m = self._private_dm(u)
         if not m: return
-        with self.gen_lock:   # the bot already said so on its own (setting_up_note): once is enough
-            if str(m["chat"]["id"]) in self.noted: return
-        with self.gen_lock: self.noted.add(str(m["chat"]["id"]))   # so setting_up_note doesn't say it again
-        text = self._not_ready_text()
+        chat = str(m["chat"]["id"])
+        theirs = chat == str(self.owner() or self.creator_fn() or "")
+        with self.gen_lock:   # webhooks run in parallel: check and note in one step
+            told = self.noted.get(chat)
+            if told and (not theirs or time.time() - told < SETUP_EVERY): return   # anyone else is told once
+            self.noted[chat] = time.time()
+        text = self.still_setting_up() if told else self._not_ready_text()
         self.waiting.add(m["chat"]["id"])
         r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text)
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")

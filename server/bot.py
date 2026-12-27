@@ -87,6 +87,7 @@ DUET_NO_WAKER = ("\nNO_WAKER: nothing wakes you when messages to <bot> arrive, b
                  "message is exactly: " + WAKER_CARD + ") and tell the person in one line that tapping Start lets you answer "
                  "messages by yourself. Don't offer it if you just did, if the person declined it in this chat, or if a waker just "
                  "messaged you that it's running.")
+SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
@@ -167,7 +168,8 @@ class Bot:
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
         self.away_told = {}        # chat -> when it was last told that no waker runs (away_due)
-        self.noted = set()         # chats the bot told "setting up" on its own (setting_up_note): not told again
+        self.noted = {}            # chat -> when it was last told the agent isn't set up yet
+        self.support_fn = lambda: None   # the start sets it: the @username of a Telegram bot that takes support messages
         self.public = ""           # this server's public URL (start)
         self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
@@ -253,6 +255,19 @@ class Bot:
         # without inbox_lock: next_events holds it while it waits for the rest of an album, and that rest asks this on its way in
         return (bool(told) and (self.duet() or str(r.get("session_id")).startswith(CHATGPT_SESSION))
                 and _batch_of(self._read_held()) == told)
+
+    def still_setting_up(self):
+        """What the owner is told when they write again before the setup is done: the message isn't kept, and where to look."""
+        agent = self.agent
+        if not agent: return self._not_ready_text()
+        if self.connect_note and agent != "Muse": check = f"Check your terminal: its last step connects {agent} to me."
+        elif agent in CHATGPT_AGENTS: check = "Check ChatGPT: in a Work chat (or Dots), say: Start Switchboard."
+        elif agent == "Claude": check = "Check Claude: if it's waiting for you, say: done."
+        else: check = f"Check {agent}: the setup may be waiting for you there."
+        support = self.support_fn()
+        return (f"⏳ Setup is still in progress, so I didn't get your message. {check}\n\n"
+                "Send it again once I say I'm ready."
+                + (f" If something is wrong, write to @{support} on Telegram for support." if support else ""))
 
     def away_due(self, chat):
         """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent."""

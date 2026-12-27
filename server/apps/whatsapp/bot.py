@@ -16,7 +16,7 @@ Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new ke
 import json, os, re, threading, time, traceback
 
 from server.storage import keybox
-from server.bot import DUET_WAKER_NOTE, READY_FILE, Bot, connect_steps, load_relay
+from server.bot import DUET_WAKER_NOTE, READY_FILE, SETUP_EVERY, Bot, connect_steps, load_relay
 
 KEYS_FILE = "wa_keys.sealed.json"
 CODE = re.compile(r"\d{4} ?\d{4}")
@@ -52,7 +52,6 @@ class WhatsAppBot(Bot):
         self.connect_note = ""   # the start sets one where "go back to your agent" isn't the way to finish the setup
         self.loops = {}          # key id -> thread
         self.problems = {}       # key id -> what's wrong with it (rejected, another poller)
-        self._told = {}          # agent -> when it was last told "not set up yet"
         self._save_keys()
         for k in keys: self._prime(k, since)
 
@@ -215,9 +214,10 @@ class WhatsAppBot(Bot):
                 self.H.say(agent, note)   # the message is still taken, for when the waker runs
             return False
         self.waiting.add(agent)
-        if time.time() - self._told.get(agent, 0) > 60:
-            self._told[agent] = time.time()
-            self.H.say(agent, self._not_ready_text())
+        told = self.noted.get(agent, 0)
+        if time.time() - told >= SETUP_EVERY:
+            self.noted[agent] = time.time()
+            self.H.say(agent, self.still_setting_up() if told else self._not_ready_text())
         return True
 
     def _first_dm(self):
