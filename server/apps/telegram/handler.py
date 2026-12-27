@@ -340,7 +340,7 @@ def _welcome(R, chat, title, wname, owner, u, admin=False):
     hidden = not admin and R.handler.privacy_on()
     # short, with an example to copy: people in groups didn't get that the bot needs a tag or a reply
     hi = (f"👋 Hi! To talk to me, reply to me or use /send.\n\nTry it: /send@{R.handler.BOT} hi" if hidden else
-          f"👋 Hi! Just write here, and I'll answer when it's for me.\n\nTo be sure, tag me: @{R.handler.BOT} hi" if R.access.load().get("mode") == "smart" else
+          "👋 Hi! Just write here, and I'll answer when it's for me." if R.access.load().get("mode") == "smart" else
           f"👋 Hi! I answer when you tag me or reply to me.\n\nTry it: @{R.handler.BOT} hi")
     try: sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=html.escape(hi, quote=False) + share.welcome_line(), parse_mode="HTML",
                                  link_preview_options=json.dumps({"is_disabled": True}))["result"]["message_id"]))

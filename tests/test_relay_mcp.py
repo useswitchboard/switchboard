@@ -536,7 +536,7 @@ class TestGroups(Base):
         self.assertEqual(self.notices()[1]["text"], "✅ You added me to “T-32”. I'm ready there.")
         hi = [t for t in self.sent() if t.startswith("👋 Hi!")]   # the first group came before the tap, the second after it
         self.assertTrue(hi[0].startswith("👋 Hi! I answer when you tag me or reply to me."), hi)
-        self.assertTrue(hi[1].startswith("👋 Hi! Just write here, and I'll answer when it's for me.\n\nTo be sure, tag me: @testbot hi"), hi)
+        self.assertTrue(hi[1].startswith("👋 Hi! Just write here, and I'll answer when it's for me."), hi); self.assertNotIn("tag me", hi[1])
 
     def test_a_tap_on_mention_keeps_groups_at_mentions(self):
         self.tg.push(self.added(1, -31)); p = self.start(); p.channel(); n, = self.notices()
