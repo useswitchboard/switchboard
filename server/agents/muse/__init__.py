@@ -150,12 +150,18 @@ class Muse:
         if cmd in SAVE_NOW: self.t.keep_state()
         return out
 
+    def _setup_step(self, step):
+        """Setup got this far: the start may show it to the owner. It never holds up or fails the command."""
+        try: self.t.on_setup(self.t, step)
+        except Exception as e: self.t.log(f"muse: couldn't show setup's progress: {type(e).__name__}")
+
     def _command(self, cmd, args, stdin="", upload=None):
         C, S, s, R = self.C, self.S, self.t.rs, self.R
         args = [str(a) for a in (args or [])]; stdin = stdin or ""; n = len(args)
         if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None, own_memory=self.own_memory)}
         if cmd == "hooks":
             with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())
+            self._setup_step("ready")
             told = bool(self.t.became_ready())   # the bot already told its creator it's ready: no "/start" to ask for
             slug = re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
             v = {"BOT": "@" + str(self.t.username or self.t.id), "DIR": f"~/switchboard-cloud/requests/{slug}",
@@ -164,6 +170,7 @@ class Muse:
                     "requests": slug, "identity": bool(self._state().get("identity_at")), "told": told,
                     "prompts": {k: prompts.render("muse/" + k, **v) for k in ("relay", "handling")}}
         if cmd == "status":
+            self._setup_step("started")   # setup's first command for this bot (a worker runs it too, long after)
             return {"out": "BOT " + json.dumps({"username": self.t.username}) + f"\n{len(S.pending(S.LANE))} waiting"}
         if cmd == "forget" and n == 1:
             chat = args[0]; R.state.forget_chat(chat); S.drop_chat(chat); S.forget_history(chat)
@@ -206,5 +213,6 @@ class Muse:
                 with open(os.path.join(self.t.dir, "name.txt"), "w", encoding="utf-8") as out: out.write(name + "\n")
             self.R.identity.setup_identity(self.R.access.load(), force=True)
             with self.R.state.editing(MUSE_FILE) as m: m["identity_at"] = int(time.time())
+            self._setup_step("identity")
             return {"out": "identity set"}
         raise ValueError(f"unknown command: {cmd} {' '.join(args)}".strip())

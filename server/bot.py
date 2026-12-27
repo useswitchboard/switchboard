@@ -164,6 +164,7 @@ class Bot:
         self.on_agent = lambda t, agent: t.set_agent(agent)   # app.py also saves it: Grok Bot's and Grok Build's bots can change hands
         self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
+        self.on_setup = lambda t, step: None   # the start sets it: a Muse's setup finished a step ("started", "identity", "ready")
         self.keep_state = lambda: None   # called when a change must outlive a crash; the start says how (app.py: to the database)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready

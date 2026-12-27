@@ -56,6 +56,7 @@ class TelegramBot(Bot):
         self.setup_done = None   # start()'s thread for the setup after the webhook (_finish_start)
         self.claim_code = ""   # the start sets one where only its claim link makes an owner (_claimed)
         self.connect_note = ""   # and one where "go back to your agent" isn't the way to finish the setup (_not_ready_text)
+        self.note_sent = lambda t, chat, message, text: None   # the start sets it: this chat was told how the setup stands, in this message
         super().__init__(bot_id, state_dir, log)
         self.poller = poll.Poller(self) if arrive == "poll" else None
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
@@ -317,9 +318,11 @@ class TelegramBot(Bot):
             if i: time.sleep(every)
             with self.gen_lock:
                 if self.ready() or self.stopped or creator in self.noted: return
-            try: self.R.messenger.call("sendMessage", chat_id=creator, text=self._not_ready_text())
+            text = self._not_ready_text()
+            try: r = self.R.messenger.call("sendMessage", chat_id=creator, text=text)
             except Exception: continue   # mostly "bot can't initiate conversation": they haven't started it yet
             with self.gen_lock: self.noted[creator] = time.time(); self.waiting.add(creator)
+            self._note_sent(creator, r, text)
             self.log("setting-up note sent"); return
 
     def waker_note(self):
@@ -365,6 +368,11 @@ class TelegramBot(Bot):
         self.waiting.add(m["chat"]["id"])
         r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text)
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
+        self._note_sent(chat, r, text)
+
+    def _note_sent(self, chat, r, text):
+        message = (r.get("result") or {}).get("message_id") if isinstance(r, dict) else None
+        if message: self.note_sent(self, str(chat), message, text)
 
     def _held_reply(self, u):
         """The owner opened the bot's chat: an alert that couldn't reach them before (held_alert) is told now."""
