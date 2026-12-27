@@ -39,6 +39,7 @@ This page is about the hosted service. Do you run [a server of your own](../self
 | Files | Photos and documents, both ways. Bots can't download a file over 20 MB, and the agent can send up to 50 MB |
 | Editing and reactions | Yes |
 | Groups, topics, smart mode | Yes |
+| Channels | Not yet. The bot doesn't answer posts there; when you add it to one, it tells you so in your DM |
 | Group photo and description | `/groupphoto`, `/groupdesc` and `/refreshgroup` (the bot must be an admin with *Change group info*) |
 | Bot name and picture | Set by Switchboard from your agent's own name and picture. A name you chose yourself (in the Create Bot dialog, or later) stays; only the picture follows the agent |
 

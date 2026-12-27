@@ -426,6 +426,15 @@ class TestShare(Base):
         self.assertEqual(welcome["parse_mode"], "HTML"); self.assertIn("utm_medium=welcome", welcome["text"])
         self.assertIn("utm_medium=group", self.sent()[-1])
 
+    def test_a_channel_tells_only_the_owner_that_channels_arent_supported(self):
+        self.tg.push({"update_id": 1, "my_chat_member": {"chat": {"id": -1002003, "type": "channel", "title": "News"}, "from": ANN,
+                                                         "old_chat_member": {"status": "left"}, "new_chat_member": {"status": "administrator"}}})
+        p = self.start(); self.assertEqual(p.channel()["meta"]["kind"], "group_added"); time.sleep(0.5)
+        sent = [(str(c["chat_id"]), c["text"]) for m, c in self.tg.calls if m == "sendMessage"]
+        self.assertEqual(sent, [(str(OWNER), "⚠️ You added me to “News”, but channels aren't supported yet, so I won't answer posts there. "
+                                             "To talk with me together with others, add me to a group.")])
+        self.assertEqual(self.tg.find("leaveChat"), [])
+
     def joined(self, status="member"):
         self.tg.push({"update_id": 1, "my_chat_member": {"chat": {"id": -2003, "type": "group", "title": "Fam"}, "from": ANN,
                                                          "old_chat_member": {"status": "left"}, "new_chat_member": {"status": status}}})

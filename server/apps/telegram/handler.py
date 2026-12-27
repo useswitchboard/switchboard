@@ -297,6 +297,11 @@ def privacy_notice_owner(R, title):
             f"To fix it: open @BotFather → /setprivacy → @{R.handler.BOT} → Disable, then remove me from the group and add me back.")
 
 
+def channel_notice_owner(title):
+    return (f"⚠️ You added me to “{title}”, but channels aren't supported yet, so I won't answer posts there. "
+            f"To talk with me together with others, add me to a group.")
+
+
 def _welcome(R, chat, title, wname, owner, u, admin=False):
     """Greet a group the owner added, tell the owner, and emit group_added. With privacy mode on (and not an admin, who
     gets every message anyway), @mentions never arrive: say so in the group, and tell the owner how to fix it."""
@@ -349,6 +354,11 @@ def on_membership(R, mcm, u):
             return
         if uid in a.get("allowFrom", []):
             a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid}; R.access.save(a); R.handler.set_commands()
+            if ch["type"] == "channel":   # posts there never reach the agent (handle): tell the owner, and post nothing to its subscribers
+                if owner:
+                    try: R.messenger.call("sendMessage", chat_id=owner, text=channel_notice_owner(title))
+                    except Exception: pass
+                R.events.emit({"group_added": ch["id"], "group": title, "added_by": wname}, u); return
             admin = new == "administrator"
             if ch["type"] == "supergroup":   # maybe a migration: welcome once JOIN_WAIT passes with none (flush_joins)
                 R.handler.PENDING_JOINS[str(ch["id"])] = (time.time() + JOIN_WAIT, (ch["id"], title, wname, owner, u, admin)); return
