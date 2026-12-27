@@ -20,11 +20,11 @@ As in [claude-code.md](claude-code.md#clean-state). A hosted test server's conne
 ## C2. Setup
 
 1. Answer `yes, here`. Follow only what Claude and the pages say. Record each thing the user had to do: every link, permission prompt, reload (Cmd+R in the desktop app, `/reload-plugins` in a terminal) or new session.
-2. Pass: Claude says to choose the option that doesn't ask again. It says so before it changes `MCP_TOOL_TIMEOUT`, and nothing else in the settings file changes. The bot says it's ready.
+2. Pass: Claude says to choose the option that doesn't ask again. In the desktop app it changes no setting. In a terminal it says so before it changes `MCP_TOOL_TIMEOUT`, and nothing else in the settings file changes. The bot says it's ready.
 
 ## C3. Answers with nobody there
 
-Leave the session untouched for 10 minutes. Then send the bot a sum. Pass: it's answered, with no prompt waiting in Claude Code. Do it again after an hour. Record the time to each reply.
+Leave the session untouched for 10 minutes. Then send the bot a sum. Pass: it's answered, with no prompt waiting in Claude Code. Do it again after an hour. Record the time to each reply. In between, no `next_events` call may end in a timeout: look in the session.
 
 ## C4. The bot's commands
 

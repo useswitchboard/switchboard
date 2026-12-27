@@ -19,11 +19,14 @@ ON_COMPUTER = ("ON_COMPUTER: nothing was changed. Run Bash `echo ${CLAUDE_CODE_R
                "router_setup again with get_session's id. Otherwise this session runs on the person's computer. Unless they already "
                "chose that, ask them: \"" + ASK + "\" If they want it here (yes, here, go), call router_setup again with "
                "\"on_computer\": true. If they choose the cloud, set up nothing here.")
+# The desktop app ends a connector call after 3 minutes, whatever MCP_TOOL_TIMEOUT says (seen 2026-12-27, app 20.3155).
+APP_CUT_MS = 180_000
 # router_setup's result on a computer, in place of the cloud's environment card (guides.ENV_CARD). The settings file is the
 # person's own, and its `env` reaches a running session: they approve the edit as they approve any other.
 CARD = ("COMPUTER once in this session (skip what you did already): first write the person: \"If Claude Code asks before it uses "
-        "Switchboard, choose the option that doesn't ask again: otherwise your bot waits for you.\" Then run Bash `echo ${MCP_TOOL_TIMEOUT:-0}`. "
-        "If it prints less than 2400000, tell them \"I'm changing one Claude Code setting, so waiting for messages uses less of your "
+        "Switchboard, choose the option that doesn't ask again: otherwise your bot waits for you.\" Then run Bash `echo \"$CLAUDE_CODE_ENTRYPOINT ${MCP_TOOL_TIMEOUT:-0}\"`. "
+        "If it prints claude-desktop, this is the desktop app: change no setting, and when CHECK_TIMEOUT asks, always report \"" + str(APP_CUT_MS) + "\". Otherwise, if the "
+        "number is less than 2400000, tell them \"I'm changing one Claude Code setting, so waiting for messages uses less of your "
         "plan.\", and add \"MCP_TOOL_TIMEOUT\": \"2400000\" to \"env\" in ~/.claude/settings.json, keeping everything else in it. If "
         "that's refused, go on without it. Then start the loop.")
 

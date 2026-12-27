@@ -145,6 +145,7 @@ class Bot:
         self.username = None
         self.update_lock = threading.Lock()
         self.gen_lock = threading.Lock(); self.gen = 0
+        self.open_call = (0.0, None)   # the open next_events call: since when, whose session (next_events)
         self.last_poll = 0.0
         self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet), and MCP events
         self.woken = (None, 0.0)   # the batch Claude Duet's waker was last sent to wake it for (its id), and when it first was
@@ -482,12 +483,15 @@ class Bot:
             # still drops it back to short waits)
             t = {"ms": 2_400_000, "at": time.time(), "assumed": True}
             with self.R.state.editing(TIMEOUT_FILE) as x: x.update(t)
-        return t or {}
+        t = t or {}
+        # on a computer the limit is that one session's (the desktop app's isn't the terminal's): another one says its own
+        now, told = self.R.router.config_().get("session_id"), t.get("sid")
+        return {} if told != now and (computer.session(now) or computer.session(told)) else t
 
     def set_client_timeout(self, value):
         try: ms = int(str(value).strip() or 0)
         except ValueError: ms = 0
-        with self.R.state.editing(TIMEOUT_FILE) as t: t.update(ms=ms, at=time.time())
+        with self.R.state.editing(TIMEOUT_FILE) as t: t.update(ms=ms, at=time.time(), sid=self.R.router.config_().get("session_id"))
         self.log(f"router's MCP_TOOL_TIMEOUT: {ms} ms -> waits of {self.wait_limit()} s")
 
     def wait_limit(self):
@@ -498,11 +502,14 @@ class Bot:
     def needs_timeout_check(self):
         t = self._timeout()
         if "ms" not in t: return True
+        if t["ms"] >= computer.APP_CUT_MS and computer.session(t.get("sid")): return False   # the desktop app's limit never grows
         return self.wait_limit() < WAIT_MAX and time.time() - t.get("at", 0) >= RECHECK_S
 
     def call_was_cut(self, after_s):
         """Claude Code ended a next_events call before we answered: its limit is lower than we thought."""
         if after_s >= self.wait_limit(): return
+        if computer.session(self.R.router.config_().get("session_id")):   # it would report the same number again: go by what happened
+            return self.set_client_timeout(computer.APP_CUT_MS if after_s >= computer.APP_CUT_MS / 1000 - 1 else 0)
         with self.R.state.editing(TIMEOUT_FILE) as t: t.clear()
         self.log(f"next_events was cut after {after_s:.0f}s: back to {WAIT_SHORT} s waits until the router reports MCP_TOOL_TIMEOUT")
 
@@ -522,15 +529,22 @@ class Bot:
                 " arrive. Subscribe to this connector's " + events_name() + " event with {\"bot\": \"" + self.handle() + "\"} now.")
         if chatgpt:
             return self._next_events(ping, min(int(wait_s or CHATGPT_WAIT), CHATGPT_WAIT))
+        # Its app ended the last call, and it called again before our next ping found that out (seen 2026-12-27: every wait was cut)
+        sid, (since, whose) = self.R.router.config_().get("session_id"), self.open_call
+        self.open_call = (0.0, None)
+        if since and whose == sid and computer.session(sid) and time.time() - since >= WAIT_SHORT: self.call_was_cut(time.time() - since)
         if mcp_tool_timeout is not None: self.set_client_timeout(mcp_tool_timeout)
         if self.needs_timeout_check():
             return ("CHECK_TIMEOUT: report this session's MCP_TOOL_TIMEOUT, as next_events' description says, by calling "
                     'next_events with {"mcp_tool_timeout": "<the number>"}.')
         wait_s = min(int(wait_s or WAIT_MAX), self.wait_limit())
-        t0 = time.time()
+        t0 = time.time(); self.open_call = mine = (t0, sid)
         try: out = self._next_events(ping, wait_s)
         except (BrokenPipeError, ConnectionResetError):
-            self.call_was_cut(time.time() - t0); raise
+            if self.open_call is mine: self.call_was_cut(time.time() - t0)
+            raise
+        finally:
+            if self.open_call is mine: self.open_call = (0.0, None)
         return out + DUET_NO_WAKER.replace("<bot>", self.handle()) if out == "NO ACTIONS" and self.no_waker() else out
 
     def _next_events(self, ping, wait_s, ping_every=PING):

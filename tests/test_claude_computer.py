@@ -65,6 +65,25 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
         out = self.call("router_setup", session_id="session_B")   # another session: the person decides
         self.assertTrue(out.startswith("LIVE_ELSEWHERE")); self.assertIn("a Claude Code session on your computer", out)
 
+    def test_the_desktop_app_ends_calls_after_3_minutes(self):
+        """Seen 2026-12-27: it reported 2400000, so every quiet wait of 270 s ended in an error after 180 s, one after the other."""
+        self.dm(OWNER, "/start claim_" + setups.CLAIM); out = self.call("router_setup", **HERE); t = self.app.BOTS[BOT]
+        self.assertIn('claude-desktop, this is the desktop app: change no setting', out); self.assertIn('report "180000"', out)
+        self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT"))
+        self.assertEqual(self.call("next_events", wait_s=1, mcp_tool_timeout="180000"), "NO ACTIONS")
+        self.assertEqual(t.wait_limit(), 165); self.assertEqual(t.open_call, (0.0, None))
+        with t.R.state.editing("client_timeout.json") as x: x["at"] -= 3600
+        self.assertFalse(t.needs_timeout_check())   # that limit never grows
+        t.set_client_timeout("2400000"); self.assertEqual(t.wait_limit(), 270)   # a session that says otherwise all the same
+        for after, limit in ((181, 165), (62, 50)):   # its next call comes before we notice that the last one was cut
+            t.set_client_timeout("2400000"); t.open_call = (time.time() - after, computer.SESSION + SID)
+            self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS"); self.assertEqual(t.wait_limit(), limit)
+        t.set_client_timeout("2400000"); t.call_was_cut(190); self.assertEqual(t.wait_limit(), 165)   # noticed by us first
+        self.call("router_setup", session_id="session_B", take_over=True)   # a cloud session has a limit of its own
+        self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT"))
+        self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"); self.assertEqual(t.wait_limit(), 270)
+        t.open_call = (time.time() - 181, "session_B"); self.call("next_events", wait_s=1); self.assertEqual(t.wait_limit(), 270)   # the cloud is as before
+
     def test_the_computer_sleeps(self):
         """Its owner hears of it only once messages wait, once, at most every 6 hours, and never that it's back."""
         self.dm(OWNER, "/start claim_" + setups.CLAIM); self.call("router_setup", **HERE); t = self.app.BOTS[BOT]
