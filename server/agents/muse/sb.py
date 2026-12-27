@@ -283,6 +283,7 @@ def main(argv):
         tmp = CONF + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f: json.dump(conf, f)
         os.replace(tmp, CONF)
+        if os.path.exists(SIGN_IN): os.remove(SIGN_IN)   # setup starts: its card isn't made yet
         return f"CLOUD {url}"
     if c == ["sign-in"] and n == 1:
         os.makedirs(ROOT, exist_ok=True); open(SIGN_IN, "w").close()

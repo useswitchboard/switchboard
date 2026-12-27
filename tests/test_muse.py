@@ -433,6 +433,8 @@ class TestSetupKey(unittest.TestCase):
         self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
         self.sb.main(["sign-in"]); old = time.time() - self.sb.CARD_AGE - 1; os.utime(self.sb.SIGN_IN, (old, old))
         self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
+        self.sb.main(["sign-in"]); self.sb.main(["cloud", "https://a.example"])   # set up again: this one's card is still to come
+        self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
 
     def test_setup_waits_for_the_key(self):
         self.sb.main(["sign-in"])
