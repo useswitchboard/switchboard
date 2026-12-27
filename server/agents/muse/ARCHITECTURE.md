@@ -153,7 +153,7 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks
 2. Runs `SB sign-in` for the card's address and asks for the server's connection (`custom.switchboard-cloud` on the hosted server); the owner taps **Connect** and logs in with Telegram, which creates their bot. `SB bots` lists the account's bots: a bot this chat already runs is set up again (that's how a setup is updated: nothing updates by itself); otherwise a bot no hook answers yet is this chat's; if every bot already has a hook (another Muse chat runs it), `SB new-bot` creates one more in one tap.
 3. Saves its own Muse picture and name in `~/switchboard-cloud/` and runs `SB identity`: the bot takes that name and picture (as it is, never fitted to a circle). `SB hooks` answers `NO_IDENTITY` until it has.
 4. Runs `SB @<bot> hooks`, which makes `~/switchboard-cloud/requests/<bot>/{pending,processing,done}/`, saves `HANDLING.md` there, writes the hook's script and prompt (filled in by the server), and prints `HOOK {"hook", "script_path", "prompt_path"}`. The Muse adds, dry-runs and enables the hook with the prompt at `prompt_path`. Then the bot says "🟢 I'm ready".
-5. Adds the scheduled job `switchboard-keep-awake`, or updates it if an earlier setup made it ([Keeping the computer on](#keeping-the-computer-on)), and tells the owner about it.
+5. Adds the scheduled job `switchboard-keep-awake`, or updates it if an earlier setup made it ([Keeping the computer on](#keeping-the-computer-on)). The owner is told only if it couldn't be added.
 
 The person who created the bot is its owner from the start: their first DM already reaches the Muse. Nobody else can use it in DMs.
 

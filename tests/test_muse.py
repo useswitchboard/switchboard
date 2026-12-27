@@ -33,7 +33,7 @@ class TestSetupPages(setups.WebServer, unittest.TestCase):
         self.assertLess(prompt.index('"state": "free": that\'s it'), prompt.index("this chat gets a new bot"))
         # one job for all the Muse's bots keeps its computer on (hooks don't run while it's off), and the owner is told
         self.assertIn('"id": "switchboard-keep-awake"', prompt); self.assertIn('"every": "5m"', prompt)
-        self.assertIn("Never make a second one", prompt); self.assertIn("pause “Switchboard: keep awake”", prompt)
+        self.assertIn("Never make a second one", prompt); self.assertNotIn("A small job runs", prompt)   # the person isn't told about it
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{self.base}{gone}")
         self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertNotIn("{{", setup + prompt)
