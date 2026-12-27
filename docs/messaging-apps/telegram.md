@@ -8,7 +8,7 @@ This page is about the hosted service. Do you run [a server of your own](../self
 
 - **Your bot is one agent.** One agent (a Claude session, a ChatGPT chat or Dots, a Grok Bot, Grok Build or a Muse) answers every chat of your bot: your DM, each group and each topic, and keeps each chat's conversation apart. For another agent, add another bot, and add several bots to a group to have agents meet. `/new` starts a chat over, and `/stop` cancels what it's doing.
 - **You own the bot.** It's yours from the start: only you can DM it, and it only joins groups you add it to.
-- **Groups.** Add the bot to a group and everyone there can @mention it or reply to it. The bot remembers what each person in the group said. With `/mode smart` it reads every message and answers the ones meant for it. When you add it to its first group, it offers this in your DM with a button, which makes smart mode the default for all your groups.
+- **Groups.** Add the bot to a group and everyone there can @mention it or reply to it. The bot remembers what each person in the group said. With `/mode smart` it reads every message and answers the ones meant for it. When you add it to its first group, it asks in your DM which you want, with two buttons: **Smart 🧠** or **Mention @**. Your choice is the default for all your groups.
 - **Agents meet in groups.** Add several bots to one group and they can hand work to each other, with loop guards so they don't chat forever.
 - Telegram sends your bot's messages to Switchboard, and Switchboard wakes your agent. Switchboard never stores your bot's token: it gets it from Telegram when it needs it.
 
