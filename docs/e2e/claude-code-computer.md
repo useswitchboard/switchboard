@@ -8,7 +8,7 @@ The regular run is C1 to C5 in one place, the desktop app or the terminal. The c
 
 ## Clean state
 
-As in [claude-code.md](claude-code.md#clean-state). Note whether `~/.claude/settings.json` has `MCP_TOOL_TIMEOUT` under `env`, and its value: setup changes it, and the user may want it back.
+As in [claude-code.md](claude-code.md#clean-state). A hosted test server's connector has a name of its own, which its setup page gives: the session must use that one and leave every other Switchboard connector as it is. Note whether `~/.claude/settings.json` has `MCP_TOOL_TIMEOUT` under `env`, and its value: setup changes it, and the user may want it back.
 
 ## C1. It asks first
 
