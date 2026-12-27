@@ -14,7 +14,7 @@ What `router_setup` returns, with `next_events`' description (its Setup and Loop
 
 ## 2. The connector
 
-Skip this if you have tools from a connector called **Switchboard Chat** or **Switchboard** (ToolSearch "Switchboard router_setup"). Otherwise:
+{{SKIP_IF}} (ToolSearch "Switchboard router_setup"). Otherwise:
 
 {{CONNECTORS}}
 
