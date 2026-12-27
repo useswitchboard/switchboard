@@ -88,6 +88,23 @@ def start_text(agent):
     """/start: one short line naming the agent (/help lists the commands)."""
     return f"🟢 {agent or 'Your agent'} is listening: say hi!"
 
+
+SMART_ON = "relay:smart-default"   # the callback_data of the first group's "Turn on smart mode" button: the relay's own, never the agent's
+
+
+def smart_tapped(R, cq):
+    """The owner tapped "Turn on smart mode" (_welcome): smart becomes the default for every group without its own mode.
+    The relay's own button, so the agent never hears of it."""
+    a = R.access.load(); cm = cq.get("message") or {}
+    ok = str(cq["from"]["id"]) in a.get("allowFrom", []) and (cm.get("chat") or {}).get("type") == "private"
+    if ok: a["mode"] = "smart"; R.access.save(a)
+    try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], text="🧠 Smart mode is on" if ok else "Only the owner can choose this.")
+    except Exception: pass
+    if ok and cm.get("message_id"):
+        R.handler.mark_chosen(cm, "🧠 Smart mode is on: it's now the default for all your groups. "
+                                  "To change it: /mode mention here for all groups, or in a group for just that one.")
+
+
 def owner_command(R, m, text):
     """Owner-only DM commands handled by the relay itself. Returns True if handled."""
     cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
@@ -302,9 +319,22 @@ def channel_notice_owner(title):
             f"To talk with me together with others, add me to a group.")
 
 
+SMART_OFFER = ("\n\nBy default, I only react when someone mentions me or replies to me. In smart mode, I read every message "
+               "in the group and also answer the ones meant for me, with no mention needed.\n\n"
+               "Want to turn it on? It becomes the default for this group and every group you add me to.")
+
+
+def _offers_smart(R, chat):
+    """Whether this is the bot's first group ever, and its owner hasn't chosen a default mode. Channels don't count."""
+    a = R.access.load()
+    return not (a.get("smart_offered") or a.get("mode")
+                or any(k != str(chat) and not g.get("channel") for k, g in a.get("groups", {}).items()))
+
+
 def _welcome(R, chat, title, wname, owner, u, admin=False):
     """Greet a group the owner added, tell the owner, and emit group_added. With privacy mode on (and not an admin, who
-    gets every message anyway), @mentions never arrive: say so in the group, and tell the owner how to fix it."""
+    gets every message anyway), @mentions never arrive: say so in the group, and tell the owner how to fix it.
+    The owner's notice for their first group also offers smart mode, once (_offers_smart)."""
     sent = []
     hidden = not admin and R.handler.privacy_on()
     hi = (f"👋 Hi! {wname} added me. My privacy mode is on, so I can't see @mentions yet: send /send@{R.handler.BOT} with your message, "
@@ -318,7 +348,11 @@ def _welcome(R, chat, title, wname, owner, u, admin=False):
     if owner:
         away = R.handler.AWAY_NOTE()
         ready = "\n\n" + away if away else " I'm ready there."
-        try: sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”.{ready}")["result"]["message_id"]))
+        offer = not hidden and _offers_smart(R, chat)   # with privacy mode on, smart mode wouldn't get the messages either
+        extra = {"reply_markup": json.dumps({"inline_keyboard": [[{"text": "🧠 Turn on smart mode", "callback_data": SMART_ON}]]})} if offer else {}
+        try:
+            sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”.{ready}" + (SMART_OFFER if offer else ""), **extra)["result"]["message_id"]))
+            if offer: a = R.access.load(); a["smart_offered"] = True; R.access.save(a)
         except Exception: pass
         if hidden:
             try: sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=R.handler.privacy_notice_owner(title))["result"]["message_id"]))
@@ -353,7 +387,8 @@ def on_membership(R, mcm, u):
                 a["groups"][str(ch["id"])] = {"title": title, "added_by": uid}; R.access.save(a); R.handler.set_commands()
             return
         if uid in a.get("allowFrom", []):
-            a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid}; R.access.save(a); R.handler.set_commands()
+            a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid, **({"channel": True} if ch["type"] == "channel" else {})}
+            R.access.save(a); R.handler.set_commands()
             if ch["type"] == "channel":   # posts there never reach the agent (handle): tell the owner, and post nothing to its subscribers
                 if owner:
                     try: R.messenger.call("sendMessage", chat_id=owner, text=channel_notice_owner(title))
@@ -434,6 +469,7 @@ def handle(R, u):
         R.handler.on_membership(mcm, u); return
     cq = u.get("callback_query")
     if cq:
+        if cq.get("data") == SMART_ON: smart_tapped(R, cq); return
         cm = cq.get("message") or {}; data = cq.get("data", ""); acc = R.access.load()
         tapper = str(cq["from"]["id"]); is_owner = tapper in acc.get("allowFrom", []) or tapper in [str(x) for x in acc.get("coowners", [])]
         approval = data.startswith("!")          # owner-only approval button

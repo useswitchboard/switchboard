@@ -505,6 +505,44 @@ class TestGroups(Base):
         ev = p.channel(); self.assertEqual((ev["meta"]["kind"], ev["meta"]["group_removed"]), ("group_removed", str(GROUP)))
         self.assertNotIn(str(GROUP), self.acc()["groups"])
 
+    def added(self, uid, gid, old="left", new="member", kind="group"):
+        return {"update_id": uid, "my_chat_member": {"chat": {"id": gid, "type": kind, "title": f"T{gid}"}, "from": ANN,
+                                                     "old_chat_member": {"status": old}, "new_chat_member": {"status": new}}}
+
+    def notices(self):
+        return [c for m, c in self.tg.calls if m == "sendMessage" and c["text"].startswith("✅ You added me")]
+
+    def test_first_group_offers_smart_mode_and_a_tap_makes_it_the_default(self):
+        self.tg.push(self.added(1, -1009, kind="channel", new="administrator"), self.added(2, -31))   # a channel isn't a group
+        p = self.start(); p.channel(); p.channel()
+        n, = self.notices(); self.assertEqual(str(n["chat_id"]), str(OWNER)); self.assertIn("smart mode", n["text"])
+        data = json.loads(n["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
+        self.assertNotIn("mode", self.acc())   # only a tap changes it
+        mine = {"id": OWNER, "type": "private"}
+        self.tg.push(tap(3, EVE, data, G), tap(4, ANN, data, mine, text=n["text"]))   # EVE isn't the owner
+        self.tg.wait_for("editMessageText")
+        self.assertEqual(self.acc()["mode"], "smart")
+        self.assertEqual([c["text"] for c in self.tg.find("answerCallbackQuery")], ["Only the owner can choose this.", "🧠 Smart mode is on"])
+        self.assertIn("default for all your groups", self.tg.find("editMessageText")[0]["text"])
+        self.assertNotIn("reply_markup", self.tg.find("editMessageText")[0])
+        self.tg.push(gm(5, EVE, "what time do we meet", chat={"id": -31, "type": "group", "title": "T"}), self.added(6, -32),
+                     gm(7, EVE, "and where do we meet", chat={"id": -32, "type": "group", "title": "T"}))
+        ev = p.channel(); self.assertEqual((ev["content"], ev["meta"]["maybe_for_you"]), ("what time do we meet", "true"))   # the tap itself isn't an event
+        self.assertEqual(p.channel()["meta"]["kind"], "group_added")
+        self.assertEqual(p.channel()["meta"]["maybe_for_you"], "true")   # a group added later has it too
+        self.assertEqual(self.notices()[1]["text"], "✅ You added me to “T-32”. I'm ready there.")
+
+    def test_smart_mode_is_offered_once_and_not_to_who_has_a_group_or_chose_a_mode(self):
+        self.tg.push(self.added(1, -31), self.added(2, -32), self.added(3, -31, "member", "left"), self.added(4, -32, "member", "left"),
+                     self.added(5, -31))
+        p = self.start(); [p.channel() for _ in range(5)]
+        self.assertEqual(["reply_markup" in n for n in self.notices()], [True, False, False])
+        for more in ({"groups": {str(GROUP): {"title": "Team"}}}, {"mode": "mention"}):
+            with self.subTest(more):
+                p.close(); self.tg.calls.clear(); json.dump(dict(self.access, **more), open(f"{self.dir}/access.json", "w"))
+                self.tg.push(self.added(10 + len(more["mode"]) if "mode" in more else 9, -33)); p = self.start(); p.channel()
+                self.assertEqual(["reply_markup" in n for n in self.notices()], [False])
+
     def test_topic_routing_titles_names_receipts_and_quote(self):
         self.tg.push(gm(1, ANN, "no mention"),
                      gm(2, EVE, "hey @testbot", is_topic_message=True, message_thread_id=77,
