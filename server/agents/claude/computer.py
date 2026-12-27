@@ -28,6 +28,11 @@ CARD = ("COMPUTER once in this session (skip what you did already): first write 
         "that's refused, go on without it. Then start the loop.")
 
 
+# router_setup's own words for it, in the tool list of Claude's clients
+ARG = {"type": "boolean", "description": "only from Claude Code on the person's own computer (CLAUDE_CODE_REMOTE isn't true), after they chose to run the bot there"}
+ID_NOTE = "Claude Code on a computer: the id is what `echo $CLAUDE_CODE_SESSION_ID` prints."
+
+
 def session(session_id):
     """Whether a stored session id is a Claude Code session on its owner's computer."""
     return str(session_id or "").startswith(SESSION)
@@ -42,8 +47,9 @@ def stored(session_id, chosen=False):
 
 def refuse(name, args, running):
     """What a Claude session's call hears instead of an answer, or None; its session_id becomes the stored one. running: the
-    session ids of the caller's bots. A session on the computer that runs one of them already isn't asked again."""
+    session ids of the caller's bots. A session on the computer that runs one of them already isn't asked again, nor one that waits for
+    its person's choice in Telegram (request)."""
     chosen = str(args.pop("on_computer", None)).lower() == "true"
     if name not in ("router_setup", "bots") or not args.get("session_id") or str(args.get("agent") or "").lower() == "duet": return None
     args["session_id"] = sid = stored(args["session_id"], chosen)
-    return ON_COMPUTER if name == "router_setup" and session(sid) and not chosen and sid not in running else None
+    return ON_COMPUTER if name == "router_setup" and session(sid) and not chosen and not args.get("request") and sid not in running else None

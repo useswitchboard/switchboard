@@ -1315,7 +1315,8 @@ def _with_guide(t, duet=True):
         return dict(t, description=t["description"] + " In Claude Code, its result also gives a title for this session, "
                     "which the session sets as its own name.")
     if t["name"] == "router_setup":
-        return dict(t, description=t["description"] + " In Claude Code, its result also gives a title for this session, "
+        t = with_args(t, {"on_computer": computer.ARG})
+        return dict(t, description=t["description"] + " " + computer.ID_NOTE + " In Claude Code, its result also gives a title for this session, "
                     "which the session sets as its own name.\n\n" + guides.DUET)
     if t["name"] == "set_group_photo": return SET_GROUP_PHOTO_TOOL
     return t
