@@ -44,6 +44,8 @@ class TestLogs(unittest.TestCase):
                          "update 8: callback_query (private)")
         self.assertEqual(update_line({"update_id": 9, "my_chat_member": {"chat": {"type": "group"}, "date": now - 2}}, True, now),
                          "update 9: my_chat_member (group), 2s old")
+        stop = {"update_id": 10, "stopped_message_generation": {"chat": {"id": 42, "type": "private", "first_name": "Ann"}, "draft_id": 77}}
+        self.assertEqual(update_line(stop, True, now), "update 10: stopped_message_generation (private, draft 77)")
 
 
 if __name__ == "__main__":
