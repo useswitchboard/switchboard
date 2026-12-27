@@ -58,7 +58,7 @@ def handled_here(R, d, u=None):
     if cmd == "new" and "chat_id" in d:   # older setups only (R.handler.NO_NEW)
         R.spool.drop_chat(d["chat_id"]); R.spool.forget_history(d["chat_id"]); return True
     if cmd == "stop" and "chat_id" in d:  # the relay says "Stopped" and drops late replies
-        # The button's Stop often comes by itself, with the person's next message: what waits is part of what they ask
+        # The button's Stop often comes within a second of the person's next message: what waits is part of what they ask
         if not (u or {}).get("stopped_message_generation"): R.spool.drop_chat(d["chat_id"])
         return True
     return False

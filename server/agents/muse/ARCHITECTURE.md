@@ -102,7 +102,7 @@ sequenceDiagram
 | Reply out | `SB send` (Muse has no MCP) |
 | `/new` | not offered: the Muse keeps its own memory. An older setup still has it: the server clears the chat's history and waiting events |
 | `/stop` | the server drops the chat's waiting events; the relay drops anything still sent for work the user stopped |
-| Stop button | the relay drops anything still sent, until the person writes again. Waiting events are kept: Telegram sends a Stop also when nobody pressed it, often with the person's next message |
+| Stop button | the relay drops anything still sent, until the person writes again. Waiting events are kept: a Stop often arrives within a second of the person's next message, and what waits is part of what they ask |
 | `/status` | the server answers |
 | Removed from a group | the server forgets its waiting events |
 

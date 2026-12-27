@@ -311,7 +311,7 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
 
 
 class TestStop(setups.OwnBot, unittest.TestCase):
-    """Telegram sends a Stop also when nobody pressed it: with the person's next message, or hours after the last draft."""
+    """A Stop can arrive together with the person's next message, or hours after the last draft."""
     AGENT = "muse"
 
     def setUp(self):
