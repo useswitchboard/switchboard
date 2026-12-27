@@ -1,6 +1,6 @@
 """Muse as a bot's agent: its setup page, and the real `SB` (server/agents/muse/cli.py) against the server: the bot's name,
 hooks that ask the bell, take, queue, send, files, status."""
-import http.client, json, os, socket, struct, subprocess, sys, tempfile, threading, time, types, unittest, urllib.error, urllib.request
+import http.client, importlib.util, json, os, socket, struct, subprocess, sys, tempfile, threading, time, types, unittest, urllib.error, urllib.request
 import unittest.mock
 
 import setups
@@ -309,6 +309,64 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         self.assertFalse(t.muse.own_memory); self.assertEqual(os.listdir(hist), ["50.jsonl"])
         t._refresh_menu(); self.assertIn("new", menus()["all_private_chats"]); self.assertIn("new", menus()["chat_member"])   # and /new is back
         self.assertEqual(t.R.events.EMIT_SINK, t.muse.deliver)
+
+
+class TestAttachments(setups.OwnBot, unittest.TestCase):
+    """The line that wakes the Muse chat shows only an event's text, so the text says what came with the message."""
+    AGENT = "muse"
+    PDF = {"file_id": "PDF1", "file_name": "report.pdf", "mime_type": "application/pdf", "file_size": 1000}
+    PHOTO = [{"file_id": "PH1", "file_unique_id": "u1", "width": 90, "height": 90}]
+
+    def setUp(self):
+        super().setUp()
+        self.dm(OWNER, "/start claim_" + CLAIM); self.t = self.app.BOTS[BOT]
+        wait_for(self.t.muse.active, "the Muse on")
+        self.t.muse.command("hooks", []); self.n = 100
+        spec = importlib.util.spec_from_file_location("sb_of_a_muse", CLI); self.sb = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.sb)
+
+    def gets(self, own_memory=True, chat=None, **message):
+        """What the Muse gets for one message: the event, and its line in the summary."""
+        self.n += 1
+        self.arrives(message=dict({"message_id": self.n, "date": int(time.time()), "chat": chat or {"id": OWNER, "type": "private"},
+                                   "from": {"id": OWNER, "first_name": "Ann"}}, **message))
+        out = self.t.muse.command("take", [], own_memory=own_memory)["out"]
+        ev = json.loads([l for l in out.splitlines() if l.startswith("EVENT ")][-1][6:])
+        self.assertNotIn("image", ev)   # a path on the server
+        line = self.sb._summary("/r", "pending", ["a.json"], [{"target": "1", "chat": {"name": "x"}, "events": [ev]}]).splitlines()[-1]
+        return ev, line.split("Ann: ", 1)[1]
+
+    def test_a_file(self):
+        ev, line = self.gets(document=self.PDF, caption="Chapter 3")
+        self.assertEqual(line, "[file attached: report.pdf] Chapter 3"); self.assertEqual((ev["file_id"], ev["file_name"]), ("PDF1", "report.pdf"))
+        self.assertEqual(self.gets(document=self.PDF)[1], "[file attached: report.pdf]")
+        self.assertEqual(self.gets(document=dict(self.PDF, file_name="n" * 250 + ".pdf"), caption="Chapter 3")[1], f"[file attached: {'n' * 100}] Chapter 3")
+        ev, line = self.gets(text="I did send it", reply_to_message={"message_id": 5, "chat": {"id": OWNER, "type": "private"},
+                             "from": {"id": OWNER, "first_name": "Ann"}, "document": self.PDF})
+        self.assertEqual((line, ev["file_id"]), ("[file attached: report.pdf] I did send it", "PDF1"))   # the message it answers has it
+
+    def test_a_photo(self):
+        ev, line = self.gets(photo=self.PHOTO, caption="what is this?")
+        self.assertEqual((line, ev["image_file_id"]), ("[photo attached] what is this?", "PH1"))
+        self.assertEqual(self.gets(photo=self.PHOTO)[1], "[photo attached]")
+
+    def test_a_photo_in_a_smart_group(self):
+        with self.t.R.state.editing("access.json") as a: a.setdefault("groups", {})["-100777"] = {"title": "Team", "mode": "smart"}
+        ev, line = self.gets(chat={"id": -100777, "type": "supergroup", "title": "Team"}, photo=self.PHOTO)
+        self.assertTrue(ev["maybe_for_you"]); self.assertEqual((line, ev["image_file_id"]), ("[photo attached]", "PH1"))
+
+    def test_what_cant_be_opened_isnt_called_attached(self):
+        ev, line = self.gets(document=dict(self.PDF, file_size=30 * 1024 * 1024), caption="the film")
+        self.assertNotIn("file_id", ev); self.assertEqual(line, "[file: report.pdf, over 20 MB: Telegram doesn't let bots download it] the film")
+        self.assertEqual(self.gets(text="hello")[1], "hello")
+
+    def test_an_older_setup_hears_it_too(self):
+        self.assertEqual(self.gets(own_memory=False, document=self.PDF, caption="Chapter 3")[0]["text"], "[file attached: report.pdf] Chapter 3")
+
+    def test_whatsapps_events(self):
+        says = lambda **ev: self.t.muse.C.for_muse(ev)["text"]
+        self.assertEqual(says(text="[sticker]", image_file_id="1"), "[sticker attached]")
+        self.assertEqual(says(text="[voice note]", file_id="1", file_name="voice-note.ogg", voice=True), "[voice note attached]")
+        self.assertEqual(self.t.muse.C.for_muse({"command": "groupphoto", "image_file_id": "1"}), {"command": "groupphoto", "image_file_id": "1"})
 
 
 class TestStop(setups.OwnBot, unittest.TestCase):

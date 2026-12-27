@@ -30,6 +30,21 @@ def _name(ev):
     return ev.get("group") or ev.get("from") or str(ev.get("chat_id"))
 
 
+def for_muse(ev):
+    """The event as a Muse gets it: its text says that a photo or file came with it. The line that wakes the Muse chat shows
+    only the text, so a caption alone looked like a message without its file. Said here, on the server, it reaches every
+    Muse: each has its own copy of SB and HANDLING.md, from the day it was set up. And no "image", a path on this server."""
+    ev = {k: v for k, v in ev.items() if k != "image"}
+    text, name = str(ev.get("text") or ""), str(ev.get("file_name") or "file")
+    if ev.get("command"): return ev   # its line shows the command
+    if ev.get("image_file_id"): mark = "[sticker attached]" if text == "[sticker]" else "[photo attached]"
+    elif ev.get("file_id"): mark = "[voice note attached]" if ev.get("voice") else f"[file attached: {name[:100]}]"
+    elif ev.get("file_note"): mark = f"[file: {name[:100]}, {ev['file_note']}]"
+    else: return ev
+    if text in ("[image]", "[sticker]", "[voice note]", "[non-text message]", f"[file: {name}]"): text = ""
+    return dict(ev, text=f"{mark} {text}".strip())
+
+
 def _clear_typing(R, chats):
     """The worker is done: stop "typing…" in the chats it took, unless more of their events are waiting."""
     for chat in chats:
@@ -50,7 +65,7 @@ def take(R, lane=None, own_memory=False):
         items = R.spool.pending(lane)
         chats, owner = {}, R.state.owner_chat(R.muse_sink._access())
         for name, rec in items:
-            ev = rec.get("event") or {}
+            ev = for_muse(rec.get("event") or {})
             if "chat_id" in ev: chats.setdefault(str(ev["chat_id"]), []).append(ev)
         for chat, evs in chats.items():
             mine = {"owner": True} if own_memory and chat == owner else {}
