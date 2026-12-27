@@ -42,6 +42,35 @@ class TestTheAgentsLooks(setups.WebServer, unittest.TestCase):
         t.set_agent("Grok Bot"); self.assertEqual(self.tg.by(BOT, "setMyName")[-1]["name"], "GrokBot"); self.assertFalse({"name.txt", "avatar.png"} & set(os.listdir(t.dir)))
 
 
+class TestBeforeSetup(setups.WebServer, unittest.TestCase):
+    ENV = {"RELAY_SHARE": "1"}
+
+    def setUp(self):
+        super().setUp(); self.t = self.app.start_telegram_bot(BOT, f"{BOT}:made-up"); self.t.setup_done.join(10)
+        self.t.support_fn = lambda: "manager_bot"
+
+    def writes(self, who=OWNER):
+        """A message from them; returns what the bot has told them so far."""
+        self.t.take_update({"update_id": 1, "message": {"message_id": 1, "chat": {"id": who, "type": "private"}, "from": {"id": who}, "text": "hi"}})
+        return [p["text"] for p in self.tg.by(BOT, "sendMessage") if str(p["chat_id"]) == str(who)]
+
+    def later(self, who=OWNER): self.t.noted[str(who)] -= 61
+
+    def test_the_owner_hears_that_setup_is_still_in_progress(self):
+        first = self.writes(); self.assertEqual(len(first), 1); self.assertTrue(first[0].startswith("⏳ Almost there"), first)
+        self.assertEqual(len(self.writes()), 1)   # seconds later: not said again
+        self.later(); said = self.writes(); self.assertEqual(len(said), 2)
+        for part in ("still in progress", "didn't get your message", "Check Claude", "@manager_bot"): self.assertIn(part, said[1])
+        self.later(); self.assertEqual(len(self.writes()), 3)
+        self.t.R.router.config_ = lambda: {"session_id": "s"}; self.later(); self.assertEqual(len(self.writes()), 3)   # set up: no more
+
+    def test_without_a_manager_bot_there_is_no_support_line(self):
+        self.t.support_fn = lambda: None; self.writes(); self.later(); self.assertNotIn("support", self.writes()[1])
+
+    def test_anyone_else_is_told_once(self):
+        self.writes(99); self.later(99); self.assertEqual(len(self.writes(99)), 1)
+
+
 class TestItsStart(setups.WebServer, unittest.TestCase):
     ENV = {"RELAY_SHARE": "1"}
 
