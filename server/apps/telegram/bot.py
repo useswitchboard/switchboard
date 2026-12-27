@@ -25,7 +25,8 @@ def _tg_error(e):
 def update_line(u, ready, now=None):
     """One log line per Telegram update: its kind, the chat type, the command if it is one, how long after it was sent
     it reached us, and whether the agent was set up. Never the text or who sent it. A late update (say a /start that
-    Telegram held until our webhook was set) shows up as its age."""
+    Telegram held until our webhook was set) shows up as its age. A Stop has no time of its own: it names its draft, so a
+    late one can be matched with an earlier one."""
     kind = next((k for k in u if k != "update_id"), "?")
     obj = u.get(kind) if isinstance(u.get(kind), dict) else {}
     m = obj.get("message") if kind == "callback_query" else obj
@@ -33,6 +34,7 @@ def update_line(u, ready, now=None):
     parts = [x for x in ((m.get("chat") or {}).get("type"),) if x]
     cmd = _COMMAND.match(m.get("text") or "") if kind == "message" else None
     if cmd: parts.append(cmd.group(0))
+    if kind == "stopped_message_generation": parts.append(f"draft {obj.get('draft_id', '?')}")
     sent = m.get("edit_date") or m.get("date") if kind != "callback_query" else None
     age = f", {int((now if now is not None else time.time()) - sent)}s old" if isinstance(sent, (int, float)) else ""
     return (f"update {u.get('update_id', '?')}: {kind}" + (f" ({', '.join(parts)})" if parts else "") + age

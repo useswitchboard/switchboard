@@ -4,6 +4,7 @@ import http.client, json, os, socket, struct, subprocess, sys, tempfile, threadi
 import unittest.mock
 
 import setups
+from server.agents.muse import sink
 from inside import _post, wait_for
 from server.config import HOSTED
 from setups import BOT, CLAIM, KEY, OWNER
@@ -308,6 +309,64 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         self.assertFalse(t.muse.own_memory); self.assertEqual(os.listdir(hist), ["50.jsonl"])
         t._refresh_menu(); self.assertIn("new", menus()["all_private_chats"]); self.assertIn("new", menus()["chat_member"])   # and /new is back
         self.assertEqual(t.R.events.EMIT_SINK, t.muse.deliver)
+
+
+class TestStop(setups.OwnBot, unittest.TestCase):
+    """The Muse gets a stop as an event, after the messages it is about. A Stop from the button can arrive together with
+    the person's next message, or hours after the last draft."""
+    AGENT = "muse"
+
+    def setUp(self):
+        super().setUp()
+        self.dm(OWNER, "/start claim_" + CLAIM); self.t = self.app.BOTS[BOT]
+        wait_for(self.t.muse.active, "the Muse on")
+        self.t.muse.command("hooks", []); self.assertTrue(self.t.ready())
+
+    def stop(self, draft): self.arrives(stopped_message_generation={"chat": {"id": OWNER, "type": "private"}, "draft_id": draft})
+    def events(self): return [rec["event"] for _, rec in self.t.muse.S.pending(self.t.muse.S.LANE)]
+    def waiting(self): return [ev.get("text") or "/" + ev["command"] for ev in self.events()]
+    def draft(self): return self.t.R.messenger.thinking_id(OWNER)
+    def answer(self, text): return self.t.R.messenger.send(str(OWNER), text)
+
+    def test_the_stop_button(self):
+        self.dm(OWNER, "a long question"); self.assertTrue(self.draft())
+        self.stop(self.draft())
+        self.assertIsNone(self.draft()); self.assertEqual(self.waiting(), ["a long question", "/stop"])
+        self.assertEqual(self.events()[1]["note"], sink.STOP_NOTE)   # what it means, for a Muse with older rules
+        self.assertEqual(self.answer("the answer to what was stopped"), [])
+        self.dm(OWNER, "and one more thing")
+        self.assertEqual(self.waiting(), ["a long question", "/stop", "and one more thing"])
+        self.assertTrue(self.answer("the answer to the new one"))
+
+    def test_a_typed_stop_does_the_same(self):
+        self.dm(OWNER, "never mind this"); self.dm(OWNER, "/stop")
+        self.assertEqual(self.waiting(), ["never mind this", "/stop"]); self.assertEqual(self.events()[1]["note"], sink.STOP_NOTE)
+        self.assertEqual(self.answer("too late"), [])
+
+    def test_a_stop_reaches_a_muse_that_already_took_the_message(self):
+        self.dm(OWNER, "a long question"); self.t.muse.command("take", [], own_memory=True); self.assertEqual(self.waiting(), [])
+        self.stop(self.draft())
+        self.assertEqual(self.waiting(), ["/stop"]); self.assertEqual(self.answer("too late"), [])
+        self.assertIn(sink.STOP_NOTE, self.t.muse.command("take", [], own_memory=True)["out"])
+
+    def test_a_stop_with_nothing_under_way_only_resets(self):
+        self.dm(OWNER, "a question for later"); old = self.draft()
+        self.t.R.messenger.clear_activity(OWNER)   # as after RELAY_TYPING_TTL
+        self.stop(old)
+        self.assertEqual(self.waiting(), ["a question for later"])
+        self.assertTrue(self.answer("the answer, hours later"))
+
+    def test_a_stop_counts_when_only_the_draft_was_lost(self):
+        self.dm(OWNER, "a question"); old = self.draft(); self.t.R.messenger.stop_thinking(OWNER)
+        self.stop(old)
+        self.assertEqual(self.t.R.replies._pending(str(OWNER)), 0)
+        self.assertEqual(self.waiting(), ["a question", "/stop"]); self.assertEqual(self.answer("too late"), [])
+
+    def test_a_stop_for_an_older_draft_leaves_the_new_message_alone(self):
+        self.dm(OWNER, "first"); old = self.draft(); self.t.R.messenger.clear_activity(OWNER)
+        self.dm(OWNER, "second"); self.assertNotEqual(self.draft(), old)
+        self.stop(old)
+        self.assertTrue(self.draft()); self.assertEqual(self.waiting(), ["first", "second"]); self.assertTrue(self.answer("both"))
 
 
 class TestServerPerBot(unittest.TestCase):
