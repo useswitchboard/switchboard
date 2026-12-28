@@ -26,7 +26,7 @@ flowchart TB
 
 **Waits.** Gemini ends a connector call after about 60 s ("DEADLINE_EXCEEDED: MCP request timed out", tested 2026-12-28), so each `next_events` call waits up to `CLOUD_GEMINI_WAIT` (default 50 s), with no `CHECK_TIMEOUT`.
 
-**A loop that outlives its sign-in.** Disconnecting the connector and signing in again doesn't end Gemini's task: it goes on calling `next_events`, while the bot waits for a new `router_setup`. For Gemini, such a call returns `ROUTER_NOT_SET_UP` at once, and the guide has it call `router_setup` again.
+**Signed in again.** Removing the connector ends the loop: its next call gets a 401, and Gemini says so in the chat (tested 2026-12-28). After a new sign-in, a chat told to go on calls `next_events` right away, while the bot waits for a new `router_setup`. For Gemini, such a call returns `ROUTER_NOT_SET_UP` at once, and the guide has it call `router_setup` again.
 
 **When the loop stops.** The watchdog tells the owner as it does for Claude: "Gemini stopped listening, so messages to this bot aren't answered right now. To restart it, open https://gemini.google.com/agent and send: continue".
 
@@ -123,7 +123,9 @@ On 2026-12-28, in the browser, on a personal account in the US, with a bot on Te
 |---|---|
 | The filled-in link, the sign-in | work |
 | Answers | in 11 to 20 s, and it remembers earlier messages |
-| The browser page closed | the loop goes on |
-| Disconnected and connected again | the loop goes on, and the tools stay allowed |
+| The browser closed | the loop goes on |
+| Disconnected and connected again | the tools stay allowed; the loop has to be started again |
+| How long the loop runs | 1 hour 50 minutes, until we removed the connector |
+| Usage on a free account, nearly 2 hours of waiting and 2 messages | 7% of the 5-hour allowance; the week's went from 1% to 2% |
 
 Not tested: setup from the setup link by someone new, a full day, how much of a plan's allowance a day of waiting takes, WhatsApp, Gemini's phone apps, groups.

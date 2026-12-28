@@ -32,7 +32,7 @@ Tell the Agent chat to stop, then remove custom connectors that point at the tes
 
 ## Extra: connected again
 
-While the loop runs, disconnect the connector and sign in again with the same bot, and write nothing in the Agent chat. Pass: the chat calls `router_setup` by itself, and the bot's next message is answered.
+While the loop runs, disconnect the connector (Gemini says that its listener stopped), sign in again with the same bot, and send `continue` in the Agent chat. Pass: the chat calls `router_setup` by itself, and the bot's next message is answered.
 
 ## Extra: the loop stops
 

@@ -512,8 +512,8 @@ class Bot:
         ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT).
         Gemini: the same, with GEMINI_WAIT."""
         if gemini:
-            # A bot that was disconnected, or signed in again, takes no messages until router_setup: a loop that went on
-            # through it would wait for nothing, and its owner would hear that the setup isn't done
+            # A bot that was disconnected, or signed in again, takes no messages until router_setup: a loop started
+            # again without it would wait for nothing, and its owner would hear that the setup isn't done
             if not self.ready() or self.reconnecting(): return "ROUTER_NOT_SET_UP"
             return self._next_events(ping, min(int(wait_s or GEMINI_WAIT), GEMINI_WAIT))
         if chatgpt and self.events_on():   # an event woke the chat: it fetches what woke it, at once

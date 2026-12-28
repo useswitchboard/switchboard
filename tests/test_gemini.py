@@ -1,5 +1,5 @@
 """Gemini as a bot's agent: its one Agent chat sets the bot up and loops on next_events in one task. Its calls end after about
-60 s, it has no MCP_TOOL_TIMEOUT to report, and a loop that goes on through a disconnect is told to set the bot up again."""
+60 s, it has no MCP_TOOL_TIMEOUT to report, and a loop that goes on after a new sign-in is told to set the bot up again."""
 import time, unittest
 from unittest import mock
 
@@ -44,7 +44,7 @@ class TestGemini(setups.OwnBot, unittest.TestCase):
             for given in ({}, {"wait_s": 270}, {"wait_s": 5}, {"mcp_tool_timeout": "285000"}): self.assertEqual(self.call("next_events", **given), "NO ACTIONS")
         self.assertEqual(waits, [50, 50, 5, 50])
 
-    def test_a_loop_that_went_on_through_a_disconnect_sets_the_bot_up_again(self):
+    def test_a_loop_that_goes_on_after_a_new_sign_in_sets_the_bot_up_again(self):
         """Seen on 2026-12-28: signed in again, Gemini listened, while the bot said that its setup isn't done."""
         self.assertEqual(self.call("next_events"), "ROUTER_NOT_SET_UP")   # not set up yet
         self.ready()
