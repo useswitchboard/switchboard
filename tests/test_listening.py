@@ -1,7 +1,7 @@
 """An agent listening for its bot's messages. A call that waits stays open, costs nothing and
 ends when a newer one opens; Claude Duet is woken once per batch; what came with a message holds back the answer to it; and
 when nobody listens, the bot's owner hears so. The server's clock is the test's, so nobody waits for real."""
-import os, sys, unittest
+import json, os, sys, threading, unittest
 
 import inside as T
 import setups
@@ -81,6 +81,45 @@ class TestListening(setups.OwnBot, unittest.TestCase):
         t = self.duet(); os.remove(t.R.state.path("legacy_update.json")); self.dm(OWNER, "hello")
         self.call("forward_worker_message", text=f"REPLY {OWNER}\nhi")
         self.assertEqual(sum("Switchboard update" in reply_text(m) for m in self.tg.by(BOT, "reply")), 1)
+
+    # ------------------------------------------------------------ what the inbox keeps
+    def inbox(self, t):
+        with open(t.W.INBOX, encoding="utf-8") as f: return f.read()
+
+    def forgot(self, t): self.assertEqual(set(self.inbox(t).splitlines()), {"{}"})   # still JSON lines, and nothing in them
+
+    def events(self, out): return [json.loads(x[6:])["text"] for x in out.splitlines() if x.startswith("EVENT ")]
+
+    def test_the_inbox_forgets_what_the_agent_has(self):
+        """A message handed over is emptied from the file, one that waits stays, and each comes once, after a restart too."""
+        t = self.claude(); self.dm(OWNER, "first"); self.assertIn("first", self.inbox(t))
+        self.assertIn("first", self.call("next_events", wait_s=5)); self.assertNotIn("first", self.inbox(t))
+        self.dm(OWNER, "second"); self.assertIn("second", self.inbox(t)); self.restart(); t = self.app.BOTS[BOT]
+        out = self.call("next_events", wait_s=5); self.assertEqual(self.events(out), ["second"])
+        self.forgot(t); self.assertEqual(len(t.W._lines()), t.W._int_file(t.W.DONE))   # an older version counts the same
+
+    def test_an_inbox_from_an_older_version_is_emptied_with_the_next_message(self):
+        t = self.claude(); n = 300
+        with open(t.W.INBOX, "w") as f: f.writelines(json.dumps({"chat_id": OWNER, "text": f"old {i}"}) + "\n" for i in range(n))
+        with open(t.W.DONE, "w") as f: f.write(str(n))
+        self.dm(OWNER, "new one"); out = self.call("next_events", wait_s=5)
+        self.assertEqual(self.events(out), ["new one"])
+        self.forgot(t); self.assertEqual(t.W._int_file(t.W.DONE), len(t.W._lines()))
+        with open(t.W.DONE, "w") as f: f.write("0")   # a copy of the folder that caught the count before, and the inbox after
+        self.dm(OWNER, "and another"); self.assertEqual(self.events(self.call("next_events", wait_s=5)), ["and another"])
+
+    def test_an_inbox_that_cant_be_emptied_loses_no_message(self):
+        t = self.claude(); os.mkdir(t.W.INBOX + ".tmp")   # nothing can be written there
+        self.dm(OWNER, "hello"); self.assertIn("hello", self.call("next_events", wait_s=5))
+        os.rmdir(t.W.INBOX + ".tmp"); self.dm(OWNER, "again"); out = self.call("next_events", wait_s=5)
+        self.assertEqual(self.events(out), ["again"]); self.forgot(t)
+
+    def test_what_arrives_while_the_inbox_is_emptied_stays(self):
+        t = self.claude(); tools, before, n = t.R.tools, len(t.W._lines()), 300
+        writer = threading.Thread(target=lambda: [tools.inbox_write({"n": i}) for i in range(n)]); writer.start()
+        while writer.is_alive(): tools.inbox_forget(max(len(t.W._lines()) - 5, 0))   # the last 5 aren't read yet
+        writer.join(); lines = t.W._lines()
+        self.assertEqual(len(lines), before + n); self.assertEqual([json.loads(x)["n"] for x in lines[-5:]], list(range(n - 5, n)))
 
     # ------------------------------------------------------------ what comes with a message
     def test_a_message_that_comes_while_the_first_is_handed_over_is_answered_with_it(self):

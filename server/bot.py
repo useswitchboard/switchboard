@@ -604,7 +604,7 @@ class Bot:
         new = W.collect(done, settle)
         chats = W.gather(W.items_for(new), chats)   # NotSetUp: the events stay unread
         text = self.R.router.render(chats) or ""
-        open(W.DONE, "w").write(str(done + len(new)))
+        W.mark_read(done + len(new))
         if text: text = guides.app_reminder(self.app()) + "\n" + text
         self.batch = (text, chats)
         return text

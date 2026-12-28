@@ -34,7 +34,7 @@ How each platform uses it: see [server/agents/README.md](agents/README.md).
 
 Each bot's `R.tools` holds its tools: `FUNCS` (the functions) and `TOOLS` (their MCP schemas). The server lists them on its connector, minus `send_file` and `set_group_photo`, which need files in the router's own container (`HIDDEN` in `server/bot.py`). It adds `next_events`, and swaps in its own `fetch_image`, `fetch_file` and `router_setup`. `server/app.py` hands each bot it starts the account's side (`extra_tools` and `extra_args` in `server/bot.py`): the tools `bots` and `add_bot`, and an optional `bot` argument on every tool of the bot (one connector may run several bots). A bot that is handed nothing lists only its own tools. In the tool list, every tool also takes an optional `llm_model`; the web server takes it out of each call before a tool sees it (`list_step` and `call_step` in `server/app.py`). A Grok Bot gets only the reply tools, plus its own routing tools (`server/agents/grokbot/__init__.py`); a Muse reaches the same code through `POST /muse/<command>` (`server/agents/muse/__init__.py`).
 
-Events reach the router through `inbox.jsonl`: `event_sink` appends each event as one JSON line, and `next_events` turns new ones into the router's tool calls with `server/agents/claude/wait.py`.
+Events reach the router through `inbox.jsonl`: `event_sink` appends each event as one JSON line, and `next_events` turns new ones into the router's tool calls with `server/agents/claude/wait.py`. Once an event is handed over, its line becomes `{}` (`inbox_forget`): the file keeps no messages the agent already has, and `done`, the count of read lines, still fits.
 
 ### The test harness
 

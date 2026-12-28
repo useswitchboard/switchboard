@@ -15,4 +15,5 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 - **What only the hosted service needs has left this repo**: its start, the sign-in, analytics, plugins, the database copy, their tests, `review/` and `render.yaml` (#162). `python3 -u server/app.py` starts nothing any more: it says to run `python3 -m server`, the one way to run this repo, and stops.
 - **A stopped agent is told even if you never opened the bot's own chat.** Telegram doesn't let a bot write first, so an owner who used it only in a group heard nothing. The warning now waits, and comes when you open the bot.
 - **Fewer warnings from a ChatGPT chat that loops** (a Codex thread, or a Work chat without events). ChatGPT ends its turn many times a day. Now you hear of it only when messages wait, at most once in 6 hours, and no longer that it's back.
+- **The bot's folder stops growing with every message.** `inbox.jsonl` kept each message for good. Now a message leaves it once the agent has it; what older versions left there goes with the next message.
 - New: this changelog and a [code of conduct](CODE_OF_CONDUCT.md).
