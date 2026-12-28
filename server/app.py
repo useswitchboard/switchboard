@@ -514,7 +514,7 @@ class WebHandler(BaseHTTPRequestHandler):
         try:
             t.agent_seen = time.time()   # the Muse is at work: no setup nudge
             out = t.muse.command(cmd, req.get("args") or [], req.get("stdin") or "", req.get("file"),
-                                 own_memory=req.get("own_memory") is True, rules=req.get("rules"))
+                                 own_memory=req.get("own_memory") is True, rules=req.get("rules"), got=req["got"] if isinstance(req.get("got"), list) else None)
             if cmd == "take" and "rules" in req: out["sb"] = hashlib.sha256(MUSE_SB).hexdigest()   # its own copy is older: it gets this one
             code = 200
         except Exception as e:

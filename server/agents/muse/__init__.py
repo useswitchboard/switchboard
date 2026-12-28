@@ -148,12 +148,13 @@ class Muse:
     def _download(path):
         return {"file": {"name": os.path.basename(path), "data": base64.b64encode(open(path, "rb").read()).decode()}}
 
-    def command(self, cmd, args, stdin="", upload=None, own_memory=False, rules=None):
+    def command(self, cmd, args, stdin="", upload=None, own_memory=False, rules=None, got=None):
         """One SB command, run here. Returns {"out": text}, or {"file": {...}} for fetch-*, or {"bell", "lanes"}.
+        got: with a take, what the last one brought and is saved (cli.py take).
         rules: the id of the texts this Muse has (files), with a take. None: its SB is from before they were kept up to date."""
         if cmd == "status" and len(args or []) == 2 and args[0] == "skip": cmd, args = "skip", args[1:]   # an SB from before "skip" passes this on (cli.py UPDATES_NOTE)
         if cmd == "take": self.set_own_memory(bool(own_memory))
-        out = self._command(cmd, args, stdin, upload, note=own_memory and rules is None)
+        out = self._command(cmd, args, stdin, upload, note=own_memory and rules is None, got=got)
         if cmd == "take" and rules is not None: out["rules"] = self.files()["rules"]
         self.quiet.did(cmd, args)
         if cmd in SAVE_NOW: self.t.keep_state()
@@ -173,10 +174,10 @@ class Muse:
         try: self.t.on_setup(self.t, step)
         except Exception as e: self.t.log(f"muse: couldn't show setup's progress: {type(e).__name__}")
 
-    def _command(self, cmd, args, stdin="", upload=None, note=False):
+    def _command(self, cmd, args, stdin="", upload=None, note=False, got=None):
         C, S, s, R = self.C, self.S, self.t.rs, self.R
         args = [str(a) for a in (args or [])]; stdin = stdin or ""; n = len(args)
-        if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None, own_memory=self.own_memory, note=note)}
+        if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None, own_memory=self.own_memory, note=note, got=got)}
         if cmd == "refresh" and n == 0: return self.files()
         if cmd == "hooks":
             with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())

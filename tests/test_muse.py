@@ -276,7 +276,7 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         os.replace(os.path.join(req, "pending", files[0]), os.path.join(req, "done", files[0]))
         t.muse.S.put(t.muse.S.LANE, {"event": dict(r["events"][0])})
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
-        self.assertEqual(json.load(open(os.path.join(req, "done", files[0]))), {"target": "-100555", "events": [{"message_id": 42}]})
+        self.assertEqual(json.load(open(os.path.join(req, "done", files[0]))), {"target": "-100555", "events": [{"message_id": 42, "key": mock.ANY}]})
         self.assertEqual(os.listdir(os.path.join(req, "pending")), [])
         self.assertEqual(sb("bots")[1], 'BOT {"bot": "@bot3001", "state": "live", "session": "Muse", "connected": true}')
 

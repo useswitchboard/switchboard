@@ -2,10 +2,11 @@
 smart mode, rate limits, bot loop guards, and the event fields every platform receives."""
 import html, json, os, random, re, string, sys, time, urllib.error
 
-from server.apps.access import is_chatter
+from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
 from server.apps.telegram.api import file_info, image_file_id, msg_text, square_image
 from server.apps import share
+from server.connector.tools import LONG_TEXT
 from server.storage import state
 
 
@@ -258,12 +259,13 @@ def migrate(R, old, new, title=""):
         for chat, mid in R.handler.WELCOMED.pop(n, []):
             try: R.messenger.call("deleteMessage", chat_id=chat, message_id=mid)
             except Exception: pass
-    keep = int(os.environ.get("RELAY_CONTEXT", "15"))
+    keep = int(os.environ.get("RELAY_CONTEXT", "50"))
     ctx = [k for k in R.access.CONTEXT if k == o or k.startswith(o + ":")]
     for k in ctx:
         nk = n + k[len(o):]
         R.access.CONTEXT[nk] = (R.access.CONTEXT.pop(k) + R.access.CONTEXT.get(nk, []))[-keep:] if keep > 0 else []
     if ctx: R.access._save_context()
+    if o in R.access.HELD: R.access.HELD[n] = R.access.HELD.pop(o) + R.access.HELD.get(n, []); R.access._save_held()
     for d in MOVE_DIRS + DROP_DIRS:
         folder = f"{R.config.STATE}/{d}"
         for f in (os.listdir(folder) if os.path.isdir(folder) else []):
@@ -416,7 +418,7 @@ def on_membership(R, mcm, u):
             except Exception: pass
         # forget this group's buffered context and per-chat state
         for k in [k for k in R.access.CONTEXT if k == str(ch["id"]) or k.startswith(str(ch["id"]) + ":")]: R.access.CONTEXT.pop(k, None)
-        R.access._save_context()
+        R.access._save_context(); R.access.HELD.pop(str(ch["id"]), None); R.access._save_held()
         for d in ("thread", "quote", "maybemsg", "progress", "thinking", "typing"):
             for f in (os.listdir(f"{R.config.STATE}/{d}") if os.path.isdir(f"{R.config.STATE}/{d}") else []):
                 if f == str(ch["id"]) or f.startswith(f"{ch['id']}:"):
@@ -447,7 +449,7 @@ def _put_bots(d, acc, cid):
 
 def _skipped(R, m, cid, uid, reason, to_bot, has_media=None):
     """A group message that didn't get to the agent, and why: "not_addressed", "member_not_allowed", "bot_not_allowed",
-    "rate_limited" or "bot_loop_guard"."""
+    "rate_limited" or "bot_loop_guard" (it waits for a person)."""
     if has_media is None:
         has_media = bool(m.get("photo") or (m.get("document") or {}).get("mime_type", "").startswith("image/") or file_info(m))
     R.events.observe("skipped", {"chat_id": cid, "user_id": uid, "is_bot": bool(m["from"].get("is_bot")), "to_bot": bool(to_bot),
@@ -455,7 +457,40 @@ def _skipped(R, m, cid, uid, reason, to_bot, has_media=None):
                                  "message_id": m.get("message_id")})
 
 
-def handle(R, u):
+PARTS_S, PARTS_MAX = 3, 10
+
+def _goes_on(R, m, cid, uid, edited):
+    """Whether this is the next part of a long text to the bot that the sender's app split: only the first part has the
+    @mention. That one was as long as a message gets, and this came right after it."""
+    p = R.handler.LONG.get((cid, m.get("message_thread_id"), uid))
+    return bool(p and not edited and m["message_id"] > p["id"] and m.get("date", 0) - p["date"] <= PARTS_S and p["n"] < PARTS_MAX)
+
+def _note_part(R, m, cid, uid, text, goes_on):
+    k = (cid, m.get("message_thread_id"), uid); p = R.handler.LONG.pop(k, None)
+    if len(text) >= LONG_TEXT: R.handler.LONG[k] = {"id": m["message_id"], "date": m.get("date", 0), "n": p["n"] + 1 if p and goes_on else 1}
+
+def release_held(R, cid=None):
+    """Bot messages that waited go to the agent: in one chat, all of them (a person wrote, or the exchange ended), or in every
+    chat, those whose time has come (server/apps/telegram/bot.py calls it every few seconds). Under the bot's update_lock."""
+    for k in [cid] if cid else list(R.access.HELD):
+        while True:
+            q = R.access.HELD.get(k) or []
+            x = next((x for x in q if cid or (x["due"] and x["due"] <= time.time())), None)
+            if not x: break
+            if not cid and R.access.BOTRUN.get(k, 0) >= BOT_MAX:   # too many in a row by now
+                for y in q: y["due"] = None
+                break
+            q.remove(x)
+            try: R.handler.handle(x["u"], released=True)
+            except R.events.DeliveryError as e:
+                q.insert(0, dict(x, due=time.time() + 30)); print(f"a held message couldn't be delivered, tried again: {e}", file=sys.stderr, flush=True); break
+            except Exception as e: print(f"a held message failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            finally: R.access._save_held()
+        if not R.access.HELD.get(k): R.access.HELD.pop(k, None)
+
+
+def handle(R, u, released=False):
+    """released: a bot's message that waited (release_held), let through now."""
     smg = u.get("stopped_message_generation")
     if smg:
         cid = smg["chat"]["id"]; on_screen = R.messenger.thinking_id(cid)
@@ -464,7 +499,7 @@ def handle(R, u):
         R.messenger.clear_activity(cid)
         # One can arrive hours after the last draft (seen in production, cause unknown): nothing to stop, so later replies still go out
         if not working: return
-        R.replies.mark_stopped(str(cid))
+        R.replies.mark_stopped(str(cid)); R.access.drop_held(str(cid))
         R.events.emit({"command": "stop", "chat_id": cid, "from": "Stop button"}, u); return
     mcm = u.get("my_chat_member")
     if mcm:
@@ -524,16 +559,25 @@ def handle(R, u):
         elif rf.get("is_bot"): for_me = replied_to_me
         else: for_me = not is_bot and ((is_admin and cmd in OWNER_GROUP_CMDS) or (cmd == "/help" and not acc.get("groups", {}).get(cid, {}).get("bots")))
         to_bot = bool(R.handler.BOT and re.search("@" + re.escape(R.handler.BOT) + r"(?!\w)", t, re.I)) or replied_to_me or for_me
-        if is_admin or human_ok: R.access.BOTRUN[cid] = 0
+        edited = "message" not in u; goes_on = not cmd and R.handler._goes_on(m, cid, uid, edited)
+        to_bot = to_bot or goes_on
+        if is_admin or human_ok:   # a person wrote: what waited for that goes first, unless they want it stopped
+            R.access.BOTRUN[cid] = 0
+            if R.access.HELD.get(cid): R.access.drop_held(cid) if is_admin and for_me and cmd in ("/stop", "/new") else R.handler.release_held(cid)
         elif bot_ok and to_bot:
             # Telegram's bot-to-bot loop prevention, only for bot messages addressed to us: unaddressed ones never
             # reach the agent, so they don't count toward RELAY_BOT_MAX and just go to the context buffer below.
-            R.access.end_quiet_exchange(cid)
-            if R.access.BOTRUN.get(cid, 0) >= BOT_MAX or not R.access.bot_guard(cid, uid, t):
-                print(f"bot loop guard: dropped bot msg chat={cid} from={uid} run={R.access.BOTRUN.get(cid, 0)}", file=sys.stderr, flush=True)
-                _skipped(R, m, cid, uid, "bot_loop_guard", to_bot=True)
-                R.access.remember_context(m, t); return
-            R.access.BOTRUN[cid] = R.access.BOTRUN.get(cid, 0) + 1
+            if not released and R.access.end_quiet_exchange(cid): R.handler.release_held(cid)
+            waits = any(x["uid"] == uid for x in R.access.HELD.get(cid, []))
+            if not released and not (goes_on and not waits):   # the rest of a message that got through does too
+                due = R.access.bot_guard(cid, uid, t, BOT_MAX, edited)
+                if due is not None:
+                    print(f"bot loop guard: {'dropped a repeated' if due == TWICE else 'holds a'} bot msg chat={cid} from={uid} run={R.access.BOTRUN.get(cid, 0)}"
+                          + (" until a person writes" if due == PERSON else ""), file=sys.stderr, flush=True)
+                    if due in (PERSON, TWICE): _skipped(R, m, cid, uid, "bot_loop_guard", to_bot=True)
+                    if due != TWICE: R.access.hold(cid, uid, u, t, due)
+                    return
+            R.access.let_through(cid, uid, t)
         # /send@thisbot <text>: reaches the bot like an @mention. Telegram delivers commands addressed to a bot
         # even when its privacy mode is on, while plain @mentions aren't delivered then.
         if for_me and cmd == "/send" and (human_ok or bot_ok):
@@ -545,7 +589,7 @@ def handle(R, u):
         if is_admin and for_me and cmd in OWNER_GROUP_CMDS:
             R.messenger.set_thread(m)
             if R.handler.owner_command(m, t): return
-        if to_bot and human_ok and not is_admin:
+        if to_bot and human_ok and not is_admin and not goes_on:
             ok, mins = R.access.rate_ok(cid, uid)
             if not ok:
                 _skipped(R, m, cid, uid, "rate_limited", to_bot=True)
@@ -557,7 +601,7 @@ def handle(R, u):
                     except Exception:
                         try: R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=f"{m['from'].get('first_name','')}: " + note, reply_parameters=json.dumps({"message_id": m["message_id"], "allow_sending_without_reply": True}), **th)
                         except Exception: pass
-                return
+                R.access.remember_context(m, t); return   # the agent learns of it with the next message
         if for_me and human_ok and cmd == "/help":
             R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], help_text(R) + share.group_line()); return
         if for_me and human_ok and cmd in OWNER_GROUP_CMDS:   # a member's owner command, addressed to us: say why nothing happens
@@ -570,7 +614,7 @@ def handle(R, u):
                  "from": m["from"].get("first_name", "") + (" @" + m["from"]["username"] if m["from"].get("username") else "")}
             if m.get("is_topic_message") and m.get("message_thread_id"): d["thread_id"] = m["message_thread_id"]
             r = m.get("reply_to_message")
-            if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
+            if r: d["reply_to"] = cut(msg_text(r, "[non-text]"))
             R.handler._put_image(d, m); _put_bots(d, acc, cid)
             R.messenger.set_thread(m); R.messenger.remember_maybe(m); R.events.emit(d, u); return
         if not (to_bot and (human_ok or bot_ok)):
@@ -589,11 +633,12 @@ def handle(R, u):
             if tn: d["topic"] = tn
             R.handler._put_image(d, m, m.get("reply_to_message"))
             r = m.get("reply_to_message")
-            if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
+            if r: d["reply_to"] = cut(msg_text(r, "[non-text]"))
             ctx = R.access.take_context(m)
             if ctx: d["context"] = ctx
             _put_bots(d, acc, cid)
             R.events.emit(d, u)
+            if not edited: R.handler._note_part(m, cid, uid, t, goes_on)
         return
     name = m["from"].get("first_name", "") + (" @" + m["from"]["username"] if m["from"].get("username") else "")
     text = msg_text(m, "[non-text message]")
@@ -614,7 +659,7 @@ def handle(R, u):
         d = {"chat_id": m["chat"]["id"], "from": name, "message_id": m["message_id"], "text": text}
         R.handler._put_image(d, m, m.get("reply_to_message"))
         r = m.get("reply_to_message")
-        if r: d["reply_to"] = msg_text(r, "[non-text]")[:500]
+        if r: d["reply_to"] = cut(msg_text(r, "[non-text]"))
         R.events.emit(d, u)
     elif a["dmPolicy"] == "pairing":
         code = next((c for c, v in a["pending"].items() if v["id"] == uid), None)
@@ -714,6 +759,7 @@ def per_bot(R):
     return {
         "BOT": (R.bot_username or "").lower().lstrip("@"),   # the bot's @username: from getMe (init_bot) when not given
         "WELCOMED": {},   # chat id -> [(chat, message_id)] of the join notices sent this run (removed if the join was a migration)
+        "LONG": {},   # (chat, topic, sender) -> the last part of a long text to the bot, whose next part may follow (_goes_on)
         "CLAIMER": lambda: None,
         "AGENT": lambda: None,   # the agent's name for /start ("Codex", "Claude Duet"…): Switchboard Cloud sets it   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
         "AWAY_NOTE": lambda: None,   # what to say while nothing hands the agent its messages (Claude Duet without its waker), else None

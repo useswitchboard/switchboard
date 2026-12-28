@@ -16,7 +16,7 @@ The bot's Muse chat answers with its own memory, so nothing of the conversation 
 setup, whose hook worker answers by itself and remembers nothing, gets HISTORY {"messages": [...]} after CHAT (that
 chat's recent conversation, oldest first; "you" is the bot). Remove it once no bot is set up that way.
 """
-import fcntl, json, os
+import fcntl, json, os, re
 
 from server.agents.muse import spool
 
@@ -25,14 +25,6 @@ from server.agents.muse import spool
 UPDATES_NOTE = ("The person sees only this chat, not your work. When it takes minutes without a word they think the bot got stuck, so they "
                 "need a short update about every 3 minutes until the answer (SB progress), and one before anything that waits for a "
                 "permission in the Muse app. If this needs no answer, run  SB status skip <target>  instead of a send, so nobody waits for one.")
-
-OLD_CUT = 300   # an SB from before it kept itself up to date shows this much of a message in its summary, and doesn't say it's cut
-
-
-def _long(ev):
-    """For such an SB: a message it will cut says so at its start, the only part sure to be seen."""
-    n = len(" ".join(str(ev.get("text") or "").split()))
-    return ev if n <= OLD_CUT else dict(ev, text=f"[long message, {n} characters: the request file has all of it] {ev['text']}")
 
 
 def _j(v): return json.dumps(v, ensure_ascii=False)
@@ -53,15 +45,17 @@ def _clear_typing(R, chats):
             except Exception: pass
 
 
-def take(R, lane=None, own_memory=False, note=False):
-    """own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent. note: its SB is an old one, so add UPDATES_NOTE and _long."""
+def take(R, lane=None, own_memory=False, note=False, got=None):
+    """got: the keys of the events its last take brought, now saved on the Muse. Only then are they deleted here, so an answer that
+    gets lost on the way comes again. None: an SB from before that, whose events are deleted as they're handed over. own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent. note: add UPDATES_NOTE."""
     lane = lane or spool.LANE   # older worker prompts name it
     if lane not in spool.LANES: raise ValueError(f"not a lane: {lane}")
     os.makedirs(R.spool.base(), exist_ok=True)
     with open(R.spool.base(f".{lane}.lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)   # two workers of one lane never take the same event
         out = []
-        items = R.spool.pending(lane)
+        if got: R.spool.done(lane, [f"{k}.json" for k in got if re.fullmatch(r"\d+", str(k))])
+        items = [(n, rec if got is None or "event" not in rec else dict(rec, event=dict(rec["event"], key=n[:-len(".json")]))) for n, rec in R.spool.pending(lane)]
         chats, owner = {}, R.state.owner_chat(R.muse_sink._access())
         for name, rec in items:
             ev = rec.get("event") or {}
@@ -73,10 +67,10 @@ def take(R, lane=None, own_memory=False, note=False):
             if past: out.append("HISTORY " + _j({"messages": past}))
             if note and "note" not in evs[-1] and not evs[-1].get("maybe_for_you"): evs[-1] = dict(evs[-1], note=UPDATES_NOTE)
             for ev in evs:
-                out.append("EVENT " + _j(_long(ev) if note else ev))
+                out.append("EVENT " + _j(ev))
                 if not own_memory: R.spool.remember(chat, ev.get("from") or "?", ev.get("text") or f"/{ev.get('command', '')}", thread_id=ev.get("thread_id"),
                                                   edited=ev.get("edited"))
-        R.spool.done(lane, [n for n, _ in items])
+        if got is None: R.spool.done(lane, [n for n, _ in items])
         if chats: R.spool.set_busy(lane, chats)
         else:
             took = R.spool.clear_busy(lane)

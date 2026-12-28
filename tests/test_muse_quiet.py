@@ -109,8 +109,8 @@ class TestSilence(Quiet, unittest.TestCase):
         self.bell(pending=1, processing=0, used="x", resets="<b>"); self.assertEqual((self.m.quiet.said["used"], self.m.quiet.said["resets"]), (None, None))
 
 
-class TestFilesOnTheMuse(Quiet, unittest.TestCase):
-    """The real SB, as it's saved on a Muse, and the hook script it writes."""
+class OnTheMuse(Quiet):
+    """The real SB, as it's saved on a Muse."""
     def setUp(self):
         super().setUp()
         self.home, self.hooks = tempfile.mkdtemp(), tempfile.mkdtemp(); self.sb = os.path.join(self.home, "sb")
@@ -123,6 +123,9 @@ class TestFilesOnTheMuse(Quiet, unittest.TestCase):
         r = subprocess.run([sys.executable, self.sb, *args], capture_output=True, text=True, timeout=60, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr); return r.stdout.strip()
 
+
+class TestFilesOnTheMuse(OnTheMuse, unittest.TestCase):
+    """What SB and the hook script it writes keep there."""
     def read(self, *p): return open(os.path.join(self.d, *p), encoding="utf-8").read()
     def event(self): self.dm(OWNER, "hello"); return self.run_sb("@bot3001", "queue")
 
@@ -177,21 +180,6 @@ class TestFilesOnTheMuse(Quiet, unittest.TestCase):
         def event(**kw): self.dm(OWNER, "hello"); return json.loads([l for l in self.take(**kw).splitlines() if l.startswith("EVENT ")][-1][6:])
         self.assertEqual(event()["note"], cli.UPDATES_NOTE); self.assertNotIn("note", event(rules=""))
         self.dm(OWNER, "x"); self.assertNotIn("about every 3 minutes", self.m.command("take", [])["out"])   # an even older one, whose worker answers and is over soon
-
-    LONG = " ".join(f"word{i}" for i in range(400)) + " what is the last word?"
-
-    def test_a_long_message_is_shown_whole_or_says_its_cut(self):
-        def line(text): self.dm(OWNER, text); return self.run_sb("@bot3001", "queue").splitlines()[-1].split(": ", 2)[-1]
-        self.assertEqual(line("a" * 1000), "a" * 1000)
-        self.assertEqual(line(self.LONG), self.LONG[:1000] + f"… [cut here: {len(self.LONG) - 1000} more characters are in the request file]")
-        files = [json.loads(self.read("pending", f)) for f in sorted(os.listdir(os.path.join(self.d, "pending")))]
-        self.assertEqual(files[-1]["events"][0]["text"], self.LONG)   # whole, and as it was written
-
-    def test_a_long_message_to_an_older_setup_says_so_at_its_start(self):
-        """Its SB shows 300 characters and no sign of a cut."""
-        def text(t, **kw): self.dm(OWNER, t); return json.loads([l for l in self.take(**kw).splitlines() if l.startswith("EVENT ")][-1][6:])["text"]
-        self.assertEqual(text(self.LONG), f"[long message, {len(self.LONG)} characters: the request file has all of it] {self.LONG}")
-        self.assertEqual(text("a" * 300), "a" * 300); self.assertEqual(text(self.LONG, rules=""), self.LONG)
 
 
 if __name__ == "__main__": unittest.main()

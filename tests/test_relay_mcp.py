@@ -765,7 +765,7 @@ class TestGroups(Base):
         e1 = p.channel(); self.assertEqual(e1["meta"]["from"], "Other @OtherBot [bot]")
         self.assertEqual(p.channel()["content"], "@testbot 2"); p.no_channel()
         self.tg.push(gm(4, ANN, "@testbot reset"), gm(5, OBOT, "@testbot after reset"))
-        self.assertEqual(p.channel()["content"], "@testbot reset"); self.assertEqual(p.channel()["content"], "@testbot after reset")
+        self.assertEqual([p.channel()["content"] for _ in range(3)], ["@testbot 3 (capped)", "@testbot reset", "@testbot after reset"])   # what waited goes first
 
     def test_bot_allowlist_when_all_bots_off(self):
         json.dump(dict(self.access, allowAllBots=False, botAllow={str(GROUP): ["otherbot"]}), open(f"{self.dir}/access.json", "w"))
@@ -775,7 +775,7 @@ class TestGroups(Base):
 
     def test_bot_loop_guard_dedupe(self):
         self.tg.push(gm(1, OBOT, "@testbot same"), gm(2, ANN, "@testbot human"), gm(3, OBOT, "@testbot same"))
-        p = self.start()
+        p = self.start(RELAY_BOT_MIN_INTERVAL="60")
         self.assertEqual([p.channel()["content"] for _ in range(2)], ["@testbot same", "@testbot human"]); p.no_channel()
 
     def test_bot_loop_guard_min_interval(self):
@@ -826,7 +826,7 @@ class TestGroups(Base):
         self.assertIn("Other [bot]: just chatting", ev["meta"]["context"]); self.assertIn("still chatting", ev["meta"]["context"])
         self.assertEqual(p.channel()["content"], "b"); p.no_channel()
         self.tg.push(gm(6, ANN, "@testbot reset"))
-        ev = p.channel(); self.assertIn("@testbot c (capped)", ev["meta"]["context"])   # a dropped one isn't lost
+        self.assertEqual([p.channel()["content"] for _ in range(2)], ["@testbot c (capped)", "@testbot reset"])   # it only waited
 
     def test_fifty_bot_messages_in_a_row_by_default(self):
         del self.env["RELAY_BOT_MAX"]
@@ -854,7 +854,7 @@ class TestGroups(Base):
 
     def test_bot_loop_guard_timeout(self):
         self.tg.push(gm(1, OBOT, "@testbot a"))
-        p = self.start(RELAY_BOT_TIMEOUT="-1")
+        p = self.start(RELAY_BOT_TIMEOUT="0.0000001")
         p.no_channel(2)
 
     def test_a_quiet_exchange_ends_so_a_late_answer_gets_through(self):

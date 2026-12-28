@@ -22,6 +22,7 @@ The webhook is retried 3 times and then raised, so Telegram sends the update aga
 import json, sys, time, urllib.error, urllib.request
 
 from server.apps import events
+from server.apps.access import cut
 from server.connector import router
 from server.config import CTX, TIME_SCALE
 
@@ -92,6 +93,7 @@ def wake(R, block, d=None, u=None):
     if not P.OWN:
         # set up with today's text, and its handover isn't shown to work yet: only as much history as fits
         if R.state.read_json(GROK_FILE, {}).get("check"): block = P.shorten(block)
+        if d is not None and len(P.body(block)) > READ: block, d = P.without_context(block, d)
         if d is not None and len(P.body(block)) > READ: return P.too_long(d)
         return P._post(P.WEBHOOK, P.SECRET, P.body(block).encode())
     text, fits = P.hand_over(block)
@@ -112,6 +114,18 @@ def shorten(R, block):
         rows = json.loads(lines[i][len("HISTORY "):])[1:]
         lines[i:i + 1] = ["HISTORY " + json.dumps(rows, ensure_ascii=False)] if rows else []
     return "\n".join(lines)
+
+
+def without_context(R, block, d):
+    """The block with less of what came before its event (the oldest context lines, then a long quote), until it fits: (block, event)."""
+    raw = json.dumps(d, ensure_ascii=False); new = d
+    while len(R.grok_sink.body(block)) > READ:
+        ctx = [c for c in new.get("context") or [] if not c.startswith("[")]
+        if ctx: new = dict(new, context=["[earlier messages left out]", *ctx[1:]])
+        elif len(new.get("reply_to") or "") > 600: new = dict(new, reply_to=cut(new["reply_to"], 500))
+        else: break
+        line = json.dumps(new, ensure_ascii=False); block, raw = block.replace(raw, line), line
+    return block, new
 
 
 def _keys(block): return [ln.split(" ", 2)[1] for ln in block.splitlines() if ln.startswith("CHAT ")]
