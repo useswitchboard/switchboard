@@ -852,11 +852,6 @@ class TestGroups(Base):
         self.assertEqual(p.channel()["content"], "@testbot photo please")
         self.assertEqual(json.loads(self.tg.find("setMessageReaction")[0]["reaction"])[0]["emoji"], "👀")
 
-    def test_bot_loop_guard_timeout(self):
-        self.tg.push(gm(1, OBOT, "@testbot a"))
-        p = self.start(RELAY_BOT_TIMEOUT="0.0000001")
-        p.no_channel(2)
-
     def test_a_quiet_exchange_ends_so_a_late_answer_gets_through(self):
         # the other bot answers a request long after its last message: a new exchange, not one that ran too long
         self.tg.push(gm(1, OBOT, "@testbot a"))

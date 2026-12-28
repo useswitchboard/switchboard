@@ -3,7 +3,7 @@ bot was addressed, an edit, and a pickup whose answer never arrives. Each was se
 import json, os, sys, time, unittest
 from unittest import mock
 
-import test_muse_quiet as q
+import setups
 from setups import OWNER
 
 BOT = {"id": 5, "first_name": "Other", "username": "OtherBot", "is_bot": True}
@@ -14,7 +14,7 @@ ANN, EVE = {"id": OWNER, "first_name": "Ann"}, {"id": 777, "first_name": "Eve"}
 def text(tag, n=700): return f"START-{tag} " + " ".join(f"w{i}" for i in range(9000))[:n] + f" END-{tag}"
 
 
-class Base(q.OnTheMuse):
+class Base(setups.OnTheMuse, setups.MuseBot):
     def begin(self, **env):
         p = mock.patch.dict(os.environ, dict({"RELAY_BOT_MIN_INTERVAL": "0"}, **env)); p.start(); self.addCleanup(p.stop)
         self.me = f"@{self.t.username} "; self.R = self.t.R

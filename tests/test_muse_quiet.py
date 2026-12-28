@@ -1,23 +1,17 @@
 """A Muse that goes quiet while someone waits, or nears its usage limit (server/agents/muse/quiet.py), what its computer tells the
 bell, and how a bot's files on it are kept as the server has them (server/agents/muse/sb.py)."""
-import hashlib, json, os, shutil, subprocess, sys, tempfile, time, unittest, urllib.request
+import hashlib, json, os, subprocess, sys, tempfile, time, unittest, urllib.request
 
 import setups
-from inside import wait_for
 from server.agents.muse import cli, quiet
-from setups import BOT, CLAIM, KEY, OWNER
+from setups import OWNER
 
-CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server", "agents", "muse", "sb.py")   # what a Muse saves as its SB
 GROUP = {"id": -100555, "type": "supergroup", "title": "Team"}
 
 
-class Quiet(setups.OwnBot):
-    AGENT = "muse"
-
+class Quiet(setups.MuseBot):
     def setUp(self):
         super().setUp()
-        self.dm(OWNER, "/start claim_" + CLAIM); self.t = self.app.BOTS[BOT]; self.m = self.t.muse
-        wait_for(self.m.active, "the Muse on"); self.m.command("hooks", [])
         self.t.watch["since"] = 0; self.told, self.usage = [], []
         self.t.on_silent = lambda t, where: self.told.append(where)
         self.t.on_usage = lambda t, used, resets: self.usage.append((used, resets))
@@ -109,22 +103,7 @@ class TestSilence(Quiet, unittest.TestCase):
         self.bell(pending=1, processing=0, used="x", resets="<b>"); self.assertEqual((self.m.quiet.said["used"], self.m.quiet.said["resets"]), (None, None))
 
 
-class OnTheMuse(Quiet):
-    """The real SB, as it's saved on a Muse."""
-    def setUp(self):
-        super().setUp()
-        self.home, self.hooks = tempfile.mkdtemp(), tempfile.mkdtemp(); self.sb = os.path.join(self.home, "sb")
-        shutil.copy(CLI, self.sb); self.d = os.path.join(self.home, "requests", "bot3001")
-        self.env = dict({k: v for k, v in os.environ.items() if not k.startswith("SB_")}, SB_HOME=self.home, SB_CLOUD_TOKEN=KEY, RELAY_MUSE_HOOKS=self.hooks, SB_WAIT_LOGIN="0")
-        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m["identity_at"] = 1
-        self.run_sb("cloud", self.base); self.run_sb("@bot3001", "hooks")
-
-    def run_sb(self, *args):
-        r = subprocess.run([sys.executable, self.sb, *args], capture_output=True, text=True, timeout=60, env=self.env)
-        self.assertEqual(r.returncode, 0, r.stderr); return r.stdout.strip()
-
-
-class TestFilesOnTheMuse(OnTheMuse, unittest.TestCase):
+class TestFilesOnTheMuse(setups.OnTheMuse, Quiet, unittest.TestCase):
     """What SB and the hook script it writes keep there."""
     def read(self, *p): return open(os.path.join(self.d, *p), encoding="utf-8").read()
     def event(self): self.dm(OWNER, "hello"); return self.run_sb("@bot3001", "queue")
@@ -162,8 +141,8 @@ class TestFilesOnTheMuse(OnTheMuse, unittest.TestCase):
         with open(self.sb, "a") as f: f.write("\n# older\n")
         script = os.path.join(self.hooks, "switchboard-bot3001.sh"); os.remove(script)
         out = self.event(); self.assertIn("TELEGRAM REQUESTS WAITING", out)
-        self.assertEqual(open(self.sb, "rb").read(), open(CLI, "rb").read()); self.assertTrue(os.access(self.sb, os.X_OK)); self.assertTrue(os.path.exists(script))
-        self.assertTrue(self.read("rules").strip().endswith(hashlib.sha256(open(CLI, "rb").read()).hexdigest())); self.assertTrue(self.m.ready())
+        self.assertEqual(open(self.sb, "rb").read(), open(setups.SB, "rb").read()); self.assertTrue(os.access(self.sb, os.X_OK)); self.assertTrue(os.path.exists(script))
+        self.assertTrue(self.read("rules").strip().endswith(hashlib.sha256(open(setups.SB, "rb").read()).hexdigest())); self.assertTrue(self.m.ready())
 
     def test_with_bots_on_two_servers_the_program_stays(self):
         with open(self.sb, "a") as f: f.write("\n# older\n")
