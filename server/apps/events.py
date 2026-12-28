@@ -1,5 +1,5 @@
-"""Where events go. Each bot's sink is set by the cloud (server/bot.py); relay code calls emit()."""
-import sys
+"""Where events go, and the file ids they carried. Each bot's sink is set by the cloud (server/bot.py); relay code calls emit()."""
+import collections, difflib, sys
 
 from server import reports
 
@@ -17,6 +17,29 @@ def observe(R, kind, d, u=None):
     except Exception: pass
 
 
+class WrongFileId(ValueError):
+    """The agent asked for a file by an id it copied wrong: its own mistake (server/app.py tool_call)."""
+
+
+def handed_out(R, fid):
+    """The agent is given this file id (an event's image_file_id or file_id, or one in its context lines)."""
+    if fid: R.events.FILE_IDS.append(str(fid))
+
+
+def miscopied(R, fid):
+    """Whether fid is one of the ids the agent was given, with a mistake in it: cut short, or a tenth of it different at
+    most. Two files' ids differ by far more (Telegram's: 22 of 70 characters, the closest of 7,600 pairs). Any other id
+    isn't called a mistake: it can be from before a restart, or a wrong one of ours."""
+    ids = list(R.events.FILE_IDS)
+    start = fid.rstrip(".…")   # cut short, "…" and all
+    if not start or fid in ids: return False
+    def near(own):
+        if own.startswith(start): return True
+        same = sum(b.size for b in difflib.SequenceMatcher(None, own, fid, False).get_matching_blocks())
+        return max(len(own), len(fid)) - same <= len(own) // 10
+    return any(near(own) for own in ids)
+
+
 class DeliveryError(Exception):
     """The sink couldn't deliver an event: the webhook answers an error, so Telegram sends the update again."""
 
@@ -32,11 +55,12 @@ def emit(R, d, u):
         # what it was, never what it said: message text stays out of the logs
         print(f"no event sink set; dropped an event (chat {d.get('chat_id')}, fields: {', '.join(sorted(d))[:200]})",
               file=sys.stderr, flush=True); return None
+    for k in ("image_file_id", "file_id"): R.events.handed_out(d.get(k))
     R.events.observe("emitted", d, u)
     return R.events.EMIT_SINK(d, u)
 
 
 def per_bot(R):
     """EMIT_SINK: where this bot's events go. OBSERVER: the bot's own (server/bot.py _observe), observe(kind, d) for each
-    event; it never changes delivery."""
-    return {"EMIT_SINK": None, "OBSERVER": None}
+    event; it never changes delivery. FILE_IDS: the last file ids its agent was given, in memory only."""
+    return {"EMIT_SINK": None, "OBSERVER": None, "FILE_IDS": collections.deque(maxlen=200)}
