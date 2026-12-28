@@ -53,9 +53,11 @@ def take_context(R, m):
         fid = R.messenger.image_file_id(pm) if pm else None
         if pm and not fid:   # a file: its name, then the file_id the agent downloads with fetch_file (or why it can't)
             fi = R.messenger.file_info(pm) or {}
+            R.events.handed_out(fi.get("file_id"))
             extra = f"file_id {fi['file_id']}" if fi.get("file_id") else fi.get("file_note")
             name = f"[file: {fi.get('file_name', '')}]"
             out.append(line.replace(name, f"[file: {fi.get('file_name', '')}, {extra}]", 1) if extra else line); continue
+        R.events.handed_out(fid)
         img = R.messenger.fetch_image(pm) if pm else None
         tag = ", ".join(x for x in (img, fid and f"image_file_id {fid}") if x)
         out.append(line.replace("[photo]", f"[photo: {tag}]") if tag else line)
