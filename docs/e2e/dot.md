@@ -4,7 +4,7 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on ch
 
 | Scenario | Telegram | WhatsApp |
 |---|---|---|
-| S1–S3, S5, S7, S8, photos and files | ✓ | ✓ |
+| S1–S3, S5, S7, S8, S11, photos and files | ✓ | ✓ |
 | S4, S9 (groups) | ✓ | n/a |
 | S6, S10 | n/a (one Dots per ChatGPT account: use [codex.md](codex.md)) | n/a |
 
@@ -35,3 +35,13 @@ Send 5 Telegram messages, one at a time, waiting for each reply. Send one of the
 ## S5
 
 `/status` says Dots answers every chat with this bot (no chat id: only Work chats and Codex threads have one).
+
+## S11. The connector is connected again
+
+After a reconnect, ChatGPT still accepts the earlier connection's events (200), but they wake nobody. Dots may say that it's listening from what it remembers, so only the messages count.
+
+1. With the bot running, send it a marker and a question. Pass: answered.
+2. In ChatGPT's Plugins settings, disconnect the test server's connector, connect it again, and pick the same bot.
+3. In the same Dots chat, say only: `done, start listening`.
+4. Send the bot a marker and a question, and after the answer another one. Pass: each is answered once, within 1 min. Server log: `events: connected again, ended …`, then a new `events: subscribed`, then the messages.
+5. Do steps 2 and 3 again, but send the message before you write to Dots. Pass: the bot says that the setup has to be finished in Dots, and the message is answered within 1 min after step 3, without sending it again.
