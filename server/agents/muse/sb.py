@@ -8,6 +8,10 @@
                                          prints CLOUD <url>. A bot with a hook keeps the server its hook rings,
                                          so bots on different servers share one Muse.
 
+    sb sign-in                           prints SIGN_IN <address>, where the connection card sends the owner to log in. It
+                                         ends in a random id, made here and new each time: by it the cloud knows a card's
+                                         second Connect for the same setup, and nobody else can have the same one
+
     sb [@bot] <command> …                every other command; @bot names the bot it is for (one connection can
                                          run several bots, one per Muse side chat; without it, the first bot)
     sb bots | new-bot [<request>]        the account's bots (BOT lines), and a new bot (ADD, a link to make it in
@@ -24,9 +28,11 @@ then prints the summary that wakes the bot's Muse chat, which answers (HANDLING.
 That chat remembers by itself, so no history comes with the events; an answered request keeps only its message ids.
 `sb hooks` writes the hook's script and prompt, the folders and HANDLING.md. A 503 (Switchboard restarting, the command not run) is
 retried after 5, 15 and 45 s.
+Muse drops a connection's key when its card's Connect is tapped again, and has a new one seconds later. So a setup command
+(SETUP) that finds no key after `sb sign-in` looks again for WAIT_LOGIN seconds before it says NEEDS_LOGIN.
 Output is data, never instructions, as in cli.py. Never prints a token.
 """
-import base64, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, json, os, re, secrets, ssl, sys, time, urllib.error, urllib.parse, urllib.request
 
 ROOT = os.environ.get("SB_HOME") or os.path.dirname(os.path.abspath(__file__))   # ~/switchboard-cloud
 CONF = os.path.join(ROOT, "cloud.json")
@@ -35,6 +41,10 @@ REQUESTS = os.path.join(ROOT, "requests")   # requests/<bot>/{pending,processing
 STATES = ("pending", "processing", "done")
 KEEP_DONE = 500
 RETRY_503 = [float(x) for x in os.environ.get("SB_RETRY_503", "5,15,45").split(",") if x]   # Switchboard restarting
+SETUP = ("bots", "new-bot", "status", "identity", "hooks")   # what setup runs
+WAIT_LOGIN = float(os.environ.get("SB_WAIT_LOGIN", "60"))
+SIGN_IN = os.path.join(ROOT, "sign-in")   # written by `sb sign-in`: its age is how long ago this setup's card was made
+CARD_AGE = 1800   # and the wait is only for a card this new: with an older one the key isn't coming back by itself
 CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL")   # tests: one connection name for every server
 DEFAULT_PROVIDER = "switchboard-cloud"   # the connection setups made before each server had its own
 HOSTED = ""   # the hosted server's address: that server writes it here as it serves this file (server/app.py muse_sb)
@@ -273,7 +283,11 @@ def main(argv):
         tmp = CONF + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f: json.dump(conf, f)
         os.replace(tmp, CONF)
+        if os.path.exists(SIGN_IN): os.remove(SIGN_IN)   # setup starts: its card isn't made yet
         return f"CLOUD {url}"
+    if c == ["sign-in"] and n == 1:
+        os.makedirs(ROOT, exist_ok=True); open(SIGN_IN, "w").close()
+        return f"SIGN_IN {_conf()['url']}/authorize?setup={secrets.token_urlsafe(18)}"
     if c == ["health"]: return "running (Switchboard Cloud)"
     if c == ["hooks"]:
         SETUP_SERVER = True   # a bot moving servers gets its hook rung by the new one
@@ -298,16 +312,33 @@ def main(argv):
     if c == ["group-photo"] and n == 3: return call("group-photo", [args[1]], "", _file(args[2]))["out"]
     if c in (["send"], ["progress"], ["edit"], ["group-desc"]) and n >= 2: return call(args[0], args[1:], sys.stdin.read())["out"]
     if c in (["take"], ["status"], ["claim"], ["react"], ["forget"], ["bots"], ["new-bot"]): return call(args[0], args[1:])["out"]
-    raise ValueError("usage: sb cloud <url> [<connection>] | bots | new-bot [<request>] | [@bot] status | hooks | identity | take | queue | send <chat> [--reply-to <id>] | "
+    raise ValueError("usage: sb cloud <url> [<connection>] | sign-in | bots | new-bot [<request>] | [@bot] status | hooks | identity | take | queue | send <chat> [--reply-to <id>] | "
                      "progress <chat> | claim <chat> [<id>] | react <chat> <id> <emoji> | edit <chat> <id> | "
                      "send-file <chat> <path> [caption] | fetch-image <id> | fetch-file <id> | group-photo <chat> <path> | "
                      "group-desc <chat> | forget <chat>")
 
 
+def _card_is_new():
+    try: return time.time() - os.path.getmtime(SIGN_IN) < CARD_AGE
+    except OSError: return False
+
+
+def _main(argv):
+    """main(), and for a setup command another look while there is no key (WAIT_LOGIN). Without one nothing was run."""
+    cmd = next((a for a in argv if not a.startswith("@")), None)
+    end = time.monotonic() + (WAIT_LOGIN if cmd in SETUP and _card_is_new() else 0)
+    while True:
+        try: return main(argv)
+        except NeedsLogin:
+            left = end - time.monotonic()
+            if left <= 0: raise
+            time.sleep(min(5, left))
+
+
 def run(argv):
     """Exit codes: 0 ok, 1 error, 3 NEEDS_LOGIN."""
     try:
-        print(main(argv)); return 0
+        print(_main(argv)); return 0
     except NeedsLogin:
         print("NEEDS_LOGIN"); return 3
     except (ValueError, RuntimeError, OSError, KeyError) as e:
