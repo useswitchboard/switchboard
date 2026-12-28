@@ -86,6 +86,11 @@ def runs_in(owner, bot_id, agent, place):
     "desktop", another app's own word for itself, or "computer" when it didn't say (server/agents/claude/computer.py place)."""
     _tell("runs_in", owner, bot_id, agent, place)
 
+def muse_state(owner, bot_id, where, waited_s, **counts):
+    """Where a Muse bot's messages are now (agents/muse/quiet.py where, or how the wait ended), and for how long someone has
+    waited. counts: what its computer said last: pending, pending_s, processing, processing_s, used (percent)."""
+    _tell("muse_state", owner, bot_id, where, waited_s, **counts)
+
 def onboard_step(uid, what, bot=None):
     """A step of someone's onboarding, in a fixed text."""
     _tell("onboard_step", uid, what, bot)

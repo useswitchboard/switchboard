@@ -171,6 +171,7 @@ class Bot:
         self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.on_setup = lambda t, step: None   # the start sets it: a Muse's setup finished a step ("started", "identity", "ready")
+        self.on_silent = self.on_usage = None   # the start sets them: a Muse doesn't answer, or nears its usage limit (server/agents/muse/quiet.py)
         self.keep_state = lambda: None   # called when a change must outlive a crash; the start says how (app.py: to the database)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
@@ -636,7 +637,7 @@ class Bot:
         new = W.collect(done, settle)
         chats = W.gather(W.items_for(new), chats)   # NotSetUp: the events stay unread
         text = self.R.router.render(chats) or ""
-        open(W.DONE, "w").write(str(done + len(new)))
+        W.mark_read(done + len(new))
         if text: text = guides.app_reminder(self.app()) + "\n" + text
         self.batch = (text, chats)
         return text
@@ -1159,6 +1160,9 @@ class Bot:
             try: self._watchdog_tick()
             except Exception:
                 self.log("watchdog failed:", traceback.format_exc(limit=2))
+            try: self.muse.quiet.tick()
+            except Exception:
+                self.log("muse's silence check failed:", traceback.format_exc(limit=2))
             try: self._housekeeping()
             except Exception:
                 self.log("housekeeping failed:", traceback.format_exc(limit=2))
