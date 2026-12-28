@@ -4,6 +4,8 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **Claude Code on your computer can run a bot on the hosted service too.** Paste the setup link in a local session: it says that the bot answers only while the computer is on and awake, with Claude Code open, recommends a cloud session, and goes on there if you want it to. While it's away you hear of it only when messages wait, at most once in 6 hours.
+- **A message sent just after your computer went to sleep is no longer lost.** Claude Code gets it again when the computer wakes up. The same goes for a connection that broke without a sign.
 - **Muse keeps you posted on long tasks.** It's asked to say what it's doing about every 3 minutes, and to tell the chat before it waits for a permission in the Muse app. Bots that are already set up are asked too, with each message.
 - **A Muse bot stays up to date by itself.** Its rules and program on Muse's computer were from the day it was set up. From this version on, they're updated when the server's change. A bot set up before gets this when you paste the setup link in its chat again.
 - **Muse can say that no answer is needed** (`SB skip`), as the other agents can: a "thanks" that it leaves doesn't look like a bot that got stuck.

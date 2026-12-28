@@ -5,6 +5,7 @@ One run tests one agent on one messenger, on real apps, the way a first-time use
 | Agent | File | Telegram | WhatsApp | Who can run it |
 |---|---|---|---|---|
 | Claude Code (cloud session) | [claude-code.md](claude-code.md) | ✓ | ✓ | Claude or Codex (drives claude.ai/code in the user's browser) |
+| Claude Code (on a computer) | [claude-code-computer.md](claude-code-computer.md) | ✓ | not run yet | Codex (needs computer use), or a person |
 | Claude Duet | [duet.md](duet.md) | ✓ | ✓ | Claude (Duet has no web version), with the user's taps in the Duet app |
 | ChatGPT Work chat or Codex thread | [codex.md](codex.md) | ✓ | ✓ | Claude or Codex (drives chatgpt.com in the user's browser) |
 | Dots (ChatGPT's assistant) | [dot.md](dot.md) | ✓ | ✓ | Claude or Codex (drives chatgpt.com in the user's browser) |
