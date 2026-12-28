@@ -111,6 +111,20 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
         self.tg.retry_after = 1   # Telegram fails for a reason of its own: never the agent's mistake
         self.assertEqual(fetch("fetch_image", photo[:50] + "Z" + photo[51:])[0], ["internal"])
 
+    def test_an_emoji_telegram_does_not_take_is_the_agents_mistake_and_any_other_failure_is_not(self):
+        self.set_up(); hears = Hears(); self.app.reports.listen(hears); self.tg.refuse = {"setMessageReaction"}
+        self.arrives(message={"message_id": 7, "date": 1, "chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER, "first_name": "U"}, "text": "hi"})
+        def react(emoji):
+            hears.got.clear(); said, failed = self.ucall(None, "react", chat=str(OWNER), message_id=7, emoji=emoji)
+            return [a[5] for what, a, _ in hears.got if what == "tool_called"], said, failed
+        self.tg.refuse_why = "Bad Request: REACTION_INVALID"; kind, said, failed = react("\U0001f680")
+        self.assertEqual((kind, failed), (["validation"], True)); self.assertTrue(said.startswith("error: Telegram 400: Bad Request: REACTION_INVALID. Nothing was set."), said)
+        for one in ("\U0001f44d", "\u2764", "\U0001f937\u200d\u2640"): self.assertIn(one, said.split(": ")[-1].split())   # what it can choose from
+        self.tg.refuse_why = "Bad Request: message to react not found"
+        self.assertEqual(react("\U0001f44d"), (["internal"], "error: Telegram 400: Bad Request: message to react not found", True))
+        self.tg.refuse_why, self.tg.retry_after = "Bad Request: REACTION_INVALID", 1; self.assertEqual(react("\U0001f680")[0], ["internal"])   # a 429
+        self.tg.refuse = (); self.assertEqual(react("\U0001f44d"), ([None], "reacted", False))
+
     def test_the_same_on_whatsapp(self):
         from server.apps.events import WrongFileId
         from server.apps.whatsapp.api import WAError

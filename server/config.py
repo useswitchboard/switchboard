@@ -11,6 +11,10 @@ CTX = ssl.create_default_context(cafile=CA) if os.path.exists(CA) else None
 TIME_SCALE = float(os.environ.get("RELAY_TIME_SCALE") or 1)
 EFFECTS = {"🔥": "5104841245755180586", "👍": "5107584321108051014", "👎": "5104858069142078462",
            "❤️": "5159385139981059251", "🎉": "5046509860389126442", "💩": "5046589136895476101"}
+# The only emoji a bot can react with: core.telegram.org/bots/api#reactiontypeemoji
+REACTIONS = ("❤ 👍 👎 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 ❤‍🔥 "
+             "🌚 🌭 💯 🤣 ⚡ 🍌 🏆 💔 🤨 😐 🍓 🍾 💋 🖕 😈 😴 😭 🤓 👻 👨‍💻 👀 🎃 🙈 😇 😨 "
+             "🤝 ✍ 🤗 🫡 🎅 🎄 ☃ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 💊 🙊 😎 👾 🤷‍♂ 🤷 🤷‍♀ 😡")
 
 
 def redact(R, s):
