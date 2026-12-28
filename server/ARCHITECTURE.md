@@ -109,7 +109,8 @@ A cloud session has no background process to wake it, so `next_events` is the wa
 - Claude Code moves a call still running at 120 s to the background and ends the turn; the call's result wakes the idle session.
 - Claude Code cuts a connector call at 60 s unless the session's `MCP_TOOL_TIMEOUT` is higher. `next_events` asks the session for that value (`CHECK_TIMEOUT`) and waits 50 s until it knows; setup asks the user to set `MCP_TOOL_TIMEOUT=2400000` on the environment. Claude Duet's waker raises its own instead, in Claude Code's settings file ([Claude Duet](agents/duet/ARCHITECTURE.md)).
 - The connector proxy ends any call at about 300 s, so a call returns at 270 s at the latest (`CLOUD_WAIT_MAX`).
-- A newer `next_events` call for the same bot supersedes an older one (`SUPERSEDED`), so events are never handed out twice.
+- A newer `next_events` call for the same bot supersedes an older one (`SUPERSEDED`), so two calls never get the same events.
+- A call whose computer went to sleep, or whose network is gone, looks open for minutes, and what it returns goes nowhere. An agent that got messages makes a call about them (`send`, `skip`, `progress`, `fetch_image` …) before it asks for more. So when `next_events` comes and none did, the same messages are handed over again with what came since, and an `AGAIN` line at the end: twice at most, and only if they need an answer (`bot._unseen_batch`). Not for ChatGPT, whose events have batch ids. This is kept in memory: a restart in between forgets it.
 
 The session answers with the reply tools (`send`, `progress`, `skip`, `claim`) between `next_events` calls.
 

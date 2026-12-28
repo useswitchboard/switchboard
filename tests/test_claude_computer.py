@@ -93,7 +93,7 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
         self.dm(OWNER, "/start claim_" + setups.CLAIM); self.call("router_setup", **HERE); t = self.app.BOTS[BOT]
         self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT"))
         asked = []; real = t._next_events
-        t._next_events = lambda ping, wait_s, *a: (asked.append(wait_s), real(ping, 1))[1]
+        t._next_events = lambda ping, wait_s, *a, **k: (asked.append(wait_s), real(ping, 1))[1]
         self.call("next_events", mcp_tool_timeout="2400000"); self.call("next_events", wait_s=270)
         self.assertEqual(asked, [165, 165]); self.assertFalse(t.needs_timeout_check())
 

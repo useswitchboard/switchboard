@@ -50,7 +50,8 @@ EVENT {"chat_id": -100123, "thread_id": 7, "group": "Team", "text": "@mybot …"
 | `NO ACTIONS` | The wait ended with nothing to do. |
 | `ROUTER_NOT_SET_UP` | `router_setup` hasn't been called for this bot yet. The events stay unread. |
 | `CHECK_TIMEOUT` | The session runs `echo ${MCP_TOOL_TIMEOUT:-0}` and calls again with the number, so the server knows how long a call may wait. |
-| `SUPERSEDED` | A newer `next_events` call is open; this one ends. Events are never handed out twice. |
+| `SUPERSEDED` | A newer `next_events` call is open; this one ends. |
+| `ANSWER` … `AGAIN` | The last messages once more, since no call came about them: the answer that had them may never have arrived ([the long poll](../../ARCHITECTURE.md#the-long-poll)). |
 | `MOVED` | The person moved the bot to another session; this one stops. An open call ends at the move, not at the new session's first call. |
 
 ## The long poll

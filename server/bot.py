@@ -99,6 +99,9 @@ LINGER_S = int(os.environ.get("CLOUD_LINGER_S", "30"))   # a chat that events wa
 LINGER_DUE_S = 5   # how long new messages wait for that call to open before they go out as an event after all
 NOT_SENT = ("NOT_SENT: newer messages came before this answer, so nothing was sent. Here is everything again, with "
             "the new ones: answer it all together now.\n")
+HAND_AGAIN = 2   # how often a batch is handed over again to an agent that did nothing about it (_unseen_batch)
+AGAIN = ("\nAGAIN: these were handed over before, and no call came about them, so that answer may never have reached you. If you "
+         "did handle one of them, don't do it twice: call skip with its chat.")
 TOGETHER_S = 5   # a message this soon after a batch was handed over belongs with it (sent_together)
 LINGER_PING = 2   # often: a chat that went away must not be handed a message
 DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots hasn't fetched this long after = missed
@@ -157,6 +160,7 @@ class Bot:
         self.linger_due = 0.0   # until then, the call a reply just asked for (NEXT) is on its way
         self.batches = {}   # batches picked up lately: batch id -> the event that carried it, None for next_events (take_event)
         self.handed = None   # the batch next_events just handed over, until its answer (sent_together)
+        self.unseen = None   # the batch next_events handed over, until any other call of the agent shows it got it (_unseen_batch)
         self.batch = self.held = (None, None)   # the last batch taken, and the held one: (its text, its chats), see _take_held
         self.rs.ON_ARRIVAL = self._on_arrival
         self.watch = {"since": time.time()}
@@ -399,7 +403,7 @@ class Bot:
         self.grok.use_memory()
         self.muse.on, self.muse.bell = False, None
         R.events.set_emit(R.tools.event_sink)   # events wait in the inbox for the next agent
-        self.agent = None
+        self.agent = self.unseen = None
         self.waiting.clear()
         with self.gen_lock: self.gen += 1   # an open next_events call of the old router ends now
 
@@ -554,7 +558,7 @@ class Bot:
                     'next_events with {"mcp_tool_timeout": "<the number>"}.')
         wait_s = min(int(wait_s or WAIT_MAX), self.wait_limit())
         t0 = time.time(); self.open_call = mine = (t0, sid)
-        try: out = self._next_events(ping, wait_s)
+        try: out = self._next_events(ping, wait_s, again=True)
         except (BrokenPipeError, ConnectionResetError):
             if self.open_call is mine: self.call_was_cut(time.time() - t0)
             raise
@@ -562,12 +566,14 @@ class Bot:
             if self.open_call is mine: self.open_call = (0.0, None)
         return out + DUET_NO_WAKER.replace("<bot>", self.handle()) if out == "NO ACTIONS" and self.no_waker() else out
 
-    def _next_events(self, ping, wait_s, ping_every=PING):
+    def _next_events(self, ping, wait_s, ping_every=PING, again=False):
+        """again: hand over once more what the agent did nothing about (not for ChatGPT, whose events keep their own books)."""
         W = self.W
         with self.gen_lock:
             self.gen += 1; me = self.gen
         for p in (W.INBOX, W.DONE):
             if not os.path.exists(p): open(p, "a").close()
+        if again and (text := self._unseen_batch()): return self._hand(text, True) + AGAIN
         t_start = time.time()
         end = t_start + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
         last_ping = time.time()
@@ -580,10 +586,10 @@ class Bot:
                             "\nThe person moved this bot to another session. Stop the loop.")
                 return "SUPERSEDED: a newer next_events call is open. End your turn."
             ready = self._take_held()
-            if ready: return self._hand(ready)
+            if ready: return self._hand(ready, again)
             try: text = self._take_batch()
             except self.R.router.NotSetUp: return "ROUTER_NOT_SET_UP"   # events stay unread
-            if text: return self._hand(text)
+            if text: return self._hand(text, again)
             if text is not None: continue   # a batch that needed nothing: look again at once
             if time.time() - last_ping >= ping_every:
                 ping(); last_ping = time.time()
@@ -597,13 +603,58 @@ class Bot:
         h = self.handed
         if h and time.time() - h["at"] <= TOGETHER_S: h["more"] = True
 
-    def _hand(self, text):
+    def _unseen_batch(self):
+        """What the agent was handed and did nothing about, with everything that came since, or None. A call that ends in sleep
+        (a closed laptop) or with the network looks open from here for minutes, so its answer goes nowhere. An agent that got
+        it makes a call about it (send, skip, fetch_image…) before it asks for more. More than once: the first call after the
+        sleep can be a dead one too (seen 2026-12-28). At most HAND_AGAIN times, for an agent that has it and does nothing."""
+        u = self.unseen
+        if not u: return None
+        if u["again"] >= HAND_AGAIN: self.unseen = None; return None
+        text, chats, more = u["text"], u["chats"], None
+        with self.inbox_lock:
+            held, (known, later) = self._read_held(), self.held
+            if chats and held and later and known == held:   # what was held since: a /new or /stop in it counts for these too
+                chats = {k: dict(c, lines=list(c["lines"])) for k, c in chats.items()}
+                for k, c in later.items():
+                    if k in chats and not any(x.startswith("NEW ") for x in c["lines"]): chats[k]["lines"] += c["lines"]
+                    else: chats[k] = c
+                text = guides.app_reminder(self.app()) + "\n" + self.R.router.render(chats)
+                os.remove(self._held_path()); self.held = (None, None); self._picked_up(held, None)
+            if chats:
+                try: more = self._read_inbox(True, chats)
+                except self.R.router.NotSetUp: pass
+            if more == "": self.unseen = None; return None   # the bot was removed from that group meanwhile
+            if more: text = more
+            else: self.batch = (text, chats)
+        u["again"] += 1
+        self.log("next_events: no call came about the last messages, so they are handed over again")
+        return text
+
+    @staticmethod
+    def _wants_answer(chats):
+        """Whether the agent makes a call about this batch, by its guide: not for a group message that may not be for it, an
+        edit, a reaction, or what came before a /stop."""
+        def asks(line):
+            if not line.startswith("EVENT "): return line.startswith("GROUP ")
+            try: ev = json.loads(line[6:])
+            except ValueError: return True
+            return not (ev.get("maybe_for_you") or ev.get("edited") or str(ev.get("text") or "").startswith("[reaction]"))
+        for c in chats.values():
+            stop = max((i for i, l in enumerate(c["lines"]) if l.startswith("STOP ")), default=-1)
+            if any(asks(l) for l in c["lines"][stop + 1:]): return True
+        return False
+
+    def _hand(self, text, again=False):
         """next_events returns this batch. One chat's batch is remembered until its answer, for sent_together; with
         several chats some may be answered already, so nothing is taken back."""
         chats = self.batch[1] if self.batch[0] == text else None
         self.handed = {"at": time.time(), "text": text, "chats": chats, "more": False} if chats and len(chats) == 1 else None
         if self.handed and len(self.W._lines()) > self.W._int_file(self.W.DONE): self.handed["more"] = True   # came just now
         self.in_hand = True
+        if again:
+            told = self.unseen["again"] if self.unseen else 0
+            self.unseen = {"text": text, "chats": chats, "again": told} if not chats or self._wants_answer(chats) else None
         return text
 
     def sent_together(self, chat):
@@ -1005,6 +1056,7 @@ class Bot:
     def call_tool(self, name, args, ping, platform):
         self.agent_seen = time.time()
         if name != "wake_duet": self.duet_call = time.time()
+        if name in CHAT_TOOLS or name in ("fetch_image", "fetch_file", "forward_worker_message"): self.unseen = None   # it has the messages
         batch = args.pop("batch", None) if name in BATCH_TOOLS else None
         if batch and platform == "chatgpt":   # the messages came inside an event (bot.inbox)
             refused = self.take_event(batch, name in TURN_END_TOOLS)
