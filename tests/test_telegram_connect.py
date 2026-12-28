@@ -84,7 +84,7 @@ class TestTelegramConnect(unittest.TestCase):
         return tried
 
     def _addresses(self, *ips):
-        self._patch(socket, "getaddrinfo", lambda host, port, *a, **kw: [(0, 0, 0, "", (ip, port)) for ip in ips])
+        self._patch(socket, "getaddrinfo", lambda host, port, *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, port)) for ip in ips])
 
     def test_a_connection_that_fails_once_is_tried_again(self):
         R, T, tg = self._bot("answer")
