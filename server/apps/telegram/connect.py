@@ -5,9 +5,11 @@ doesn't open, and the next one does.
 * The error names every address tried. Python's own is only the last one's: "Network is unreachable" for IPv6, on a server
   that has none, hides why IPv4 failed.
 """
-import http.client, socket, urllib.error, urllib.request
+import http.client, socket, ssl, urllib.error, urllib.request
 
-from server.config import CTX
+from server import config
+
+CTX = config.CTX or ssl.create_default_context()   # one for every call: making one loads all the certificates, some 4 ms of CPU
 
 CONNECT_TIMEOUT = 5   # seconds for each address to connect, and for the TLS handshake. The caller's timeout is for the rest
 

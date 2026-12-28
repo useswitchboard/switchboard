@@ -113,6 +113,17 @@ class TestTelegramConnect(unittest.TestCase):
         self.assertLess(time.time() - t0, 3)   # CONNECT_TIMEOUT, not CALL_TIMEOUT
         self.assertEqual((ctx.handshakes, tg.connections, len(tg.requests)), (2, 2, 1))
 
+    def test_every_call_uses_one_tls_context(self):
+        """Making one loads all the certificates, which takes far more CPU than the rest of a call."""
+        R, T, tg = self._bot("silent", scheme="https")
+        used = []
+        def wrap(ctx, sock, **kw): used.append(ctx); raise TimeoutError("timed out")
+        self._patch(ssl.SSLContext, "wrap_socket", wrap)
+        for _ in range(2):
+            with self.assertRaises(urllib.error.URLError): T.call("getMe")
+        self.assertEqual(len(used), 4)   # two calls, two tries each
+        self.assertTrue(all(c is connect.CTX for c in used))
+
     def test_a_failed_handshake_names_the_address(self):
         R, T, tg = self._bot("silent", scheme="https")
         with self.assertRaises(urllib.error.URLError) as e: T.call("getMe")
