@@ -4,6 +4,7 @@ import io, json, os, random, re, sys, threading, time, urllib.error, urllib.pars
 
 from server import reports
 from server.config import CTX, EFFECTS, TIME_SCALE, no_network
+from server.apps.events import WrongFileId
 from server.apps.telegram import reach
 from server.apps.format import has_markdown, hard_breaks, normalize
 from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl,  # noqa: F401 (shared by every app)
@@ -564,9 +565,13 @@ def fetch_image(R, m):
 def fetch_by_id(R, fid, prefix="img", default_ext=".jpg"):
     """Download the file behind an event's image_file_id or file_id, full size (the fetch_image and fetch_file tools)."""
     fid = str(fid).strip()
-    if not re.fullmatch(r"[A-Za-z0-9_-]{8,256}", fid): raise ValueError("that isn't a Telegram file_id")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,256}", fid):
+        raise (WrongFileId if R.events.miscopied(fid) else ValueError)("that isn't a Telegram file_id")
     import hashlib
-    return R.messenger._download(fid, f"{prefix}-" + hashlib.sha256(fid.encode()).hexdigest()[:16], default_ext)
+    try: return R.messenger._download(fid, f"{prefix}-" + hashlib.sha256(fid.encode()).hexdigest()[:16], default_ext)
+    except urllib.error.HTTPError as e:
+        if e.code == 400 and R.events.miscopied(fid): raise WrongFileId(R.config.describe(e)) from None
+        raise
 
 def set_thread(R, m):
     """Remember the forum topic of the latest forwarded message (thread/<chat>): the fallback topic for a reply

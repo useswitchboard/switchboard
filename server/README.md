@@ -15,7 +15,7 @@ Switchboard's messaging core, shared by every platform, on the hosted service an
 | `apps/replies.py` | What every app's replies share: `FILE:` blocks, the queue of messages a reply quotes, pending and typing markers, the `/stop` flag that drops late output, image squaring. |
 | `apps/access.py` | Who may use the bot (`access.json`), member rate limits, bot-to-bot loop guards, and the group context buffer. |
 | `apps/identity.py` | The bot's name and avatar on first setup and when its agent changes. A name its owner chose always stays; an agent's own name (a Muse's, a Grok Bot's, Dots') replaces only ours. The generator is `agents/<id>/avatar.py`, loaded through `agents/avatar.py`. |
-| `apps/events.py` | Where events go: a sink the server sets for each bot. |
+| `apps/events.py` | Where events go: a sink the server sets for each bot. Also the last file ids its agent was given, to tell an id it copied wrong from a failure of ours. |
 | `apps/share.py` | Get your own: says how to get a Switchboard agent where people meet one that isn't theirs (profile text, group welcome and `/help`, a stranger's DM). `RELAY_SHARE=0` turns it off. |
 | `apps/telegram/handler.py` | One Telegram update in, events out: the owner claim, group membership (and group → supergroup migration), owner commands, smart mode, the event fields. |
 | `apps/whatsapp/handler.py` | WhatsApp in: one long-poll loop per agent key, each message turned into the same events as Telegram's. |
@@ -180,7 +180,7 @@ The relay's own settings. You don't set any of them. The server gives each bot i
 | `RELAY_CONTEXT` | Default 15. In groups, the bot quietly keeps the last N messages that weren't addressed to it, and passes them along as `context` with the next message that is. Untriggered messages still never get a reply. Set it to `0` to turn this off. |
 | `RELAY_ALBUM_SECS` | Default 1. Agents that use `next_events` (Claude, Claude Duet, ChatGPT, Codex, Dots) get a message as soon as it arrives. Only when it's likely one of several the app sent together (an album's photo, a forwarded message, a long text Telegram split, a photo or video on WhatsApp) does `server/agents/claude/wait.py` first wait until this many seconds pass without another, 5 s at most. A message that comes within 5 s after that is answered together with it (`sent_together` in `server/bot.py`). |
 | `RELAY_TIME_SCALE` | Tests only. Default `1`. Multiplies the relay's fixed waits (a supergroup join's welcome hold, the typing refresh, delivery retries); the test suite sets `0.1`. |
-| `RELAY_BOT_MAX` | Most consecutive bot messages addressed to this bot per group before a human posts again. Default 5. |
+| `RELAY_BOT_MAX` | Most consecutive bot messages addressed to this bot per group before a human posts again. Default 50. |
 | `RELAY_STATE_DIR` | Where state files live. Default: the repo folder. The server gives each bot its own. |
 | `RELAY_CA_BUNDLE` | CA file for proxied environments. Default: `/root/.ccr/ca-bundle.crt` if it exists. |
 | `TELEGRAM_API_BASE` | Bot API base URL. Default `https://api.telegram.org`. Only the tests change it, to point at a fake API. |

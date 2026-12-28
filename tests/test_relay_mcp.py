@@ -422,7 +422,7 @@ class TestShare(Base):
                                                          "old_chat_member": {"status": "left"}, "new_chat_member": {"status": "member"}}},
                      gm(2, EVE, "/help@testbot"))
         self.start(); self.tg.wait_for("reply")
-        welcome = next(p for m, p in self.tg.calls if m == "sendMessage" and p["text"].startswith("👋 Hi! Ann added me"))
+        welcome = next(p for m, p in self.tg.calls if m == "sendMessage" and p["text"].startswith("👋 Hi!"))
         self.assertEqual(welcome["parse_mode"], "HTML"); self.assertIn("utm_medium=welcome", welcome["text"])
         self.assertIn("utm_medium=group", self.sent()[-1])
 
@@ -444,8 +444,8 @@ class TestShare(Base):
     def test_privacy_mode_on_warns_the_group_and_the_owner(self):
         self.tg.me = {"can_read_all_group_messages": False}
         texts = self.joined()
-        hi = next(t for t in texts if t.startswith("👋 Hi! Ann added me"))
-        self.assertIn("privacy mode is on", hi); self.assertIn("/send@testbot", hi)
+        hi = next(t for t in texts if t.startswith("👋 Hi!"))
+        self.assertTrue(hi.startswith("👋 Hi! To talk to me, reply to me or use /send.\n\nTry it: /send@testbot hi"), hi)
         owner = next(t for t in texts if t.startswith("⚠️ My privacy mode is on"))
         self.assertIn("“Fam”", owner); self.assertIn("/setprivacy → @testbot → Disable", owner)
 
@@ -454,7 +454,7 @@ class TestShare(Base):
             with self.subTest(status=status, me=me):
                 self.tearDown(); self.setUp(); self.tg.me = me
                 texts = self.joined(status)
-                self.assertTrue(any(t.startswith("👋 Hi! Ann added me. Mention me") for t in texts))
+                self.assertTrue(any(t.startswith("👋 Hi! I answer when you tag me or reply to me.\n\nTry it: @testbot hi") for t in texts))
                 self.assertFalse(any("privacy mode" in t for t in texts))
 
     def test_relay_share_off(self):
@@ -499,11 +499,64 @@ class TestGroups(Base):
         self.assertEqual(self.tg.find("leaveChat")[0]["chat_id"], "-2002")
         texts = self.sent()
         self.assertTrue(any("tried to add me" in t and "Spam" in t for t in texts))
-        self.assertTrue(any(t.startswith("👋 Hi! Ann added me") for t in texts))
+        self.assertTrue(any(t.startswith("👋 Hi! I answer when you tag me") for t in texts))
         self.assertEqual(self.acc()["groups"][str(GROUP)]["title"], "Team")
         self.tg.push(mcm(3, ANN, G, "administrator", "left"))
         ev = p.channel(); self.assertEqual((ev["meta"]["kind"], ev["meta"]["group_removed"]), ("group_removed", str(GROUP)))
         self.assertNotIn(str(GROUP), self.acc()["groups"])
+
+    def added(self, uid, gid, old="left", new="member", kind="group"):
+        return {"update_id": uid, "my_chat_member": {"chat": {"id": gid, "type": kind, "title": f"T{gid}"}, "from": ANN,
+                                                     "old_chat_member": {"status": old}, "new_chat_member": {"status": new}}}
+
+    def notices(self):
+        return [c for m, c in self.tg.calls if m == "sendMessage" and c["text"].startswith("✅ You added me")]
+
+    def test_first_group_asks_for_the_mode_and_a_tap_makes_it_the_default(self):
+        self.tg.push(self.added(1, -1009, kind="channel", new="administrator"), self.added(2, -31))   # a channel isn't a group
+        p = self.start(); p.channel(); p.channel()
+        n, = self.notices(); self.assertEqual(str(n["chat_id"]), str(OWNER)); self.assertEqual(n["text"],
+            "✅ You added me to “T-31”. When should I reply in groups?\n\n💬 Mention: only when mentioned or replied to (current)\n"
+            "🧠 Smart: I read everything and reply when it's for me")
+        mention, smart = json.loads(n["reply_markup"])["inline_keyboard"][0]
+        self.assertEqual((mention["text"], smart["text"]), ("Mention 💬", "Smart 🧠")); data = smart["callback_data"]
+        self.assertNotIn("mode", self.acc())   # only a tap changes it
+        mine = {"id": OWNER, "type": "private"}
+        self.tg.push(tap(3, EVE, data, G), tap(4, ANN, data, mine, text=n["text"]))   # EVE isn't the owner
+        self.tg.wait_for("editMessageText")
+        self.assertEqual(self.acc()["mode"], "smart")
+        self.assertEqual([c["text"] for c in self.tg.find("answerCallbackQuery")], ["Only the owner can choose this.", "🧠 Smart is on for all your groups."])
+        self.assertEqual(self.tg.find("editMessageText")[0]["text"], n["text"] + "\n\n🧠 Smart is on for all your groups. Change it with /mode.")
+        self.assertNotIn("reply_markup", self.tg.find("editMessageText")[0])
+        self.tg.push(gm(5, EVE, "what time do we meet", chat={"id": -31, "type": "group", "title": "T"}), self.added(6, -32),
+                     gm(7, EVE, "and where do we meet", chat={"id": -32, "type": "group", "title": "T"}))
+        ev = p.channel(); self.assertEqual((ev["content"], ev["meta"]["maybe_for_you"]), ("what time do we meet", "true"))   # the tap itself isn't an event
+        self.assertEqual(p.channel()["meta"]["kind"], "group_added")
+        self.assertEqual(p.channel()["meta"]["maybe_for_you"], "true")   # a group added later has it too
+        self.assertEqual(self.notices()[1]["text"], "✅ You added me to “T-32”. I'm ready there.")
+        hi = [t for t in self.sent() if t.startswith("👋 Hi!")]   # the first group came before the tap, the second after it
+        self.assertTrue(hi[0].startswith("👋 Hi! I answer when you tag me or reply to me."), hi)
+        self.assertTrue(hi[1].startswith("👋 Hi! Just write here, and I'll answer when it's for me."), hi); self.assertNotIn("tag me", hi[1])
+
+    def test_a_tap_on_mention_keeps_groups_at_mentions(self):
+        self.tg.push(self.added(1, -31)); p = self.start(); p.channel(); n, = self.notices()
+        data = json.loads(n["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
+        self.tg.push(tap(2, ANN, data, {"id": OWNER, "type": "private"}, text=n["text"]),
+                     gm(3, EVE, "what time do we meet", chat={"id": -31, "type": "group", "title": "T"}))
+        self.tg.wait_for("editMessageText"); p.no_channel()   # neither the tap nor the unaddressed message
+        self.assertEqual(self.acc()["mode"], "mention")
+        self.assertTrue(self.tg.find("editMessageText")[0]["text"].endswith("💬 Mention is on for all your groups. Change it with /mode."))
+
+    def test_the_mode_is_asked_once_and_not_to_who_has_a_group_or_chose_a_mode(self):
+        self.tg.push(self.added(1, -31), self.added(2, -32), self.added(3, -31, "member", "left"), self.added(4, -32, "member", "left"),
+                     self.added(5, -31))
+        p = self.start(); [p.channel() for _ in range(5)]
+        self.assertEqual(["reply_markup" in n for n in self.notices()], [True, False, False])
+        for more in ({"groups": {str(GROUP): {"title": "Team"}}}, {"mode": "mention"}):
+            with self.subTest(more):
+                p.close(); self.tg.calls.clear(); json.dump(dict(self.access, **more), open(f"{self.dir}/access.json", "w"))
+                self.tg.push(self.added(10 + len(more["mode"]) if "mode" in more else 9, -33)); p = self.start(); p.channel()
+                self.assertEqual(["reply_markup" in n for n in self.notices()], [False])
 
     def test_topic_routing_titles_names_receipts_and_quote(self):
         self.tg.push(gm(1, ANN, "no mention"),
@@ -774,6 +827,13 @@ class TestGroups(Base):
         self.assertEqual(p.channel()["content"], "b"); p.no_channel()
         self.tg.push(gm(6, ANN, "@testbot reset"))
         ev = p.channel(); self.assertIn("@testbot c (capped)", ev["meta"]["context"])   # a dropped one isn't lost
+
+    def test_fifty_bot_messages_in_a_row_by_default(self):
+        del self.env["RELAY_BOT_MAX"]
+        self.tg.push(*[gm(i, OBOT, f"@testbot message {i}") for i in range(1, 52)])
+        p = self.start()
+        self.assertEqual([p.channel()["content"] for _ in range(50)], [f"@testbot message {i}" for i in range(1, 51)])
+        p.no_channel()   # the 51st waits for a person
 
     def test_unaddressed_files_keep_their_file_id_in_context(self):
         # a file nobody addressed (another bot's FILE: block, a member's PDF) reaches the agent with the next mention

@@ -13,7 +13,7 @@ def send(R, chat, text, **kw):
     """The relay's own replies (commands, /help, notices): never claim a pending smart-mode message."""
     return R.messenger.send(chat, text, claim_pending=False, **kw)
 
-BOT_MAX = int(os.environ.get("RELAY_BOT_MAX", "5"))
+BOT_MAX = int(os.environ.get("RELAY_BOT_MAX", "50"))
 # owner commands the relay runs in a group (owner and co-owners only)
 OWNER_GROUP_CMDS = ("/new", "/stop", "/status", "/settings", "/mode", "/groupphoto", "/groupdesc", "/refreshgroup", "/newavatar")
 
@@ -88,6 +88,22 @@ def start_text(agent):
     """/start: one short line naming the agent (/help lists the commands)."""
     return f"🟢 {agent or 'Your agent'} is listening: say hi!"
 
+
+MODE_TAP = "relay:mode:"   # the callback_data of the first group's mode buttons, before the mode: the relay's own, never the agent's
+
+
+def mode_tapped(R, cq):
+    """The owner tapped "Smart" or "Mention" (_welcome): that's now the default for every group without its own mode.
+    The relay's own buttons, so the agent never hears of it."""
+    a = R.access.load(); cm = cq.get("message") or {}; mode = cq["data"][len(MODE_TAP):]
+    ok = mode in ("smart", "mention") and str(cq["from"]["id"]) in a.get("allowFrom", []) and (cm.get("chat") or {}).get("type") == "private"
+    done = "🧠 Smart is on for all your groups." if mode == "smart" else "💬 Mention is on for all your groups."
+    if ok: a["mode"] = mode; R.access.save(a)
+    try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], text=done if ok else "Only the owner can choose this.")
+    except Exception: pass
+    if ok and cm.get("message_id"): R.handler.mark_chosen(cm, done + " Change it with /mode.")
+
+
 def owner_command(R, m, text):
     """Owner-only DM commands handled by the relay itself. Returns True if handled."""
     cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
@@ -100,7 +116,7 @@ def owner_command(R, m, text):
             note = f"\n\nGroups with their own mode (`/mode default` there to follow this): {', '.join(own)}" if own else ""
             if arg in ("smart", "mention"):
                 a["mode"] = arg; R.access.save(a); R.handler.set_commands()
-                R.handler.send(chat, f"{'🧠' if arg == 'smart' else '📌'} Default mode for all groups: **{arg}**.{note}")
+                R.handler.send(chat, f"{'🧠' if arg == 'smart' else '💬'} Default mode for all groups: **{arg}**.{note}")
             else:
                 R.handler.send(chat, f"Default mode for all groups: **{default}**. Use `/mode smart` or `/mode mention` here to change it, or `/mode` inside a group for just that group.{note}")
             return True
@@ -108,7 +124,7 @@ def owner_command(R, m, text):
         if arg in ("smart", "mention"):
             g["mode"] = arg; R.access.save(a); R.handler.set_commands()
             R.handler.send(chat, "🧠 **Smart mode** on: I'll read every message and reply when I judge it's meant for me (mentions and replies still always work)." if arg == "smart"
-                 else "📌 **Mention mode** on: I only reply when @mentioned or replied to.")
+                 else "💬 **Mention mode** on: I only reply when @mentioned or replied to.")
         elif arg == "default":
             g.pop("mode", None); R.access.save(a)
             R.handler.send(chat, f"This group now follows the default mode: **{default}**.")
@@ -152,7 +168,7 @@ def owner_command(R, m, text):
         R.handler.send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
             f"Owner: `{a.get('owner') or (a.get('allowFrom') or ['-'])[0]}`",
             f"Group members can use me: {'yes' if a.get('allowGroupMembers', True) else 'no'} (limit {os.environ.get('RELAY_MEMBER_RATE','20')}/hour)",
-            f"Other bots can talk to me: {'yes' if a.get('allowAllBots', True) else 'allowlist only'} (max {os.environ.get('RELAY_BOT_MAX','5')} in a row)",
+            f"Other bots can talk to me: {'yes' if a.get('allowAllBots', True) else 'allowlist only'} (max {BOT_MAX} in a row)",
             f"Groups: {', '.join(g.get('title','?') for g in a.get('groups', {}).values()) or 'none registered'}",
             ])); return True
     if cmd == "/new" and R.handler.NO_NEW():   # not in the menu: typed anyway, or picked from an old one
@@ -302,14 +318,30 @@ def channel_notice_owner(title):
             f"To talk with me together with others, add me to a group.")
 
 
+MODE_OFFER = ("When should I reply in groups?\n\n"
+              "💬 Mention: only when mentioned or replied to (current)\n"
+              "🧠 Smart: I read everything and reply when it's for me")
+MODE_BUTTONS = json.dumps({"inline_keyboard": [[{"text": "Mention 💬", "callback_data": MODE_TAP + "mention"},
+                                                {"text": "Smart 🧠", "callback_data": MODE_TAP + "smart"}]]})
+
+
+def _offers_mode(R, chat):
+    """Whether this is the bot's first group ever, and its owner hasn't chosen a default mode. Channels don't count."""
+    a = R.access.load()
+    return not (a.get("mode_offered") or a.get("mode")
+                or any(k != str(chat) and not g.get("channel") for k, g in a.get("groups", {}).items()))
+
+
 def _welcome(R, chat, title, wname, owner, u, admin=False):
     """Greet a group the owner added, tell the owner, and emit group_added. With privacy mode on (and not an admin, who
-    gets every message anyway), @mentions never arrive: say so in the group, and tell the owner how to fix it."""
+    gets every message anyway), @mentions never arrive: the group is told to use /send, and the owner how to fix it.
+    The owner's notice for their first group also asks which mode they want, once (_offers_mode)."""
     sent = []
     hidden = not admin and R.handler.privacy_on()
-    hi = (f"👋 Hi! {wname} added me. My privacy mode is on, so I can't see @mentions yet: send /send@{R.handler.BOT} with your message, "
-          f"or reply to one of mine." if hidden else
-          f"👋 Hi! {wname} added me. Mention me or reply to my messages to talk to me.")
+    # short, with an example to copy: people in groups didn't get that the bot needs a tag or a reply
+    hi = (f"👋 Hi! To talk to me, reply to me or use /send.\n\nTry it: /send@{R.handler.BOT} hi" if hidden else
+          "👋 Hi! Just write here, and I'll answer when it's for me." if R.access.load().get("mode") == "smart" else
+          f"👋 Hi! I answer when you tag me or reply to me.\n\nTry it: @{R.handler.BOT} hi")
     try: sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=html.escape(hi, quote=False) + share.welcome_line(), parse_mode="HTML",
                                  link_preview_options=json.dumps({"is_disabled": True}))["result"]["message_id"]))
     except Exception:
@@ -317,8 +349,12 @@ def _welcome(R, chat, title, wname, owner, u, admin=False):
         except Exception: pass
     if owner:
         away = R.handler.AWAY_NOTE()
-        ready = "\n\n" + away if away else " I'm ready there."
-        try: sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”.{ready}")["result"]["message_id"]))
+        offer = not hidden and _offers_mode(R, chat)   # with privacy mode on, smart mode wouldn't get the messages either
+        ready = "\n\n" + away + ("\n\n" + MODE_OFFER if offer else "") if away else " " + (MODE_OFFER if offer else "I'm ready there.")
+        extra = {"reply_markup": MODE_BUTTONS} if offer else {}
+        try:
+            sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”.{ready}", **extra)["result"]["message_id"]))
+            if offer: a = R.access.load(); a["mode_offered"] = True; R.access.save(a)
         except Exception: pass
         if hidden:
             try: sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=R.handler.privacy_notice_owner(title))["result"]["message_id"]))
@@ -353,7 +389,8 @@ def on_membership(R, mcm, u):
                 a["groups"][str(ch["id"])] = {"title": title, "added_by": uid}; R.access.save(a); R.handler.set_commands()
             return
         if uid in a.get("allowFrom", []):
-            a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid}; R.access.save(a); R.handler.set_commands()
+            a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid, **({"channel": True} if ch["type"] == "channel" else {})}
+            R.access.save(a); R.handler.set_commands()
             if ch["type"] == "channel":   # posts there never reach the agent (handle): tell the owner, and post nothing to its subscribers
                 if owner:
                     try: R.messenger.call("sendMessage", chat_id=owner, text=channel_notice_owner(title))
@@ -434,6 +471,7 @@ def handle(R, u):
         R.handler.on_membership(mcm, u); return
     cq = u.get("callback_query")
     if cq:
+        if cq.get("data", "").startswith(MODE_TAP): mode_tapped(R, cq); return
         cm = cq.get("message") or {}; data = cq.get("data", ""); acc = R.access.load()
         tapper = str(cq["from"]["id"]); is_owner = tapper in acc.get("allowFrom", []) or tapper in [str(x) for x in acc.get("coowners", [])]
         approval = data.startswith("!")          # owner-only approval button

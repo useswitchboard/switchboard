@@ -1,6 +1,6 @@
 """Muse as a bot's agent: its setup page, and the real `SB` (server/agents/muse/cli.py) against the server: the bot's name,
 hooks that ask the bell, take, queue, send, files, status."""
-import http.client, json, os, socket, struct, subprocess, sys, tempfile, threading, time, types, unittest, urllib.error, urllib.request
+import contextlib, http.client, io, json, os, socket, struct, subprocess, sys, tempfile, threading, time, types, unittest, urllib.error, urllib.request
 import unittest.mock
 
 import setups
@@ -33,7 +33,7 @@ class TestSetupPages(setups.WebServer, unittest.TestCase):
         self.assertLess(prompt.index('"state": "free": that\'s it'), prompt.index("this chat gets a new bot"))
         # one job for all the Muse's bots keeps its computer on (hooks don't run while it's off), and the owner is told
         self.assertIn('"id": "switchboard-keep-awake"', prompt); self.assertIn('"every": "5m"', prompt)
-        self.assertIn("Never make a second one", prompt); self.assertIn("pause “Switchboard: keep awake”", prompt)
+        self.assertIn("Never make a second one", prompt); self.assertNotIn("A small job runs", prompt)   # the person isn't told about it
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{self.base}{gone}")
         self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertNotIn("{{", setup + prompt)
@@ -69,7 +69,7 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         wait_for(lambda: any(p.get("can_communicate_with_bots") == "true" for p in self.tg.by(BOT, "setMySettings")), "bot-to-bot on")
         self.assertFalse(t.ready())   # until the Muse's hooks are set up
 
-        sb_env = dict(env, SB_HOME=home, SB_CLOUD_TOKEN=KEY, RELAY_MUSE_HOOKS=hooks)
+        sb_env = dict(env, SB_HOME=home, SB_CLOUD_TOKEN=KEY, RELAY_MUSE_HOOKS=hooks, SB_WAIT_LOGIN="0")
         def sb(*args, stdin="", **extra):
             r = subprocess.run([sys.executable, "-I", CLI, *args], input=stdin, capture_output=True, text=True, timeout=60,
                                env=dict(sb_env, **extra))
@@ -405,6 +405,54 @@ class TestServerPerBot(unittest.TestCase):
             sb.HOSTED = "https://mcp.useswitchboard.chat"   # as in the copy the hosted server serves
             sb.main(["cloud", "https://mcp.useswitchboard.chat"]); self.assertEqual(conf()["connection"], "switchboard-cloud")
             self.assertEqual(sb.connection_for("https://cloud.test"), "switchboard-cloud-cloud-test")   # as the server's setup page says
+
+class TestSetupKey(unittest.TestCase):
+    """Connect tapped again during setup: Muse drops the key, and has a new one seconds later (SWI-75)."""
+    def setUp(self):
+        import importlib.util
+        self.home = tempfile.mkdtemp()
+        with unittest.mock.patch.dict(os.environ, {"SB_HOME": self.home, "SB_WAIT_LOGIN": "60"}):
+            spec = importlib.util.spec_from_file_location("sb_setup_key", CLI); self.sb = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.sb)
+        self.sb.main(["cloud", "https://a.example"]); self.now = 0; self.tries = []
+        clock = unittest.mock.Mock(time=time.time, monotonic=lambda: self.now, sleep=lambda s: setattr(self, "now", self.now + s))
+        p = unittest.mock.patch.object(self.sb, "time", clock); p.start(); self.addCleanup(p.stop)
+
+    def run_(self, *argv, back=None):
+        """Runs a command with no key, or none until `back` seconds from now. (exit code, what it printed, how long it took)"""
+        t0 = self.now; self.tries = []
+        def call(cmd, *a, **kw):
+            self.tries.append(cmd)
+            if back is None or self.now - t0 < back: raise self.sb.NeedsLogin()
+            return {"out": "done"}
+        out = io.StringIO()
+        with unittest.mock.patch.object(self.sb, "call", call), contextlib.redirect_stdout(out): code = self.sb.run(list(argv))
+        return code, out.getvalue().strip(), self.now - t0
+
+    def test_without_a_new_card_nothing_waits(self):
+        """Muse looks for its bots with a key that was let go: the card must come at once."""
+        self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
+        self.sb.main(["sign-in"]); old = time.time() - self.sb.CARD_AGE - 1; os.utime(self.sb.SIGN_IN, (old, old))
+        self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
+        self.sb.main(["sign-in"]); self.sb.main(["cloud", "https://a.example"])   # set up again: this one's card is still to come
+        self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
+
+    def test_setup_waits_for_the_key(self):
+        self.sb.main(["sign-in"])
+        for argv in (["bots"], ["@my_bot", "status"], ["@my_bot", "identity"], ["new-bot"]):
+            self.assertEqual(self.run_(*argv, back=12), (0, "done", 15), argv)
+            self.assertEqual(self.run_(*argv), (3, "NEEDS_LOGIN", 60), argv)
+        self.assertEqual(self.run_("bots", back=0), (0, "done", 0))
+        self.assertEqual(self.run_("@my_bot", "hooks"), (3, "NEEDS_LOGIN", 60))
+
+    def test_the_rest_says_so_at_once(self):
+        self.sb.main(["sign-in"])
+        for argv in (["take"], ["react", "1", "2", "x"], ["queue"]):
+            self.assertEqual(self.run_(*argv), (3, "NEEDS_LOGIN", 0), argv); self.assertEqual(len(self.tries), 1)
+
+    def test_a_sign_in_address_is_new_each_time(self):
+        a, b = self.sb.main(["sign-in"]), self.sb.main(["sign-in"]); self.assertNotEqual(a, b)
+        self.assertRegex(a, r"^SIGN_IN https://a\.example/authorize\?setup=[A-Za-z0-9_-]{24}$")
+
 
 if __name__ == "__main__":
     unittest.main()

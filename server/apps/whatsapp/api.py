@@ -23,6 +23,7 @@ import sys, hashlib, json, mimetypes, os, random, threading, time, urllib.error,
 
 from server import reports
 from server.config import CTX, TIME_SCALE
+from server.apps.events import WrongFileId
 from server.apps.format import normalize
 from server.apps.replies import (STOPPED, _key, _pending, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401
                                       extract_files, late, mark_stopped, queue_quote, square_image,
@@ -504,7 +505,8 @@ def fetch_by_id(R, fid, prefix="img", default_ext=".jpg"):
     its SHA-256. Media belongs to one agent: each key is tried until one owns it ("GET /agent/v1/media")."""
     fid = str(fid).strip()
     import re
-    if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", fid): raise ValueError("that isn't a WhatsApp media id")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", fid):
+        raise (WrongFileId if R.events.miscopied(fid) else ValueError)("that isn't a WhatsApp media id")
     last = None
     for key in R.config.WA_KEYS:
         try:
@@ -523,7 +525,7 @@ def fetch_by_id(R, fid, prefix="img", default_ext=".jpg"):
         out = f"{R.config.STATE}/media/{prefix}-" + hashlib.sha256(fid.encode()).hexdigest()[:16] + ext
         with open(out, "wb") as f: f.write(data)
         return out
-    raise RuntimeError(f"no agent here has that media (it may have expired after 30 days){': ' + str(last) if last else ''}")
+    raise (WrongFileId if last and R.events.miscopied(fid) else RuntimeError)(f"no agent here has that media (it may have expired after 30 days){': ' + str(last) if last else ''}")
 
 
 def per_bot(R):
