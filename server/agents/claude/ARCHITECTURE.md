@@ -147,7 +147,7 @@ A session of Claude Code on a computer (the terminal, the desktop app, an editor
 
 **When it stops**, the owner is told in Telegram or WhatsApp only when messages wait (after 6 minutes), once until the session is back, and at most once in 6 hours, as for a [Grok Build](../grokbuild/ARCHITECTURE.md) chat on a computer. Never that it's back. `/status` says that it runs on the computer. There's no link to it.
 
-**Not tested live yet** (2026-12-27): all of this section. The test is [docs/e2e/claude-code-computer.md](../../../docs/e2e/claude-code-computer.md).
+**Tested live** on a Mac, in the desktop app and in a terminal (2026-12-27 to 29): setup with a new bot, answers after quiet time, moving a bot, and sleep. Not tested yet: Windows, Linux, editors, closing Claude Code and opening it again, and refusing the settings change. In a terminal's manual permission mode, Claude Code asks before every wait, so the bot stops until someone approves. The test is [docs/e2e/claude-code-computer.md](../../../docs/e2e/claude-code-computer.md).
 
 ### On a server of your own
 
