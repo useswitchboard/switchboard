@@ -98,6 +98,20 @@ class TestListening(setups.OwnBot, unittest.TestCase):
         out = self.call("next_events", wait_s=5); self.assertEqual(self.events(out), ["second"])
         self.forgot(t); self.assertEqual(len(t.W._lines()), t.W._int_file(t.W.DONE))   # an older version counts the same
 
+    def test_only_what_the_agent_has_is_emptied_and_the_chat_remembers_it(self):
+        """One that comes just as the first is handed over still waits: it stays as it was, to the letter. And the agent is
+        reminded of the first one from the chat's history, which isn't the inbox."""
+        t = self.claude(); collect, waits = t.W.collect, []
+        def and_another(*a, **k):
+            t.W.collect = collect; out = collect(*a, **k); self.dm(OWNER, "the second"); waits.append(t.W._lines()[-1]); return out
+        self.dm(OWNER, "the first"); t.W.collect = and_another
+        self.assertEqual(self.events(self.call("next_events", wait_s=5)), ["the first"])
+        done, lines = t.W._int_file(t.W.DONE), t.W._lines()
+        self.assertEqual((set(lines[:done]), lines[done:]), ({"{}"}, waits)); self.assertIn("the second", waits[0])
+        out = self.call("next_events", wait_s=5); self.assertEqual(self.events(out), ["the second"])
+        history = next(json.loads(x[8:]) for x in out.splitlines() if x.startswith("HISTORY "))
+        self.assertIn("the first", [m["text"] for m in history]); self.forgot(t)
+
     def test_an_inbox_from_an_older_version_is_emptied_with_the_next_message(self):
         t = self.claude(); n = 300
         with open(t.W.INBOX, "w") as f: f.writelines(json.dumps({"chat_id": OWNER, "text": f"old {i}"}) + "\n" for i in range(n))
