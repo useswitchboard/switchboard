@@ -17,7 +17,7 @@ class TestGemini(setups.OwnBot, unittest.TestCase):
 
     def test_it_reads_its_own_guide_only(self):
         init = self.mcp("initialize", {"protocolVersion": "2025-11-25"})["result"]["instructions"]
-        self.assertIn("If you are Gemini", init)
+        self.assertIn("If you are Gemini, asked to set up Switchboard", init)
         for other in ("ChatGPT", "Claude Duet", "WAKER"): self.assertNotIn(other, init)
         tools = {t["name"]: t for t in self.mcp("tools/list")["result"]["tools"]}
         self.assertNotIn("wake_duet", tools)
