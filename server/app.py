@@ -26,6 +26,7 @@ if __name__ == "__main__": sys.exit("server/app.py isn't a start. Run the server
 from server import bot as bot_mod, reports  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.agents import grokbot, grokbuild  # noqa: E402
+from server.agents.claude import computer  # noqa: E402
 from server.apps.telegram.api import WrongReaction  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
@@ -379,7 +380,10 @@ class WebHandler(BaseHTTPRequestHandler):
         if accounts.look_first(self, path, query): return
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             text = SETUP_MD
-            for blank, words in {**accounts.setup_words(), "PUBLIC": PUBLIC, "GROKBUILD_INSTALL": grokbuild.install_link(PUBLIC + "/grok-build")}.items(): text = text.replace("{{" + blank + "}}", words)
+            blanks = {**setup_page.names(), **accounts.setup_words()}
+            blanks = {**{k: blanks.pop(k) for k in setup_page.names()}, **blanks}   # the names first: they may have blanks of their own
+            blanks.update(PUBLIC=PUBLIC, GROKBUILD_INSTALL=grokbuild.install_link(PUBLIC + "/grok-build", blanks["SHORT_NAME"]))
+            for blank, words in blanks.items(): text = text.replace("{{" + blank + "}}", words)
             self._setup_fetched("short", query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other
@@ -486,7 +490,9 @@ class WebHandler(BaseHTTPRequestHandler):
             args["session_id"] = chatgpt_session(args.get("session_id"))
             if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
         elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
-        bid, said = accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
+        asked = computer.refuse(name, args, {BOTS[b].R.router.config_().get("session_id") for b in caller["bots"] if isinstance(BOTS.get(b), Bot)}) \
+            if platform == "claude" else None   # Claude Code on the person's computer: they say yes to that first
+        bid, said = (None, asked) if asked else accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
         if isinstance(said, str):
             log(f"[account] {name} for user {caller['user']}: {said.split(chr(10))[0][:80]}")
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": said}]}})

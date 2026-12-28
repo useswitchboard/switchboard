@@ -116,7 +116,7 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         # Duet, woken, fetches with a short wait, and the waker counts as listening for the watchdog
         self.assertTrue(self.call("next_events").startswith("CHECK_TIMEOUT"))
         got = self.call("next_events", mcp_tool_timeout="60000", wait_s=5)
-        self.assertIn("secret plan", got)
+        self.assertIn("secret plan", got); self.call("skip", chat=str(U))
         self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
         t.last_poll = 0.0; t.waker_poll = time.time()
         self.assertIn("Claude Duet listening", t.status())
@@ -172,7 +172,7 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
             join = self.waiting("next_events", wait_s=10)
             t0 = time.time(); self.writes(10 + n, text)
             out, at = join()
-            self.assertIn(text, out); self.assertLess(at - t0, 0.9, text)
+            self.assertIn(text, out); self.assertLess(at - t0, 0.9, text); self.call("skip", chat=str(U))
         # an album: each photo is an update of its own, and they come together
         join = self.waiting("next_events", wait_s=10)
         self.writes(20, "photo one", media_group_id="g"); time.sleep(0.4); self.writes(21, "photo two", media_group_id="g")
@@ -260,7 +260,7 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         tick(); self.assertGreater(self.typing(), 0)
         t.away_told.clear(); self.tg.calls.clear(); self.writes(6, "and this")
         self.assertGreater(self.typing(), 0); self.assertEqual(self.said("⏳"), []); self.assertIn("listening", t.status())
-        self.assertIn("one more", self.call("next_events", wait_s=5))
+        self.assertIn("one more", self.call("next_events", wait_s=5)); self.call("skip", chat=str(U))
         self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
 
     def test_one_reply_to_several_messages_ends_typing(self):
@@ -310,11 +310,11 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         self.waker_stopped(t); self.tg.calls.clear(); t.away_told.clear()
         self.writes(1, "hello"); self.assertEqual(len(self.said("⚠️ Claude Duet's waker stopped")), 1); self.assertEqual(self.typing(), 0)
         self.writes(2, "/start"); self.assertIn("Claude Duet's waker stopped", reply_text(self.tg.by(BOT, "reply")[-1]))
-        self.assertIn("hello", self.call("next_events", wait_s=5))
+        self.assertIn("hello", self.call("next_events", wait_s=5)); self.call("skip", chat=str(U))
         self.assertIn("NO_WAKER", self.call("next_events", wait_s=1))
         t.watch = {"since": time.time()}; t.waker_poll = 0.0; t.away_told.clear()   # a deploy: the waker gets time to call again
         n = len(self.said("⚠️")); self.writes(3, "hi"); self.assertEqual(len(self.said("⚠️")), n)
-        self.assertIn("hi", self.call("next_events", wait_s=5)); self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
+        self.assertIn("hi", self.call("next_events", wait_s=5)); self.call("skip", chat=str(U)); self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
 
     def test_the_owner_hears_that_the_waker_never_started_once_and_no_false_back(self):
         t = self.set_up(); alerts = lambda: [x[:32] for x in self.said(("⚠️", "✅", "🟢"))]
@@ -379,19 +379,19 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         self.call("next_events", wait_s=1)   # CHECK_TIMEOUT
         out = self.call("next_events", mcp_tool_timeout="60000", wait_s=5)
         self.assertLess(out.index("look at this"), out.index("the red one"))
-        self.assertEqual((out.count("ANSWER\n"), out.count(f"\nCHAT {U} "), out.count("look at this")), (1, 1, 1), out)
+        self.assertEqual((out.count("ANSWER\n"), out.count(f"\nCHAT {U} "), out.count("look at this")), (1, 1, 1), out); self.call("skip", chat=str(U))
         self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")   # nothing left, nothing twice
         # /new while Duet is waking: what it hadn't seen yet belongs to the conversation the person dropped
         self.writes(3, "old question"); self.assertTrue(self.call("wake_duet").startswith("WAKE "))
         self.writes(4, "/new"); self.writes(5, "fresh question")
         out = self.call("next_events", wait_s=5)
-        self.assertNotIn("old question", out); self.assertIn(f"NEW {U}:", out); self.assertIn("fresh question", out)
+        self.assertNotIn("old question", out); self.assertIn(f"NEW {U}:", out); self.assertIn("fresh question", out); self.call("skip", chat=str(U))
         # after a restart only the held text is left: it's handed over, and what came since is the next batch
         self.writes(6, "before restart"); self.assertTrue(self.call("wake_duet").startswith("WAKE "))
         t.batch = t.held = (None, None)
         self.writes(7, "after restart")
         out = self.call("next_events", wait_s=5)
-        self.assertIn("before restart", out); self.assertNotIn("after restart", out)
+        self.assertIn("before restart", out); self.assertNotIn("after restart", out); self.call("skip", chat=str(U))
         self.assertIn("after restart", self.call("next_events", wait_s=5))
 
     def test_a_name_its_owner_chose_stays(self):
@@ -444,9 +444,8 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         th = threading.Thread(target=lambda: box.update(out=self.call("next_events", mcp_tool_timeout="60000", wait_s=20)))
         th.start(); time.sleep(0.5)
         self.move_here("session_B")
-        self.call("next_events", wait_s=1)   # the new session starts listening
-        th.join(10)
-        self.assertTrue(box["out"].startswith("MOVED "), box["out"])
+        th.join(4)   # at once, before the new session listens (seen 2026-12-28: it went on for 100 s)
+        self.assertTrue(box.get("out", "").startswith("MOVED "), box)
         self.assertEqual(json.loads(box["out"][6:].split("\n")[0]), {"bot": "@bot3001", "session": "https://claude.ai/code/session_B"})
 
 

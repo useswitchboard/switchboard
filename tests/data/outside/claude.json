@@ -448,7 +448,7 @@
   },
   "router_setup": {
    "name": "router_setup",
-   "description": "Once at setup: this session's own id (from get_session). It runs the bot from then on. Claude Duet passes agent \"duet\" and session_id \"duet\". In Claude Code, its result also gives a title for this session, which the session sets as its own name.",
+   "description": "Once at setup: this session's own id (from get_session). It runs the bot from then on. Claude Duet passes agent \"duet\" and session_id \"duet\". Claude Code on a computer: the id is what `echo $CLAUDE_CODE_SESSION_ID` prints. In Claude Code, its result also gives a title for this session, which the session sets as its own name.",
    "inputSchema": {
     "type": "object",
     "required": [
@@ -487,6 +487,10 @@
      "request": {
       "type": "string",
       "description": "the request id from CHOOSE: wait for the person's choice in Telegram"
+     },
+     "on_computer": {
+      "type": "boolean",
+      "description": "only from Claude Code on the person's own computer (CLAUDE_CODE_REMOTE isn't true), after they chose to run the bot there"
      },
      "bot": {
       "type": "string",

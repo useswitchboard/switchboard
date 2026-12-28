@@ -11,6 +11,7 @@ chat that reached it (check_target).
 """
 import json, re
 
+from server.agents.claude import computer
 from server.storage import state
 
 QUIET = ("owner_claimed", "pairing_request")   # the relay already handled these
@@ -63,6 +64,7 @@ def session_where(session_id, duet=False):
     if sid.startswith("grokbuild:"):
         from server.agents import grokbuild
         return grokbuild.chat_link(sid) or "a Grok Build chat on your computer"
+    if computer.session(sid): return "a Claude Code session on your computer"
     return f"https://claude.ai/code/{sid}"
 
 
@@ -108,6 +110,9 @@ def status_text(R):
                     "If it doesn't answer, open that chat in Grok Build and send: continue")
         return (f"**Sessions**\n\nOne Grok Build chat answers every chat with this bot: [open it](https://cursor.com/agents/{chat})\n\n"
                 "If it doesn't answer, open it and send: continue")
+    if computer.session(sid):
+        return ("**Sessions**\n\nOne Claude Code session on your computer answers every chat with this bot, while the computer is on and awake, with Claude Code open.\n\n"
+                "If it doesn't answer, open that session and send: resume")
     return (f"**Sessions**\n\nOne Claude session answers every chat with this bot: [open it](https://claude.ai/code/{sid})\n\n"
             "If it doesn't answer, open it and send: resume")
 
