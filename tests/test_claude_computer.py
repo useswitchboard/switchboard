@@ -78,15 +78,24 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
         self.assertEqual(t.wait_limit(), 165); self.assertEqual(t.open_call, (0.0, None))
         with t.R.state.editing("client_timeout.json") as x: x["at"] -= 3600
         self.assertFalse(t.needs_timeout_check())   # that limit never grows
-        t.set_client_timeout("2400000"); self.assertEqual(t.wait_limit(), 270)   # a session that says otherwise all the same
         for after, limit in ((181, 165), (62, 50)):   # its next call comes before we notice that the last one was cut
             t.set_client_timeout("2400000"); t.open_call = (time.time() - after, computer.SESSION + SID)
             self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS"); self.assertEqual(t.wait_limit(), limit)
         t.set_client_timeout("2400000"); t.call_was_cut(190); self.assertEqual(t.wait_limit(), 165)   # noticed by us first
+        t.call_was_cut(62); self.assertEqual(t.wait_limit(), 50)
         self.call("router_setup", session_id="session_B", take_over=True)   # a cloud session has a limit of its own
         self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT"))
         self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"); self.assertEqual(t.wait_limit(), 270)
         t.open_call = (time.time() - 181, "session_B"); self.call("next_events", wait_s=1); self.assertEqual(t.wait_limit(), 270)   # the cloud is as before
+
+    def test_a_terminal_waits_no_longer_than_the_app(self):
+        """Seen 2026-12-28, twice: a terminal's first wait of 270 s lost its connection, and Claude Code noticed up to 46 s later."""
+        self.dm(OWNER, "/start claim_" + setups.CLAIM); self.call("router_setup", **HERE); t = self.app.BOTS[BOT]
+        self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT"))
+        asked = []; real = t._next_events
+        t._next_events = lambda ping, wait_s, *a: (asked.append(wait_s), real(ping, 1))[1]
+        self.call("next_events", mcp_tool_timeout="2400000"); self.call("next_events", wait_s=270)
+        self.assertEqual(asked, [165, 165]); self.assertFalse(t.needs_timeout_check())
 
     def test_a_move_ends_the_old_session_s_wait(self):
         """Seen 2026-12-28: the desktop app's session waited on after the move, so its limit became the terminal's."""
@@ -100,7 +109,7 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
         self.assertEqual(t.open_call, (0.0, None)); th.join(4)
         self.assertTrue(box.get("out", "").startswith("MOVED "), box)
         self.dm(OWNER, "hello"); self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT"))   # the new one's own limit
-        self.assertIn("hello", self.call("next_events", wait_s=2, mcp_tool_timeout="2400000")); self.assertEqual(t.wait_limit(), 270)
+        self.assertIn("hello", self.call("next_events", wait_s=2, mcp_tool_timeout="60000")); self.assertEqual(t.wait_limit(), 50)
 
     def test_the_computer_sleeps(self):
         """Its owner hears of it only once messages wait, once, at most every 6 hours, and never that it's back."""

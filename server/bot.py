@@ -495,21 +495,22 @@ class Bot:
         self.log(f"router's MCP_TOOL_TIMEOUT: {ms} ms -> waits of {self.wait_limit()} s")
 
     def wait_limit(self):
-        ms = self._timeout().get("ms")
+        t = self._timeout(); ms = t.get("ms")
         if not ms or ms < 70_000: return WAIT_SHORT
+        if computer.session(t.get("sid")): ms = min(ms, computer.APP_CUT_MS)
         return max(WAIT_SHORT, min(WAIT_MAX, ms // 1000 - 15))
 
     def needs_timeout_check(self):
         t = self._timeout()
         if "ms" not in t: return True
-        if t["ms"] >= computer.APP_CUT_MS and computer.session(t.get("sid")): return False   # the desktop app's limit never grows
+        if t["ms"] >= computer.APP_CUT_MS and computer.session(t.get("sid")): return False   # on a computer it never grows past that
         return self.wait_limit() < WAIT_MAX and time.time() - t.get("at", 0) >= RECHECK_S
 
     def call_was_cut(self, after_s):
         """Claude Code ended a next_events call before we answered: its limit is lower than we thought."""
         if after_s >= self.wait_limit(): return
         if computer.session(self.R.router.config_().get("session_id")):   # it would report the same number again: go by what happened
-            return self.set_client_timeout(computer.APP_CUT_MS if after_s >= computer.APP_CUT_MS / 1000 - 1 else 0)
+            return self.set_client_timeout(0)
         with self.R.state.editing(TIMEOUT_FILE) as t: t.clear()
         self.log(f"next_events was cut after {after_s:.0f}s: back to {WAIT_SHORT} s waits until the router reports MCP_TOOL_TIMEOUT")
 

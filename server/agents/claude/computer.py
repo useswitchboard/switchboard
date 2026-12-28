@@ -21,7 +21,9 @@ ON_COMPUTER = ("ON_COMPUTER: nothing was changed. Run Bash `echo ${CLAUDE_CODE_R
                "router_setup again with get_session's id. Otherwise this session runs on the person's computer. Unless they already "
                "chose that, ask them: \"" + ASK + "\" If they want it here (yes, here, go), first write them: \"" + ALLOW + "\" Then call router_setup again with "
                "\"on_computer\": true. If they choose the cloud, set up nothing here.")
-# The desktop app ends a connector call after 3 minutes, whatever MCP_TOOL_TIMEOUT says (seen 2026-12-27, app 20.3155).
+# The desktop app ends a connector call after 3 minutes, whatever MCP_TOOL_TIMEOUT says (seen 2026-12-27, app 20.3155). In a
+# terminal, waits of 270 s broke twice: we lost the connection after 255 s, and Claude Code gave up only at 300 s, so nobody
+# listened for up to 46 s (seen 2026-12-28). So on a computer no call waits longer than this allows, whatever it reports.
 APP_CUT_MS = 180_000
 # router_setup's result on a computer, in place of the cloud's environment card (guides.ENV_CARD). The settings file is the
 # person's own, and its `env` reaches a running session: they approve the edit as they approve any other.
