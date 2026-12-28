@@ -116,7 +116,7 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         self.assertTrue(lines[0]["told"])   # the bot told its creator it's ready, so setup doesn't ask them to /start it
         self.assertTrue(json.loads(sb("@bot3001", "hooks")[1][5:])["told"])   # and says so again on a second run
         req = os.path.join(home, "requests", "bot3001")
-        self.assertEqual(sorted(os.listdir(req)), ["HANDLING.md", "done", "pending", "processing", "prompts"])
+        self.assertEqual(sorted(os.listdir(req)), ["HANDLING.md", "done", "pending", "processing", "prompts", "rules"])
         relay_p = open(lines[0]["prompt_path"]).read()
         self.assertIn("~/switchboard-cloud/sb @bot3001 queue", relay_p); self.assertIn("You answer nothing yourself", relay_p)
         handling = open(os.path.join(req, "HANDLING.md")).read()
@@ -380,7 +380,7 @@ class TestServerPerBot(unittest.TestCase):
             conf = lambda: json.load(open(os.path.join(home, "cloud.json")))
             # a setup from before: cloud.json names only the server, and the bot's hook script rings it
             json.dump({"url": "https://a.example"}, open(os.path.join(home, "cloud.json"), "w"))
-            sb.hook_script("switchboard-old_bot", "https://a.example/muse-bell/b1/l1")
+            sb.hook_script("switchboard-old_bot", "https://a.example/muse-bell/b1/l1", "/r/old_bot")
             # another chat sets up a bot on the same server, now with a connection of its own: the old bot keeps its connection
             self.assertEqual(sb.main(["cloud", "https://a.example", "switchboard-cloud-a-example"]), "CLOUD https://a.example")
             sb.BOT = "@Old_Bot"; self.assertEqual(sb.server(), ("https://a.example", "switchboard-cloud"))

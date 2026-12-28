@@ -40,7 +40,7 @@ class TestGemini(setups.OwnBot, unittest.TestCase):
     def test_a_wait_ends_before_gemini_cuts_it_and_never_asks_for_a_timeout(self):
         self.ready()
         t, waits = self.app.BOTS[BOT], []
-        with mock.patch.object(t, "_next_events", lambda ping, s, *a: waits.append(s) or "NO ACTIONS"):
+        with mock.patch.object(t, "_next_events", lambda ping, s, *a, **k: waits.append(s) or "NO ACTIONS"):
             for given in ({}, {"wait_s": 270}, {"wait_s": 5}, {"mcp_tool_timeout": "285000"}): self.assertEqual(self.call("next_events", **given), "NO ACTIONS")
         self.assertEqual(waits, [50, 50, 5, 50])
 
@@ -53,6 +53,57 @@ class TestGemini(setups.OwnBot, unittest.TestCase):
         self.assertIn("RUNNING @bot3001", self.call("router_setup", session_id="gemini"))
         self.dm(OWNER, "are you there?")
         self.assertIn("are you there?", self.call("next_events"))
+
+    def calls_until_the_limit(self, n=3):
+        """From now on a task has n calls, and this one has made them all."""
+        p = mock.patch("server.bot.GEMINI_CALLS", n); p.start(); self.addCleanup(p.stop)
+        while self.app.BOTS[BOT].task_calls < n - 1: self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
+
+    def test_a_task_near_geminis_limit_ends_with_a_report_that_starts_the_next(self):
+        """Seen on 2026-12-28: after about 116 calls Gemini ended the task ("the maximum number of tool calls for a single turn"), and
+        its Agent chat asked the person to write "continue"."""
+        self.ready()
+        self.calls_until_the_limit()
+        out = self.call("next_events")
+        self.assertTrue(out.startswith("TASK_LIMIT: "))
+        self.assertIn('start a new task now, without asking them: call Switchboard\'s next_events with {\\"bot\\": \\"@bot3001\\"}', out)
+        self.assertNotIn("<bot>", out)
+        self.dm(OWNER, "between two tasks")   # it waits for the new task, which has all its calls
+        self.assertIn("between two tasks", self.call("next_events"))
+        self.assertEqual(self.app.BOTS[BOT].task_calls, 1)
+        self.assertEqual(self.app.BOTS[BOT].task_ended, 0)
+
+    def test_a_message_is_answered_before_the_task_ends(self):
+        self.ready()
+        self.calls_until_the_limit()
+        self.dm(OWNER, "one more thing")
+        self.assertIn("one more thing", self.call("next_events"))
+        self.call("send", chat=str(OWNER), text="done")
+        self.assertTrue(self.call("next_events").startswith("TASK_LIMIT: "))
+
+    def test_a_new_task_after_a_stop_has_all_its_calls(self):
+        self.ready()
+        t = self.app.BOTS[BOT]
+        self.calls_until_the_limit()
+        t.task_seen = time.time() - 3600   # Gemini ended the task by itself, and the owner sent "continue" an hour later
+        self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
+        self.calls_until_the_limit()
+        self.call("router_setup", session_id="gemini")
+        self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
+
+    def test_a_message_the_last_call_took_along_is_handed_over_again(self):
+        """Gemini can end the task on the very call that brought a message: the next task gets it too."""
+        self.ready()
+        self.dm(OWNER, "nobody read this")
+        self.assertIn("nobody read this", self.call("next_events"))
+        again = self.call("next_events")   # the next task: no call came about the message
+        self.assertIn("nobody read this", again)
+        self.assertIn("AGAIN: ", again)
+
+    def test_the_guide_says_when_a_new_task_starts(self):
+        guide = {t["name"]: t for t in self.mcp("tools/list")["result"]["tools"]}["next_events"]["description"]
+        for part in ("When next_events returns TASK_LIMIT, finish the task", "because it hit the maximum number of tool calls, start a new one at once",
+                     "Finish this one, and don't start another."): self.assertIn(part, guide)
 
     def test_the_owner_hears_that_it_stopped_and_is_back(self):
         self.ready()

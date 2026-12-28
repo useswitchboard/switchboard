@@ -20,12 +20,12 @@
  "bots/gemini/telegram": "c32c94e1a05f73e9",
  "bots/gemini/whatsapp": "9c68af198fd16049",
  "env_card": "35956ec8a5ba4957",
- "next_events/None": "06e61b1c4c48da82",
+ "next_events/None": "3bbcc8c402393375",
  "next_events/chatgpt": "6668296abc7bc871",
- "next_events/claude": "160376b616f904a0",
- "next_events/claude_code": "1a56ff14c6e0572b",
+ "next_events/claude": "2e87053f8346f155",
+ "next_events/claude_code": "a593d5c399bb4849",
  "next_events/codex": "d55096d12882f008",
  "next_events/dot": "498936e688c6a17d",
  "next_events/duet": "db6fdcbb74c106f5",
- "next_events/gemini": "e8da9fbe78669986"
+ "next_events/gemini": "e30d8db0801640f0"
 }

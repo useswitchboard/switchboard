@@ -21,6 +21,12 @@ import fcntl, json, os
 from server.agents.muse import spool
 
 
+# For a Muse set up before prompts/handling.md said this: it goes with a chat's newest message, as sink.py's STOP_NOTE does.
+UPDATES_NOTE = ("The person sees only this chat, not your work. When it takes minutes without a word they think the bot got stuck, so they "
+                "need a short update about every 3 minutes until the answer (SB progress), and one before anything that waits for a "
+                "permission in the Muse app. If this needs no answer, run  SB status skip <target>  instead of a send, so nobody waits for one.")
+
+
 def _j(v): return json.dumps(v, ensure_ascii=False)
 
 
@@ -39,8 +45,8 @@ def _clear_typing(R, chats):
             except Exception: pass
 
 
-def take(R, lane=None, own_memory=False):
-    """own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent."""
+def take(R, lane=None, own_memory=False, note=False):
+    """own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent. note: add UPDATES_NOTE."""
     lane = lane or spool.LANE   # older worker prompts name it
     if lane not in spool.LANES: raise ValueError(f"not a lane: {lane}")
     os.makedirs(R.spool.base(), exist_ok=True)
@@ -57,6 +63,7 @@ def take(R, lane=None, own_memory=False):
             out.append("CHAT " + _j({"chat": chat, "name": _name(evs[0]), **mine}))
             past = [] if own_memory else R.spool.history(chat)
             if past: out.append("HISTORY " + _j({"messages": past}))
+            if note and "note" not in evs[-1] and not evs[-1].get("maybe_for_you"): evs[-1] = dict(evs[-1], note=UPDATES_NOTE)
             for ev in evs:
                 out.append("EVENT " + _j(ev))
                 if not own_memory: R.spool.remember(chat, ev.get("from") or "?", ev.get("text") or f"/{ev.get('command', '')}", thread_id=ev.get("thread_id"),

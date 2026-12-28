@@ -3,16 +3,16 @@ images, forum topics, and the typing indicator / Thinking… placeholder."""
 import io, json, os, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 from server import reports
-from server.config import CTX, EFFECTS, TIME_SCALE, no_network
+from server.config import EFFECTS, REACTIONS, TIME_SCALE, no_network
 from server.apps.events import WrongFileId
-from server.apps.telegram import reach
+from server.apps.telegram import connect, reach
 from server.apps.format import has_markdown, hard_breaks, normalize
 from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl,  # noqa: F401 (shared by every app)
                                       Queued, clear_quotes, clear_stopped, extract_files, late, mark_stopped,
                                       queue_quote, square_image, stopped_at, take_quote)
 
-# One Telegram call's limit, for each step (connect, TLS handshake, each read). The Bot API answers in about a second,
-# so a call this slow is a network that doesn't get through: failing soon lets the reply wait in the outbox (send).
+# One Telegram call's limit once it's connected, for each step (sending, each read). The Bot API answers in about a second,
+# so a call this slow is a network that doesn't get through. Connecting has its own, shorter limit (connect.py).
 CALL_TIMEOUT = 20
 UPLOAD_TIMEOUT = 120   # files take longer to go up
 OUTBOX_RETRY = 15      # seconds between tries to send what waits in the outbox
@@ -39,7 +39,7 @@ def call(R, method, **p):
     if not R.config.TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
     data = urllib.parse.urlencode(p).encode()
     try:
-        with urllib.request.urlopen(R.config.API + method, data, timeout=CALL_TIMEOUT, context=CTX) as r:
+        with connect.urlopen(R.config.API + method, data, timeout=CALL_TIMEOUT) as r:
             out = json.load(r)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
@@ -60,7 +60,7 @@ def upload(R, method, field, name, data, **p):
     req = urllib.request.Request(R.config.API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
     sent = dict(p, **{field: {"name": name, "size": len(data)}})   # the file's name and size, never its bytes
     try:
-        with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT, context=CTX) as r: out = json.load(r)
+        with connect.urlopen(req, timeout=UPLOAD_TIMEOUT) as r: out = json.load(r)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
         reports.outbound(R, "telegram", method, sent, out); raise err from None
@@ -395,10 +395,18 @@ def edit_message(R, chat, message_id, text, buttons=None, approval=False, parse_
         except Exception: pass
     return R.messenger.call("editMessageText", **p)
 
+
+class WrongReaction(ValueError):
+    """The agent reacted with something Telegram doesn't take as a reaction: its own mistake (server/app.py tool_call)."""
+
+
 def react(R, chat, message_id, emoji):
-    """Set (or with an empty emoji, clear) the bot's reaction on a message."""
-    return R.messenger.call("setMessageReaction", chat_id=chat, message_id=message_id,
+    """Set (or with an empty emoji, clear) the bot's reaction on a message. Telegram decides what it takes: its list grows."""
+    try: return R.messenger.call("setMessageReaction", chat_id=chat, message_id=message_id,
                 reaction=json.dumps([{"type": "emoji", "emoji": emoji}] if emoji else []))
+    except urllib.error.HTTPError as e:
+        if e.code != 400 or "REACTION_INVALID" not in (getattr(e, "description", "") or ""): raise
+        raise WrongReaction(f"{R.config.describe(e)}. Nothing was set. Telegram takes one emoji of these, with no skin tone (a group may allow fewer): {REACTIONS}") from None
 
 
 def reply_thread(R, chat, agent=True):
@@ -543,7 +551,7 @@ def _download(R, fid, stem, default_ext=".jpg"):
     fp = r["result"]["file_path"]
     os.makedirs(f"{R.config.STATE}/media", exist_ok=True)
     out = f"{R.config.STATE}/media/{stem}{os.path.splitext(fp)[1] or default_ext}"
-    with urllib.request.urlopen(f"{R.config.BASE}/file/bot{R.config.TOKEN}/{fp}", timeout=60, context=CTX) as r:
+    with connect.urlopen(f"{R.config.BASE}/file/bot{R.config.TOKEN}/{fp}", timeout=60) as r:
         open(out, "wb").write(r.read())
     return out
 
@@ -698,7 +706,7 @@ def set_group_photo(R, chat, data, name="group.png"):
     body = f'--{b}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat}\r\n'.encode()
     body += f'--{b}\r\nContent-Disposition: form-data; name="photo"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
     req = urllib.request.Request(R.config.API + "setChatPhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
-    with urllib.request.urlopen(req, timeout=60, context=CTX) as r: return json.load(r)
+    with connect.urlopen(req, timeout=60) as r: return json.load(r)
 
 def set_group_description(R, chat, text):
     """setChatDescription (max 255 characters)."""

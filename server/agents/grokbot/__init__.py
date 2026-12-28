@@ -144,7 +144,7 @@ class Grok:
         W = self.t.W
         with self.t.inbox_lock:
             open(W.INBOX, "a").close()
-            open(W.DONE, "w").write(str(len(W._lines())))
+            W.mark_read(len(W._lines()))
 
     def _activate(self):
         r = self._load()["router"]

@@ -3,7 +3,7 @@
 A session reads the guides for its own agent, and each bot's app rules come with its router_setup result. Claude
 Duet's guides are snapshots in tests/data/guides/, the rest hashes in layered.json: change them only on purpose, with
 the guide. Built for one agent and one app, a guide leaves the others out."""
-import json, os, sys, unittest
+import json, os, sys, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tests"))
@@ -175,6 +175,18 @@ class TestSetupPage(setups.WebServer, unittest.TestCase):
         for sid in ('"session_id": "duet", "agent": "duet"', '"dot"', "get_session"): self.assertIn(sid, head)
         self.assertNotIn("SB cloud", short)   # Muse's steps are a page of their own: /setup-muse.md
         self.assertNotIn("<!--", short)   # the files' notes for editors are never served
+
+    def test_a_test_servers_connector_has_its_own_name(self):
+        """Someone who tests has the hosted server's connector too. Seen 2026-12-27: Claude turned that one on, as the page named it."""
+        import urllib.request
+        from server.connector import setup_page
+        read = lambda: urllib.request.urlopen(f"{self.base}/setup.md").read().decode()
+        plain, words = read(), self.app.accounts.setup_words()
+        self.assertIn("called **Switchboard Chat** or **Switchboard** (ToolSearch", plain); self.assertNotIn("test server", plain)
+        with unittest.mock.patch.object(self.app.accounts, "setup_words", lambda: {**words, **setup_page.names("Switchboard Try 2")}): page = read()
+        self.assertNotIn("{{", page); self.assertNotIn("Switchboard Chat", page); self.assertNotIn("`Switchboard`", page)
+        for line in ("[Install Switchboard Try 2](", "Name: `Switchboard Try 2`", "named `Switchboard Try 2`", "name=Switchboard%20Try%202%20Local",
+                     "never use it, turn it on or add it"): self.assertIn(line, page)
 
 
 class TestLayeredConnector(setups.OwnBot, unittest.TestCase):

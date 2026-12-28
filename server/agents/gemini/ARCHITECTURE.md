@@ -2,7 +2,7 @@
 
 ## Architecture
 
-**Gemini's Agent** ([gemini.google.com/agent](https://gemini.google.com/agent)) is one lasting chat per Google account, which works on tasks on Google's servers. It runs a bot through the **Switchboard connector**, a custom connector added in Gemini, and answers every chat of the bot itself. Nothing of ours can wake it ([Ways to wake it](#ways-to-wake-it)), so it **loops on `next_events` inside one task**. The bot is named Gemini. Gemini's other chats can't run a bot.
+**Gemini's Agent** ([gemini.google.com/agent](https://gemini.google.com/agent)) is one lasting chat per Google account, which works on tasks on Google's servers. It runs a bot through the **Switchboard connector**, a custom connector added in Gemini, and answers every chat of the bot itself. Nothing of ours can wake it ([Ways to wake it](#ways-to-wake-it)), so it **loops on `next_events` inside a task**, one task after another. The bot is named Gemini. Gemini's other chats can't run a bot.
 
 How the server itself works, on the hosted service and [on your own](#on-a-server-of-your-own), is in [server/ARCHITECTURE.md](../../ARCHITECTURE.md). The ANSWER block's format and the reply tools: [What `next_events` returns](../claude/ARCHITECTURE.md#what-next_events-returns).
 
@@ -13,7 +13,7 @@ flowchart TB
         tools["reply tools"]
     end
     subgraph g["Gemini"]
-        chat["the Agent chat<br/>one task, looping"]
+        chat["the Agent chat<br/>listening tasks, one after another"]
     end
     chat -- "next_events" --> ne
     ne -- "ANSWER block, or NO ACTIONS" --> chat
@@ -27,6 +27,8 @@ flowchart TB
 **Waits.** Gemini ends a connector call after about 60 s ("DEADLINE_EXCEEDED: MCP request timed out", tested 2026-12-28), so each `next_events` call waits up to `CLOUD_GEMINI_WAIT` (default 50 s), with no `CHECK_TIMEOUT`.
 
 **Signed in again.** Removing the connector ends the loop: its next call gets a 401, and Gemini says so in the chat (tested 2026-12-28). After a new sign-in, a chat told to go on calls `next_events` right away, while the bot waits for a new `router_setup`. For Gemini, such a call returns `ROUTER_NOT_SET_UP` at once, and the guide has it call `router_setup` again.
+
+**One task after another.** Gemini ends a task after some number of tool calls ("the maximum number of tool calls for a single turn"): after about 116 of them, or 1 hour 50 minutes, in the one run we saw (2026-12-28). Its Agent chat then reads what the task reported. So from the 80th call on (`CLOUD_GEMINI_CALLS`), the first `next_events` with nothing waiting returns `TASK_LIMIT`: the task ends with a report that asks the Agent chat to start the next one. If Gemini ends a task before that, the guide has the Agent chat start a new one too, and a message that the last call took along is handed over again. Messages that come between two tasks wait on the server. **Not tested with the real Gemini yet:** whether the Agent chat starts the next task without the person writing to it.
 
 **When the loop stops.** The watchdog tells the owner as it does for Claude: "Gemini stopped listening, so messages to this bot aren't answered right now. To restart it, open https://gemini.google.com/agent and send: continue".
 
@@ -56,7 +58,7 @@ What would let Gemini rest between messages, best first:
 sequenceDiagram
     participant G as Gemini's Agent chat
     participant S as Switchboard
-    loop one task that never finishes
+    loop one task, up to TASK_LIMIT
         G->>S: next_events
         Note over S: waits up to 50 s (Gemini ends a call at ~60 s)
         alt new events
@@ -66,7 +68,7 @@ sequenceDiagram
             S-->>G: NO ACTIONS
         end
     end
-    Note over G,S: if Gemini ends the task, the calls stop: the watchdog tells the owner to send "continue"
+    Note over G,S: after TASK_LIMIT the Agent chat starts the next task. If none starts, the watchdog tells the owner to send "continue"
 ```
 
 If Gemini is asked to report in its chat while it loops, it ends the task: the guide tells it to write nothing there.
@@ -75,7 +77,7 @@ If Gemini is asked to report in its chat while it loops, it ends the task: the g
 
 | | Gemini's Agent chat |
 |---|---|
-| Waking | nothing: the loop runs inside one task |
+| Waking | nothing: the loop runs inside a task, and the Agent chat starts the next one |
 | Wait per call | up to 50 s (Gemini ends a call at ~60 s) |
 | Session id | the server's, `gemini:<the sign-in>` |
 | Bots | one: an account has one Agent chat |
@@ -111,7 +113,7 @@ With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is n
 ## Limits
 
 - **Who has it.** Custom connectors are for personal Google accounts, 18 or over, in the US, in English ([Google's help](https://support.google.com/gemini/answer/17209137)).
-- **The bot answers only while the Agent chat's task runs.** The longest run we've seen is in [What was tested](#what-was-tested).
+- **The bot answers only while a listening task runs.** Between two tasks its messages wait. If the Agent chat starts no new one, they wait until the owner sends "continue".
 - **The Agent chat is taken.** While it runs the bot, it's the person's only Agent chat.
 - **One bot.** An account has one Agent chat, so it runs one bot.
 
@@ -125,7 +127,7 @@ On 2026-12-28, in the browser, on a personal account in the US, with a bot on Te
 | Answers | in 11 to 20 s, and it remembers earlier messages |
 | The browser closed | the loop goes on |
 | Disconnected and connected again | the tools stay allowed; the loop has to be started again |
-| How long the loop runs | 1 hour 50 minutes, until we removed the connector |
+| How long a task runs | 1 hour 50 minutes, about 116 calls. Then Gemini ends it, and "continue" starts a new one within a minute |
 | Usage on a free account, nearly 2 hours of waiting and 2 messages | 7% of the 5-hour allowance; the week's went from 1% to 2% |
 
 Not tested: setup from the setup link by someone new, a full day, how much of a plan's allowance a day of waiting takes, WhatsApp, Gemini's phone apps, groups.

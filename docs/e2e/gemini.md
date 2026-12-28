@@ -12,7 +12,7 @@ Read [README.md](README.md) first. Runner: Claude or Codex, with a browser on ge
 ## Things to know
 
 - A Google account has one Agent chat. It keeps its history, so it remembers earlier runs: use new markers, and tell the user that the test's messages stay in it.
-- The chat loops on `next_events` in one task, in waits of up to 50 s. Its calls go on with the browser tab closed.
+- The chat loops on `next_events` in a task, in waits of up to 50 s, and starts a new task about every hour (`TASK_LIMIT`). Its calls go on with the browser tab closed.
 - Writing in the chat interrupts the loop, and Gemini may end its task to answer. Don't ask it how it's doing: read the server log.
 - Gemini asks once for each tool. Only the user answers these.
 
@@ -34,6 +34,13 @@ Tell the Agent chat to stop, then remove custom connectors that point at the tes
 ## Extra: connected again
 
 While the loop runs, disconnect the connector (Gemini says that its listener stopped), sign in again with the same bot, and send `continue` in the Agent chat. Pass: the chat calls `router_setup` by itself, and the bot's next message is answered.
+
+## Extra: one task after another
+
+Run the server with `CLOUD_GEMINI_WAIT=5`, so a task's calls are used up in minutes, and write nothing in Gemini during the test.
+
+1. With `CLOUD_GEMINI_CALLS=12`: wait for three changes of task. Pass: after each `TASK_LIMIT` in the server log, "Gemini listens again" follows by itself, and a message sent between two tasks is answered.
+2. With `CLOUD_GEMINI_CALLS=1000`: wait until Gemini ends the task by itself. Pass: a new task listens without anyone writing in Gemini. Note how many calls the task made.
 
 ## Extra: the loop stops
 

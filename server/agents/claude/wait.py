@@ -7,7 +7,7 @@
 - output hands it all to server/connector/router.py. Events that need nothing (owner_claimed, pairing_request, group_migrated,
   group_added) don't wake the session at all, and /status is answered there, without the session.
 """
-import json, os, time
+import json, os, sys, time
 
 ALBUM_MAX = 5
 
@@ -36,6 +36,13 @@ def collect(R, done, settle=True):
         if left <= 0: break
         time.sleep(left)
     return R.wait._lines()[done:]
+
+
+def mark_read(R, n):
+    """The inbox's first n events were handed out: count them, then empty them. Under the bot's inbox_lock."""
+    with open(R.wait.DONE, "w") as f: f.write(str(n))
+    try: R.tools.inbox_forget(n)
+    except OSError as e: print(f"the inbox's read events not emptied, tried again with the next ones: {type(e).__name__}", file=sys.stderr)   # they're counted: the batch goes out all the same
 
 
 def items_for(new):

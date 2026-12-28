@@ -116,7 +116,7 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
 
     def test_messages_taken_after_a_restart(self):
         """They were held before it, and Duet is on them as on any others."""
-        self.duet(); self.dm(U, "first"); self.wake(); self.restart(); self.takes("first"); self.dm(U, "second"); self.wake()
+        self.duet(); self.dm(U, "first"); self.wake(); self.restart(); self.takes("first"); self.answers(text="on it"); self.dm(U, "second"); self.wake()
         self.assertEqual(self.after(95), []); self.takes("second"); self.answers(); self.hears_no_actions()
         self.dm(U, "third"); self.wake(); self.assertEqual(self.after(95), [self.MISSED])
 
