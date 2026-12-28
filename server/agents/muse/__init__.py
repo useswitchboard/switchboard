@@ -151,6 +151,7 @@ class Muse:
     def command(self, cmd, args, stdin="", upload=None, own_memory=False, rules=None):
         """One SB command, run here. Returns {"out": text}, or {"file": {...}} for fetch-*, or {"bell", "lanes"}.
         rules: the id of the texts this Muse has (files), with a take. None: its SB is from before they were kept up to date."""
+        if cmd == "status" and len(args or []) == 2 and args[0] == "skip": cmd, args = "skip", args[1:]   # an SB from before "skip" passes this on (cli.py UPDATES_NOTE)
         if cmd == "take": self.set_own_memory(bool(own_memory))
         out = self._command(cmd, args, stdin, upload, note=own_memory and rules is None)
         if cmd == "take" and rules is not None: out["rules"] = self.files()["rules"]
@@ -198,6 +199,7 @@ class Muse:
             if r.startswith("sent"): C.replied(args[0], stdin, self.own_memory)
             return {"out": r}
         if cmd == "progress" and n == 1: return {"out": s.t_progress(args[0], stdin)}
+        if cmd == "skip" and n == 1: return {"out": s.t_skip(args[0])}
         if cmd == "claim" and n in (1, 2): return {"out": s.t_claim(args[0], args[1] if n == 2 else None)}
         if cmd == "react" and n == 3: return {"out": s.t_react(*args)}
         if cmd == "edit" and n == 2: return {"out": s.t_edit(args[0], args[1], stdin)}

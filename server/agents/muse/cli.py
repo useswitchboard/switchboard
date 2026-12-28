@@ -24,7 +24,7 @@ from server.agents.muse import spool
 # For a Muse set up before prompts/handling.md said this: it goes with a chat's newest message, as sink.py's STOP_NOTE does.
 UPDATES_NOTE = ("The person sees only this chat, not your work. When it takes minutes without a word they think the bot got stuck, so they "
                 "need a short update about every 3 minutes until the answer (SB progress), and one before anything that waits for a "
-                "permission in the Muse app.")
+                "permission in the Muse app. If this needs no answer, run  SB status skip <target>  instead of a send, so nobody waits for one.")
 
 
 def _j(v): return json.dumps(v, ensure_ascii=False)

@@ -376,9 +376,9 @@ def main(argv):
         return call("send-file", [args[1]] + args[3:], "", _file(args[2]))["out"]
     if c == ["group-photo"] and n == 3: return call("group-photo", [args[1]], "", _file(args[2]))["out"]
     if c in (["send"], ["progress"], ["edit"], ["group-desc"]) and n >= 2: return call(args[0], args[1:], sys.stdin.read())["out"]
-    if c in (["take"], ["status"], ["claim"], ["react"], ["forget"], ["bots"], ["new-bot"]): return call(args[0], args[1:])["out"]
+    if c in (["take"], ["status"], ["skip"], ["claim"], ["react"], ["forget"], ["bots"], ["new-bot"]): return call(args[0], args[1:])["out"]
     raise ValueError("usage: sb cloud <url> [<connection>] | sign-in | bots | new-bot [<request>] | [@bot] status | hooks | identity | take | queue | send <chat> [--reply-to <id>] | "
-                     "progress <chat> | claim <chat> [<id>] | react <chat> <id> <emoji> | edit <chat> <id> | "
+                     "progress <chat> | skip <chat> | claim <chat> [<id>] | react <chat> <id> <emoji> | edit <chat> <id> | "
                      "send-file <chat> <path> [caption] | fetch-image <id> | fetch-file <id> | group-photo <chat> <path> | "
                      "group-desc <chat> | forget <chat>")
 

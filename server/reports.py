@@ -81,6 +81,11 @@ def ready_notice(creator, bot_id, ok, agent):
     """The agent became ready, and the bot told its creator so (ok), or couldn't."""
     _tell("ready_notice", creator, bot_id, ok, agent)
 
+def muse_state(owner, bot_id, where, waited_s, **counts):
+    """Where a Muse bot's messages are now (agents/muse/quiet.py where, or how the wait ended), and for how long someone has
+    waited. counts: what its computer said last: pending, pending_s, processing, processing_s, used (percent)."""
+    _tell("muse_state", owner, bot_id, where, waited_s, **counts)
+
 def onboard_step(uid, what, bot=None):
     """A step of someone's onboarding, in a fixed text."""
     _tell("onboard_step", uid, what, bot)

@@ -66,7 +66,7 @@ class TestSilence(Quiet, unittest.TestCase):
         self.assertEqual(self.waits(), {str(OWNER)}); self.assertEqual(self.after(1700), []); self.assertEqual(self.after(200), ["collected"])
 
     def test_where_the_messages_are(self):
-        def where(**q): self.m._state(); self.m.quiet.said_at = 0; self.bell(**q); return self.m.quiet.where()
+        def where(**q): self.m.quiet.said_at = self.m.quiet.took_at = 0; self.bell(**q); return self.m.quiet.where()
         self.dm(OWNER, "hello"); self.assertEqual(where(pending=0, processing=0), "not_collected"); self.take()
         self.assertEqual(where(), "collected")   # a hook script from before the counts
         self.assertEqual(where(pending=1, processing=1), "not_opened"); self.assertEqual(where(pending=0, processing=1), "not_finished")
@@ -74,7 +74,23 @@ class TestSilence(Quiet, unittest.TestCase):
         self.m.quiet.bell_at = self.m.quiet.said_at = time.time() - 300; self.assertEqual(self.m.quiet.where(), "computer_off")
 
     def test_a_muse_that_chose_not_to_answer_isnt_silent(self):
-        self.dm(OWNER, "thanks!"); self.take(); self.assertEqual(self.after(1801, pending=0, processing=0), []); self.assertEqual(self.waits(), set())
+        self.dm(OWNER, "thanks!"); self.take(); self.m.quiet.took_at -= 9; self.assertEqual(self.after(1801, pending=0, processing=0), []); self.assertEqual(self.waits(), set())
+
+    def test_no_answer_needed(self):
+        """From today's SB, and from an older one, whose "status" passes on what follows it."""
+        for cmd, args in (("skip", [str(OWNER)]), ("status", ["skip", str(OWNER)])):
+            with self.subTest(cmd): self.dm(OWNER, "thanks!"); self.take(); self.assertEqual(self.m.command(cmd, args)["out"], "skipped"); self.assertEqual(self.waits(), set()); self.assertEqual(self.after(9999), [])
+
+    def test_where_the_messages_are_is_reported_all_along(self):
+        said = []; listener = type("L", (), {"muse_state": staticmethod(lambda owner, bot, where, waited, **c: said.append((where, waited // 60, c.get("processing"))))})
+        reports = sys.modules[type(self.m.quiet).__module__].reports; was = reports._listeners; reports.listen(listener); self.addCleanup(reports.listen, *was)
+        look = lambda **q: (q and self.bell(**q), self.m.quiet.tick())
+        look(); self.assertEqual(said, [])
+        self.dm(OWNER, "hello"); look(pending=0, processing=0); look(); self.take(); self.m.quiet.took_at -= 9; look(pending=1, processing=0); look(pending=0, processing=1); look()
+        self.m.command("send", [str(OWNER)], "hi"); look(); look()
+        self.assertEqual([s[0] for s in said], ["not_collected", "not_opened", "not_finished", "answered"])
+        self.dm(OWNER, "thanks"); look(); self.m.command("skip", [str(OWNER)]); look(); self.assertEqual(said[-1][0], "no answer needed"); n = len(said)
+        look(pending=0, processing=0, used=12); look(pending=0, processing=0, used=19); self.assertEqual(len(said), n + 1); look(pending=0, processing=0, used=20); self.assertEqual(len(said), n + 2)
 
     def test_a_server_that_just_started_waits_for_the_bell(self):
         self.dm(OWNER, "hello"); self.t.watch["since"] = time.time(); self.assertEqual(self.after(1801), [])
