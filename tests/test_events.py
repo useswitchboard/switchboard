@@ -60,6 +60,27 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
             self.look(); self.assertEqual(len(self.events), n)
         self.assertEqual([l for l in self.logs if "events loop" in l], [])
 
+    def test_a_chat_that_subscribes_gets_what_already_waits(self):
+        """At once, not five minutes after the last try, and once. A renewal sends nothing."""
+        self.subscribe("a"); self.look(); self.dm(OWNER, "hello"); T.wait_for(lambda: self.events, "the event")
+        self.subscribe("a"); self.look(); self.assertEqual(self.events, ["a"])
+        self.subscribe("a", method="events/unsubscribe"); self.subscribe("b"); T.wait_for(lambda: self.events == ["a", "b"], "the waiting message")
+        self.look(); self.assertEqual(self.events, ["a", "b"]); self.assertIn("hello", self.use("next_events"))
+        self.subscribe("c"); self.look(); self.assertEqual(self.events, ["a", "b"])   # nothing waits
+
+    def test_a_chat_connected_again_starts_with_no_subscription(self):
+        """The same chat with a new sign-in: what it subscribed to with the old one ends, and it's told to subscribe anew. The same
+        address may do that. Setting up again with the same sign-in ends nothing."""
+        t = self.app.BOTS[BOT]; old = "it doesn't wake you any more"
+        for agent in ("dot", "codex"):
+            t.t_router_setup("chatgpt:x", agent=agent, take_over=True); self.app.EVENTS.revoked.clear(); self.subscribe("a"); mine = next(iter(self.app.EVENTS.subs.values()))["grant"]
+            self.assertNotIn(old, t.t_router_setup("chatgpt:x", agent=agent, sign_in=mine)); self.assertEqual(self.kept(), ["a"])
+            for _ in range(2): self.assertIn(old, t.t_router_setup("chatgpt:x", agent=agent, sign_in="new")); self.assertEqual(self.kept(), [])   # twice: Dots calls again for its picture
+            self.assertIn("result", self.subscribe("a")); self.assertNotIn(old, t.t_router_setup("chatgpt:x", agent=agent, sign_in=mine)); self.assertEqual(self.kept(), ["a"])
+
+    def test_the_sign_in_is_never_the_models_say(self):
+        self.subscribe("a"); self.use("router_setup", session_id="chat-a", sign_in="another"); self.assertEqual(self.kept(), ["a"])
+
     def test_messages_nobody_picks_up_are_told_once(self):
         """However often their event is sent again, and after a restart too. A new message then gets the same note at once, instead
         of "typing". Once ChatGPT took them, the next ones it misses are told again."""

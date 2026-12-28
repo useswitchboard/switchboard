@@ -39,7 +39,7 @@ flowchart TB
 
 **A renewal finds its bot even if the bot's name changed.** ChatGPT renews a subscription with the name it first had, and a WhatsApp agent's can change at a restart (its id at first, then the person's WhatsApp name). So a renewal is matched to the bot it was made for (`Events._bot`), as long as that bot is still in the sign-in; a new subscription can use the bot's name or its id.
 
-**Moving a bot ends the old chat's events.** When `router_setup` moves a bot to another chat, the old chat's subscriptions end (`EVENTS.moved`), and their URLs are kept in `_revoked` in `events.json`: ChatGPT renews a subscription by subscribing again, and that renewal is refused ("now runs in another chat"), so two chats never answer one bot. A new subscription from the new chat is accepted.
+**Moving a bot ends the old chat's events.** When `router_setup` moves a bot to another chat, the old chat's subscriptions end (`EVENTS.moved`), and their URLs are kept in `_revoked` in `events.json`: ChatGPT renews a subscription by subscribing again, and that renewal is refused ("now runs in another chat"), so two chats never answer one bot. A new subscription from the new chat is accepted. A chat that sets the bot up again after the connector was connected again only loses the subscriptions of its earlier sign-in (`EVENTS.connected_again`), and may subscribe again from the same URL.
 
 **ChatGPT caches a connector's tools.** After a server change, open Settings → Plugins → the connector → Settings → **Refresh tools**.
 

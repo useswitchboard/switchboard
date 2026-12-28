@@ -142,6 +142,8 @@ class Bot:
         self.gen_lock = threading.Lock(); self.gen = 0
         self.last_poll = 0.0
         self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet), and MCP events
+        self.new_listener = False   # a chat just subscribed to this bot's events: event_tick sends it what already waits
+        self.old_listener = False   # the chat's subscription ended with its earlier connection: router_setup says so until it subscribes
         self.woken = (None, 0.0)   # the batch Claude Duet's waker was last sent to wake it for (its id), and when it first was
         self.duet_call = 0.0   # when Claude Duet last called any tool. Its waker's calls don't count
         self.in_hand = False   # Claude Duet took messages and hasn't asked for more and got none (NO ACTIONS) since
@@ -745,13 +747,14 @@ class Bot:
 
     def event_tick(self):
         """MCP events (Dots or a ChatGPT chat subscribed to this bot), on a new message and every second: a new batch is held for the chat
-        and delivered as an event; one it hasn't picked up is delivered again after REWAKE_S. Also counts as the chat
+        and delivered as an event; one it hasn't picked up is delivered again after REWAKE_S, or when a chat subscribes. Also counts as the chat
         listening (the watchdog)."""
         if not (EVENTS and EVENTS.has(self.id)) or not self.chatgpt_kind(): return
         now = self.waker_poll = time.time()
         held = self._held_answer()
+        if not held: self.new_listener = False   # nothing waits for it: what comes next goes to it anyway
         if held:
-            if now - self.wake_at >= REWAKE_S: self.wake_at = now; EVENTS.fire(self.id, self.handle(), held, self._new_batch(held))
+            if now - self.wake_at >= REWAKE_S or self.new_listener: self.new_listener = False; self.wake_at = now; EVENTS.fire(self.id, self.handle(), held, self._new_batch(held))
             return
         if self.lingering or now < self.linger_due: return   # the chat's open next_events call takes them
         for p in (self.W.INBOX, self.W.DONE):
@@ -858,7 +861,7 @@ class Bot:
     def watch_after(self):
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
 
-    def t_router_setup(self, session_id, agent=None, take_over=False, name=None, picture=None, app=None):
+    def t_router_setup(self, session_id, agent=None, take_over=False, name=None, picture=None, app=None, sign_in=None):
         R = self.R
         kind = str(agent or "").lower() if str(agent or "").lower() in CHATGPT_KINDS else None   # set by server/app.py only
         duet = str(agent or "").lower() == "duet"
@@ -876,6 +879,8 @@ class Bot:
         if current != sid:
             if current: self.moved = (time.time(), session_where(sid, duet))
             if current and EVENTS: EVENTS.moved(self.id)   # the old chat's events stop waking it
+            self.old_listener = False
+        elif kind and sign_in and EVENTS and EVENTS.connected_again(self.id, sign_in): self.old_listener = True   # its earlier connection's
         if current != sid or self.reconnecting():
             # a new router, or the same session set up again after a sign-in (reconnect marked it as told down): its clock
             # starts now, not at the last poll before this (which would alert at once), the earlier "back" is moot, and
@@ -921,11 +926,14 @@ class Bot:
         pend = (self.R.access.load().get("name_pending") or [None, 0])
         if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
             head += f"\nNAME_LATER Telegram lets the bot be renamed to {pend[0]} only in about {max(1, round((pend[1] - time.time()) / 3600))} h (bots can only be renamed a few times a day); it's renamed by itself then. Tell the person that, if they asked about the name."
+        if self.events_on(): self.old_listener = False
+        old = (" You may still see a listener for this bot from before the connector was connected again: it doesn't wake you any "
+               "more, so end it and subscribe anew.") if self.old_listener else ""
         if kind == "dot":   # events wake Dots in its own chat
             token = secrets.token_urlsafe(24); self.dot_upload = (token, time.time() + UPLOAD_TTL)
             url = f"{self.public}/dot-avatar/{self.id}/{token}"
             listen = ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it with {\"bot\": \"" + self.handle() + "\"}, "
-                      "and as what to do each time it fires: \"" + self.on_event() + "\" That's how new messages reach you." + ONLY_OLD_EVENT)
+                      "and as what to do each time it fires: \"" + self.on_event() + "\" That's how new messages reach you." + old + ONLY_OLD_EVENT)
             picture_step = ("\nPICTURE_SET the bot has your picture now." if pic == "set" else
                      ("\nPICTURE " + (pic + " " if pic else "") + "Do this first, before you subscribe: give the bot your look. Get your saved Dots profile with its image, and call "
                       "router_setup again with \"picture\": the image's URL (a PNG on persistent.oaistatic.com), right now, "
@@ -941,7 +949,7 @@ class Bot:
                      "listens, which the person asked for), with the trigger {\"bot\": \"" + self.handle() + "\"} and this prompt: "
                      "\"" + self.on_event() + "\" "
                      "Each event then starts a turn in this chat: no loop is needed, and you may end your turn. "
-                     "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex))." + ONLY_OLD_EVENT)
+                     "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex))." + old + ONLY_OLD_EVENT)
         if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
         head += "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False)

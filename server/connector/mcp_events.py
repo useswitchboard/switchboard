@@ -157,7 +157,9 @@ class Events:
             self.subs[sid] = {"user": str(grant["user"]), "grant": grant["id"], "bot": bid, "name": name, "url": url, "secret": secret, "args": args, "exp": exp,
                               "since": (self.subs.get(sid) or {}).get("since") or time.time()}
             self._write()
+            if new: self.bots[bid].new_listener = True   # messages that already wait go to it now (event_tick)
         self.log(f"[{bid}] events: {'subscribed' if new else 'refreshed'} {name} {sid}" + (f" until {_iso(exp)}" if exp else ""))
+        if new: self.arrived.set()
         return {"id": sid, "refreshBefore": _iso(exp) if exp else None, "cursor": None, "truncated": False}
 
     def moved(self, bid):
@@ -168,6 +170,17 @@ class Events:
             self.revoked[bid] = [self.subs.pop(sid)["url"] for sid in gone]
             self._write()
         if gone: self.log(f"[{bid}] events: moved to another chat, ended {', '.join(gone)}")
+
+    def connected_again(self, bid, grant_id):
+        """The chat that runs bid set it up again with the sign-in grant_id: what it subscribed to with another sign-in ends.
+        ChatGPT still answers 200 for the subscriptions of a connection that was replaced, but they wake nobody. Their
+        callbacks may subscribe again, unlike moved(): it's the same chat. Returns whether any ended."""
+        with self.lock:
+            gone = [sid for sid, s in self.subs.items() if s["bot"] == bid and s.get("grant") != grant_id]
+            for sid in gone: self.subs.pop(sid)
+            if gone: self._write()
+        if gone: self.log(f"[{bid}] events: connected again, ended {', '.join(gone)}")
+        return bool(gone)
 
     def unsubscribe(self, grant, p):
         url = (p.get("delivery") or {}).get("url") or ""
