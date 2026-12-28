@@ -56,7 +56,7 @@ class Quiet(unittest.TestCase):
 
 class TestEachAgent(Quiet):
     def test_a_round_and_another_after_a_restart(self):
-        for p in ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "muse"):
+        for p in ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "gemini", "muse"):
             with self.subTest(p), self.world() as w:
                 me = w.start_own(p); w.claim(me); set_up(w, me)
                 talk(w, AS.get(p, p), me, "remember the number 7", "7, noted")
@@ -289,7 +289,7 @@ class TestTheStart(Quiet):
                 os.chmod(config, 0o600)
                 with open(config, "w", encoding="latin-1") as f: f.write(text)
                 self.assertIn("can't be read", self.fails(home))
-            for wrong, names in (({"agent": "gemini"}, "agent"), ({"token": "token-of-3001"}, "token"), ({"token": TOKEN + " "}, "token"), ({"key": "short"}, "key"), ({"key": KEY + "/x"}, "key"),
+            for wrong, names in (({"agent": "copilot"}, "agent"), ({"token": "token-of-3001"}, "token"), ({"token": TOKEN + " "}, "token"), ({"key": "short"}, "key"), ({"key": KEY + "/x"}, "key"),
                                  ({"claim": "x"}, "claim"), ({"claim": "x" * 59}, "claim"), ({"address": "http://a.test"}, "address"), ({"address": "https://a.test/"}, "address"),
                                  ({"address": None}, "address"), ({"key": "", "token": 5}, "token and key")):
                 with self.subTest(wrong): setups.own_folder(home, **wrong); self.assertIn(f"config.json: {names} missing or not valid. Run: python3 -m server setup", self.fails(home))

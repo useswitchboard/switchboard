@@ -25,7 +25,7 @@ from server.apps.whatsapp.onboard import check_key  # noqa: E402
 from server.connector import bot_tools, setup_page  # noqa: E402
 
 BOT, PLATFORM = OWN["bot"] if WHATSAPP_KEY else OWN["token"].split(":")[0], folder.AGENTS[OWN["agent"]]
-AGENT = {"claude": "Claude", "chatgpt": "ChatGPT", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse"}[PLATFORM]
+AGENT = {"claude": "Claude", "chatgpt": "ChatGPT", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "gemini": "Gemini", "muse": "Muse"}[PLATFORM]
 # The one caller. The id is made from the key, so a new key ends what the old one subscribed to (ChatGPT's events).
 OWNER = {"id": hashlib.sha256(OWN["key"].encode()).hexdigest()[:16], "user": "owner", "bots": [BOT], "platform": PLATFORM, "app": APP}
 # The setup page's words for the bot's app (SETUP.md)

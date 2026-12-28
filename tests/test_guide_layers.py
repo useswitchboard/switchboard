@@ -170,7 +170,7 @@ class TestSetupPage(setups.WebServer, unittest.TestCase):
         short = urllib.request.urlopen(f"{self.base}/setup.md").read().decode()
         self.assertNotIn("{{", short); self.assertIn("`<the address>`", short); self.assertIn("(<how to add it>)", short)   # what the start hands in
         head = short
-        self.assertLess(len(head.splitlines()), 45)
+        self.assertLess(len(head.splitlines()), 48)
         self.assertNotIn("MCP_TOOL_TIMEOUT", head)   # the environment card is in router_setup's result now
         for sid in ('"session_id": "duet", "agent": "duet"', '"dot"', "get_session"): self.assertIn(sid, head)
         self.assertNotIn("SB cloud", short)   # Muse's steps are a page of their own: /setup-muse.md
@@ -218,7 +218,7 @@ class TestLayeredConnector(setups.OwnBot, unittest.TestCase):
         order = [page.index(setup_page.parts(a)["AGENTS"]) for a in setup_page.AGENTS]
         self.assertEqual(order, sorted(order))
         hosts = [a for a in setup_page.AGENTS if "CONNECTORS" in setup_page.parts(a)]
-        self.assertEqual(hosts, ["claude", "duet", "chatgpt", "grokbot", "grokbuild"])   # the agents with their own connector line
+        self.assertEqual(hosts, ["claude", "duet", "chatgpt", "grokbot", "grokbuild", "gemini"])   # the agents with their own connector line
         self.assertNotIn("{{AGENTS}}", page); self.assertNotIn("{{CONNECTORS}}", page); self.assertNotIn("{{PAGES}}", page)
         self.assertNotIn("Muse:", page.split("## Rules", 1)[1])   # Muse's steps are /setup-muse.md, not this page
 

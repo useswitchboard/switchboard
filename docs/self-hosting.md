@@ -20,7 +20,7 @@ An agent that runs somewhere else has to reach your server over the internet.
 | Claude Code, on the same computer | No |
 | Grok Build, in a chat on the same computer | No |
 | Claude Code in the cloud (claude.ai/code), Grok Build in a Cloud chat | Yes |
-| Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Muse | Yes |
+| Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Gemini, Muse | Yes |
 
 Telegram never needs one: your server asks Telegram for new messages.
 
@@ -75,6 +75,7 @@ The bot now tells you, in Telegram, to connect your agent.
 | Grok Bot | In its connectors, a custom connector that runs on **Grok Bot's computer** |
 | Grok Build on the same computer | In a terminal, with the command that setup printed: it opens a filled-in window |
 | Grok Build in a Cloud chat | [grok.com/dashboard/plugins](https://grok.com/dashboard/plugins?mcp=add) |
+| Gemini | With the link that setup printed: it opens Gemini's connectors page, filled in |
 | Muse | Nothing to add first. Its chat shows a card that asks for the key: type it there, never into the chat |
 
 Then say the last line that setup printed to your agent: `Set up <your server's address>/setup.md`. It does the rest.

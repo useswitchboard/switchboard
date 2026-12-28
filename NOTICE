@@ -25,6 +25,7 @@ owners, are not licensed under the AGPL, and their appearance does not imply end
   docs/assets/logos/discord.svg              (Discord)
   docs/assets/logos/dot.svg                  (OpenAI)
   docs/assets/logos/duet.svg                 (Anthropic)
+  docs/assets/logos/gemini.svg               (Google)
   docs/assets/logos/grokbot-mark.svg         (xAI)
   docs/assets/logos/grokbot.svg              (xAI)
   docs/assets/logos/grokbuild.svg            (xAI)
@@ -37,12 +38,13 @@ owners, are not licensed under the AGPL, and their appearance does not imply end
   server/static/codex-avatar.png             (OpenAI)
   server/static/dot-avatar.png               (OpenAI)
   server/static/duet-avatar.png              (Anthropic)
+  server/static/gemini-avatar.png            (Google)
   server/static/grokbot-avatar.png           (xAI)
   server/static/grokbuild-avatar.png         (xAI)
 
 Third-party software
 --------------------
 - Discord icon artwork: from Simple Icons, under CC0 1.0 (https://simpleicons.org).
-- Codex icon artwork: from LobeHub Icons, Copyright (c) LobeHub, under the MIT License
+- Codex and Gemini icon artwork: from LobeHub Icons, Copyright (c) LobeHub, under the MIT License
   (https://github.com/lobehub/lobe-icons/blob/master/LICENSE).
 - The server uses only the Python standard library; no third-party packages are bundled.

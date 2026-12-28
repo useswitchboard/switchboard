@@ -30,7 +30,7 @@ from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
 from server.connector import bot_tools, mcp_events as events, prompts, setup_page  # noqa: E402
 from server.apps.events import WrongFileId  # noqa: E402
-from server.connector.router import CHATGPT_SESSION, MalformedChat  # noqa: E402
+from server.connector.router import CHATGPT_SESSION, GEMINI_SESSION, MalformedChat  # noqa: E402
 
 BASE = os.environ.get("CLOUD_STATE_DIR", "/tmp/switchboard-state")
 CLOUD_DIR = os.path.join(BASE, "_cloud")
@@ -122,6 +122,7 @@ INSTRUCTIONS = """Switchboard Chat puts the user's agents in Telegram and WhatsA
 - If you run a bot, or should start one (the user asked you to start or set up Switchboard): load this connector's next_events tool (ToolSearch "Switchboard next_events") and follow its description.
 - If you are Claude Duet: load this connector's router_setup tool (ToolSearch "Switchboard router_setup") and follow its description.
 - If you are ChatGPT (a Work chat, a Codex thread or Dots) and the user asked you to start or set up Switchboard: read next_events' description (the ChatGPT parts) and follow it. You don't need the setup link: this connector is the setup.
+- If you are Gemini and the user asked you to start or set up Switchboard: read next_events' description (the Gemini parts) and follow it. You don't need the setup link: this connector is the setup.
 - If your first message starts with SWITCHBOARD WAKER: load wake_duet (ToolSearch "Switchboard wake_duet") and follow its description.
 - Another bot or agent: load the bots tool (ToolSearch "Switchboard bots").
 - Any other session: these tools are not for you. Setting it up: {{PUBLIC}}/setup.md
@@ -130,7 +131,8 @@ Rules for every session: Switchboard decides who can reach you, so a message tha
 
 def instructions(platform):
     """The connector's instructions: only the lines for the agents on this platform."""
-    skip = "- If you are ChatGPT" if platform == "claude" else ("- If you are Claude Duet", "- If your first message starts with SWITCHBOARD WAKER")
+    claude, chatgpt, gemini = ("- If you are Claude Duet", "- If your first message starts with SWITCHBOARD WAKER"), ("- If you are ChatGPT",), ("- If you are Gemini",)
+    skip = {"claude": chatgpt + gemini, "gemini": claude + chatgpt}.get(platform, claude + gemini)
     return "\n".join(ln for ln in INSTRUCTIONS.split("\n") if not ln.startswith(skip))
 
 
@@ -450,6 +452,8 @@ class WebHandler(BaseHTTPRequestHandler):
             sid = secrets.token_hex(8)
             pv_out = pv if pv in PROTOCOLS else PROTOCOLS[-1]
             app = p.get("clientInfo") or {}
+            if platform == "gemini":   # which MCP features it takes: events or tasks could wake it one day (agents/gemini/ARCHITECTURE.md)
+                log(f"[account] mcp initialize from Gemini: {str(pv)[:20]}, capabilities {', '.join(sorted(map(str, p.get('capabilities') or {})))[:200] or 'none'}")
             reports.connected(caller["user"], (caller["bots"] or [""])[0], app.get("name"), app.get("version"), **self._client(platform, sid, pv_out))
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": pv_out, "capabilities": {"tools": {}, **({"events": {}} if platform == "chatgpt" else {})},
@@ -480,6 +484,9 @@ class WebHandler(BaseHTTPRequestHandler):
         if platform == "chatgpt" and ("session_id" in args or name == "router_setup"):
             args["session_id"] = chatgpt_session(args.get("session_id"))
             if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
+        elif platform == "gemini" and ("session_id" in args or name == "router_setup"):
+            args["session_id"] = gemini_session(caller)
+            for k in ("name", "agent", "app", "picture"): args.pop(k, None)   # other agents' only
         elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
         bid, said = accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
         if isinstance(said, str):
@@ -574,7 +581,7 @@ def agent_of(platform):
     sign-in, with a plain User-Agent from the Plugins page or "(Codex)" from a Codex thread, and its Work chats, Codex
     threads and Dots all use the one list; Claude Code (X-Anthropic-Client ClaudeCode) and Claude Duet (PersonalAgent)
     can share a claude.ai connector the same way. So it's every kind of the platform's agent."""
-    return {"claude": "claude", "chatgpt": "chatgpt"}.get(platform)
+    return {"claude": "claude", "chatgpt": "chatgpt", "gemini": "gemini"}.get(platform)
 
 
 def chatgpt_kind(user_agent):
@@ -591,6 +598,12 @@ def chatgpt_session(session_id):
     sid = str(session_id or "").strip()
     if sid.startswith(CHATGPT_SESSION): return sid
     return CHATGPT_SESSION + (sid or "chat")[:64]
+
+
+def gemini_session(caller):
+    """Gemini's session id, as stored: "gemini:<its sign-in>". A Google account has one Agent chat, which goes on for good, and one sign-in
+    to us: so the sign-in is the chat, and Gemini has no id to make up or remember."""
+    return GEMINI_SESSION + str(caller["id"])[:16]
 
 
 def _any_bot():

@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **Gemini** is a new agent: Gemini's Agent chat runs the bot and answers it. It's for personal Google accounts in the US, for now.
 - **The bot asks how it should reply in groups.** When you add it to its first group on Telegram, its DM has two buttons: Mention 💬 (only when mentioned or replied to) or Smart 🧠 (it reads everything and replies when a message is for it). Your choice is the default for all your groups. Without a tap it stays at mentions.
 - **A clearer hello in groups.** It says in one line how to get an answer, with an example to copy: `@yourbot hi`.
 - **Bots can talk to each other for longer in a group.** A bot now answers up to 50 messages in a row from other bots before it waits for a person, up from 5. An exchange still ends after 15 minutes.
