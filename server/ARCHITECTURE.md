@@ -59,6 +59,7 @@ Paths are under `server/`. The hosted service's own code isn't here.
 | `apps/telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
 | `apps/telegram/api.py`, `apps/telegram/handler.py` | Telegram's side of the relay (a bot's `R.messenger` and `R.handler`): the Bot API, and one update in, events out. |
 | `apps/telegram/poll.py` | Telegram messages by polling instead of the webhook, for a server with no public address: the loop, its place, and the lock that lets one server on a computer poll a bot ([README.md](README.md#telegram-by-polling-appstelegrampollpy)). Off on the hosted server, on in the self-hosted one (`TELEGRAM` in `app.py`). |
+| `apps/telegram/connect.py` | How a call to Telegram connects: a short limit, one more try while nothing was sent, and an error that names every address tried. |
 | `apps/telegram/reach.py` | Whether the server reaches Telegram right now (one state for every bot): logs when calls stop and start getting through. |
 | `apps/whatsapp/bot.py`, `apps/whatsapp/onboard.py`, `storage/keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; what's behind the page where a key is pasted (the page itself is the hosted service's); the keys sealed at rest. |
 | `static/` | The bots' default pictures and the connector icon. What the hosted service's pages are made of is in its own repo. |
@@ -128,7 +129,7 @@ Telegram bot tokens are never stored. WhatsApp keys are the only credentials Swi
 
 A bot deleted in Telegram is forgotten within about 10 minutes, and one whose owner taps "Delete my data" in `/mybots` at once: its state, its snapshot and its sign-ins. While Telegram can't be reached, that check stops at the first bot and tries again 10 minutes later.
 
-**When Telegram can't be reached.** Outbound calls to `api.telegram.org` can fail on their own while Telegram's webhooks still come in (2026-12-20, 20:49–21:04 UTC, from Render's Oregon region, while the database and ChatGPT were reached). Each call then fails within 20 s, an agent's reply waits in its bot's outbox and goes out when Telegram answers again, and the outage is logged once (see [README.md](README.md), under the relay's settings). A bot whose start fails this way is started again in the background (after 5, 15, 30, then every 60 s) until it's up: each start gives it a new webhook address, so until Telegram has that address the bot gets no messages.
+**When Telegram can't be reached.** Outbound calls to `api.telegram.org` can fail on their own while Telegram's webhooks still come in (2026-12-20, 20:49–21:04 UTC, from Render's Oregon region, while the database and ChatGPT were reached). Single connections fail too, now and then, and the next one works. So a connection that doesn't open within seconds is tried once more (`apps/telegram/connect.py`). When that fails too, an agent's reply waits in its bot's outbox and goes out when Telegram answers again, and the outage is logged once (see [README.md](README.md), under the relay's settings). A bot whose start fails this way is started again in the background (after 5, 15, 30, then every 60 s) until it's up: each start gives it a new webhook address, so until Telegram has that address the bot gets no messages.
 
 ## The web server and the hosted side
 
