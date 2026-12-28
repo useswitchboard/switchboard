@@ -444,9 +444,8 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         th = threading.Thread(target=lambda: box.update(out=self.call("next_events", mcp_tool_timeout="60000", wait_s=20)))
         th.start(); time.sleep(0.5)
         self.move_here("session_B")
-        self.call("next_events", wait_s=1)   # the new session starts listening
-        th.join(10)
-        self.assertTrue(box["out"].startswith("MOVED "), box["out"])
+        th.join(4)   # at once, before the new session listens (seen 2026-12-28: it went on for 100 s)
+        self.assertTrue(box.get("out", "").startswith("MOVED "), box)
         self.assertEqual(json.loads(box["out"][6:].split("\n")[0]), {"bot": "@bot3001", "session": "https://claude.ai/code/session_B"})
 
 

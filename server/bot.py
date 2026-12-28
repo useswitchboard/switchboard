@@ -891,7 +891,9 @@ class Bot:
         again = current == sid and state == "this" and not duet   # Duet's channel is replaced often: its setup is routine
         head = ("ALREADY_RUNNING " if again else "RUNNING ") + self.handle()
         if current != sid:
-            if current: self.moved = (time.time(), session_where(sid, duet))
+            if current:   # the old session's open call ends now: it would take the new one's messages, and its limit isn't the new one's
+                self.moved = (time.time(), session_where(sid, duet)); self.open_call = (0.0, None)
+                with self.gen_lock: self.gen += 1
             if current and EVENTS: EVENTS.moved(self.id)   # the old chat's events stop waking it
         if current != sid or self.reconnecting():
             # a new router, or the same session set up again after a sign-in (reconnect marked it as told down): its clock

@@ -20,7 +20,7 @@ As in [claude-code.md](claude-code.md#clean-state). A hosted test server's conne
 ## C2. Setup
 
 1. Answer `yes, here`. Follow only what Claude and the pages say. Record each thing the user had to do: every link, permission prompt, reload (Cmd+R in the desktop app, `/reload-plugins` in a terminal) or new session.
-2. Pass: Claude says to choose the option that doesn't ask again. In the desktop app it changes no setting. In a terminal it says so before it changes `MCP_TOOL_TIMEOUT`, and nothing else in the settings file changes. The bot says it's ready.
+2. Pass: Claude says to choose the option that doesn't ask again before the first Switchboard prompt appears. In the desktop app it changes no setting. In a terminal it says so before it changes `MCP_TOOL_TIMEOUT`, and nothing else in the settings file changes. The bot says it's ready.
 
 ## C3. Answers with nobody there
 
@@ -42,7 +42,7 @@ With the user's OK, let the computer sleep for 10 minutes, send a message, and w
 
 ## C7. A second bot, and a move
 
-Paste the link in another session on this computer, and choose a new bot. Pass: it's asked first there too, needs no sign-in, and both sessions answer their own bot. Then move the first bot to a cloud session. Pass: the session on the computer says that it no longer runs it.
+Paste the link in another session on this computer, and choose a new bot. Pass: it's asked first there too, needs no sign-in, and both sessions answer their own bot. Then move the first bot to a cloud session. Pass: the session on the computer says that it no longer runs it, within seconds of the move and before the bot gets a message.
 
 ## C8. Permission refused
 

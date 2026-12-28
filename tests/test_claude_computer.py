@@ -1,5 +1,5 @@
 """Claude Code on its owner's own computer: it's asked for first, and it's watched as something that sleeps every night."""
-import json, pathlib, time, unittest
+import json, pathlib, threading, time, unittest
 
 import setups
 from setups import BOT, OWNER
@@ -27,8 +27,12 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
             self.assertTrue(out.startswith("ON_COMPUTER"), out); self.assertIn(computer.ASK, out)
             self.assertTrue(self.call("router_setup", session_id=sid, on_computer=False).startswith("ON_COMPUTER"))
         self.assertIsNone(self.sid())
+        self.assertIn(computer.ALLOW, out)
         self.assertIn(computer.ASK, SETUP.read_text())   # the setup page asks the same
-        out = self.call("router_setup", **HERE)
+        for line in SETUP.read_text().splitlines():   # and says how to answer the permission prompt before the tool that brings it
+            if '"on_computer": true' in line: self.assertLess(line.index(computer.ALLOW), line.index('"on_computer": true'))
+        self.assertEqual(SETUP.read_text().count(computer.ALLOW), 2)
+        out = self.call("router_setup", **HERE); self.assertNotIn(computer.ALLOW, out)
         self.assertTrue(out.startswith("RUNNING @")); self.assertIn("\nCOMPUTER ", out); self.assertIn("\nAPP telegram", out)
         self.assertNotIn("\nTITLE", out); self.assertNotIn("\nENVIRONMENT", out)
         self.assertEqual(self.sid(), computer.SESSION + SID)
@@ -83,6 +87,20 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
         self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT"))
         self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"); self.assertEqual(t.wait_limit(), 270)
         t.open_call = (time.time() - 181, "session_B"); self.call("next_events", wait_s=1); self.assertEqual(t.wait_limit(), 270)   # the cloud is as before
+
+    def test_a_move_ends_the_old_session_s_wait(self):
+        """Seen 2026-12-28: the desktop app's session waited on after the move, so its limit became the terminal's."""
+        self.dm(OWNER, "/start claim_" + setups.CLAIM); self.call("router_setup", **HERE); t = self.app.BOTS[BOT]
+        self.call("next_events", wait_s=1, mcp_tool_timeout="180000"); box = {}
+        th = threading.Thread(target=lambda: box.update(out=self.call("next_events", wait_s=20))); th.start()
+        end = time.time() + 5
+        while not t.open_call[0] and time.time() < end: time.sleep(0.02)
+        t.open_call = (time.time() - 100, t.open_call[1])   # it has waited for a while
+        self.call("router_setup", session_id=SID.replace("0a1b", "9f8e"), on_computer=True, take_over=True)
+        self.assertEqual(t.open_call, (0.0, None)); th.join(4)
+        self.assertTrue(box.get("out", "").startswith("MOVED "), box)
+        self.dm(OWNER, "hello"); self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT"))   # the new one's own limit
+        self.assertIn("hello", self.call("next_events", wait_s=2, mcp_tool_timeout="2400000")); self.assertEqual(t.wait_limit(), 270)
 
     def test_the_computer_sleeps(self):
         """Its owner hears of it only once messages wait, once, at most every 6 hours, and never that it's back."""
