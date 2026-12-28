@@ -32,6 +32,19 @@ def inbox_write(R, d):
     R.tools.ON_ARRIVAL()
 
 
+def inbox_forget(R, n):
+    """Empty the inbox's first n events: the agent was handed them, and nothing reads them again. Each leaves a {} in its
+    line, which every version skips, so the count of read ones (wait.py DONE) still fits, whichever of the two files a crash
+    or a copy of the state folder caught first."""
+    with R.tools._inbox_lock:
+        with open(R.tools.INBOX, encoding="utf-8") as f: lines = f.read().splitlines()
+        if all(line == "{}" for line in lines[:n]): return
+        tmp = R.tools.INBOX + ".tmp"
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            f.writelines(line + "\n" for line in ["{}"] * min(n, len(lines)) + lines[n:])
+        os.replace(tmp, R.tools.INBOX)
+
+
 def wait_new(R, seen, timeout):
     """Wait until an event arrives, or timeout seconds. seen: ARRIVALS as it was before the caller looked at the inbox,
     so one that arrived since then ends the wait at once."""
