@@ -78,8 +78,18 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
             for _ in range(2): self.assertIn(old, t.t_router_setup("chatgpt:x", agent=agent, sign_in="new")); self.assertEqual(self.kept(), [])   # twice: Dots calls again for its picture
             self.assertIn("result", self.subscribe("a")); self.assertNotIn(old, t.t_router_setup("chatgpt:x", agent=agent, sign_in=mine)); self.assertEqual(self.kept(), ["a"])
 
+    def test_a_chat_connected_again_that_only_asks_for_messages_is_told_to_set_up(self):
+        """Dots says "I'm listening" and calls next_events, not router_setup: nothing would wake it. The messages stay for the setup."""
+        t = self.app.BOTS[BOT]; ask = lambda who: t.next_events(lambda: None, chatgpt=True, sign_in=who)
+        for agent in ("dot", "codex"):
+            t.t_router_setup("chatgpt:x", agent=agent, take_over=True); self.app.EVENTS.revoked.clear(); self.subscribe("a"); mine = next(iter(self.app.EVENTS.subs.values()))["grant"]
+            self.assertEqual(ask(mine), "NO ACTIONS"); self.dm(OWNER, "hello"); self.assertTrue(ask("new").startswith("ROUTER_NOT_SET_UP"))
+            t.t_router_setup("chatgpt:x", agent=agent, sign_in="new"); self.assertIn("hello", ask("new"))   # its setup ended the old subscription
+            self.subscribe("a"); self.assertEqual(ask(mine), "NO ACTIONS")
+
     def test_the_sign_in_is_never_the_models_say(self):
         self.subscribe("a"); self.use("router_setup", session_id="chat-a", sign_in="another"); self.assertEqual(self.kept(), ["a"])
+        self.assertNotIn("ROUTER_NOT_SET_UP", self.use("next_events", sign_in="another"))
 
     def test_messages_nobody_picks_up_are_told_once(self):
         """However often their event is sent again, and after a restart too. A new message then gets the same note at once, instead

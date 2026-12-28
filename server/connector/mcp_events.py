@@ -182,6 +182,11 @@ class Events:
         if gone: self.log(f"[{bid}] events: connected again, ended {', '.join(gone)}")
         return bool(gone)
 
+    def only_other_sign_ins(self, bid, grant_id):
+        """bid has subscriptions, and none was made with the sign-in grant_id: the connector was connected again since."""
+        grants = [s.get("grant") for _, s in self.live(bid)]
+        return bool(grants) and grant_id not in grants
+
     def unsubscribe(self, grant, p):
         url = (p.get("delivery") or {}).get("url") or ""
         sid = sub_id(grant["user"], url, p.get("name"), p.get("arguments") or {})

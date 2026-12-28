@@ -479,10 +479,12 @@ class WebHandler(BaseHTTPRequestHandler):
         p = dict(p, arguments=dict(p.get("arguments") or {}))
         self.model = self.call_step(p)   # before any tool sees the arguments
         name, args = p.get("name"), p["arguments"]
-        if name == "router_setup": args.pop("sign_in", None)   # ours to say, below
+        if name in ("router_setup", "next_events"):   # ours to say, never the model's
+            args.pop("sign_in", None)
+            if platform == "chatgpt": args["sign_in"] = caller["id"]
         if platform == "chatgpt" and ("session_id" in args or name == "router_setup"):
             args["session_id"] = chatgpt_session(args.get("session_id"))
-            if name == "router_setup": args.update(agent=chatgpt_kind(self.headers.get("User-Agent")), sign_in=caller["id"])   # never the model's say
+            if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
         elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
         bid, said = accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
         if isinstance(said, str):

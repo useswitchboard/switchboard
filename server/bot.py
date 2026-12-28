@@ -505,9 +505,13 @@ class Bot:
         with self.R.state.editing(TIMEOUT_FILE) as t: t.clear()
         self.log(f"next_events was cut after {after_s:.0f}s: back to {WAIT_SHORT} s waits until the router reports MCP_TOOL_TIMEOUT")
 
-    def next_events(self, ping, wait_s=None, mcp_tool_timeout=None, chatgpt=False):
+    def next_events(self, ping, wait_s=None, mcp_tool_timeout=None, chatgpt=False, sign_in=None):
         """Block until events need the session, then return its ANSWER block. A newer call supersedes an older one.
         ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
+        if chatgpt and sign_in and self.events_on() and EVENTS.only_other_sign_ins(self.id, sign_in):
+            # the connector was connected again, and the chat goes on as before: Dots says it listens, and nothing wakes it
+            return ("ROUTER_NOT_SET_UP: this connector was connected again, so your listener from before doesn't wake you any "
+                    "more. Call router_setup again now, then subscribe anew as its LISTEN line says.")
         if chatgpt and self.events_on():   # an event woke the chat: it fetches what woke it, at once
             if not wait_s or int(wait_s) <= 2: self.linger_due = 0.0; return self._next_events(ping, 2)
             # after a reply (NEXT): a quick follow-up reaches the chat here, without the ~15 s ChatGPT takes to start a run
