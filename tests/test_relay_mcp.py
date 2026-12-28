@@ -828,6 +828,13 @@ class TestGroups(Base):
         self.tg.push(gm(6, ANN, "@testbot reset"))
         ev = p.channel(); self.assertIn("@testbot c (capped)", ev["meta"]["context"])   # a dropped one isn't lost
 
+    def test_fifty_bot_messages_in_a_row_by_default(self):
+        del self.env["RELAY_BOT_MAX"]
+        self.tg.push(*[gm(i, OBOT, f"@testbot message {i}") for i in range(1, 52)])
+        p = self.start()
+        self.assertEqual([p.channel()["content"] for _ in range(50)], [f"@testbot message {i}" for i in range(1, 51)])
+        p.no_channel()   # the 51st waits for a person
+
     def test_unaddressed_files_keep_their_file_id_in_context(self):
         # a file nobody addressed (another bot's FILE: block, a member's PDF) reaches the agent with the next mention
         self.tg.push(gm(1, OBOT, "", document={"file_id": "doc1", "file_name": "GUIDE.md", "mime_type": "text/markdown", "file_size": 5700}),
