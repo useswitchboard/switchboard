@@ -373,9 +373,9 @@ class Bot:
         owner = self.owner() or self.creator_fn()
         private = str(cid).lstrip("-").isdigit() and int(cid) > 0
         sender = self._sender(d, cid if private else None)
-        flags = {}
+        flags = {"runs_in": self.runs_in()} if self.runs_in() else {}
         if kind == "skipped":
-            flags = dict(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")),
+            flags.update(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")),
                          reason=str(d.get("reason") or "not_addressed"))
         elif d.get("maybe_for_you"): flags["smart_mode"] = True
         reports.message(self.id, self.agent, owner, cid, private, bool(owner) and str(sender) == str(owner), kind == "emitted", **flags)
@@ -515,7 +515,23 @@ class Bot:
         with self.R.state.editing(TIMEOUT_FILE) as t: t.clear()
         self.log(f"next_events was cut after {after_s:.0f}s: back to {WAIT_SHORT} s waits until the router reports MCP_TOOL_TIMEOUT")
 
-    def next_events(self, ping, wait_s=None, mcp_tool_timeout=None, chatgpt=False):
+    def runs_in(self):
+        """Where the Claude Code session that runs this bot is (computer.place), or None: another agent, or no session yet."""
+        c = self.R.router.config_(); sid, (whose, said) = c.get("session_id"), c.get("runs_in") or (None, None)
+        return computer.place(sid, said if whose == sid else None) if sid and self.agent == "Claude" else None
+
+    def _where(self, said):
+        """Remember where the session says it runs, and tell the log and the reports, once per session and place."""
+        st, sid = self.R.state, self.R.router.config_().get("session_id")
+        if said and sid:
+            with st.editing(st.ROUTER) as r: r["runs_in"] = [sid, str(said)[:40]]
+        place = self.runs_in()
+        if not place or self.R.router.config_().get("runs_in_told") == [sid, place]: return
+        with st.editing(st.ROUTER) as r: r["runs_in_told"] = [sid, place]
+        self.log(f"Claude Code runs in: {place}")
+        reports.runs_in(self.owner() or self.creator_fn(), self.id, self.agent, place)
+
+    def next_events(self, ping, wait_s=None, mcp_tool_timeout=None, chatgpt=False, runs_in=None):
         """Block until events need the session, then return its ANSWER block. A newer call supersedes an older one.
         ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
         if chatgpt and self.events_on():   # an event woke the chat: it fetches what woke it, at once
@@ -531,6 +547,7 @@ class Bot:
                 " arrive. Subscribe to this connector's " + events_name() + " event with {\"bot\": \"" + self.handle() + "\"} now.")
         if chatgpt:
             return self._next_events(ping, min(int(wait_s or CHATGPT_WAIT), CHATGPT_WAIT))
+        self._where(runs_in)
         # Its app ended the last call, and it called again before our next ping found that out (seen 2026-12-27: every wait was cut)
         sid, (since, whose) = self.R.router.config_().get("session_id"), self.open_call
         self.open_call = (0.0, None)
@@ -1321,7 +1338,8 @@ def events_name():
 
 def next_events_tool(agent=None):
     """next_events: the guide for one agent (None: every agent), and no messaging app's rules."""
-    return dict(NEXT_EVENTS_TOOL, description="For the session that runs this bot. Waits for the bot's messages (up to "
+    tool = with_args(NEXT_EVENTS_TOOL, {"runs_in": computer.RUNS_IN}) if agent in (None, "claude_code") else NEXT_EVENTS_TOOL
+    return dict(tool, description="For the session that runs this bot. Waits for the bot's messages (up to "
                 "~270 s) and returns ANSWER, NO ACTIONS, CHECK_TIMEOUT, ROUTER_NOT_SET_UP, SUPERSEDED or MOVED, as the "
                 "guide below says.\n\n" + guides.build(guides.ANSWER_PARTS, agent, layered=True))
 

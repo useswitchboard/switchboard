@@ -31,17 +31,28 @@ CARD = ("COMPUTER once in this session (skip what you did already): run Bash `ec
         "If it prints claude-desktop, this is the desktop app: change no setting, and when CHECK_TIMEOUT asks, always report \"" + str(APP_CUT_MS) + "\". Otherwise, if the "
         "number is less than 2400000, tell them \"I'm changing one Claude Code setting, so waiting for messages uses less of your "
         "plan.\", and add \"MCP_TOOL_TIMEOUT\": \"2400000\" to \"env\" in ~/.claude/settings.json, keeping everything else in it. If "
-        "that's refused, go on without it. Then start the loop.")
+        "that's refused, go on without it. Then start the loop: in its first next_events call, also pass \"runs_in\": \"<the first word it printed>\".")
 
 
 # router_setup's own words for it, in the tool list of Claude's clients
 ARG = {"type": "boolean", "description": "only from Claude Code on the person's own computer (CLAUDE_CODE_REMOTE isn't true), after they chose to run the bot there"}
+RUNS_IN = {"type": "string", "description": "Only as router_setup's COMPUTER line asks: the first word its command printed."}
+# What CLAUDE_CODE_ENTRYPOINT says there (both seen 2026-12-28). Another app's own word is kept as it is.
+PLACES = {"cli": "terminal", "claude-desktop": "desktop"}
 ID_NOTE = "Claude Code on a computer: the id is what `echo $CLAUDE_CODE_SESSION_ID` prints."
 
 
 def session(session_id):
     """Whether a stored session id is a Claude Code session on its owner's computer."""
     return str(session_id or "").startswith(SESSION)
+
+
+def place(session_id, said=None):
+    """Where a Claude Code session runs, in one word: "cloud", or on a computer "terminal", "desktop", another app's own word for
+    itself, or "computer" while it hasn't said. said: what it passed as runs_in."""
+    if not session(session_id): return "cloud"
+    word = re.sub(r"[^a-z0-9_-]", "", str(said or "").lower())[:40]
+    return PLACES.get(word, word or "computer")
 
 
 def stored(session_id, chosen=False):

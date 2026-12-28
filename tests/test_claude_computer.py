@@ -1,5 +1,5 @@
 """Claude Code on its owner's own computer: it's asked for first, and it's watched as something that sleeps every night."""
-import json, pathlib, threading, time, unittest
+import json, pathlib, threading, time, types, unittest
 
 import setups
 from setups import BOT, OWNER
@@ -96,6 +96,25 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
         t._next_events = lambda ping, wait_s, *a: (asked.append(wait_s), real(ping, 1))[1]
         self.call("next_events", mcp_tool_timeout="2400000"); self.call("next_events", wait_s=270)
         self.assertEqual(asked, [165, 165]); self.assertFalse(t.needs_timeout_check())
+
+    def test_where_it_runs(self):
+        """The log and the reports say where Claude Code runs, once per session, and each message's report does too."""
+        said, messages = [], []
+        self.app.reports.listen(types.SimpleNamespace(runs_in=lambda *a: said.append(a), message=lambda *a, **kw: messages.append(kw.get("runs_in"))))
+        self.addCleanup(self.app.reports.listen)
+        self.dm(OWNER, "/start claim_" + setups.CLAIM); out = self.call("router_setup", **HERE); t = self.app.BOTS[BOT]
+        self.assertIn('"runs_in": "<the first word it printed>"', out); self.assertEqual(said, [])
+        self.assertTrue(self.call("next_events", wait_s=1, runs_in="cli").startswith("CHECK_TIMEOUT"))   # kept from this call too
+        self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"); self.call("next_events", wait_s=1, runs_in="cli")
+        self.assertEqual(said, [(str(OWNER), BOT, "Claude", "terminal")])
+        self.dm(OWNER, "hello"); self.assertIn("hello", self.call("next_events", wait_s=2)); self.assertEqual(messages[-1], "terminal")
+        self.call("router_setup", session_id="session_B", take_over=True); self.assertEqual(t.runs_in(), "cloud")   # not the last one's word
+        self.call("next_events", wait_s=1); self.assertEqual(said[-1][-1], "cloud")
+        self.call("router_setup", take_over=True, **HERE); self.call("next_events", wait_s=1); self.assertEqual(said[-1][-1], "terminal")   # it said so before
+        self.call("router_setup", session_id=SID.replace("0a1b", "9f8e"), on_computer=True, take_over=True)
+        self.call("next_events", wait_s=1); self.assertEqual([s[-1] for s in said], ["terminal", "cloud", "terminal", "computer"])
+        for word, place in (("claude-desktop", "desktop"), ("claude-vscode", "claude-vscode"), ("A b/<c>" * 20, ("abc" * 20)[:40]), ("", "computer")):
+            self.assertEqual(computer.place(computer.SESSION + SID, word), place)
 
     def test_a_move_ends_the_old_session_s_wait(self):
         """Seen 2026-12-28: the desktop app's session waited on after the move, so its limit became the terminal's."""
