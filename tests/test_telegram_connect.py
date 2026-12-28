@@ -95,6 +95,16 @@ class TestTelegramConnect(unittest.TestCase):
         self.assertFalse(T._OUTBOX)
         self.assertIsNone(reach.down_since())   # not an outage
 
+    def test_the_blip_seen_on_render(self):
+        """The commonest one there: IPv4 doesn't answer, IPv6 has no route, and the next try connects at once."""
+        R, T, tg = self._bot("answer")
+        self._addresses("127.0.0.1", V6)
+        tried = self._connections(TimeoutError("timed out"), NO_ROUTE)
+        self.assertTrue(T.call("sendMessage", chat_id="-100", text="hello")["ok"])
+        self.assertEqual(tried, ["127.0.0.1", V6, "127.0.0.1"])
+        self.assertEqual(len(tg.requests), 1)
+        self.assertIsNone(reach.down_since())   # not an outage
+
     def test_a_handshake_that_times_out_is_tried_again(self):
         R, T, tg = self._bot("silent", "answer", scheme="https")
         ctx = self._patch(connect, "CTX", SecondHandshakeWorks())
