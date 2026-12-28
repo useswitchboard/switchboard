@@ -20,12 +20,15 @@ The Muse chat that answers is the owner's own Muse, with its memory: the cloud k
 says so ("own_memory" in its request). A bot whose take doesn't say it is an older setup, where the hook's worker
 answers and remembers nothing, so the cloud still keeps and sends each chat's recent history for that bot.
 
-State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell", "on", "hooks_at", "own_memory"}; the spool under muse/.
+When a Muse goes quiet while someone waits, or nears its usage limit, quiet.py notices and tells the start (Bot.on_silent, on_usage).
+
+State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell", "on", "hooks_at", "own_memory", and quiet.py's};
+the spool under muse/.
 """
-import base64, json, os, re, secrets, shutil, tempfile, threading, time
+import base64, hashlib, json, os, re, secrets, shutil, tempfile, threading, time
 
 from server.connector import guides, prompts
-from server.agents.muse import cli, sink, spool
+from server.agents.muse import cli, quiet, sink, spool
 
 MUSE_FILE = "muse.json"
 NO_NEW = "There's no /new here: your Muse keeps its own memory. To stop what I'm doing, send /stop."
@@ -51,6 +54,7 @@ class Muse:
         self.came = threading.Condition()   # an event was spooled: a bell that is waiting looks again
         st = self._state(); self.on, self.bell = bool(st.get("on")), st.get("bell")   # read on every hook poll: kept here
         self.own_memory = bool(st.get("own_memory"))   # its Muse chat answers: no history is kept
+        self.quiet = quiet.Quiet(self)
         self.R.handler.NO_NEW = lambda: NO_NEW if self.active() and self.own_memory else None   # its memory isn't ours to clear
 
     # ------------------------------------------------------------ state
@@ -94,6 +98,7 @@ class Muse:
 
     def deliver(self, d, u):
         r = self.P.deliver(d, u)
+        if not r: self.quiet.came(d)
         with self.came: self.came.notify_all()
         return r
 
@@ -143,32 +148,40 @@ class Muse:
     def _download(path):
         return {"file": {"name": os.path.basename(path), "data": base64.b64encode(open(path, "rb").read()).decode()}}
 
-    def command(self, cmd, args, stdin="", upload=None, own_memory=False):
-        """One SB command, run here. Returns {"out": text}, or {"file": {...}} for fetch-*, or {"bell", "lanes"}."""
+    def command(self, cmd, args, stdin="", upload=None, own_memory=False, rules=None):
+        """One SB command, run here. Returns {"out": text}, or {"file": {...}} for fetch-*, or {"bell", "lanes"}.
+        rules: the id of the texts this Muse has (files), with a take. None: its SB is from before they were kept up to date."""
         if cmd == "take": self.set_own_memory(bool(own_memory))
-        out = self._command(cmd, args, stdin, upload)
+        out = self._command(cmd, args, stdin, upload, note=own_memory and rules is None)
+        if cmd == "take" and rules is not None: out["rules"] = self.files()["rules"]
+        self.quiet.did(cmd, args)
         if cmd in SAVE_NOW: self.t.keep_state()
         return out
+
+    def files(self):
+        """What `SB hooks` writes on the Muse for this bot, and `SB refresh` writes again when "rules", its id, has changed."""
+        slug = re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
+        v = {"BOT": "@" + str(self.t.username or self.t.id), "DIR": f"~/switchboard-cloud/requests/{slug}",
+             "SETUP": guides.SETUP_LINK}
+        texts = {k: prompts.render("muse/" + k, **v) for k in ("relay", "handling")}
+        return {"bell": self.bell, "lane": self.S.LANE, "hook": "switchboard-" + slug, "requests": slug, "prompts": texts,
+                "rules": hashlib.sha256(json.dumps(texts, sort_keys=True).encode()).hexdigest()[:16]}
 
     def _setup_step(self, step):
         """Setup got this far: the start may show it to the owner. It never holds up or fails the command."""
         try: self.t.on_setup(self.t, step)
         except Exception as e: self.t.log(f"muse: couldn't show setup's progress: {type(e).__name__}")
 
-    def _command(self, cmd, args, stdin="", upload=None):
+    def _command(self, cmd, args, stdin="", upload=None, note=False):
         C, S, s, R = self.C, self.S, self.t.rs, self.R
         args = [str(a) for a in (args or [])]; stdin = stdin or ""; n = len(args)
-        if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None, own_memory=self.own_memory)}
+        if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None, own_memory=self.own_memory, note=note)}
+        if cmd == "refresh" and n == 0: return self.files()
         if cmd == "hooks":
             with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())
             self._setup_step("ready")
             told = bool(self.t.became_ready())   # the bot already told its creator it's ready: no "/start" to ask for
-            slug = re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
-            v = {"BOT": "@" + str(self.t.username or self.t.id), "DIR": f"~/switchboard-cloud/requests/{slug}",
-                 "SETUP": guides.SETUP_LINK}
-            return {"bell": self.bell, "lane": S.LANE, "hook": "switchboard-" + slug,
-                    "requests": slug, "identity": bool(self._state().get("identity_at")), "told": told,
-                    "prompts": {k: prompts.render("muse/" + k, **v) for k in ("relay", "handling")}}
+            return dict(self.files(), identity=bool(self._state().get("identity_at")), told=told)
         if cmd == "status":
             self._setup_step("started")   # setup's first command for this bot (a worker runs it too, long after)
             return {"out": "BOT " + json.dumps({"username": self.t.username}) + f"\n{len(S.pending(S.LANE))} waiting"}
