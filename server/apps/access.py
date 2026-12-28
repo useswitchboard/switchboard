@@ -12,8 +12,6 @@ def save(R, a):
     # take for an empty access list
     R.state.write_json("access.json", a)
 
-BOT_MAX = int(os.environ.get("RELAY_BOT_MAX", "5"))
-
 def _load_context(R):
     """The context buffer is kept on disk, so a relay restart doesn't lose it (bots can't fetch chat history)."""
     try: return {k: [tuple(x) for x in v] for k, v in json.load(open(f"{R.config.STATE}/context.json")).items()}

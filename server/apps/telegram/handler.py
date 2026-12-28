@@ -13,7 +13,7 @@ def send(R, chat, text, **kw):
     """The relay's own replies (commands, /help, notices): never claim a pending smart-mode message."""
     return R.messenger.send(chat, text, claim_pending=False, **kw)
 
-BOT_MAX = int(os.environ.get("RELAY_BOT_MAX", "5"))
+BOT_MAX = int(os.environ.get("RELAY_BOT_MAX", "50"))
 # owner commands the relay runs in a group (owner and co-owners only)
 OWNER_GROUP_CMDS = ("/new", "/stop", "/status", "/settings", "/mode", "/groupphoto", "/groupdesc", "/refreshgroup", "/newavatar")
 
@@ -168,7 +168,7 @@ def owner_command(R, m, text):
         R.handler.send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
             f"Owner: `{a.get('owner') or (a.get('allowFrom') or ['-'])[0]}`",
             f"Group members can use me: {'yes' if a.get('allowGroupMembers', True) else 'no'} (limit {os.environ.get('RELAY_MEMBER_RATE','20')}/hour)",
-            f"Other bots can talk to me: {'yes' if a.get('allowAllBots', True) else 'allowlist only'} (max {os.environ.get('RELAY_BOT_MAX','5')} in a row)",
+            f"Other bots can talk to me: {'yes' if a.get('allowAllBots', True) else 'allowlist only'} (max {BOT_MAX} in a row)",
             f"Groups: {', '.join(g.get('title','?') for g in a.get('groups', {}).values()) or 'none registered'}",
             ])); return True
     if cmd == "/new" and R.handler.NO_NEW():   # not in the menu: typed anyway, or picked from an old one
