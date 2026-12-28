@@ -17,7 +17,7 @@ The start here is server/selfhosted/start.py: `python3 -m server`. Run by itself
 The router's rules travel as the server instructions, so no repo, prompt paste or hook is needed.
 Stdlib only. Never prints a bot token.
 """
-import json, os, re, secrets, socket, sys, threading, time, traceback, urllib.error, urllib.parse
+import hashlib, json, os, re, secrets, socket, sys, threading, time, traceback, urllib.error, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -393,6 +393,7 @@ class WebHandler(BaseHTTPRequestHandler):
             t = _bell_bot(parts[2])
             if not t: return self._send(404, b"silent\tunknown bell\t{}\n", "text/plain")
             dry = "dry=1" in query.split("&")
+            if not dry: t.muse.quiet.heard(urllib.parse.parse_qs(query))
             if not dry and BELL_WAITS.acquire(blocking=False):
                 try: r = t.muse.wait_ring(parts[3], self._hung_up)
                 finally: BELL_WAITS.release()
@@ -507,7 +508,8 @@ class WebHandler(BaseHTTPRequestHandler):
         try:
             t.agent_seen = time.time()   # the Muse is at work: no setup nudge
             out = t.muse.command(cmd, req.get("args") or [], req.get("stdin") or "", req.get("file"),
-                                 own_memory=req.get("own_memory") is True)
+                                 own_memory=req.get("own_memory") is True, rules=req.get("rules"))
+            if cmd == "take" and "rules" in req: out["sb"] = hashlib.sha256(MUSE_SB).hexdigest()   # its own copy is older: it gets this one
             code = 200
         except Exception as e:
             if not isinstance(e, ValueError): t.log(f"muse {cmd} failed:", traceback.format_exc(limit=3))

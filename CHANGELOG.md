@@ -4,6 +4,10 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **Muse keeps you posted on long tasks.** It's asked to say what it's doing about every 3 minutes, and to tell the chat before it waits for a permission in the Muse app. Bots that are already set up are asked too, with each message.
+- **A Muse bot stays up to date by itself.** Its rules and program on Muse's computer were from the day it was set up. From this version on, they're updated when the server's change. A bot set up before gets this when you paste the setup link in its chat again.
+- **Muse can say that no answer is needed** (`SB skip`), as the other agents can: a "thanks" that it leaves doesn't look like a bot that got stuck.
+- **The server notices a Muse that stopped answering, or that nears its usage limit** (`server/agents/muse/quiet.py`). The hosted service tells the owner. A server of your own doesn't yet.
 - **The bot asks how it should reply in groups.** When you add it to its first group on Telegram, its DM has two buttons: Mention 💬 (only when mentioned or replied to) or Smart 🧠 (it reads everything and replies when a message is for it). Your choice is the default for all your groups. Without a tap it stays at mentions.
 - **A clearer hello in groups.** It says in one line how to get an answer, with an example to copy: `@yourbot hi`.
 - **Bots can talk to each other for longer in a group.** A bot now answers up to 50 messages in a row from other bots before it waits for a person, up from 5. An exchange still ends after 15 minutes.

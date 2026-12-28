@@ -1,0 +1,119 @@
+"""Notices a Muse that went quiet while someone waits for it, and one that nears its usage limit. Nothing outside a Muse can ask
+it how it is, and a Muse that waits for its owner's permission, or is out of usage, can't say so itself.
+
+What it goes by:
+* came() and did(): since when each chat waits. A reply ends that chat's wait, and so does "skip": no answer is needed. Anything a Muse does in a chat, a progress update
+  too, shows it's alive, and every wait starts again.
+* heard(): what the bot's hook script says with each bell request (sb.py hook_script), with no AI: how many request files wait
+  unopened (pending) and unfinished (processing), how old the oldest is, and the share of the usage limit that is used. Counts
+  only. A script from before this change says nothing: the bell request itself still shows that the computer is on.
+
+tick() runs every 30 s. It tells the start, which tells the owner (Bot.on_silent, Bot.on_usage). On a server that sets neither,
+nobody is told. Told once per silence, at most once in TOLD_EVERY, and once per usage period.
+
+Every change of where the messages are is reported too, while someone waits (reports.muse_state): that's how we learn where they get
+stuck, also when nobody asks for help.
+
+State in muse.json: "waits" {chat: since}, "silent" (told, and it did nothing since), "silent_at", "silent_where", "usage_told" (which period)."""
+import re, threading, time
+
+from server import reports
+
+SILENT_S = 30 * 60          # of 681 answers seen from 20 to 28 Dec 2026, half came within a minute, and 36 took longer than this
+TOLD_EVERY = 24 * 3600
+OFF_S = 120                 # its hook asks the bell every 5 s: this long without it, and the computer is off
+USAGE_WARN = 90             # percent
+ACTS = ("skip", "send", "send-file", "progress", "claim", "react", "edit", "group-photo", "group-desc")
+ANSWERS = ("skip", "send", "send-file", "react", "group-photo", "group-desc")
+MUSE_FILE = "muse.json"
+
+
+def _count(q, name):
+    v = (q.get(name) or [""])[0]
+    return int(v) if re.fullmatch(r"\d{1,9}", v) else None
+
+
+def expects_answer(d):
+    """Not another bot's message, nor one in a smart group that may be for someone else, a stop or a correction."""
+    return "chat_id" in d and not (d.get("maybe_for_you") or d.get("edited") or d.get("command") == "stop" or str(d.get("from") or "").endswith("[bot]"))
+
+
+class Quiet:
+    def __init__(self, muse):
+        self.m, self.lock = muse, threading.Lock()
+        self.bell_at, self.said, self.said_at = 0, {}, 0   # the last bell request, and the last that came with counts
+        self.took_at, self.shown, self.since, self.ended = 0, None, 0, "answered"   # the last take; what was reported last, the wait it was of, and how that ended
+
+    def _chat(self, target): return str(self.m.R.state.resolve(str(target))).split(":", 1)[0]
+
+    # ------------------------------------------------------------ who waits
+    def came(self, d):
+        chat = str(d.get("chat_id"))
+        if d.get("command") == "stop": return self._change(lambda m: m.get("waits", {}).pop(chat, None))
+        if expects_answer(d) and self.m.ready(): self._change(lambda m: m.setdefault("waits", {}).setdefault(chat, int(time.time())))
+
+    def did(self, cmd, args):
+        if cmd == "take": self.took_at = time.time()
+        if cmd not in ACTS or not args: return
+        if not self.m._state().get("waits") and not self.m._state().get("silent"): return
+        chat = self._chat(args[0])
+        def change(m):
+            w = m.get("waits") or {}
+            if cmd in ANSWERS and w.pop(chat, None): self.ended = "no answer needed" if cmd == "skip" else "answered"
+            m["waits"] = {c: int(time.time()) for c in w}; m.pop("silent", None)
+        self._change(change)
+
+    def _change(self, f):
+        with self.lock, self.m.R.state.editing(MUSE_FILE) as m: f(m)
+
+    # ------------------------------------------------------------ what its computer says
+    def heard(self, q):
+        self.bell_at = time.time()
+        got = {k: _count(q, k) for k in ("pending", "pending_s", "processing", "processing_s", "used")}
+        if got["pending"] is None: return
+        resets = (q.get("resets") or [""])[0]
+        got["resets"] = resets if re.fullmatch(r"[A-Z][a-z]{2} \d{1,2}", resets) else None
+        self.said, self.said_at = got, self.bell_at
+
+    def where(self):
+        """Where the messages are stuck, as far as we can tell from here."""
+        now, said = time.time(), self.said if time.time() - self.said_at < OFF_S else {}
+        if (said.get("used") or 0) >= 100: return "out_of_usage"
+        if now - self.bell_at > OFF_S: return "computer_off"
+        if self.m.S.pending(self.m.S.LANE): return "not_collected"
+        if not said or self.said_at < self.took_at + 5: return "collected"   # counted before the files of the last take were written
+        return "not_opened" if said["pending"] else "not_finished" if said["processing"] else "finished"
+
+    # ------------------------------------------------------------ telling
+    def tick(self):
+        t, now = self.m.t, time.time()
+        if not self.m.ready() or now - t.watch["since"] < OFF_S: return   # just started: its computer had no time to ask the bell
+        self._report()
+        if t.on_usage: self._usage(t)
+        st = self.m._state(); waits = st.get("waits") or {}
+        if not t.on_silent or not waits or now - min(waits.values()) < SILENT_S: return
+        where = self.where()
+        if where == "finished": return self._change(lambda m: m.pop("waits", None))   # it's done with them, and chose not to answer
+        if st.get("silent") or now - st.get("silent_at", 0) < TOLD_EVERY: return
+        self._change(lambda m: m.update(silent=True, silent_at=int(now), silent_where=where))   # first, so that nothing that fails tells it again
+        t.keep_state(); t.log(f"muse: silent for {int(now - min(waits.values())) // 60} min, {len(waits)} chat(s) wait: {where}")
+        t.on_silent(t, where)
+
+    def _report(self):
+        waits, used = self.m._state().get("waits") or {}, self.said.get("used")
+        if waits: self.since = self.since or min(waits.values())
+        where = self.where() if waits else self.ended if self.since else None
+        now = (where, None if used is None else used // 10)
+        if now != self.shown and (where or used is not None):
+            waited = int(time.time() - self.since) if self.since else 0
+            if where: self.m.t.log(f"muse: {where}, waited {waited} s")
+            reports.muse_state(self.m.t.owner(), self.m.t.id, where, waited, **{k: v for k, v in self.said.items() if k != "resets" and v is not None})
+        self.shown = now if waits else (None, now[1])
+        if not waits: self.since = 0
+
+    def _usage(self, t):
+        used, period = self.said.get("used"), self.said.get("resets") or f"week {int(time.time() // (7 * 86400))}"
+        if used is None or time.time() - self.said_at > OFF_S or used < USAGE_WARN or self.m._state().get("usage_told") == period: return
+        self._change(lambda m: m.update(usage_told=period))
+        t.keep_state(); t.log(f"muse: {used}% of its usage limit is used")
+        t.on_usage(t, used, self.said.get("resets"))

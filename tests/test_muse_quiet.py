@@ -1,0 +1,182 @@
+"""A Muse that goes quiet while someone waits, or nears its usage limit (server/agents/muse/quiet.py), what its computer tells the
+bell, and how a bot's files on it are kept as the server has them (server/agents/muse/sb.py)."""
+import hashlib, json, os, shutil, subprocess, sys, tempfile, time, unittest, urllib.request
+
+import setups
+from inside import wait_for
+from server.agents.muse import cli, quiet
+from setups import BOT, CLAIM, KEY, OWNER
+
+CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server", "agents", "muse", "sb.py")   # what a Muse saves as its SB
+GROUP = {"id": -100555, "type": "supergroup", "title": "Team"}
+
+
+class Quiet(setups.OwnBot):
+    AGENT = "muse"
+
+    def setUp(self):
+        super().setUp()
+        self.dm(OWNER, "/start claim_" + CLAIM); self.t = self.app.BOTS[BOT]; self.m = self.t.muse
+        wait_for(self.m.active, "the Muse on"); self.m.command("hooks", [])
+        self.t.watch["since"] = 0; self.told, self.usage = [], []
+        self.t.on_silent = lambda t, where: self.told.append(where)
+        self.t.on_usage = lambda t, used, resets: self.usage.append((used, resets))
+
+    def later(self, s):
+        """Time passes: everything that was noted is s older."""
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m:
+            m["waits"] = {c: at - s for c, at in (m.get("waits") or {}).items()}
+            for k in ("silent_at",):
+                if k in m: m[k] -= s
+
+    def waits(self): return set(self.m._state().get("waits") or {})
+    def bell(self, **q): self.m.quiet.heard({k: [str(v)] for k, v in q.items()})
+    def look(self): self.told.clear(); self.m.quiet.tick(); return self.told
+    def after(self, s, **q): self.later(s); self.bell(**q); return self.look()
+    def take(self, **kw): return self.m.command("take", [], own_memory=True, **kw)["out"]
+
+
+class TestSilence(Quiet, unittest.TestCase):
+    def test_told_after_half_an_hour_once(self):
+        self.dm(OWNER, "hello"); self.take()
+        self.assertEqual(self.after(29 * 60), []); self.assertEqual(self.after(61), ["collected"]); self.assertEqual(self.after(3600), [])
+
+    def test_a_reply_ends_the_wait_and_progress_starts_it_again(self):
+        self.dm(OWNER, "hello"); self.take(); self.later(1700); self.m.command("progress", [str(OWNER)], "🔍 searching…")
+        self.assertEqual(self.after(1700), []); self.assertEqual(self.after(200), ["collected"])
+        self.dm(OWNER, "and?"); self.m.command("send", [str(OWNER)], "Here it is"); self.assertEqual(self.waits(), set()); self.assertEqual(self.after(9999), [])
+
+    def test_at_most_once_a_day(self):
+        silence = lambda: (self.dm(OWNER, "hello"), self.take(), self.after(1801))[-1]
+        self.assertEqual(silence(), ["collected"]); self.m.command("send", [str(OWNER)], "back")
+        self.assertEqual(silence(), []); self.m.command("send", [str(OWNER)], "back"); self.later(quiet.TOLD_EVERY)
+        self.assertEqual(silence(), ["collected"])
+
+    def test_what_expects_no_answer(self):
+        says = lambda **kw: self.arrives(message=dict({"message_id": 40, "date": int(time.time()), "chat": GROUP, "from": {"id": OWNER, "first_name": "Ann"}}, **kw))
+        with self.t.R.state.editing("access.json") as a: a.setdefault("groups", {})["-100555"] = {"title": "Team", "mode": "smart"}
+        says(text="lunch?"); self.assertEqual(self.waits(), set())   # in a smart group: maybe not for the bot
+        says(text="@bot3001 lunch?", **{"from": {"id": 9, "first_name": "B", "username": "b_bot", "is_bot": True}}); self.assertEqual(self.waits(), set())
+        self.dm(OWNER, "/status"); self.assertEqual(self.waits(), set())   # answered here
+        self.dm(OWNER, "a question"); self.assertEqual(self.waits(), {str(OWNER)}); self.dm(OWNER, "/stop"); self.assertEqual(self.waits(), set())
+
+    def test_an_answer_elsewhere_shows_its_alive(self):
+        self.dm(OWNER, "hello"); self.arrives(message={"message_id": 41, "date": int(time.time()), "chat": GROUP, "from": {"id": OWNER, "first_name": "Ann"}, "text": "@bot3001 hi"})
+        self.assertEqual(self.waits(), {str(OWNER), "-100555"}); self.take(); self.later(1700); self.m.command("send", ["-100555"], "hi")
+        self.assertEqual(self.waits(), {str(OWNER)}); self.assertEqual(self.after(1700), []); self.assertEqual(self.after(200), ["collected"])
+
+    def test_where_the_messages_are(self):
+        def where(**q): self.m.quiet.said_at = self.m.quiet.took_at = 0; self.bell(**q); return self.m.quiet.where()
+        self.dm(OWNER, "hello"); self.assertEqual(where(pending=0, processing=0), "not_collected"); self.take()
+        self.assertEqual(where(), "collected")   # a hook script from before the counts
+        self.assertEqual(where(pending=1, processing=1), "not_opened"); self.assertEqual(where(pending=0, processing=1), "not_finished")
+        self.assertEqual(where(pending=0, processing=0), "finished"); self.assertEqual(where(pending=1, processing=0, used=100), "out_of_usage")
+        self.m.quiet.bell_at = self.m.quiet.said_at = time.time() - 300; self.assertEqual(self.m.quiet.where(), "computer_off")
+
+    def test_a_muse_that_chose_not_to_answer_isnt_silent(self):
+        self.dm(OWNER, "thanks!"); self.take(); self.m.quiet.took_at -= 9; self.assertEqual(self.after(1801, pending=0, processing=0), []); self.assertEqual(self.waits(), set())
+
+    def test_no_answer_needed(self):
+        """From today's SB, and from an older one, whose "status" passes on what follows it."""
+        for cmd, args in (("skip", [str(OWNER)]), ("status", ["skip", str(OWNER)])):
+            with self.subTest(cmd): self.dm(OWNER, "thanks!"); self.take(); self.assertEqual(self.m.command(cmd, args)["out"], "skipped"); self.assertEqual(self.waits(), set()); self.assertEqual(self.after(9999), [])
+
+    def test_where_the_messages_are_is_reported_all_along(self):
+        said = []; listener = type("L", (), {"muse_state": staticmethod(lambda owner, bot, where, waited, **c: said.append((where, waited // 60, c.get("processing"))))})
+        reports = sys.modules[type(self.m.quiet).__module__].reports; was = reports._listeners; reports.listen(listener); self.addCleanup(reports.listen, *was)
+        look = lambda **q: (q and self.bell(**q), self.m.quiet.tick())
+        look(); self.assertEqual(said, [])
+        self.dm(OWNER, "hello"); look(pending=0, processing=0); look(); self.take(); self.m.quiet.took_at -= 9; look(pending=1, processing=0); look(pending=0, processing=1); look()
+        self.m.command("send", [str(OWNER)], "hi"); look(); look()
+        self.assertEqual([s[0] for s in said], ["not_collected", "not_opened", "not_finished", "answered"])
+        self.dm(OWNER, "thanks"); look(); self.m.command("skip", [str(OWNER)]); look(); self.assertEqual(said[-1][0], "no answer needed"); n = len(said)
+        look(pending=0, processing=0, used=12); look(pending=0, processing=0, used=19); self.assertEqual(len(said), n + 1); look(pending=0, processing=0, used=20); self.assertEqual(len(said), n + 2)
+
+    def test_a_server_that_just_started_waits_for_the_bell(self):
+        self.dm(OWNER, "hello"); self.t.watch["since"] = time.time(); self.assertEqual(self.after(1801), [])
+        self.t.watch["since"] = 0; self.assertEqual(self.look(), ["not_collected"])
+
+    def test_nothing_happens_where_nobody_listens(self):
+        self.t.on_silent = self.t.on_usage = None; self.dm(OWNER, "hello"); self.take(); self.assertEqual(self.after(9999, pending=1, processing=0, used=99), [])
+        self.assertNotIn("silent", self.m._state())
+
+    def test_usage_is_told_once_a_period(self):
+        def used(n, resets="Jan 2"): self.bell(pending=0, processing=0, used=n, resets=resets); self.m.quiet.tick(); return self.usage
+        self.assertEqual(used(89), []); self.assertEqual(used(91), [(91, "Jan 2")]); self.assertEqual(len(used(100)), 1); self.assertEqual(used(95, "Jan 9")[1:], [(95, "Jan 9")])
+
+    def test_the_bell_takes_only_counts(self):
+        self.bell(pending="1; x", processing=1, used="-5", resets="<b>"); self.assertEqual(self.m.quiet.said, {})
+        self.bell(pending=1, processing=0, used="x", resets="<b>"); self.assertEqual((self.m.quiet.said["used"], self.m.quiet.said["resets"]), (None, None))
+
+
+class TestFilesOnTheMuse(Quiet, unittest.TestCase):
+    """The real SB, as it's saved on a Muse, and the hook script it writes."""
+    def setUp(self):
+        super().setUp()
+        self.home, self.hooks = tempfile.mkdtemp(), tempfile.mkdtemp(); self.sb = os.path.join(self.home, "sb")
+        shutil.copy(CLI, self.sb); self.d = os.path.join(self.home, "requests", "bot3001")
+        self.env = dict({k: v for k, v in os.environ.items() if not k.startswith("SB_")}, SB_HOME=self.home, SB_CLOUD_TOKEN=KEY, RELAY_MUSE_HOOKS=self.hooks, SB_WAIT_LOGIN="0")
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m["identity_at"] = 1
+        self.run_sb("cloud", self.base); self.run_sb("@bot3001", "hooks")
+
+    def run_sb(self, *args):
+        r = subprocess.run([sys.executable, self.sb, *args], capture_output=True, text=True, timeout=60, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr); return r.stdout.strip()
+
+    def read(self, *p): return open(os.path.join(self.d, *p), encoding="utf-8").read()
+    def event(self): self.dm(OWNER, "hello"); return self.run_sb("@bot3001", "queue")
+
+    def hook(self, status="echo 'The user does not have a subscription.'; echo 'Usage: 91% of free weekly limit.'; echo 'Weekly limit resets Jan 2 at 12:43 PM UTC'"):
+        """One run of the hook script, with Muse's own command for its usage and what the script needs of a Linux."""
+        bin_ = tempfile.mkdtemp()
+        for name, body in (("subscription-status", status), ("timeout", 'shift; exec "$@"')):
+            p = os.path.join(bin_, name); open(p, "w").write("#!/bin/bash\n" + body + "\n"); os.chmod(p, 0o755)
+        rt = os.path.join(bin_, "rt"); open(rt, "w").write('wake() { echo "WAKE $1"; }\nsilent() { echo "SILENT $1"; }\n')
+        sys.modules["server.agents.muse"].HOLD = 0.2
+        r = subprocess.run(["bash", os.path.join(self.hooks, "switchboard-bot3001.sh")], capture_output=True, text=True, timeout=30,
+                           env=dict(self.env, PATH=bin_ + ":" + os.environ["PATH"], HATCH_HOOK_RUNTIME=rt, HATCH_HOOK_DRY_RUN="0"))
+        self.assertEqual(r.stderr, ""); return r.stdout.strip()
+
+    def test_the_hook_tells_the_bell_what_waits(self):
+        hold = sys.modules["server.agents.muse"].HOLD; self.addCleanup(setattr, sys.modules["server.agents.muse"], "HOLD", hold)
+        self.assertEqual(self.hook(), "SILENT nothing new"); said = self.m.quiet.said
+        self.assertEqual((said["pending"], said["processing"], said["used"], said["resets"]), (0, 0, 91, "Jan 2"))
+        self.event(); (f,) = os.listdir(os.path.join(self.d, "pending"))
+        old = f"{time.time_ns() - 600 * 10 ** 9}-50.json"; os.rename(os.path.join(self.d, "pending", f), os.path.join(self.d, "processing", old))
+        self.hook("echo boom >&2; exit 1"); said = self.m.quiet.said   # looked up 10 minutes ago at most: not asked again
+        self.assertEqual((said["pending"], said["processing"], said["used"]), (0, 1, 91)); self.assertAlmostEqual(said["processing_s"], 600, delta=5)
+        os.remove(os.path.join(self.home, "usage")); self.assertEqual(self.hook("echo boom >&2; exit 1"), "SILENT nothing new")
+        self.assertIsNone(self.m.quiet.said["used"]); self.assertEqual(self.m.quiet.said["processing"], 1)
+
+    def test_changed_texts_reach_a_bot_that_is_set_up(self):
+        before = self.read("HANDLING.md"); self.event(); os.remove(os.path.join(self.d, "HANDLING.md")); self.dm(OWNER, "2"); self.run_sb("@bot3001", "queue")
+        self.assertFalse(os.path.exists(os.path.join(self.d, "HANDLING.md")))   # nothing changed on the server: nothing is written
+        real = self.m.files; self.m.files = lambda: dict(real(), rules="new", prompts={"relay": "r", "handling": "the new rules"})
+        self.dm(OWNER, "3"); self.assertIn("TELEGRAM REQUESTS WAITING", self.run_sb("@bot3001", "queue"))
+        self.assertEqual(self.read("HANDLING.md"), "the new rules\n"); self.assertTrue(self.read("rules").startswith("new.")); self.assertIn("SB progress", before)
+
+    def test_a_newer_program_replaces_the_old_one(self):
+        with open(self.sb, "a") as f: f.write("\n# older\n")
+        script = os.path.join(self.hooks, "switchboard-bot3001.sh"); os.remove(script)
+        out = self.event(); self.assertIn("TELEGRAM REQUESTS WAITING", out)
+        self.assertEqual(open(self.sb, "rb").read(), open(CLI, "rb").read()); self.assertTrue(os.access(self.sb, os.X_OK)); self.assertTrue(os.path.exists(script))
+        self.assertTrue(self.read("rules").strip().endswith(hashlib.sha256(open(CLI, "rb").read()).hexdigest())); self.assertTrue(self.m.ready())
+
+    def test_with_bots_on_two_servers_the_program_stays(self):
+        with open(self.sb, "a") as f: f.write("\n# older\n")
+        conf = json.load(open(os.path.join(self.home, "cloud.json"))); conf["bots"]["other"] = {"url": "https://other.test", "connection": "x"}
+        json.dump(conf, open(os.path.join(self.home, "cloud.json"), "w")); self.event(); self.assertIn("# older", open(self.sb).read())
+
+    def test_a_broken_download_changes_nothing(self):
+        with open(self.sb, "a") as f: f.write("\n# older\n")
+        self.app.MUSE_SB, was = b"def broken(", self.app.MUSE_SB; self.addCleanup(setattr, self.app, "MUSE_SB", was)
+        self.assertIn("TELEGRAM REQUESTS WAITING", self.event()); self.assertIn("# older", open(self.sb).read())
+
+    def test_an_older_setup_hears_of_updates_with_the_message(self):
+        """Its HANDLING.md and SB can't be changed from here: only what comes with a message reaches it."""
+        def event(**kw): self.dm(OWNER, "hello"); return json.loads([l for l in self.take(**kw).splitlines() if l.startswith("EVENT ")][-1][6:])
+        self.assertEqual(event()["note"], cli.UPDATES_NOTE); self.assertNotIn("note", event(rules=""))
+        self.dm(OWNER, "x"); self.assertNotIn("about every 3 minutes", self.m.command("take", [])["out"])   # an even older one, whose worker answers and is over soon
+
+
+if __name__ == "__main__": unittest.main()
