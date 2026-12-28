@@ -3,7 +3,7 @@ images, forum topics, and the typing indicator / Thinking… placeholder."""
 import io, json, os, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 from server import reports
-from server.config import CTX, EFFECTS, TIME_SCALE, no_network
+from server.config import CTX, EFFECTS, REACTIONS, TIME_SCALE, no_network
 from server.apps.events import WrongFileId
 from server.apps.telegram import reach
 from server.apps.format import has_markdown, hard_breaks, normalize
@@ -395,10 +395,18 @@ def edit_message(R, chat, message_id, text, buttons=None, approval=False, parse_
         except Exception: pass
     return R.messenger.call("editMessageText", **p)
 
+
+class WrongReaction(ValueError):
+    """The agent reacted with something Telegram doesn't take as a reaction: its own mistake (server/app.py tool_call)."""
+
+
 def react(R, chat, message_id, emoji):
-    """Set (or with an empty emoji, clear) the bot's reaction on a message."""
-    return R.messenger.call("setMessageReaction", chat_id=chat, message_id=message_id,
+    """Set (or with an empty emoji, clear) the bot's reaction on a message. Telegram decides what it takes: its list grows."""
+    try: return R.messenger.call("setMessageReaction", chat_id=chat, message_id=message_id,
                 reaction=json.dumps([{"type": "emoji", "emoji": emoji}] if emoji else []))
+    except urllib.error.HTTPError as e:
+        if e.code != 400 or "REACTION_INVALID" not in (getattr(e, "description", "") or ""): raise
+        raise WrongReaction(f"{R.config.describe(e)}. Nothing was set. Telegram takes one emoji of these, with no skin tone (a group may allow fewer): {REACTIONS}") from None
 
 
 def reply_thread(R, chat, agent=True):
