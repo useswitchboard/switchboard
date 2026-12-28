@@ -47,7 +47,8 @@ def _clear_typing(R, chats):
 
 def take(R, lane=None, own_memory=False, note=False, got=None):
     """got: the keys of the events its last take brought, now saved on the Muse. Only then are they deleted here, so an answer that
-    gets lost on the way comes again. None: an SB from before that, whose events are deleted as they're handed over. own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent. note: add UPDATES_NOTE."""
+    gets lost on the way comes again. None: an SB from before that, whose events are deleted as they're handed over.
+    own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent. note: add UPDATES_NOTE."""
     lane = lane or spool.LANE   # older worker prompts name it
     if lane not in spool.LANES: raise ValueError(f"not a lane: {lane}")
     os.makedirs(R.spool.base(), exist_ok=True)

@@ -127,6 +127,12 @@ class TestEditsAndLostPickups(Base, unittest.TestCase):
             self.say(ANN, self.me + words, "edited_message", message_id=mid, edit_date=at); (e,) = self.got(); self.assertEqual((e["text"], e["edited"]), (self.me + words, True))
         self.say(ANN, self.me + "at 6", "edited_message", message_id=mid, edit_date=3); self.assertEqual(self.got(), [])   # a link's preview: nothing new
 
+    def test_an_edit_that_couldnt_be_saved_comes_again(self):
+        self.begin(); mid = self.say(ANN, self.me + "at 3"); self.got(); real, n = self.R.spool.put, []
+        def put(*a): n.append(1); return real(*a) if len(n) > 1 else (_ for _ in ()).throw(OSError("disk full"))
+        with mock.patch.object(self.R.spool, "put", put): self.say(ANN, self.me + "at 5", "edited_message", message_id=mid, edit_date=1)   # the poller asks for it again
+        self.assertEqual((len(n), self.texts()), (2, ["at 5"]))
+
     def test_an_answer_that_gets_lost_comes_again(self):
         """The server handed the messages over, and the Muse never got them."""
         self.begin(); self.say(ANN, self.me + "important"); lost, real = [], self.m.command

@@ -72,12 +72,12 @@ def deliver(R, d, u):
         m = u["edited_message"]
         if m.get("location") or R.muse_sink.TEXTS.get((d["chat_id"], d.get("message_id"))) == hash(d.get("text")): return True
         d.update(edited=True, edited_at=m.get("edit_date") or m.get("date"))
-    if d.get("message_id") is not None:
-        R.muse_sink.TEXTS[(d["chat_id"], d["message_id"])] = hash(d.get("text"))
-        while len(R.muse_sink.TEXTS) > 500: R.muse_sink.TEXTS.popitem(last=False)
     if d.get("command") == "stop": d = dict(d, note=STOP_NOTE)
     try: R.spool.put(spool.lane_of(d["chat_id"]), {"event": d})
     except OSError as e: raise events.DeliveryError(f"spool write failed: {e}")
+    if d.get("message_id") is not None:   # only now: when it failed, the same edit comes again
+        R.muse_sink.TEXTS[(d["chat_id"], d["message_id"])] = hash(d.get("text"))
+        while len(R.muse_sink.TEXTS) > 500: R.muse_sink.TEXTS.popitem(last=False)
 
 
 
