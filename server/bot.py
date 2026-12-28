@@ -373,9 +373,9 @@ class Bot:
         owner = self.owner() or self.creator_fn()
         private = str(cid).lstrip("-").isdigit() and int(cid) > 0
         sender = self._sender(d, cid if private else None)
-        flags = {"runs_in": self.runs_in()} if self.runs_in() else {}
+        flags = {}
         if kind == "skipped":
-            flags.update(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")),
+            flags = dict(from_bot=bool(d.get("is_bot")), reply=bool(d.get("reply")), has_media=bool(d.get("has_media")),
                          reason=str(d.get("reason") or "not_addressed"))
         elif d.get("maybe_for_you"): flags["smart_mode"] = True
         reports.message(self.id, self.agent, owner, cid, private, bool(owner) and str(sender) == str(owner), kind == "emitted", **flags)
@@ -515,19 +515,14 @@ class Bot:
         with self.R.state.editing(TIMEOUT_FILE) as t: t.clear()
         self.log(f"next_events was cut after {after_s:.0f}s: back to {WAIT_SHORT} s waits until the router reports MCP_TOOL_TIMEOUT")
 
-    def runs_in(self):
-        """Where the Claude Code session that runs this bot is (computer.place), or None: another agent, or no session yet."""
-        c = self.R.router.config_(); sid, (whose, said) = c.get("session_id"), c.get("runs_in") or (None, None)
-        return computer.place(sid, said if whose == sid else None) if sid and self.agent == "Claude" else None
-
     def _where(self, said):
-        """Remember where the session says it runs, and tell the log and the reports, once per session and place."""
-        st, sid = self.R.state, self.R.router.config_().get("session_id")
-        if said and sid:
-            with st.editing(st.ROUTER) as r: r["runs_in"] = [sid, str(said)[:40]]
-        place = self.runs_in()
-        if not place or self.R.router.config_().get("runs_in_told") == [sid, place]: return
-        with st.editing(st.ROUTER) as r: r["runs_in_told"] = [sid, place]
+        """A new bot's first Claude Code session waits for messages: tell the log and the reports where it runs, once per bot.
+        said: what the session passed as runs_in."""
+        st = self.R.state
+        if not self.R.router.config_().get("say_where"): return
+        with st.editing(st.ROUTER) as r: r.pop("say_where", None); sid = r.get("session_id")
+        if self.agent != "Claude": return
+        place = computer.place(sid, said)
         self.log(f"Claude Code runs in: {place}")
         reports.runs_in(self.owner() or self.creator_fn(), self.id, self.agent, place)
 
@@ -927,6 +922,8 @@ class Bot:
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
             with R.state.editing(TIMEOUT_FILE) as t: t["router_since"] = time.time()
         R.router.setup(sid, duet=duet)   # this session answers every chat of the bot
+        if not current and not duet and not kind:   # a new bot: its first wait says where Claude Code runs (_where)
+            with R.state.editing(R.state.ROUTER) as r: r["say_where"] = True
         for k, title in self.owner_chats():   # the owner's DM, before they ever write
             if not R.state.route(k): R.state.set_route(k, sid, title)
         if duet:
@@ -982,7 +979,7 @@ class Bot:
                      "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex))." + ONLY_OLD_EVENT)
         if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
-        if computer.session(sid): return head + ("\n" + computer.CARD if not again else "")
+        if computer.session(sid): return head + ("\n" + computer.CARD + (computer.SAY_WHERE if R.router.config_().get("say_where") else "") if not again else "")
         head += "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False)
         return head + ("\n" + guides.ENV_CARD if not again else "")   # the setup page leaves it to here
 

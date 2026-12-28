@@ -74,7 +74,7 @@ def bot_event(R, kind, data):
 
 def message(bot_id, agent, owner, chat, private, from_owner, delivered, **flags):
     """A message reached a bot: delivered to the agent, or not. flags: smart_mode on one the agent may leave; on one that
-    wasn't delivered: from_bot, reply, has_media and the reason; runs_in (see runs_in) when Claude Code runs the bot."""
+    wasn't delivered: from_bot, reply, has_media and the reason."""
     _tell("message", bot_id, agent, owner, chat, private, from_owner, delivered, **flags)
 
 def ready_notice(creator, bot_id, ok, agent):
@@ -82,8 +82,8 @@ def ready_notice(creator, bot_id, ok, agent):
     _tell("ready_notice", creator, bot_id, ok, agent)
 
 def runs_in(owner, bot_id, agent, place):
-    """Where the Claude Code session that runs a bot is, once per session: "cloud", "terminal", "desktop", another app's own word
-    for itself, or "computer" while it hasn't said (server/agents/claude/computer.py place)."""
+    """Where the Claude Code session that runs a bot is, once, when a new bot is first set up: "cloud", "terminal",
+    "desktop", another app's own word for itself, or "computer" when it didn't say (server/agents/claude/computer.py place)."""
     _tell("runs_in", owner, bot_id, agent, place)
 
 def onboard_step(uid, what, bot=None):

@@ -31,7 +31,8 @@ CARD = ("COMPUTER once in this session (skip what you did already): run Bash `ec
         "If it prints claude-desktop, this is the desktop app: change no setting, and when CHECK_TIMEOUT asks, always report \"" + str(APP_CUT_MS) + "\". Otherwise, if the "
         "number is less than 2400000, tell them \"I'm changing one Claude Code setting, so waiting for messages uses less of your "
         "plan.\", and add \"MCP_TOOL_TIMEOUT\": \"2400000\" to \"env\" in ~/.claude/settings.json, keeping everything else in it. If "
-        "that's refused, go on without it. Then start the loop: in its first next_events call, also pass \"runs_in\": \"<the first word it printed>\".")
+        "that's refused, go on without it. Then start the loop.")
+SAY_WHERE = " In its first next_events call, also pass \"runs_in\": \"<the first word it printed>\"."   # only for a new bot
 
 
 # router_setup's own words for it, in the tool list of Claude's clients
@@ -49,7 +50,7 @@ def session(session_id):
 
 def place(session_id, said=None):
     """Where a Claude Code session runs, in one word: "cloud", or on a computer "terminal", "desktop", another app's own word for
-    itself, or "computer" while it hasn't said. said: what it passed as runs_in."""
+    itself, or "computer" when it didn't say. said: what it passed as runs_in."""
     if not session(session_id): return "cloud"
     word = re.sub(r"[^a-z0-9_-]", "", str(said or "").lower())[:40]
     return PLACES.get(word, word or "computer")
