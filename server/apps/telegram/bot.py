@@ -10,7 +10,7 @@ what every app's bot shares). What only Telegram does:
 import json, os, re, secrets, threading, time, traceback
 
 from server import reports
-from server.apps.telegram import poll
+from server.apps.telegram import connect, poll
 from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
@@ -243,7 +243,7 @@ class TelegramBot(Bot):
         body += f'--{b}\r\nContent-Disposition: form-data; name="pic"; filename="avatar.{ext}"\r\nContent-Type: image/{mime}\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
         try:
             req = urllib.request.Request(self.R.config.API + "setMyProfilePhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
-            with urllib.request.urlopen(req, timeout=60, context=self.R.config.CTX) as r: r.read()
+            with connect.urlopen(req, timeout=60) as r: r.read()
             return data
         except Exception as e:
             self.log("setMyProfilePhoto failed:", type(e).__name__); return None

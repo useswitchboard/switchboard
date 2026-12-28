@@ -81,6 +81,11 @@ def ready_notice(creator, bot_id, ok, agent):
     """The agent became ready, and the bot told its creator so (ok), or couldn't."""
     _tell("ready_notice", creator, bot_id, ok, agent)
 
+def runs_in(owner, bot_id, agent, place):
+    """Where the Claude Code session that runs a bot is, once, when a new bot is first set up: "cloud", "terminal",
+    "desktop", another app's own word for itself, or "computer" when it didn't say (server/agents/claude/computer.py place)."""
+    _tell("runs_in", owner, bot_id, agent, place)
+
 def muse_state(owner, bot_id, where, waited_s, **counts):
     """Where a Muse bot's messages are now (agents/muse/quiet.py where, or how the wait ended), and for how long someone has
     waited. counts: what its computer said last: pending, pending_s, processing, processing_s, used (percent)."""

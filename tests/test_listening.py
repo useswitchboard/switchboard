@@ -51,6 +51,79 @@ class TestListening(setups.OwnBot, unittest.TestCase):
         T._until(noticed, "the server to notice")
         self.assertTrue(self.call("next_events", wait_s=1).startswith("CHECK_TIMEOUT"))
 
+    # ------------------------------------------------------------ messages on a call that was dead
+    def test_what_a_sleeping_computer_never_got_is_handed_over_again(self):
+        """Seen 2026-12-28: a Mac went to sleep, and the message sent a minute later went out on its dead call. When it woke, one
+        more call came and was dropped before the app's own, which was told NO ACTIONS: nobody ever answered."""
+        self.claude(); asleep = self.open("next_events"); T._until(lambda: asleep.pings)
+        self.dm(OWNER, "What is 16 + 8?"); self.assertIn("16 + 8", asleep.text())   # our side is done. The Mac never reads it
+        dropped = self.open("next_events"); self.assertIn("16 + 8", dropped.text())
+        self.assertIn("16 + 8", self.call("next_events", wait_s=1))
+        self.assertEqual(self.app.BOTS[BOT].unseen["again"], 2)
+        self.call("send", chat=str(OWNER), text="24"); self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
+
+    def test_the_call_that_gets_them_again_is_the_open_one(self):
+        """An older call that still looks open ends, so the next message doesn't go out on it."""
+        self.claude(); t = self.app.BOTS[BOT]; before = t.last_poll
+        asleep = self.open("next_events"); T._until(lambda: t.last_poll > before)   # it waits
+        t.unseen = {"text": "ANSWER\nCHAT 50 \"U\"", "chats": None, "again": 0}
+        self.assertTrue(self.call("next_events", wait_s=1).startswith("ANSWER")); self.assertTrue(asleep.text().startswith("SUPERSEDED"))
+
+    def test_newer_messages_join_what_is_handed_over_again(self):
+        self.claude(); self.dm(OWNER, "first one"); self.call("next_events", wait_s=2)
+        self.dm(OWNER, "second one"); self.dm(51, "from a group", id=-77, type="group", title="G")
+        got = self.call("next_events", wait_s=2)
+        events = [json.loads(l[6:])["text"] for l in got.splitlines() if l.startswith("EVENT ")]
+        self.assertEqual(events[:2], ["first one", "second one"]); self.assertEqual(got.count("CHAT 50 "), 1)
+        self.call("progress", chat=str(OWNER), text="working"); self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")   # any call shows it has them
+
+    def test_they_come_again_twice_at_most(self):
+        """An agent that has them and does nothing about them isn't asked forever."""
+        self.claude(); self.dm(OWNER, "hello"); got = [self.call("next_events", wait_s=1) for _ in range(5)]
+        self.assertEqual(["hello" in g for g in got], [True, True, True, False, False])
+        self.assertEqual(["\nAGAIN: " in g for g in got], [False, True, True, False, False])
+        self.dm(OWNER, "anyone?"); got = self.call("next_events", wait_s=2)   # those no longer come along with a newer one
+        self.assertEqual(self.events(got), ["anyone?"])
+
+    def test_what_was_held_since_joins_them(self):
+        """While the computer sleeps, the watchdog holds what comes: a /new or /stop there counts for the lost messages too."""
+        t = self.claude(); self.dm(OWNER, "lost one"); self.call("next_events", wait_s=2)
+        self.dm(OWNER, "held one"); self.assertTrue(t.batch_waits()); self.dm(OWNER, "last one")
+        got = self.call("next_events", wait_s=2); self.assertEqual(self.events(got), ["lost one", "held one", "last one"])
+        self.assertEqual(got.count("CHAT 50 "), 1); self.assertFalse(t.batch_waits())
+        self.dm(OWNER, "/new"); self.dm(OWNER, "fresh"); self.assertTrue(t.batch_waits())
+        got = self.call("next_events", wait_s=2); self.assertEqual(self.events(got), ["fresh"]); self.assertIn("NEW 50:", got)
+
+    def test_what_says_nothing_about_them(self):
+        """Another session of the account asks for the bots, or this one sets up again: the messages still come."""
+        self.claude(); self.dm(OWNER, "hello"); self.call("next_events", wait_s=1); self.call("bots", session_id="session_A")
+        self.assertIn("hello", self.call("next_events", wait_s=1))
+
+    def test_another_agent_never_gets_them(self):
+        """The bot was disconnected: what the last agent was handed isn't the next one's."""
+        t = self.claude(); self.dm(OWNER, "hello"); self.call("next_events", wait_s=1); t._let_go(); t.set_agent("Claude")
+        self.call("router_setup", session_id="session_B"); self.assertNotIn("hello", self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"))
+
+    def test_a_group_the_bot_left_does_not_come_again(self):
+        self.claude(); t = self.app.BOTS[BOT]
+        t.unseen = {"text": "ANSWER", "chats": {"-77": {"title": "G", "history": [], "lines": ["EVENT {}"]}}, "again": 0}
+        with open(t.W.INBOX, "a") as f: f.write(json.dumps({"group_removed": -77}) + "\n")
+        self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
+
+    def test_what_needs_no_answer_does_not_come_again(self):
+        """The guide has the agent make no call for these, so its silence says nothing."""
+        self.claude(); t = self.app.BOTS[BOT]
+        line = lambda **ev: "EVENT " + json.dumps(ev)
+        wants = lambda *lines: t._wants_answer({"50": {"lines": list(lines)}})
+        self.assertTrue(wants(line(text="hello"))); self.assertTrue(wants(line(text="hello"), line(text="[reaction] 👍")))
+        self.assertTrue(wants("GROUP PHOTO TASK -77")); self.assertTrue(wants("STOP 50: x", line(text="hello")))
+        for lines in ([line(text="hi all", maybe_for_you=True)], [line(text="hello!", edited=True)], [line(text="[reaction] 👍")],
+                      ["NEW 50: x"], [line(text="hello"), "STOP 50: x"]): self.assertFalse(wants(*lines), lines)
+
+    def test_a_new_session_gets_them_too(self):
+        self.claude(); self.dm(OWNER, "hello"); self.call("next_events", wait_s=1)   # that computer is closed for the night
+        self.call("router_setup", session_id="session_B", take_over=True); self.assertIn("hello", self.call("next_events", wait_s=1))
+
     # ------------------------------------------------------------ Claude Duet's waker
     def test_duet_is_woken_once_per_batch_until_it_fetches_it(self):
         self.duet(); self.call("wake_duet", project="chan_D")
@@ -108,6 +181,7 @@ class TestListening(setups.OwnBot, unittest.TestCase):
         self.assertEqual(self.events(self.call("next_events", wait_s=5)), ["the first"])
         done, lines = t.W._int_file(t.W.DONE), t.W._lines()
         self.assertEqual((set(lines[:done]), lines[done:]), ({"{}"}, waits)); self.assertIn("the second", waits[0])
+        t.unseen = None   # it has the first one
         out = self.call("next_events", wait_s=5); self.assertEqual(self.events(out), ["the second"])
         history = next(json.loads(x[8:]) for x in out.splitlines() if x.startswith("HISTORY "))
         self.assertIn("the first", [m["text"] for m in history]); self.forgot(t)
@@ -120,12 +194,12 @@ class TestListening(setups.OwnBot, unittest.TestCase):
         self.assertEqual(self.events(out), ["new one"])
         self.forgot(t); self.assertEqual(t.W._int_file(t.W.DONE), len(t.W._lines()))
         with open(t.W.DONE, "w") as f: f.write("0")   # a copy of the folder that caught the count before, and the inbox after
-        self.dm(OWNER, "and another"); self.assertEqual(self.events(self.call("next_events", wait_s=5)), ["and another"])
+        self.call("skip", chat=str(OWNER)); self.dm(OWNER, "and another"); self.assertEqual(self.events(self.call("next_events", wait_s=5)), ["and another"])
 
     def test_an_inbox_that_cant_be_emptied_loses_no_message(self):
         t = self.claude(); os.mkdir(t.W.INBOX + ".tmp")   # nothing can be written there
         self.dm(OWNER, "hello"); self.assertIn("hello", self.call("next_events", wait_s=5))
-        os.rmdir(t.W.INBOX + ".tmp"); self.dm(OWNER, "again"); out = self.call("next_events", wait_s=5)
+        self.call("skip", chat=str(OWNER)); os.rmdir(t.W.INBOX + ".tmp"); self.dm(OWNER, "again"); out = self.call("next_events", wait_s=5)
         self.assertEqual(self.events(out), ["again"]); self.forgot(t)
 
     def test_what_arrives_while_the_inbox_is_emptied_stays(self):
