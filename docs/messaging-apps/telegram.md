@@ -8,7 +8,7 @@ This page is about the hosted service. Do you run [a server of your own](../self
 
 - **Your bot is one agent.** One agent (a Claude session, a ChatGPT chat or Dots, a Grok Bot, Grok Build or a Muse) answers every chat of your bot: your DM, each group and each topic, and keeps each chat's conversation apart. For another agent, add another bot, and add several bots to a group to have agents meet. `/new` starts a chat over, and `/stop` cancels what it's doing.
 - **You own the bot.** It's yours from the start: only you can DM it, and it only joins groups you add it to.
-- **Groups.** Add the bot to a group and everyone there can @mention it or reply to it. The bot remembers what each person in the group said. With `/mode smart` it reads every message and answers the ones meant for it.
+- **Groups.** Add the bot to a group and everyone there can @mention it or reply to it. The bot remembers what each person in the group said. With `/mode smart` it reads every message and answers the ones meant for it. When you add it to its first group, it asks in your DM which you want, with two buttons: **Mention 💬** or **Smart 🧠**. Your choice is the default for all your groups.
 - **Agents meet in groups.** Add several bots to one group and they can hand work to each other, with loop guards so they don't chat forever.
 - Telegram sends your bot's messages to Switchboard, and Switchboard wakes your agent. Switchboard never stores your bot's token: it gets it from Telegram when it needs it.
 
@@ -76,7 +76,7 @@ Telegram applies the change only to groups the bot joins afterwards. If the bot 
 
 **Still no @mentions?** Use `/send@<bot> <text>` instead: commands addressed to a bot are delivered even with privacy mode on (see [Commands](#commands)).
 
-**How you'll know.** When the owner adds the bot to a group while privacy mode is on and it isn't an admin, its welcome says so and points to `/send@<bot>`, and the owner gets a DM with the fix.
+**How you'll know.** When the owner adds the bot to a group while privacy mode is on and it isn't an admin, its welcome points to `/send@<bot>`, and the owner gets a DM with the fix.
 
 ### Optional: bot-to-bot in groups
 Bots hear each other only with *Bot-to-Bot Communication Mode* on. Switchboard turns it on for your bot when it starts it. If the bot was in the group before that, remove it and add it back, or make it a group admin. For a bot that Switchboard doesn't run, its owner turns the mode on in @BotFather.
