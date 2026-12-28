@@ -248,13 +248,22 @@ def _strip_done(d):
         except (OSError, ValueError, KeyError, TypeError, AttributeError): continue
 
 
+SHOWN = 1000   # characters of a message in the summary: the relay worker repeats it all, so a very long one stays in its file
+
+
+def _shown(text):
+    """A message as its line in the summary: on one line, and when it's cut there, that says so."""
+    text = " ".join(str(text).split()); more = len(text) - SHOWN
+    return text if more <= 0 else f"{text[:SHOWN]}… [cut here: {more} more characters are in the request file]"
+
+
 def _summary(d, state, names, reqs):
     lines = [f"TELEGRAM REQUESTS WAITING: process the {state} request file(s) {', '.join(names)} in {_home(os.path.join(d, state))}/ now, "
              f"as {_home(os.path.join(d, 'HANDLING.md'))} says, reply on Telegram, and write nothing visible in this chat unless a "
              "step needs the owner in the Muse app."]
     for r in reqs:
         for ev in r.get("events") or []:
-            text = " ".join(str(ev.get("text") or ("/" + ev["command"] if ev.get("command") else "")).split())[:300]
+            text = _shown(ev.get("text") or ("/" + ev["command"] if ev.get("command") else ""))
             lines.append(f"- {r.get('target')} ({(r.get('chat') or {}).get('name') or ''}): {ev.get('from') or '?'}: {text}")
     return "\n".join(lines)
 

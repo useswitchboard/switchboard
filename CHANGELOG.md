@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **Muse sees that a long message goes on.** The line that wakes it showed the first 300 characters of a message, with no sign of a cut, so it could answer half of it and say the rest never came. Now it shows up to 1,000, and says when there's more. Bots that are already set up are told too, with the message.
 - **Muse keeps you posted on long tasks.** It's asked to say what it's doing about every 3 minutes, and to tell the chat before it waits for a permission in the Muse app. Bots that are already set up are asked too, with each message.
 - **A Muse bot stays up to date by itself.** Its rules and program on Muse's computer were from the day it was set up. From this version on, they're updated when the server's change. A bot set up before gets this when you paste the setup link in its chat again.
 - **Muse can say that no answer is needed** (`SB skip`), as the other agents can: a "thanks" that it leaves doesn't look like a bot that got stuck.

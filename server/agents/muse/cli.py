@@ -26,6 +26,14 @@ UPDATES_NOTE = ("The person sees only this chat, not your work. When it takes mi
                 "need a short update about every 3 minutes until the answer (SB progress), and one before anything that waits for a "
                 "permission in the Muse app. If this needs no answer, run  SB status skip <target>  instead of a send, so nobody waits for one.")
 
+OLD_CUT = 300   # an SB from before it kept itself up to date shows this much of a message in its summary, and doesn't say it's cut
+
+
+def _long(ev):
+    """For such an SB: a message it will cut says so at its start, the only part sure to be seen."""
+    n = len(" ".join(str(ev.get("text") or "").split()))
+    return ev if n <= OLD_CUT else dict(ev, text=f"[long message, {n} characters: the request file has all of it] {ev['text']}")
+
 
 def _j(v): return json.dumps(v, ensure_ascii=False)
 
@@ -46,7 +54,7 @@ def _clear_typing(R, chats):
 
 
 def take(R, lane=None, own_memory=False, note=False):
-    """own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent. note: add UPDATES_NOTE."""
+    """own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent. note: its SB is an old one, so add UPDATES_NOTE and _long."""
     lane = lane or spool.LANE   # older worker prompts name it
     if lane not in spool.LANES: raise ValueError(f"not a lane: {lane}")
     os.makedirs(R.spool.base(), exist_ok=True)
@@ -65,7 +73,7 @@ def take(R, lane=None, own_memory=False, note=False):
             if past: out.append("HISTORY " + _j({"messages": past}))
             if note and "note" not in evs[-1] and not evs[-1].get("maybe_for_you"): evs[-1] = dict(evs[-1], note=UPDATES_NOTE)
             for ev in evs:
-                out.append("EVENT " + _j(ev))
+                out.append("EVENT " + _j(_long(ev) if note else ev))
                 if not own_memory: R.spool.remember(chat, ev.get("from") or "?", ev.get("text") or f"/{ev.get('command', '')}", thread_id=ev.get("thread_id"),
                                                   edited=ev.get("edited"))
         R.spool.done(lane, [n for n, _ in items])
