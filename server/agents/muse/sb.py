@@ -186,12 +186,12 @@ HOOK_REPORT = r"""count() {
 }
 count pending; count processing
 if [ -z "$(find "$u" -mmin -10 2>/dev/null)" ]; then
-  PATH="$PATH:/opt/hatch/bin" TZ=UTC timeout 5 subscription-status status > "$u.$$" 2>/dev/null || true
+  s=$(PATH="$PATH:/opt/hatch/bin" TZ=UTC timeout 5 subscription-status status 2>/dev/null) || s=""
+  printf '%s\n' "$s" | sed -n -e 's/^Usage: *\([0-9]\{1,3\}\)[0-9.]*%.*/\&used=\1/p' -e 's/.*resets \([A-Z][a-z][a-z]\) \([0-9]\{1,2\}\).*/\&resets=\1+\2/p' | tr -d '\n' > "$u.$$" 2>/dev/null || true
   mv -f "$u.$$" "$u" 2>/dev/null || true
 fi
-used=$(sed -n 's/^Usage: *\([0-9]\{1,3\}\)[0-9.]*%.*/\1/p' "$u" 2>/dev/null | head -1) || used=""
-resets=$(sed -n 's/.*resets \([A-Z][a-z][a-z]\) \([0-9]\{1,2\}\).*/\1+\2/p' "$u" 2>/dev/null | head -1) || resets=""
-[ -z "$used" ] || q="$q&used=$used&resets=$resets"
+l=""; [ ! -s "$u" ] || read -r l < "$u" || true
+case "$l" in "&used="*) q="$q$l";; esac
 """
 
 
