@@ -11,7 +11,7 @@ import json, os, re, secrets, threading, time, traceback
 
 from server import reports
 from server.apps.telegram import connect, poll
-from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
+from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GEMINI_AVATAR, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
 
@@ -197,7 +197,7 @@ class TelegramBot(Bot):
         I = self.R.identity
         I.platform = lambda: plat   # this bot only: own_name, generates_avatars and /newavatar follow it
         own = {"duet": DUET_AVATAR, "chatgpt": CHATGPT_AVATAR, "codex": CODEX_AVATAR, "dot": DOT_AVATAR,
-               "grokbuild": GROKBUILD_AVATAR}.get(plat)
+               "grokbuild": GROKBUILD_AVATAR, "gemini": GEMINI_AVATAR}.get(plat)
         if plat in ("grokbot", "dot"):   # its own picture (uploaded from a one-time link), else the platform's
             fallback = GROK_AVATAR if plat == "grokbot" else DOT_AVATAR
             I.own_avatar = lambda: self._own_avatar() or fallback
@@ -344,6 +344,9 @@ class TelegramBot(Bot):
         if self.agent == "Grok Build":
             return ("⏳ Almost there: finish the setup in your Grok Build chat. "
                     "I'll message you here when I'm ready.")
+        if self.agent == "Gemini":
+            return ("⏳ Almost there: go back to Gemini, click Connect, then say done in its Agent chat. "
+                    "I'll message you here when I'm ready.")
         if self.agent == "Muse":
             return ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
                     "I'll message you here when I'm ready.")
@@ -353,7 +356,7 @@ class TelegramBot(Bot):
         if self.agent:
             return ("⏳ Almost there: go back to Claude and say: done. "   # Claude Code or Duet: one sign-in for both
                     "I'll message you here when I'm ready.")
-        return ("⏳ I'm not set up yet. Connect me to Claude, ChatGPT, Grok Bot, Grok Build or Muse first (the Switchboard manager bot has the steps); "
+        return ("⏳ I'm not set up yet. Connect me to Claude, ChatGPT, Grok Bot, Grok Build, Gemini or Muse first (the Switchboard manager bot has the steps); "
                 "I'll message you here when I'm ready.")
 
     def _not_ready_reply(self, u):

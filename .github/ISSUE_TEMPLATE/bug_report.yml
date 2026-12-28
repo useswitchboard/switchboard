@@ -18,6 +18,7 @@ body:
         - Dots
         - Grok Bot
         - Grok Build
+        - Gemini
         - Muse
         - Other
     validations:

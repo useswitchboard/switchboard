@@ -13,7 +13,7 @@ sys.path.insert(0, ROOT)
 from server.selfhosted import folder, setup  # noqa: E402
 from server.storage import keybox  # noqa: E402
 
-AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild")   # as docs/messaging-apps/whatsapp.md has them
+AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "gemini")   # as docs/messaging-apps/whatsapp.md has them
 NAME, TOKEN = "wa777", f"{BOT}:made-up-token"
 AS = {"codex": "chatgpt", "dot": "dots"}
 WHATSAPP, TELEGRAM = "2", "1"
@@ -85,8 +85,8 @@ class TestSetup(Case):
         self.assertEqual(list(files(self.home)), ["config.json"]); self.assertNotIn(self.key, str(files(self.home)))
         for x in (self.key, got["secret"], got["whatsapp"]): self.assertNotIn(x, text)
         for part in ("say hi to your agent in WhatsApp", "\n1. Start the server", "\n     python3 -m server\n", "your first message makes it yours", "\n2. In a terminal, add the connector", f"http://localhost:8765/mcp/{got['key']}\n", "tells you in WhatsApp when"): self.assertIn(part, text)
-        self.assertNotRegex(text, r"claim|t\.me|8  Muse|\n3\. "); self.assertEqual(self.w.tg.calls, [])
-        self.assertIn("  7  Grok Build", text)   # and no 8: a Muse isn't on WhatsApp
+        self.assertNotRegex(text, r"claim|t\.me|9  Muse|\n3\. "); self.assertEqual(self.w.tg.calls, [])
+        self.assertIn("  8  Gemini", text)   # and no 9: a Muse isn't on WhatsApp
 
     def test_a_key_that_whatsapp_refuses(self):
         """It says so and asks again, and keeps nothing. A slow person's agent is found when they write."""
@@ -128,7 +128,7 @@ class TestSetup(Case):
 
     def test_from_one_app_to_the_other(self):
         """The folder holds one bot. What let the server into the last one is gone from it."""
-        had = own_folder(self.home, "muse", token=TOKEN); text = self.run_setup(WHATSAPP, self.key, "", "0", "8", "1", "", hi=self.key); got = self.config()
+        had = own_folder(self.home, "muse", token=TOKEN); text = self.run_setup(WHATSAPP, self.key, "", "0", "9", "1", "", hi=self.key); got = self.config()
         self.assertIn("Enter keeps Telegram", text); self.assertNotIn("Enter keeps Muse", text); self.assertNotIn(TOKEN, str(files(self.home))); self.assertNotEqual(got["key"], had["key"]); self.assertEqual(got["address"], had["address"])
         self.run_setup(TELEGRAM, TOKEN, "", ""); back = self.config(); self.assertEqual(set(back), {"agent", "token", "claim", "key", "address"}); self.assertEqual((back["agent"], back["key"]), ("claude", got["key"]))
         self.assertNotIn(got["secret"], str(files(self.home))); self.assertNotIn(self.key, str(files(self.home)))

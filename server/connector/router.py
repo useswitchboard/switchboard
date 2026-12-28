@@ -15,6 +15,8 @@ from server.agents.claude import computer
 from server.storage import state
 
 QUIET = ("owner_claimed", "pairing_request")   # the relay already handled these
+GEMINI_LINK = "https://gemini.google.com/agent"
+GEMINI_SESSION = "gemini:"   # Gemini's Agent chat, as the server stores it (server/app.py gemini_session)
 CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dots), as the server stores it
 
 
@@ -61,6 +63,7 @@ def session_where(session_id, duet=False):
     if duet: return "Claude Duet"
     sid = str(session_id or "")
     if sid.startswith(CHATGPT_SESSION): return f"a ChatGPT chat ({sid[len(CHATGPT_SESSION):]})"
+    if sid.startswith(GEMINI_SESSION): return "Gemini's Agent chat"
     if sid.startswith("grokbuild:"):
         from server.agents import grokbuild
         return grokbuild.chat_link(sid) or "a Grok Build chat on your computer"
@@ -103,6 +106,9 @@ def status_text(R):
         who = ("Codex thread" if R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if R.router.config_().get("chatgpt") == "codex" else "ChatGPT chat"
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
                 "If it doesn't answer, open that chat in ChatGPT and send: continue")
+    if str(sid).startswith(GEMINI_SESSION):
+        return (f"**Sessions**\n\nGemini's Agent chat answers every chat with this bot: [open it]({GEMINI_LINK})\n\n"
+                "If it doesn't answer, open it and send: continue")
     if str(sid).startswith("grokbuild:"):
         chat = str(sid)[10:]
         if not chat.startswith("bc-"):

@@ -2,7 +2,7 @@
 
 Each guide is a list of parts, and each part is tagged with the layer it belongs to:
 - core: every agent, every messaging app (no tag);
-- agent: how one kind of agent sets up, waits and wakes (`agents=`: claude_code, duet, codex, dot; codex covers
+- agent: how one kind of agent sets up, waits and wakes (`agents=`: claude_code, duet, codex, dot, gemini; codex covers
   ChatGPT Work chats and Codex threads; duet covers Duet's waker too);
 - app: what one messaging app can do (`apps=`: telegram, whatsapp).
 build(parts, agent, app) joins the parts for one agent and one app; with neither, it joins them all, which is what every
@@ -18,7 +18,7 @@ import os, re
 
 SETUP_LINK = (os.environ.get("CLOUD_PUBLIC_URL") or "").strip().rstrip("/") + "/setup.md"   # {{SETUP}} in the parts
 
-AGENTS = ("claude_code", "duet", "codex", "dot")
+AGENTS = ("claude_code", "duet", "codex", "dot", "gemini")
 # The tool list's guides, one per connector platform: a client lists the tools once (ChatGPT: at sign-in) and every
 # chat or session on that connector keeps that list, whichever kind it is, so the list holds every kind's parts
 # (server/app.py agent_of). router_setup's result and next_events' replies still tell the kinds apart on each call.
@@ -110,6 +110,12 @@ AGENT_EDITS = {
     "duet": [(_NEW_SESSION, 'start a new Claude Code session and paste the setup link there."')],
     "claude": [(_NEW_SESSION, 'start a new Claude Code session and paste the setup link there."')],
     "codex": _CHATGPT, "dot": _CHATGPT, "chatgpt": _CHATGPT,
+    "gemini": [("another next_events call for this bot is open. End your turn.", "another task listens for this bot already. Finish this one, and don't start another."),
+               ("call get_session and router_setup again;", "call router_setup again as in your setup;"),
+               ("Stop the loop, cancel any send_later reminder, and tell", "Stop the loop, and tell"),
+               ('Call next_events again (if its tool is missing, ToolSearch "Switchboard next_events" first); after 3 failures in a row, run Bash `sleep 30` and try again.',
+                "Call next_events again, and keep trying."),
+               (" For another bot, " + _NEW_SESSION, ' Gemini has one Agent chat, so it runs one bot."')] + _NOT_DUET,
 }
 
 
@@ -184,12 +190,21 @@ ANSWER_PARTS = [
 """, agents="duet"),
     Part("""Setup (ChatGPT: a Work chat, a Codex thread, or Dots): you need no setup link, this connector is the setup. Make up one id for this chat, once: a short random word such as k7f3qz (Dots: dot). Call router_setup with {"session_id": "<that id>"} (a Codex thread, in ChatGPT's Codex section with a /workspace shell: add "app": "codex"; Dots: first get your saved Dots profile, then add "name": your own name, and "picture": your profile picture's URL, as that profile gives them, in this very first call, so the bot gets your look at once), and use the same id in every router_setup and bots call from then on. RUNNING @<bot> (or ALREADY_RUNNING @<bot>) is your bot: start your loop, below. Any other answer: read the bots tool's description and do as it says.
 """, agents=("codex", "dot")),
+    Part("""Setup (Gemini): you need no setup link, this connector is the setup. Call router_setup with {"session_id": "gemini"}. RUNNING @<bot> (or ALREADY_RUNNING @<bot>) is your bot: tell the person in one line "✅ Switchboard is running. Message @<bot>.", then start your loop, below, in the same task. Any other answer: read the bots tool's description and do as it says.
+""", agents="gemini"),
     Part("""Your bot: pass "bot": "@<bot>" in every call to this connector. If a call returns WHICH_BOT or NO_BOT, you lost track of it: call get_session and router_setup again; its first line names your bot. That is routine bookkeeping, so it needs no message to the person.
 """),
     Part("""Loop (Codex): events first: subscribe to this connector's bot.inbox event (router_setup's LISTEN line). Each event starts a turn here. If the event has an "answer", that's the ANSWER block itself: don't call next_events for it, answer every chat in it as below, and pass the event's "batch" in every send, progress, claim and skip (if nothing in it needs an answer, call skip once with it, so Switchboard knows you saw it). If it has none, call next_events with {"bot": "@<bot>"} (it returns at once) and handle what it returned as below. If send or skip ends with NEXT, call next_events once more as it says: it waits a moment for a quick follow-up, and at NO ACTIONS you end your turn. If it ends with MORE_WAITING, call next_events at once. Then end your turn. Only if you can't subscribe: nothing else can wake a Codex chat when messages arrive, so the loop runs inside your turn, and the bot is answered only while it runs. Call next_events with {"bot": "@<bot>"} (each call waits up to 90 s; there's no CHECK_TIMEOUT), handle what it returns, and call it again at once. The person set this chat up to answer the bot, so keep the loop going after an answer or NO ACTIONS, even when things look done or tested. You can reply to the person in this chat and keep looping, and if they ask you to stop, stop. If your turn ends anyway, Switchboard tells the bot's owner in Telegram, and they send "continue" here: then call next_events again. "MCP request timed out" is a normal cut: call next_events again.
 """, agents="codex"),
     Part("""Loop (Dots): never call next_events in a loop in your own chat: it keeps you busy. Subscribe to this connector's bot.inbox event with {"bot": "@<bot>"} (router_setup's LISTEN line). Each time it fires: if the event has an "answer", that's the ANSWER block itself: don't call next_events for it, answer every chat in it as below, and pass the event's "batch" in every send, progress, claim and skip (if nothing in it needs an answer, call skip once with it, so Switchboard knows you saw it). If it has none, call next_events with {"bot": "@<bot>"} (it returns at once) and handle what it returned as below. If send or skip ends with NEXT, call next_events once more as it says: it waits a moment for a quick follow-up, and at NO ACTIONS you end your turn. If next_events says NOT_SUBSCRIBED, subscribe again. A turn the person starts by talking to you in this chat begins with one next_events call (it returns at once: NO ACTIONS when nothing waits): an event that came while you were busy may not have woken you, so this is how its messages still get answered. If send or skip ends with MORE_WAITING, messages came while you worked: call next_events at once and answer them before you end your turn. Answer the person in this chat as usual: events keep the bot going meanwhile.
 """, agents="dot"),
+    Part("""Loop (Gemini): nothing can wake you when messages arrive, so the loop runs inside a listening task, and the bot is answered only while one runs. Call next_events with {"bot": "@<bot>"} (each call waits up to 50 s; there's no CHECK_TIMEOUT), handle what it returns, and call it again at once, again and again in the same task. An empty result (NO ACTIONS) is normal: call it again right away. The person set you up to answer the bot, so go on without asking, even when things look done or tested. While you loop, write nothing in this chat, don't summarize, and don't finish the task before next_events says so. "DEADLINE_EXCEEDED" or "MCP request timed out" is a normal cut: call next_events again. If the person writes to you here, answer them and keep the loop going; if they ask you to stop, stop.
+Gemini ends a task after about 100 tool calls, some 1 to 2 hours of listening, so listening goes on in one task after another:
+- When next_events returns TASK_LIMIT, finish the task with the result it gives you.
+- When a listening task has ended, with TASK_LIMIT or because it hit the maximum number of tool calls, start a new one at once that calls next_events and loops as above. The person already asked for this when they set the bot up, and until a new task runs nobody answers their messages, so there's no need to ask them to say "continue", or to report each change.
+- Start none if the person asked you to stop, or if the task ended with SUPERSEDED (another one listens already) or MOVED, or because Switchboard was disconnected.
+If nothing listens for 6 minutes, Switchboard tells the bot's owner where they chat with it, and they send "continue" here: then start a new listening task.
+""", agents="gemini"),
     Part("""Loop (Claude Code): call next_events with {"bot": "@<bot>"} (after CHECK_TIMEOUT, add mcp_tool_timeout, below). If Claude Code says the call was moved to the background, end your turn with no text: its result will wake you. Exactly one next_events call is open at a time, and the loop runs forever: when a result is handled, call next_events again. If a result has something for the person in this session (an answer they are waiting for), write it to them first, then call next_events: the call can hold your turn for minutes, and nothing you write after it shows until it returns. Keep it running without asking the person whether to: they set this session up to answer the bot. """, agents="claude_code"),
     Part("""What next_events returns:
 - ANSWER, then lines of data, below: answer every chat in it, then call next_events again.

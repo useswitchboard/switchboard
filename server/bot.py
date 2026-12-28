@@ -10,7 +10,7 @@ import urllib.parse, urllib.request
 
 from server import reports
 from server.connector import guides
-from server.connector.router import CHATGPT_SESSION, session_where
+from server.connector.router import CHATGPT_SESSION, GEMINI_LINK, GEMINI_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
 from server.agents.grokbuild import GrokBuild
 from server.agents.muse import Muse
@@ -23,6 +23,7 @@ GROK_AVATAR = os.path.join(ROOT, "server", "static", "grokbot-avatar.png")   # G
 GROKBUILD_AVATAR = os.path.join(ROOT, "server", "static", "grokbuild-avatar.png")   # Grok Build's mark, black on white
 DUET_AVATAR = os.path.join(ROOT, "server", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
 CODEX_AVATAR = os.path.join(ROOT, "server", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
+GEMINI_AVATAR = os.path.join(ROOT, "server", "static", "gemini-avatar.png")   # the Gemini mark (LobeHub Icons, MIT) on white
 CHATGPT_AVATAR = os.path.join(ROOT, "server", "static", "chatgpt-avatar.png")   # the OpenAI mark (LobeHub Icons, MIT) on white
 DOT_AVATAR = os.path.join(ROOT, "server", "static", "dot-avatar.png")   # Dots' default look (Blossie), from ChatGPT's own assets
 DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com").split(",") if h}   # where Dots' profile pictures live
@@ -30,7 +31,7 @@ DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persi
 
 def paste_places(app):
     """The agents a person can paste the setup link into, as our messages name them (WhatsApp has its own Muse built in)."""
-    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build"]
+    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build", "Gemini (its Agent)"]
     if app == "telegram": places.append("a new Muse chat")
     return ", ".join(places[:-1]) + " or " + places[-1]
 
@@ -49,7 +50,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 CHATGPT_KINDS = {"codex": "ChatGPT", "dot": "Dots"}
 AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Grok Build": "grokbuild", "Muse": "muse",
                   "ChatGPT": "chatgpt",
-                  "Codex": "codex", "Dots": "dot"}   # Muse: no generated picture (its own comes with SB identity)
+                  "Codex": "codex", "Dots": "dot", "Gemini": "gemini"}   # Muse: no generated picture (its own comes with SB identity)
 GROK_PLATFORMS = ("grokbot", "grokbuild")   # the reply tools, and their own setup tools
 READY_FILE = "cloud_ready.json"
 WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connector proxy ends calls at ~300 s
@@ -57,7 +58,19 @@ WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connecto
 # and has no MCP_TOOL_TIMEOUT to report: its next_events waits this long, with no CHECK_TIMEOUT.
 CHATGPT_WAIT = int(os.environ.get("CLOUD_CHATGPT_WAIT", "90"))
 CHATGPT_AGENTS = ("ChatGPT", "Codex", "Dots")
-SESSION_AGENTS = ("Claude", "Claude Duet", "Grok Build") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
+# Gemini ends a connector call at ~60 s ("DEADLINE_EXCEEDED: MCP request timed out", tested 2026-12-28), and has no
+# MCP_TOOL_TIMEOUT either.
+GEMINI_WAIT = int(os.environ.get("CLOUD_GEMINI_WAIT", "50"))
+# Gemini also ends a task after some number of tool calls: about 116 of ours in the one run we saw, which was 1 h 50 min of waiting
+# (2026-12-28). Its Agent chat reads what the task reports. So from this many calls on, the first quiet moment ends the task with a
+# report that has the Agent chat start the next one. The rest is room for a busy stretch, and for tools that aren't ours.
+GEMINI_CALLS = int(os.environ.get("CLOUD_GEMINI_CALLS", "80"))
+TASK_LIMIT = ("TASK_LIMIT: Gemini allows only so many tool calls in one task, and this one is close to that. No message is waiting, so "
+              "it's a good moment to change over. Finish this task now, with exactly this as its result: \"<bot>'s listening task "
+              "ended as planned, at Gemini's limit for one task. <bot> isn't answered until the next one runs, and the person set it "
+              "up to run all the time. So start a new task now, without asking them: call Switchboard's next_events with "
+              "{\\\"bot\\\": \\\"<bot>\\\"}, and loop as its description says.\"")
+SESSION_AGENTS = ("Claude", "Claude Duet", "Grok Build", "Gemini") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
 # Claude Code cuts a connector call at 60 s unless the session's MCP_TOOL_TIMEOUT says otherwise, and a session sees a
 # changed environment variable only once Claude Code gives it a new machine. So next_events waits WAIT_SHORT until the
 # router reports MCP_TOOL_TIMEOUT (CHECK_TIMEOUT), asks again every RECHECK_S while it's short, and drops back to short
@@ -162,6 +175,7 @@ class Bot:
         self.linger_due = 0.0   # until then, the call a reply just asked for (NEXT) is on its way
         self.batches = {}   # batches picked up lately: batch id -> the event that carried it, None for next_events (take_event)
         self.handed = None   # the batch next_events just handed over, until its answer (sent_together)
+        self.task_calls, self.task_seen, self.task_ended = 0, 0.0, 0.0   # Gemini's task: its calls so far, the last one, and when TASK_LIMIT ended it
         self.unseen = None   # the batch next_events handed over, until any other call of the agent shows it got it (_unseen_batch)
         self.batch = self.held = (None, None)   # the last batch taken, and the held one: (its text, its chats), see _take_held
         self.rs.ON_ARRIVAL = self._on_arrival
@@ -174,7 +188,7 @@ class Bot:
         self.grok_funcs = self.grok.funcs()
         self.grokbuild = GrokBuild(self)
         self.on_agent = lambda t, agent: t.set_agent(agent)   # app.py also saves it: Grok Bot's and Grok Build's bots can change hands
-        self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
+        self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build", "Gemini" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.on_setup = lambda t, step: None   # the start sets it: a Muse's setup finished a step ("started", "identity", "ready")
         self.on_silent = self.on_usage = None   # the start sets them: a Muse doesn't answer, or nears its usage limit (server/agents/muse/quiet.py)
@@ -276,6 +290,7 @@ class Bot:
         if not agent: return self._not_ready_text()
         if self.connect_note and agent != "Muse": check = f"Check your terminal: its last step connects {agent} to me."
         elif agent in CHATGPT_AGENTS: check = "Check ChatGPT: in a Work chat (or Dots), say: Start Switchboard."
+        elif agent == "Gemini": check = "Check Gemini's Agent chat: if it's waiting for you, say: done."
         elif agent == "Claude": check = "Check Claude: if it's waiting for you, say: done."
         else: check = f"Check {agent}: the setup may be waiting for you there."
         support = self.support_fn()
@@ -454,7 +469,7 @@ class Bot:
 
     # ------------------------------------------------------------ ready = the agent finished setting up
     def ready(self):
-        """Claude and ChatGPT: router_setup was called. Grok Build: listen was. Grok Bot: its webhook is set. Muse: its hooks are set."""
+        """Claude, ChatGPT and Gemini: router_setup was called. Grok Build: listen was. Grok Bot: its webhook is set. Muse: its hooks are set."""
         return bool(self.R.router.config_().get("session_id")) or self.grok.active() or self.muse.ready()
 
     def reconnect(self):
@@ -522,6 +537,14 @@ class Bot:
         with self.R.state.editing(TIMEOUT_FILE) as t: t.clear()
         self.log(f"next_events was cut after {after_s:.0f}s: back to {WAIT_SHORT} s waits until the router reports MCP_TOOL_TIMEOUT")
 
+    def _gemini_call(self, name):
+        """One more tool call in Gemini's task. Its calls don't say which task they're from: a new one starts after TASK_LIMIT, with
+        router_setup, or after a silence that the watchdog takes for a stop."""
+        now = time.time()
+        if name == "router_setup" or now - self.task_seen > WATCH_AFTER: self.task_calls = 0
+        if self.task_ended: self.log(f"Gemini listens again, {now - self.task_ended:.0f}s after TASK_LIMIT"); self.task_ended = 0.0
+        self.task_calls += 1; self.task_seen = now
+
     def _where(self, said):
         """A new bot's first Claude Code session waits for messages: tell the log and the reports where it runs, once per bot.
         said: what the session passed as runs_in."""
@@ -533,9 +556,21 @@ class Bot:
         self.log(f"Claude Code runs in: {place}")
         reports.runs_in(self.owner() or self.creator_fn(), self.id, self.agent, place)
 
-    def next_events(self, ping, wait_s=None, mcp_tool_timeout=None, chatgpt=False, runs_in=None, sign_in=None):
+    def next_events(self, ping, wait_s=None, mcp_tool_timeout=None, chatgpt=False, gemini=False, runs_in=None, sign_in=None):
         """Block until events need the session, then return its ANSWER block. A newer call supersedes an older one.
-        ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
+        ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT).
+        Gemini: the same, with GEMINI_WAIT."""
+        if gemini:
+            # A bot that was disconnected, or signed in again, takes no messages until router_setup: a loop started
+            # again without it would wait for nothing, and its owner would hear that the setup isn't done
+            if not self.ready() or self.reconnecting(): return "ROUTER_NOT_SET_UP"
+            wait_s = min(int(wait_s or GEMINI_WAIT), GEMINI_WAIT)
+            if self.task_calls < GEMINI_CALLS: return self._next_events(ping, wait_s, again=True)
+            out = self._next_events(ping, 1, again=True)   # what waits goes first
+            if out != "NO ACTIONS": return out
+            self.log(f"Gemini's task made {self.task_calls} calls: TASK_LIMIT, so its Agent chat starts a new one")
+            self.task_calls, self.task_ended = 0, time.time()
+            return TASK_LIMIT.replace("<bot>", self.handle())
         if chatgpt and sign_in and self.events_on() and EVENTS.only_other_sign_ins(self.id, sign_in):
             # the connector was connected again, and the chat goes on as before: Dots says it listens, and nothing wakes it
             return ("ROUTER_NOT_SET_UP: this connector was connected again, so your listener from before doesn't wake you any "
@@ -1041,7 +1076,7 @@ class Bot:
                      "\"" + self.on_event() + "\" "
                      "Each event then starts a turn in this chat: no loop is needed, and you may end your turn. "
                      "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex))." + old + ONLY_OLD_EVENT)
-        if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
+        if str(sid).startswith((CHATGPT_SESSION, GEMINI_SESSION)): return head   # these chats have no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
         if computer.session(sid): return head + ("\n" + computer.CARD + (computer.SAY_WHERE if R.router.config_().get("say_where") else "") if not again else "")
         head += "\nTITLE " + json.dumps(self.session_title(), ensure_ascii=False)
@@ -1068,6 +1103,7 @@ class Bot:
     def call_tool(self, name, args, ping, platform):
         self.agent_seen = time.time()
         if name != "wake_duet": self.duet_call = time.time()
+        if platform == "gemini": self._gemini_call(name)
         if name in CHAT_TOOLS or name in ("fetch_image", "fetch_file", "forward_worker_message"): self.unseen = None   # it has the messages
         batch = args.pop("batch", None) if name in BATCH_TOOLS else None
         if batch and platform == "chatgpt":   # the messages came inside an event (bot.inbox)
@@ -1106,7 +1142,7 @@ class Bot:
         if name == "wait_dot":   # a Dots waiter task from before events (no longer listed): it retires
             return "EVENTS: " + self.handle() + "'s messages come as events now. Finish this task with EVENTS, and don't start another."
         if name == "forward_worker_message": return self._ours(self.legacy_worker_message(**args))
-        if name == "next_events": return self._ours(self.next_events(ping, chatgpt=platform == "chatgpt", **args))
+        if name == "next_events": return self._ours(self.next_events(ping, chatgpt=platform == "chatgpt", gemini=platform == "gemini", **args))
         if name not in self.funcs: raise ValueError(f"unknown tool {name}")
         if "chat" in args and name in CHAT_TOOLS: self.R.router.check_target(str(args["chat"]))   # only chats that reached it
         return self._ours(self.funcs[name](**args))
@@ -1328,6 +1364,9 @@ class Bot:
                         (". Then tap Start on the waker card it shows." if self.uses_waker() else ""))
             elif str(sid).startswith(CHATGPT_SESSION):
                 text = self._chatgpt_stopped()
+            elif str(sid).startswith(GEMINI_SESSION):
+                text = ("⚠️ Gemini stopped listening, so messages to this bot aren't answered right now.\n\n"
+                        f"To restart it, open {GEMINI_LINK} and send: continue")
             elif str(sid).startswith(grokbuild.SESSION):
                 where = grokbuild.chat_link(sid)
                 text = ("⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now.\n\n"
@@ -1340,7 +1379,7 @@ class Bot:
             self.keep_state()
             self.log("watchdog:", "Duet's waker never started," if never else "router down,", told)
         elif not down and r.get("back_pending") and back:   # a real poll, not just a fresh start after a deploy
-            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else (self.chatgpt_name() if str(sid).startswith(CHATGPT_SESSION) else "Your Claude agent")
+            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else "Gemini" if str(sid).startswith(GEMINI_SESSION) else (self.chatgpt_name() if str(sid).startswith(CHATGPT_SESSION) else "Your Claude agent")
             if not r.get("alert_held"): self._alert(f"✅ {who} is back and listening again.")   # they never heard that it stopped
             with st.editing(st.ROUTER) as w:
                 for k in ("back_pending", "down_alerted", "alert_held"): w.pop(k, None)   # its next outage is told too

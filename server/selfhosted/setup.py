@@ -44,6 +44,9 @@ CONNECT = {
      Name: Switchboard
      URL:  {connector}
    Then say this in a new Grok Build chat, with Cloud selected""" + SAY,
+    "gemini": """Open this link, and connect the address it shows:
+     https://gemini.google.com/customize/connectors?mcp_url={connector}
+   Then say this in Gemini's Agent chat, https://gemini.google.com/agent""" + SAY,
     "muse": "Say this to Muse" + SAY + """
    It shows a card that asks for a key. Type this one there, never into the chat:
      {key}""",

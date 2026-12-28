@@ -11,6 +11,7 @@ One run tests one agent on one messenger, on real apps, the way a first-time use
 | Dots (ChatGPT's assistant) | [dot.md](dot.md) | ✓ | ✓ | Claude or Codex (drives chatgpt.com in the user's browser) |
 | Grok Bot | [grokbot.md](grokbot.md) | ✓ | ✓ | Claude or Codex (needs a browser or computer use) |
 | Grok Build | [grokbuild.md](grokbuild.md) | ✓ | ✓ | Claude or Codex (needs a browser) |
+| Gemini (its Agent) | [gemini.md](gemini.md) | ✓ | ✓ | Claude or Codex (drives gemini.google.com in the user's browser) |
 | Muse | [muse.md](muse.md) | ✓ | n/a (Muse signs in with Telegram only) | Claude or Codex (needs computer use on the Muse app) |
 
 A run is named by its pair, for example "Grok Bot on WhatsApp". The agent's file says how to set it up, what differs per messenger, and which scenarios apply.

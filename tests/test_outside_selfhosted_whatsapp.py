@@ -6,7 +6,7 @@ import unittest
 from outside import MORE, World, addresses, agent, answer, as_json, check_record, guide_names, http, probe
 from setups import KEY, own_whatsapp
 
-AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild")
+AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "gemini")
 WITH_KEY = ("GET /mcp/" + KEY, "POST /mcp/" + KEY, "DELETE /mcp/" + KEY, "POST /muse/bots")
 
 
@@ -43,7 +43,7 @@ class TestOutsideSelfHostedWhatsApp(unittest.TestCase):
     def test_an_agent_gets_the_same_tools(self):
         with World() as w:
             key = w.wa.agent()
-            for name in ("claude", "chatgpt", "grokbot", "grokbuild"):
+            for name in ("claude", "chatgpt", "grokbot", "grokbuild", "gemini"):
                 with self.subTest(name):
                     w.start_own(name); want = agent(w, KEY, guide_names()); start(w, name, key); got = agent(w, KEY, guide_names())
                     self.assertEqual(got["initialize"], want["initialize"]); self.assertEqual(list(got["tools"]), list(want["tools"]))

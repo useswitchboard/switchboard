@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **Gemini** is a new agent: Gemini's Agent chat runs the bot and answers it. It's for personal Google accounts in the US, for now.
 - **Claude Code on your computer can run a bot on the hosted service too.** Paste the setup link in a local session: it says that the bot answers only while the computer is on and awake, with Claude Code open, recommends a cloud session, and goes on there if you want it to. While it's away you hear of it only when messages wait, at most once in 6 hours.
 - **A message sent just after your computer went to sleep is no longer lost.** Claude Code gets it again when the computer wakes up. The same goes for a connection that broke without a sign.
 - **Dots and ChatGPT answer right after the connector is connected again.** The first messages went to the earlier connection's subscription, which wakes nobody, and waited up to 5 minutes. That subscription now ends, and a chat that subscribes gets the messages that already wait at once.

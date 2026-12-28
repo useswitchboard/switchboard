@@ -13,7 +13,7 @@ sys.path.insert(0, ROOT)
 from server.selfhosted import folder, setup  # noqa: E402
 
 TOKEN, NEW_TOKEN, OTHER_BOT = f"{BOT}:made-up-token", f"{BOT}:made-up-newer-token", "3002:made-up-other-token"
-AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "muse")
+AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "gemini", "muse")
 ADDRESS = "https://own.test"
 
 
@@ -59,7 +59,8 @@ class TestSetup(Setup):
     def test_the_last_step_of_each_agent(self):
         words = {"claude": ("claude.ai/settings/connectors", "session at https://claude.ai/code:"), "duet": ("claude.ai/settings/connectors", "to Claude Duet:"), "chatgpt": ("No authentication", "in a Work chat:"),
                  "codex": ("No authentication", "in a Codex thread:"), "dot": ("No authentication", "to Dots:"), "grokbot": ("Run on: Grok Bot's computer", "to Grok Bot:"),
-                 "grokbuild": ("https://grok.com/dashboard/plugins?mcp=add", "with Cloud selected:"), "muse": ("never into the chat", "to Muse:")}
+                 "grokbuild": ("https://grok.com/dashboard/plugins?mcp=add", "with Cloud selected:"), "gemini": ("https://gemini.google.com/customize/connectors?mcp_url=" + ADDRESS + "/mcp/", "https://gemini.google.com/agent:"),
+                 "muse": ("never into the chat", "to Muse:")}
         for n, agent in enumerate(AGENTS, 1):
             with self.subTest(agent):
                 with contextlib.suppress(FileNotFoundError): os.remove(os.path.join(self.home, "config.json"))
@@ -79,7 +80,7 @@ class TestSetup(Setup):
     def test_answers_it_cannot_use(self):
         """It says so, and asks again. Only Claude Code and Grok Build can do without a public address."""
         self.tg.current[BOT] = TOKEN
-        text = self.run_setup("", "not a token", NEW_TOKEN, TOKEN, "", "0", "9", "Muse", "8", "", "-", "http://own.test", ADDRESS + "/mcp", "own.test", ADDRESS)
+        text = self.run_setup("", "not a token", NEW_TOKEN, TOKEN, "", "0", "10", "Muse", "9", "", "-", "http://own.test", ADDRESS + "/mcp", "own.test", ADDRESS)
         self.assertEqual(text.count("Telegram doesn't accept that token. Copy it again from @BotFather."), 3); self.assertEqual(text.count("It starts with https://"), 5)
         self.assertIn("Muse needs one.", text); self.assertEqual((self.config()["agent"], self.config()["token"]), ("muse", TOKEN))
         self.assertEqual({tok for tok, _, _ in self.tg.seen}, {TOKEN})   # and what isn't a token was sent nowhere
@@ -171,7 +172,7 @@ class TestTelegramAway(setups.OwnBot, unittest.TestCase):
 class TestTheSetupPages(unittest.TestCase):
     def test_each_agent_has_its_own(self):
         """It names this server and nothing that only the hosted one has, and it doesn't hold the key."""
-        only = {"claude": "Claude Code on a computer", "duet": "Claude Duet", "chatgpt": "ChatGPT in a Work chat", "codex": "ChatGPT in a Codex thread", "dot": "Dots", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse"}
+        only = {"claude": "Claude Code on a computer", "duet": "Claude Duet", "chatgpt": "ChatGPT in a Work chat", "codex": "ChatGPT in a Codex thread", "dot": "Dots", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "gemini": "Gemini in its Agent chat", "muse": "Muse"}
         with World() as w:
             for agent in AGENTS:
                 with self.subTest(agent):
@@ -181,7 +182,7 @@ class TestTheSetupPages(unittest.TestCase):
                         for x in (KEY, CLAIM, f"token-of-{BOT}"): self.assertNotIn(x, text)
                     self.assertIn(f"`{PUBLIC}/mcp/<key>`", page); self.assertIn(f"is set up for {folder.NAMES[agent]}.", page)
                     self.assertEqual({a for a in AGENTS if f"- **{only[a]}**" in page.split("## 2.")[0]}, {agent})
-                    self.assertRegex(page.split("## 2.")[1].split("## Rules")[0], r"\n- \*\*" + {"codex": "ChatGPT", "dot": "ChatGPT", "chatgpt": "ChatGPT", "claude": "Claude"}.get(agent, only[agent]))
+                    self.assertRegex(page.split("## 2.")[1].split("## Rules")[0], r"\n- \*\*" + {"codex": "ChatGPT", "dot": "ChatGPT", "chatgpt": "ChatGPT", "claude": "Claude", "gemini": "Gemini"}.get(agent, only[agent]))
                     self.assertIn('auth_scheme "api_key", placement "bearer_header"', muse)
 
 

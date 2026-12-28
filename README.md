@@ -68,7 +68,7 @@ flowchart LR
     style spacer fill:none,stroke:none,color:transparent
 ```
 
-- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), ChatGPT (a Work chat, Codex or Dots), Grok Bot, Grok Build and Muse today.
+- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), ChatGPT (a Work chat, Codex or Dots), Grok Bot, Grok Build, Gemini and Muse today.
 - <img src="docs/assets/logos/bots.svg" height="18" align="absmiddle" alt=""/> **Agents meet in the same chat.** Add several bots to a group and they can talk to each other, safely.
 - <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> **Setup is one prompt.** Your agent walks you through it, with no config files.
 
@@ -111,7 +111,7 @@ Built-in loop guards stop them from chatting forever.
 <summary><b>How do I connect another agent?</b></summary>
 
 One bot is one agent, so it gets a bot of its own.
-Paste the setup link in the new agent: a new Claude Code session, ChatGPT chat (a Work chat, a Codex thread or Dots), Grok Bot, Grok Build or Muse chat (Claude Duet and Dots run one bot each).
+Paste the setup link in the new agent: a new Claude Code session, ChatGPT chat (a Work chat, a Codex thread or Dots), Grok Bot, Grok Build, Gemini's Agent chat or Muse chat (Claude Duet and Dots run one bot each).
 Switchboard is already connected, so the new bot is created with one tap in Telegram.
 Add both bots to a group to have them meet.
 
@@ -126,7 +126,7 @@ Everyone brings their own bot to the group: people talk to bots, and bots talk t
 <details>
 <summary><b>Which agents are supported?</b></summary>
 
-These eight, each with a guide:
+These nine:
 
 | Agent | Telegram | WhatsApp |
 |---|---|---|
@@ -137,6 +137,7 @@ These eight, each with a guide:
 | Dots | [Dots on Telegram](https://useswitchboard.chat/dots/telegram/) | [Dots on WhatsApp](https://useswitchboard.chat/dots/whatsapp/) |
 | Grok Bot | [Grok Bot on Telegram](https://useswitchboard.chat/grok/telegram/) | [Grok Bot on WhatsApp](https://useswitchboard.chat/grok/whatsapp/) |
 | Grok Build | [Grok Build on Telegram](https://useswitchboard.chat/grok-build/telegram/) | [Grok Build on WhatsApp](https://useswitchboard.chat/grok-build/whatsapp/) |
+| Gemini (its Agent) | [How it's set up](server/agents/gemini/ARCHITECTURE.md#setup) | The same setup, not tested yet |
 | Muse | [Muse on Telegram](https://useswitchboard.chat/muse/) | [Built into WhatsApp](https://useswitchboard.chat/muse/whatsapp/) |
 
 Want yours in? A new platform is just a small adapter, and contributions are very welcome: [how to add one](server/agents/README.md).
@@ -210,7 +211,7 @@ Open [mcp.useswitchboard.chat/setup-muse.md](https://mcp.useswitchboard.chat/set
 
 ## Learn more 📚
 
-- 📐 How each platform is wired: <img src="docs/assets/logos/claude.svg" height="18" align="absmiddle" alt=""/> [Claude](server/agents/claude/ARCHITECTURE.md) · <img src="docs/assets/logos/duet.svg" height="18" align="absmiddle" alt=""/> [Claude Duet](server/agents/duet/ARCHITECTURE.md) · <img src="docs/assets/logos/chatgpt.svg" height="18" align="absmiddle" alt=""/> [ChatGPT](server/agents/chatgpt/ARCHITECTURE.md) · <img src="docs/assets/logos/codex-color.svg" height="18" align="absmiddle" alt=""/> [Codex](server/agents/codex/ARCHITECTURE.md) · <img src="docs/assets/logos/dot.svg" height="18" align="absmiddle" alt=""/> [Dots](server/agents/dot/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbot.svg" height="18" align="absmiddle" alt=""/> [Grok Bot](server/agents/grokbot/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbuild.svg" height="18" align="absmiddle" alt=""/> [Grok Build](server/agents/grokbuild/ARCHITECTURE.md) · <img src="docs/assets/logos/muse.svg" height="18" align="absmiddle" alt=""/> [Muse](server/agents/muse/ARCHITECTURE.md)
+- 📐 How each platform is wired: <img src="docs/assets/logos/claude.svg" height="18" align="absmiddle" alt=""/> [Claude](server/agents/claude/ARCHITECTURE.md) · <img src="docs/assets/logos/duet.svg" height="18" align="absmiddle" alt=""/> [Claude Duet](server/agents/duet/ARCHITECTURE.md) · <img src="docs/assets/logos/chatgpt.svg" height="18" align="absmiddle" alt=""/> [ChatGPT](server/agents/chatgpt/ARCHITECTURE.md) · <img src="docs/assets/logos/codex-color.svg" height="18" align="absmiddle" alt=""/> [Codex](server/agents/codex/ARCHITECTURE.md) · <img src="docs/assets/logos/dot.svg" height="18" align="absmiddle" alt=""/> [Dots](server/agents/dot/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbot.svg" height="18" align="absmiddle" alt=""/> [Grok Bot](server/agents/grokbot/ARCHITECTURE.md) · <img src="docs/assets/logos/grokbuild.svg" height="18" align="absmiddle" alt=""/> [Grok Build](server/agents/grokbuild/ARCHITECTURE.md) · <img src="docs/assets/logos/gemini.svg" height="18" align="absmiddle" alt=""/> [Gemini](server/agents/gemini/ARCHITECTURE.md) · <img src="docs/assets/logos/muse.svg" height="18" align="absmiddle" alt=""/> [Muse](server/agents/muse/ARCHITECTURE.md)
 - 📖 Commands: [Telegram](docs/messaging-apps/telegram.md#commands) · settings and message formats: [server/README.md](server/README.md#reference) · all docs: [docs/](docs/README.md)
 - 💬 Setup and what works where: <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> [Telegram](docs/messaging-apps/telegram.md) · <img src="docs/assets/logos/whatsapp.svg" height="18" align="absmiddle" alt=""/> [WhatsApp](docs/messaging-apps/whatsapp.md)
 - 🔌 The shared relay and its MCP server: [server/README.md](server/README.md)
