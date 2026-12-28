@@ -100,7 +100,7 @@ sequenceDiagram
 
 The link, `https://gemini.google.com/customize/connectors?mcp_url=<address>`, fills in the address. Google doesn't document it (tried 2026-12-28), so it can stop working. Without it, the person opens **Customize**, **Connectors**, and adds a custom connector with the address.
 
-Gemini asks once for each tool, the first time it uses it. **Always allow** lasts, also after the connector is disconnected and connected again.
+Gemini asks once for each tool, the first time it uses it, so "I'm ready" can come while it still waits for a permission. The setup text has the person allow both groups of tools first, on the connector's page (**Read only**, **Write/delete**): then it asks for none (seen 2026-12-28). **Always allow** lasts, also after the connector is disconnected and connected again.
 
 End-to-end test: [docs/e2e/gemini.md](../../../docs/e2e/gemini.md).
 

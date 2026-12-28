@@ -5,7 +5,7 @@
 - **Gemini in any other chat**: tell the person "Switchboard runs in Gemini's Agent. Open https://gemini.google.com/agent and paste this link there." Then stop.
 
 ## Connector
-- **Gemini**: send exactly this, and wait for "done": [Add Switchboard to Gemini](https://gemini.google.com/customize/connectors?mcp_url={{CONNECTOR}}): add it and sign in, then come back here and say: done. If Gemini asks whether Switchboard may do something, choose **Always allow**, or your bot waits for you each time.
+- **Gemini**: send exactly this, and wait for "done": [Add Switchboard to Gemini](https://gemini.google.com/customize/connectors?mcp_url={{CONNECTOR}}): add it, sign in, and click **Connect** when you're back in Gemini. Then open Switchboard in the list of connectors, and set **Read only** and **Write/delete** to **Allow**, so your bot doesn't get stuck waiting for permission. Then come back here and say: done.
 
 ## Connector, self-hosted
 - **Gemini**: tell the person, as your whole message: "Open the link for Gemini that `python3 -m server setup` printed, and connect. Then come back here and say: done. If I ask whether Switchboard may do something, choose **Always allow**."

@@ -345,7 +345,7 @@ class TelegramBot(Bot):
             return ("⏳ Almost there: finish the setup in your Grok Build chat. "
                     "I'll message you here when I'm ready.")
         if self.agent == "Gemini":
-            return ("⏳ Almost there: go back to Gemini's Agent chat and say: done. "
+            return ("⏳ Almost there: go back to Gemini, click Connect, then say done in its Agent chat. "
                     "I'll message you here when I'm ready.")
         if self.agent == "Muse":
             return ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "

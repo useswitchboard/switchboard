@@ -24,7 +24,8 @@ Tell the Agent chat to stop, then remove custom connectors that point at the tes
 
 1. In the Agent chat, send only: `Set up <server>/setup.md`.
 2. Pass: it answers with a link to Gemini's connectors page, where the form already has the test server's address. The sign-in page opens with the Gemini mark. Log in with Telegram as in [claude-code.md](claude-code.md) S1; the manager bot names Gemini and oauth-redirect.googleusercontent.com.
-3. Back in the Agent chat, send `done`. Pass: the chat calls `router_setup`, says the bot is running, and loops on `next_events` without being told to; the bot says it's ready and is named Gemini, with the Gemini mark as its picture.
+   Back in Gemini, finish what the chat's message says: the last **Connect** (in "Save your custom app"), then **Read only** and **Write/delete** set to **Allow** on Switchboard's page. Pass: the message named both.
+3. Back in the Agent chat, send `done`. Pass: the chat calls `router_setup`, says the bot is running, and loops on `next_events` without being told to or asking for a permission; the bot says it's ready and is named Gemini, with the Gemini mark as its picture.
 
 ## S5
 
