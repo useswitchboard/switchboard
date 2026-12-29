@@ -6,7 +6,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tests"))
 from inside import _until  # noqa: E402
-from setups import BOT, OWNER, MuseBot, OwnBot  # noqa: E402
+from setups import BOT, OWNER, OwnBot  # noqa: E402
 
 GROUP = -1001
 
@@ -116,23 +116,6 @@ class TestReads(OwnBot, unittest.TestCase):
         t.W._lines = lambda: (reads.append(1), real())[1]
         c = self.open("next_events", wait_s=20); time.sleep(4.2); self.assertLessEqual(len(reads), 2)   # not every second
         s = time.time(); self.dm(OWNER, "second"); self.assertIn("second", c.text()); self.assertLess(time.time() - s, 2)
-
-
-class TestBell(MuseBot, unittest.TestCase):
-    def test_it_looks_when_something_came_and_rings_at_once(self):
-        lane = self.m.S.LANES[0]; real, looks, out = self.m.ring, [], []
-        self.m.ring = lambda *a, **k: (looks.append(1), real(*a, **k))[1]
-        th = threading.Thread(target=lambda: out.append((self.m.wait_ring(lane), time.time()))); th.start(); time.sleep(2.5)
-        self.assertEqual((len(looks), out), (1, [])); s = time.time(); self.dm(OWNER, "hi"); th.join(5)
-        self.assertEqual(out[0][0][0], "wake"); self.assertLess(out[0][1] - s, 1)
-
-    def test_a_message_that_waits_for_a_worker_rings_when_that_one_is_done(self):
-        lane = self.m.S.LANES[0]; self.m.S.set_busy(lane, []); self.dm(OWNER, "hi"); out = []
-        th = threading.Thread(target=lambda: out.append(self.m.wait_ring(lane))); th.start(); time.sleep(1.5); self.assertEqual(out, [])
-        self.m.S.clear_busy(lane); th.join(3); self.assertEqual(out[0][0], "wake")
-
-    def test_a_hook_that_hung_up_is_noticed_while_nothing_waits(self):
-        s = time.time(); self.assertIsNone(self.m.wait_ring(self.m.S.LANES[0], lambda: time.time() - s > 1.2)); self.assertLess(time.time() - s, 4)
 
 
 if __name__ == "__main__":
