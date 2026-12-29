@@ -1,6 +1,6 @@
 """Dots is set up in two steps: router_setup, then a subscription to the bot's messages. Only the second lets a message wake it, and
 some Dots never do it. So "I'm ready" waits for it, and the owner hears what's missing when it doesn't come."""
-import json, os, sys, time, unittest
+import json, os, sys, time, types, unittest
 from unittest import mock
 
 import inside as T
@@ -141,6 +141,18 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         T.wait_for(lambda: len(self.events) > 1, "the event with what waited"); self.assertIn("PLUM-5", self.events[1]); self.later(100)
         waits = self.use("next_events"); [self.assertIn(x, waits) for x in ("PLUM-5", "PLUM-6", "PLUM-7", "PLUM-8")]; self.assertEqual(len(self.said()), 3)
         self.ends(); self.later(11); self.assertEqual(len(self.said(ENDED)), 3)   # it ended again: that's news
+
+    def test_what_is_reported_about_it(self):
+        """How long it lasted, that the owner was told, and that it's back. One that is only replaced has no "told", another subscription that goes on
+        has nothing, and a chat that may loop has its end only."""
+        got = []; self.app.reports.listen(types.SimpleNamespace(subscription=lambda *a: got.append(a))); self.addCleanup(self.app.reports.listen); steps = lambda: [a[3:] for a in got]
+        self.runs(); self.assertEqual(got, []); self.later(100); self.app.EVENTS.subs[next(iter(self.app.EVENTS.subs))]["since"] -= 600
+        self.ends(); self.assertEqual([a[:4] for a in got], [(str(OWNER), BOT, "Dots", "ended")]); self.assertAlmostEqual(got[0][4], 600, delta=5)
+        self.later(11); self.later(400); self.subscribes(); self.assertEqual([s for s, _ in steps()], ["ended", "told", "back"]); self.assertAlmostEqual(steps()[1][1], 11, delta=3); self.assertAlmostEqual(steps()[2][1], 411, delta=5)
+        got.clear(); self.ends(); self.subscribes(); self.assertEqual([s for s, _ in steps()], ["ended", "back"]); got.clear()
+        self.subscribes(delivery={**SUBSCRIBE["delivery"], "url": "https://8.8.8.8/b"}); self.ends(); self.later(100); self.assertEqual(got, [])
+        self.t.t_router_setup("chatgpt:k7", agent="codex", take_over=True); self.subscribes(delivery={**SUBSCRIBE["delivery"], "url": "https://8.8.8.8/c"})
+        self.ends(delivery={**SUBSCRIBE["delivery"], "url": "https://8.8.8.8/c"}); self.later(100); self.assertEqual([(a[2], a[3]) for a in got], [("ChatGPT", "ended")])
 
     def test_the_owner_hears_it_in_seconds(self):
         """Not at the watchdog's next look, which comes every 30 s."""
