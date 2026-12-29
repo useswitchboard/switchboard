@@ -220,7 +220,7 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         # Dots wasn't woken (best effort): the owner hears so, once for this wake
         def missed(): return [m for m in self.tg.by(BOT, "sendMessage") if "didn't pick up new messages" in m["text"]]
         t._watchdog_tick(); self.assertEqual(missed(), [])   # not yet
-        t.wake_at -= sys.modules["server.bot"].DOT_MISSED_S + 1
+        age = sys.modules["server.bot"].DOT_MISSED_S + 1; t.woken = (t.woken[0], t.woken[1] - age); t.duet_call -= age
         t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])
         out, _ = self.ucall(DOT_UA, "next_events", bot="@bot3001")
@@ -240,10 +240,10 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         self.assertNotIn("MORE_WAITING", self.ucall(DOT_UA, "send", bot="@bot3001", chat=str(OWNER), text="all done")[0])
         # a new batch is held with its own wake's time already set, so a watchdog looking in between never pairs it
         # with the last wake's (stale) time: that once alerted a second before the event even went out
-        t.wake_at -= sys.modules["server.bot"].DOT_MISSED_S + 1
+        t.woken = (t.woken[0], t.woken[1] - age)
         ages, real, batch = [], t.inbox_lock, ["held text"]
-        class Spy:   # inbox_lock: how old wake_at is each time the held batch is read or written
-            def __enter__(s): ages.append(time.time() - t.wake_at); return real.__enter__()
+        class Spy:   # inbox_lock: how old the wake is each time the held batch is read or written
+            def __enter__(s): ages.append(time.time() - t.woken[1]); return real.__enter__()
             def __exit__(s, *a): return real.__exit__(*a)
         with mock.patch.object(t, "_take_batch", lambda **k: batch.pop() if batch else None), \
                 mock.patch.object(self.app.EVENTS, "fire", lambda *a: None):
@@ -251,7 +251,7 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
             t.inbox_lock = Spy()
             try: t.event_tick()
             finally: t.inbox_lock = real
-        self.assertLess(ages[-1], 1)   # written: wake_at was already this wake's
+        self.assertLess(ages[-1], 1)   # written: woken was already this wake's
         t._watchdog_tick(); self.assertEqual(len(missed()), 1)
         t._take_held()
         self.assertGreater(t.seen(), time.time() - 30)   # the event tick counts as listening (the watchdog stays quiet)
