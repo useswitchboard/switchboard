@@ -275,17 +275,38 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.t.grok.start()
         for i in range(5): self.t.R.history.remember(str(OWNER), "you", f"{i} " + "blah " * 200); self.t.R.history.remember("-1009", "you", "blah " * 300)
 
-    def test_a_chat_too_long_for_the_old_version_asks_to_update(self):
+    def test_a_long_chat_on_the_old_version_loses_its_oldest_history_not_the_message(self):
+        self.from_before(); n = len(self.tg.by(BOT, "reply"))
+        wake = self.wake("my city is Lisbon"); self.assertLessEqual(self.last, 3900)
+        rows = json.loads(next(l for l in wake.splitlines() if l.startswith("HISTORY "))[8:])
+        self.assertIn("my city is Lisbon", next(l for l in wake.splitlines() if l.startswith("EVENT ")))
+        self.assertIn("4 blah", json.dumps(rows)); self.assertNotIn("0 blah", json.dumps(rows))   # the newest stays
+        # in a group too, and nobody is asked to update
+        posts = len(self.router.posts)
+        self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": "hi team", "message_id": 7}, {"update_id": 9})
+        self.assertEqual(len(self.router.posts), posts + 1); self.assertIn("hi team", json.loads(self.router.posts[-1][1])["answer"])
+        self.assertEqual(len(self.tg.by(BOT, "reply")), n)
+
+    def test_shortening_keeps_unusual_line_breaks(self):
+        self.from_before(); self.t.R.history.remember(str(OWNER), "U", "x\u2028y " + "blah " * 100)
+        wake = self.wake("one\u2028two\x85three"); self.assertLessEqual(self.last, 3900)
+        event = next(l for l in wake.split("\n") if l.startswith("EVENT "))
+        self.assertEqual(json.loads(event[6:])["text"], "one\u2028two\x85three")
+
+    def test_a_message_too_long_for_the_old_version_asks_to_update(self):
         self.from_before(); posts, said = len(self.router.posts), lambda: [reply_text(m) for m in self.tg.by(BOT, "reply")]
-        n = len(said()); self.dm(OWNER, "my city is Lisbon"); wait_for(lambda: len(said()) > n, "the notice")
+        long = "é" * 3900 + " FINISH"
+        n = len(said()); self.dm(OWNER, long); wait_for(lambda: len(said()) > n, "the notice")
         self.assertIn("https://cloud.test/setup.md again", said()[-1]); self.assertIn("couldn't read your last message", said()[-1])
-        self.assertEqual(len(self.router.posts), posts)   # the run would answer without having seen it
+        self.assertEqual(len(self.router.posts), posts)   # the run would answer without having seen all of it
         # elsewhere: a short line there, and the owner is told how once a day
-        ask = lambda **more: self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": "hi", "message_id": 7, **more}, {"update_id": 9})
+        ask = lambda **more: self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": long, "message_id": 7, **more}, {"update_id": 9})
         n = len(said()); ask(); ask(); ask(maybe_for_you=True)
         new = self.tg.by(BOT, "reply")[n:]
         self.assertEqual([m["chat_id"] for m in new], [str(OWNER), "-1009", "-1009"])
         self.assertIn("in Team", reply_text(new[0])); self.assertNotIn("Set up", reply_text(new[1])); self.assertEqual(len(self.router.posts), posts)
+        # the next message that fits is answered again
+        self.assertIn("my city is Lisbon", self.wake("my city is Lisbon")); self.assertLessEqual(self.last, 3900)
         # set up again: at once it works, before the check is answered too, and then it knows what was said
         self.again(prove=False); wake = self.wake("which city?"); self.assertLessEqual(self.last, 3900)
         self.assertTrue(wake.startswith("ANSWER\n")); self.assertIn("which city?", wake); self.assertIn("Lisbon", wake)
