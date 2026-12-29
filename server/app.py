@@ -449,6 +449,13 @@ class WebHandler(BaseHTTPRequestHandler):
         except ValueError: return self._send(400)
         if isinstance(msg, list) or msg.get("id") is None: return self._send(202)   # notifications, responses
         method, mid, p = msg.get("method"), msg.get("id"), msg.get("params") or {}
+        about = p.get("_meta") or {}   # which protocol an app offers, and whether it takes tasks (a test server's question)
+        if about.get("io.modelcontextprotocol/protocolVersion") or method == "server/discover":
+            app = about.get("io.modelcontextprotocol/clientInfo") or {}
+            log(f"[account] mcp {method} on {about.get('io.modelcontextprotocol/protocolVersion')} from {str(app.get('name'))[:30]} "
+                f"{str(app.get('version'))[:40]}, extensions: {sorted(((about.get('io.modelcontextprotocol/clientCapabilities') or {}).get('extensions') or {}))}")
+        elif method == "initialize":
+            log(f"[account] mcp initialize on {p.get('protocolVersion')} from {str(p.get('clientInfo'))[:120]}, capabilities: {str(p.get('capabilities'))[:200]}")
         if platform == "chatgpt" and method not in ("tools/call", "ping"):   # what ChatGPT asks besides tools (events)
             log(f"[account] mcp {method} from ChatGPT ({(self.headers.get('User-Agent') or '')[:40]})")
         if method == "initialize":
