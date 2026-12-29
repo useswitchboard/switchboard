@@ -1,8 +1,7 @@
 """The bot's name and avatar, set once on first setup. Each platform's avatar generator is server/agents/<id>/avatar.py."""
-import json, os, random, sys, time, urllib.error, urllib.request
+import json, os, random, sys, time, urllib.error
 
 from server.agents import avatar
-from server.config import CTX
 
 
 def call(R, method, **p):
@@ -10,7 +9,7 @@ def call(R, method, **p):
     and its callers log it like any failed call."""
     return R.messenger.call(method, **p)
 
-PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "GrokBot", "grokbuild": "Grok Build", "muse": "Muse", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dot"}
+PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "GrokBot", "grokbuild": "Grok Build", "antigravity": "Antigravity", "muse": "Muse", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dot"}
 
 def platform(R):
     """The agent this relay answers for, from RELAY_PLATFORM (grok counts as grokbot), or None: no agent is the default
@@ -47,11 +46,7 @@ def set_avatar(R, force_generate=False):
         else:
             data, fname = avatar.avatar_for(R.identity.platform(), seed=str(random.random())), "avatar.png"   # server/agents/<id>/avatar.py
             if data is None: return None   # this platform has no generator and no image of its own
-        b = "----relay" + str(random.randint(10**9, 10**10))
-        body = (f'--{b}\r\nContent-Disposition: form-data; name="photo"\r\n\r\n' + json.dumps({"type": "static", "photo": "attach://pic"}) + "\r\n").encode()
-        body += f'--{b}\r\nContent-Disposition: form-data; name="pic"; filename="{fname}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
-        req = urllib.request.Request(R.config.API + "setMyProfilePhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
-        with urllib.request.urlopen(req, timeout=60, context=CTX) as r: r.read()
+        R.messenger.upload("setMyProfilePhoto", "pic", fname, data, timeout=60, photo=json.dumps({"type": "static", "photo": "attach://pic"}))
         return data
     except Exception as e:
         print(f"setMyProfilePhoto failed: {e}", file=sys.stderr, flush=True); return None

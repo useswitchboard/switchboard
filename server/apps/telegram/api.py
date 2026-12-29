@@ -51,8 +51,8 @@ def call(R, method, **p):
     reach.ok(); reports.outbound(R, "telegram", method, p, out)
     return out
 
-def upload(R, method, field, name, data, **p):
-    """multipart/form-data upload (sendDocument / sendPhoto)."""
+def upload(R, method, field, name, data, timeout=UPLOAD_TIMEOUT, **p):
+    """multipart/form-data upload (sendDocument / sendPhoto / setMyProfilePhoto)."""
     if not R.config.TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
     b = "----relay" + str(random.randint(10**9, 10**10)); body = b""
     for k, v in p.items():
@@ -61,7 +61,7 @@ def upload(R, method, field, name, data, **p):
     req = urllib.request.Request(R.config.API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
     sent = dict(p, **{field: {"name": name, "size": len(data)}})   # the file's name and size, never its bytes
     try:
-        with connect.upload(req, timeout=UPLOAD_TIMEOUT, stall=UPLOAD_STALL) as r: out = json.load(r)
+        with connect.upload(req, timeout=timeout, stall=UPLOAD_STALL) as r: out = json.load(r)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
         reports.outbound(R, "telegram", method, sent, out); raise err from None

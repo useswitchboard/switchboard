@@ -18,6 +18,7 @@ Third-party names and logos
 These files show logos of other companies, only to name their products. Those names and logos belong to their
 owners, are not licensed under the AGPL, and their appearance does not imply endorsement:
 
+  docs/assets/logos/antigravity.svg          (Google)
   docs/assets/logos/chatgpt.svg              (OpenAI)
   docs/assets/logos/claude-mark.svg          (Anthropic)
   docs/assets/logos/claude.svg               (Anthropic)
@@ -33,6 +34,7 @@ owners, are not licensed under the AGPL, and their appearance does not imply end
   docs/assets/logos/signal.svg               (Signal)
   docs/assets/logos/telegram.svg             (Telegram)
   docs/assets/logos/whatsapp.svg             (Meta)
+  server/static/antigravity-avatar.png       (Google)
   server/static/chatgpt-avatar.png           (OpenAI)
   server/static/codex-avatar.png             (OpenAI)
   server/static/dot-avatar.png               (OpenAI)
@@ -43,6 +45,6 @@ owners, are not licensed under the AGPL, and their appearance does not imply end
 Third-party software
 --------------------
 - Discord icon artwork: from Simple Icons, under CC0 1.0 (https://simpleicons.org).
-- Codex icon artwork: from LobeHub Icons, Copyright (c) LobeHub, under the MIT License
+- Codex and Antigravity icon artwork: from LobeHub Icons, Copyright (c) LobeHub, under the MIT License
   (https://github.com/lobehub/lobe-icons/blob/master/LICENSE).
 - The server uses only the Python standard library; no third-party packages are bundled.
