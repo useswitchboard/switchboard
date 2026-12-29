@@ -83,7 +83,7 @@ The chat sets up nothing, and says only: "Your bot can't run in a Remote chat: A
 | came from the chat's "Create your bot" link | "Antigravity asked for a Telegram bot. Which one should it run?" | **✅ Use @your_bot**, or **🤖 Create a new bot** |
 
 - The first two add: "This sign-in is for the app at your Antigravity chat's computer. Do this only if you just started it from Antigravity yourself." The third says "For the Antigravity app at your Antigravity chat's computer. Only if you just asked for this yourself."
-- Picking a bot they already have at sign-in is asked once more: "Connect @your_bot to the app at your Antigravity chat's computer? It gets full control of the bot.", with **✅ Connect @your_bot**.
+- With a bot to pick, it also says "It gets full control of the bot.": tapping the bot connects it at once.
 - Then: "✅ Antigravity is connected to @your_bot. Go back to Antigravity to finish the setup. @your_bot will message you when it's ready."
 - "Create your bot" opens a page of ours first: "Add a bot for Antigravity", then "Added" and "Go back to Antigravity: it takes it from here."
 - In a new bot's chat, the person taps **Start**, and it says "⏳ Almost there: finish the setup in your Antigravity chat. I'll message you here when I'm ready." If they never open it, the manager bot tells them instead: "🟢 @your_bot is ready. Antigravity is listening: say hi!"
@@ -96,7 +96,7 @@ The chat sets up nothing, and says only: "Your bot can't run in a Remote chat: A
 | | |
 |---|---|
 | An answer takes | The chat reads the message 18 to 29 seconds after it was sent. Then it waits for **Submit**, unless the person chose "always allow": then the answer took 15 seconds |
-| In Antigravity | "1 task running" |
+| In Antigravity | "1 task running". Its **Cancel Task** stops the bot, until the person sends the chat "continue" |
 | Closing the window | The chat keeps reading messages. A permission card waits for the window to be opened |
 | Quitting the app | The app quits without a warning, and the bot stops. **Opening the app again starts it by itself**: it read a message that waited about 45 seconds later |
 | The computer sleeps or is off | The bot stops answering. After the Mac woke, it answered in 16 seconds |
