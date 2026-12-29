@@ -32,6 +32,10 @@ After moving code between files, also run `python3 tests/lost_code.py <the serve
 - Never put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots. The relay never prints or logs the bot token.
 - When behaviour or setup changes, update the docs with it: the README, [docs/self-hosting.md](docs/self-hosting.md), [docs/messaging-apps/](docs/messaging-apps), [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the agent's `ARCHITECTURE.md`. Something a user of this repo would notice also gets a line in [CHANGELOG.md](CHANGELOG.md).
 - Keep each pull request to one change. PRs are squash-merged, so the PR title becomes the commit message.
+- Write a pull request's description for someone who sees only this repo, and keep it short:
+  - Nothing about another repo they can't open: no mention, link, pull request number or test count of it.
+  - Say what changed and what you tested. No list of what wasn't tested: a pass in an agent's app on one system is enough for the others.
+  - No status notes or history on top (merges, earlier versions, what goes with what).
 - Report security problems privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
 
 ### The open source version and the hosted service
