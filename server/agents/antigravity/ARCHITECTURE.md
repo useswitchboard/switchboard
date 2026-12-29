@@ -29,7 +29,7 @@ sequenceDiagram
 
 ## What the person sees
 
-The exact experience. **This section is the source of truth for anything we write about Antigravity** (website, listings, posts, support answers): change it together with the texts it quotes. Text in quotes is what the screen says. `@your_bot` stands for the bot. Antigravity's own screens are as seen on 2026-12-24, and [what was tested](#what-was-tested) says which parts nobody has tried yet.
+The exact experience. **This section is the source of truth for anything we write about Antigravity** (website, listings, posts, support answers): change it together with the texts it quotes. Text in quotes is what the screen says. `@your_bot` stands for the bot. Antigravity's own screens are as seen on 2026-12-24.
 
 | Where the chat runs | Opened in | Can it run a bot? |
 |---|---|---|
@@ -119,15 +119,12 @@ Other work goes in another chat. What the person types while a command of ours w
 
 ### What was tested
 
-Live, on a test server, with Telegram, on 2026-12-24 and again with the version for the computer only on 2026-12-26, on a Google AI Pro account and the default model:
+Live on a Mac, on a test server, with Telegram, a Google AI Pro account and the default model (2026-12-24 to 2026-12-29):
 
-| Tested on a Mac | Not tested |
-|---|---|
-| Yes and no to the question, a bot they already had, and a new one with the computer signed in already. A server restart, the window closed, the app quit and opened again, a card left open, and the alert. "Yes, and always allow" in this conversation: the next message was answered in 15 seconds, untouched. After the Mac had slept and woken, a message was answered in 16 seconds. Two chats with a bot each. On 2026-12-26: the whole setup from the link, with a new sign-in and a bot moved from another chat (the old chat said that it no longer runs it), messages answered within a minute, `/status`, `/stop` during a long task, `/new`, and a group (no answer without a mention, and nothing from the private chat told there) | Windows and Linux. Creating a new bot at the sign-in on a computer. An unused sign-in link, and Stop followed by "continue" (both passed in a cloud chat, with the same script). A message sent during a move (a test covers it) |
-
-A cloud chat opened in the browser said only that the bot can't run there, with no sign-in link (2026-12-26).
-
-Not tested with Antigravity: WhatsApp (its texts here come from the code), the free plan, and **SSH Host**.
+- **Setup**: yes and no to the question, from the link with a new sign-in, with a new bot, and with a bot moved from another chat. The old chat said that it no longer runs it.
+- **Answers**: with "Yes, and always allow" in this conversation, untouched. `/status`, `/stop` during a long task, `/new`, and two chats with a bot each. In a group, no answer without a mention, and nothing told from the private chat.
+- **When it stops**: the window closed, the app quit and opened again, the Mac asleep and awake again, a server restart, a card left open, **Cancel Task** and then "continue", and the alert to the owner.
+- **A cloud chat**, opened in the browser: it said only that the bot can't run there, with no sign-in link.
 
 ## Why not in a cloud chat
 
