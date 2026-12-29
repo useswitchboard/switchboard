@@ -70,7 +70,9 @@ class TestRefused(Refused, unittest.TestCase):
         line = lambda: json.loads(self.call("bots").split("BOT ", 1)[1])
         self.assertEqual((line()["state"], line()["session"]), ("live", "Grok Bot"))
         self.routine.status = 401; self.takes("first")
-        self.assertEqual((line()["state"], line()["session"]), ("live", "Grok Bot, but its routine doesn't take messages now"))
+        self.assertEqual(line()["state"], "live"); self.assertTrue(line()["session"].startswith("Grok Bot, but its routine doesn't take messages now"))
+        self.assertIn("don't add a new bot", line()["session"])   # it may follow an older setup text, which doesn't say so
+        self.assertEqual(self.t.router_state("cse_other"), ("live", "Grok Bot"))
         self.assertIn("its routine doesn't take messages now", self.call("prompt", name="setup"))
         self.routine.shutdown(); self.routine = Routine(); self.set_routine()
         self.assertEqual(line()["session"], "Grok Bot")
