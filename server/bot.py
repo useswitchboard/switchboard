@@ -104,8 +104,8 @@ AGAIN = ("\nAGAIN: these were handed over before, and no call came about them, s
          "did handle one of them, don't do it twice: call skip with its chat.")
 TOGETHER_S = 5   # a message this soon after a batch was handed over belongs with it (sent_together)
 LINGER_PING = 2   # often: a chat that went away must not be handed a message
-DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # an event an idle ChatGPT chat or Dots hasn't picked up this long after = missed (_overdue)
-DUET_MISSED_S = int(os.environ.get("CLOUD_DUET_MISSED_S", "90"))   # the same for Claude Duet
+DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots hasn't fetched this long after = missed
+DUET_MISSED_S = int(os.environ.get("CLOUD_DUET_MISSED_S", "90"))   # the same for Claude Duet (_overdue)
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
 COMPUTER_QUIET_S = 6 * 3600   # a chat on the owner's computer, or one that loops in its ChatGPT turn: how long until the owner may be told again that it's away
