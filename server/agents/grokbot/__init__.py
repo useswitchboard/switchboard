@@ -183,7 +183,7 @@ class Grok:
         return c["code"]
 
     def too_long(self, d):
-        """The run would answer this message without having seen it (sink.READ). So the bot says how to update it instead: in the
+        """The run would answer this message without having seen all of it (sink.READ), even with none of the chat's history. So the bot says how to update it instead: in the
         owner's own chat each time, and for a message elsewhere, there briefly and to the owner at most once a day."""
         key, owner = router.key_of(d), self.R.state.owner_chat()
         self.t.log("grokbot: too long for a routine from before the handover: asked to update")
