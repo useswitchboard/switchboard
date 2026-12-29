@@ -32,6 +32,18 @@ As in [codex.md](codex.md).
 
 Send 5 Telegram messages, one at a time, waiting for each reply. Send one of them within 10 s of the previous reply, while Dots' turn may still run. Pass: every one is answered without touching ChatGPT, each within 1 min.
 
+## S2c. Messages while Dots is busy
+
+An alert while Dots is at work is a false one. Dots counts as at work from when it took messages until `next_events` tells it `NO ACTIONS`.
+
+1. With Dots idle, send the bot: `Before anything else, call progress once with "working on it". Then research the history of lighthouses on the web, in at least ten separate searches, for at least 6 minutes. Don't call any Switchboard tool while you research. Then send me five sentences, ending with OAK-1.`
+2. When the log has `events: messages picked up from the event` and `tool progress done`, wait 20 s and send: `And what is 7 × 8? End with OAK-2.` The log has `events: delivered` for it: note the time.
+3. Don't touch ChatGPT. Look there now and then: Dots' turn is still running.
+4. The run counts only if Dots was busy long enough: more than 190 s from that `events: delivered` to Dots' next `tool … done`, with no `NO ACTIONS` since the pick-up in step 2, and its turn seen running in ChatGPT in between. If not, do it again with a longer task.
+5. Pass: no "Dots didn't pick up new messages…" in the chat, and no `watchdog: Dots missed a wake` in the log. The bot showed "typing" or "Still working…" meanwhile. Both messages are answered, each once, without "continue".
+
+An idle Dots that misses an event can't be brought about in ChatGPT: `tests/test_busy_dots.py` covers it.
+
 ## S5
 
 `/status` says Dots answers every chat with this bot (no chat id: only Work chats and Codex threads have one).
