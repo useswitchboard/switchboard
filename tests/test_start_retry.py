@@ -1,5 +1,5 @@
 """A bot whose start meets a network failure (a deploy's boot, a blip on the way to Telegram) is started again until it's
-up. Each start gives it a new webhook address, so one left half started would get no messages until the next deploy."""
+up. One left half started would get no messages until the next deploy."""
 import time, unittest, urllib.error
 
 import setups
@@ -57,7 +57,7 @@ class TestStartRetry(setups.WebServer, unittest.TestCase):
 
     def test_the_first_getme_failing_keeps_group_mentions(self):
         self.fail_calls("getMe", 1)
-        t = self.start(); self.assertEqual(t.R.handler.BOT, "bot5001")
+        t = self.start(); until(lambda: t.setup_done); self.assertEqual((t.R.handler.BOT, t.username), ("bot5001", "bot5001"))
 
     def test_a_refusal_is_not_retried(self):
         self.fail_calls("setWebhook", 99, urllib.error.HTTPError("u", 401, "Unauthorized", {}, None))

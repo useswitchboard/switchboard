@@ -199,8 +199,8 @@ def _passing(e):
 
 
 def _start_again(bot_id, step, why):
-    """A bot's start failed in passing: run step in the background until it gets through. Each start gives the bot a new
-    webhook address, so a bot whose start stopped before setWebhook gets no messages at all."""
+    """A bot's start failed in passing: run step in the background until it gets through. A bot whose start
+    stopped before Telegram had its address may get no messages at all."""
     log(f"[{bot_id}] start failed ({type(why).__name__}: {getattr(why, 'reason', why)}); trying again until it starts")
 
     def go():

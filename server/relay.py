@@ -10,7 +10,7 @@ Each R.<part> is one module for one bot (Part): its functions that take R first 
 values (from the module's per_bot(R)) are attributes, and anything else is the module's own. R.messenger and
 R.handler are the bot's app: server/apps/telegram/ or server/apps/whatsapp/ (api.py, handler.py).
 """
-import importlib, inspect, types
+import functools, importlib, inspect, types
 
 from server.apps import access, events, identity, replies, share
 from server import config
@@ -35,6 +35,7 @@ class Part:
         return f"<{self._module.__name__} for one bot>"
 
 
+@functools.cache   # the same functions for every bot
 def takes_bot(fn):
     """True for a function whose first parameter is R (seen through decorators such as contextmanager)."""
     c = inspect.unwrap(fn).__code__
