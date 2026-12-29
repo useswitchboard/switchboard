@@ -105,7 +105,10 @@ SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answer
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
-NO_MESSAGES = ", but its routine doesn't take messages now"   # after the agent's name in the bots tool: Grok Bot's setup text (cloud_setup.md) names it
+# After the agent's name in the bots tool. It says what to do, not only what is: a Grok Bot asked to set up again often follows
+# the setup text that is in its conversation from the first time, and calls only `bots` anew.
+NO_MESSAGES = (", but its routine doesn't take messages now (deleted, paused or changed). If the person asked you to set up again, they mean "
+               "this bot, and that is their OK to take it, though it's live: make its routine again, and don't add a new bot")
 WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it
 EVENTS = None   # server/connector/mcp_events.py Events, set by app.py: ChatGPT subscribes to a bot's messages (MCP events)
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
@@ -526,8 +529,10 @@ class Bot:
         stopped listening; "free": no agent runs it yet (or a sign-in just picked it and its new router is on the way)."""
         if self.agent and self.agent not in SESSION_AGENTS:
             if self.reconnecting(): return "free", self.agent   # a sign-in picked it again: its new routine is on the way
-            # still "live" when its routine refuses messages: it may only be paused, so no other agent takes the bot without a word
-            return ("live" if self.ready() else "free"), self.agent + (NO_MESSAGES if self.grok.active() and self.grok.kept.refused else "")
+            # still "live" when its routine refuses messages: it may only be paused, so no other agent takes the bot without a word.
+            # A session that asks with its id is another agent's setup: what to do isn't for that one
+            lost = not session_id and self.grok.active() and self.grok.kept.refused
+            return ("live" if self.ready() else "free"), self.agent + (NO_MESSAGES if lost else "")
         sid = self.R.router.config_().get("session_id")
         if not sid or self.reconnecting(): return "free", None
         where = session_where(sid, self.duet())
