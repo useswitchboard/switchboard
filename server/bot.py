@@ -9,6 +9,7 @@ import base64, hashlib, json, mimetypes, os, re, secrets, threading, time, trace
 import urllib.parse, urllib.request
 
 from server import reports
+from server.apps.format import code_blocks
 from server.connector import guides, tasks
 from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
@@ -25,7 +26,8 @@ DUET_AVATAR = os.path.join(ROOT, "server", "static", "duet-avatar.png")   # Clau
 CODEX_AVATAR = os.path.join(ROOT, "server", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
 CHATGPT_AVATAR = os.path.join(ROOT, "server", "static", "chatgpt-avatar.png")   # the OpenAI mark (LobeHub Icons, MIT) on white
 DOT_AVATAR = os.path.join(ROOT, "server", "static", "dot-avatar.png")   # Dots' default look (Blossie), from ChatGPT's own assets
-DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com").split(",") if h}   # where Dots' profile pictures live
+# Where Dots' profile pictures live. One that starts with a dot is an ending: ChatGPT also gives <a region's name>.oaiusercontent.com
+DOT_PICTURE_HOSTS = {h.strip().lower() for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com,.oaiusercontent.com").split(",") if h.strip()}
 
 
 def paste_places(app):
@@ -87,6 +89,12 @@ DUET_NO_WAKER = ("\nNO_WAKER: nothing wakes you when messages to <bot> arrive, b
                  "message is exactly: " + WAKER_CARD + ") and tell the person in one line that tapping Start lets you answer "
                  "messages by yourself. Don't offer it if you just did, if the person declined it in this chat, or if a waker just "
                  "messaged you that it's running.")
+# Dots is set up, but only a subscription to the bot's messages (MCP events) lets one wake it, and some Dots never make it.
+# "continue" doesn't help then: the words the owner sends have to name the step.
+DOT_STARTING_NOTE = "⏳ Almost there: Dots is starting to listen for messages to this bot. I'll message you here when I'm ready."
+DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this bot don't reach it yet: it skipped the last step of the setup.\n\n"
+                           "To finish it, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
+                           "Your messages here are kept until then. I'll message you here when I'm ready.")
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
@@ -108,6 +116,7 @@ AGAIN = ("\nAGAIN: these were handed over before, and no call came about them, s
 TOGETHER_S = 5   # a message this soon after a batch was handed over belongs with it (sent_together)
 LINGER_PING = 2   # often: a chat that went away must not be handed a message
 DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots hasn't fetched this long after = missed
+DOT_SUBSCRIBE_S = int(os.environ.get("CLOUD_DOT_SUBSCRIBE_S", "60"))   # Dots subscribes 11 to 29 s after router_setup: this long after, it skipped it
 DUET_MISSED_S = int(os.environ.get("CLOUD_DUET_MISSED_S", "90"))   # the same for Claude Duet (_overdue)
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
@@ -158,9 +167,9 @@ class Bot:
         self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet), and MCP events
         self.new_listener = False   # a chat just subscribed to this bot's events: event_tick sends it what already waits
         self.old_listener = False   # the chat's subscription ended with its earlier connection: router_setup says so until it subscribes
-        self.woken = (None, 0.0)   # the batch Claude Duet's waker was last sent to wake it for (its id), and when it first was
-        self.duet_call = 0.0   # when Claude Duet last called any tool. Its waker's calls don't count
-        self.in_hand = False   # Claude Duet took messages and hasn't asked for more and got none (NO ACTIONS) since
+        self.woken = (None, 0.0)   # the batch Claude Duet or a ChatGPT chat was last woken for (its id), and when it first was
+        self.duet_call = 0.0   # when the agent last called any tool. Duet's waker's calls don't count
+        self.in_hand = None   # whether the agent took messages and hasn't asked for more and got none (NO ACTIONS) since. None: this server just started and doesn't know
         self.dot_upload = None   # (token, expires): the link router_setup gave Dots for its own picture
         self.inbox_lock = threading.Lock()   # next_events and wake_duet both read the inbox: one batch at a time
         self.lingering = 0   # open next_events calls after a reply (NEXT): new messages go to them, not to an event
@@ -242,9 +251,43 @@ class Bot:
         if self.waiting_for_waker(): return True
         return self.uses_waker() and time.time() - max(self.waker_poll, self.watch["since"]) >= WAKER_LIVE_S
 
+    def waiting_for_events(self):
+        """Dots is set up, and hasn't subscribed to the bot's messages yet: nothing would wake it, so the bot isn't ready to say
+        so. Messages are still taken: they go out as an event once it subscribes. (Another ChatGPT chat may loop instead.)"""
+        return self.chatgpt_kind() == "dot" and bool(self.R.state.read_json(READY_FILE, {}).get("events_pending"))
+
+    def starting(self):
+        """Set up, but nothing hands the agent its messages yet: "I'm ready" is still to come, to whoever writes meanwhile too."""
+        return self.waiting_for_waker() or self.waiting_for_events()
+
+    def _subscribe_late(self):
+        """Whether Dots had its time to subscribe (from this server's start too, so a deploy gives it time), or the owner was told."""
+        r = self.R.state.read_json(READY_FILE, {})
+        return bool(r.get("events_told")) or time.time() - max(r.get("events_pending") or 0, self.watch["since"]) >= DOT_SUBSCRIBE_S
+
+    def _not_subscribed_note(self): return DOT_NOT_SUBSCRIBED_NOTE.replace("<event>", events_name()).replace("<bot>", self.handle())
+
+    def subscribed(self):
+        """A chat subscribed to this bot's messages (mcp_events.py), which waits for our answer: what we say goes out beside it."""
+        if self.waiting_for_events(): threading.Thread(target=self.now_listening, daemon=True).start()
+
+    def now_listening(self):
+        """Dots' first subscription is there: now messages wake it, so the bot is ready. Once, whoever sees it first."""
+        st = self.R.state
+        self.waker_poll = time.time()   # it listens from now on: the watchdog must not take the wait for an outage
+        with st.editing(READY_FILE) as r:
+            if not r.pop("events_pending", None): return
+            if r.pop("events_told", None): r.pop("notified", None)   # they heard that it isn't ready: they hear that it is
+            new = not r.get("notified")
+        if new:   # "I'm ready" says it's back
+            with st.editing(st.ROUTER) as r: [r.pop(k, None) for k in ("down_alerted", "back_pending", "alert_held")]
+        self.log("dot: subscribed to its messages"); self.became_ready(); self.keep_state()
+
     def away_note(self):
-        """What to tell someone who writes while no waker runs, or while the agent hasn't picked up what it was woken for, or
-        None. While there is something to tell, nothing shows "typing"."""
+        """What to tell someone who writes while no waker runs, before Dots subscribed, or while the agent hasn't picked up what
+        it was woken for, or None. While there is something to tell, nothing shows "typing"."""
+        if self.waiting_for_events():
+            return self._not_subscribed_note() if self._subscribe_late() else DOT_STARTING_NOTE
         if self.no_waker(): return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
         return self.missed_note() if self.wake_missed() else None
 
@@ -254,21 +297,27 @@ class Bot:
                 f"To have them answered, open {self.chatgpt_where()} in ChatGPT and send: continue")
 
     def _overdue(self):
-        """The id of the batch Claude Duet should have picked up by now, or None. Its time counts from the batch's first
-        WAKE, or from Duet's last call if that came later. Until Duet has heard NO ACTIONS it may be on a long task, also
-        after a reply ("I'll take it on"): then it gets as long as "typing" does, from its last call. A batch this server
-        hasn't sent a WAKE for (it was held before a restart) is late only once the waker has had its time to call again.
-        A waker on a task tells Duet once its session is back, and then calls again: Duet's time counts from that call."""
-        if not self.duet() or self.waiting_for_waker(): return None
-        held = self._held_answer()
+        """The id of the batch that Claude Duet, or a ChatGPT chat or Dots that events wake, should have picked up by now, or
+        None. Its time counts from the batch's first wake, or from the agent's last call if that came later. Until the agent
+        has heard NO ACTIONS it may be on a long task, also after a reply ("I'll take it on"): then it gets as long as "typing"
+        does, from its last call. A restart forgets whether ChatGPT was on one, so it may be, counted from the start. A batch
+        this server hasn't woken the agent for (it was held before a restart) isn't late yet: event_tick does that within a
+        second, and Duet's waker gets its time to call again. A waker on a task tells Duet once its session is back, and then
+        calls again: Duet's time counts from that call."""
+        duet = self.duet()
+        if self.waiting_for_waker() or not (duet or self.events_on()): return None
+        held = self._held_answer()   # before woken: event_tick and wake_duet set them the other way round
         if not held: return None
         batch, (woken, at) = _batch_of(held), self.woken
         if woken != batch: return batch if self.no_waker() else None
-        now = time.time()
-        if self.in_hand and now - self.duet_call <= self.R.replies._ttl(): return None
-        task = self.R.state.read_json(WAKER_FILE, {}).get("task") or {}
-        if task.get("said"): return batch if now - max(at, self.duet_call) > WAKE_TASK_RESUME_S else None   # its session is still starting
-        return batch if now - max(at, self.duet_call, task.get("at") or 0) > DUET_MISSED_S else None
+        now, call, busy = time.time(), self.duet_call, self.in_hand
+        if busy is None and not duet: call, busy = max(call, self.watch["since"]), True
+        if busy and now - call <= self.R.replies._ttl(): return None
+        if duet:
+            task = self.R.state.read_json(WAKER_FILE, {}).get("task") or {}
+            if task.get("said"): return batch if now - max(at, call) > WAKE_TASK_RESUME_S else None   # its session is still starting
+            at = max(at, task.get("at") or 0)
+        return batch if now - max(at, call) > (DUET_MISSED_S if duet else DOT_MISSED_S) else None
 
     def wake_missed(self):
         """Whether the messages that wait are the ones the owner was told Claude Duet or ChatGPT didn't pick up. It ends by
@@ -332,7 +381,7 @@ class Bot:
         except Exception as e:   # e.g. a revoked WhatsApp key
             self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             if self.R.config.never_opened(e):
-                try: other = bool(self.tell_through(self, text))
+                try: other = bool(self.tell_through(self, code_blocks(text)[0]))   # as plain text
                 except Exception as x: self.log("telling the owner another way failed:", type(x).__name__, str(x)[:200])
                 kept = not other
         if not went: self.away_told.pop(st.owner_chat(), None)   # that chat was told nothing yet (away_due)
@@ -352,7 +401,7 @@ class Bot:
         if not text or self.reconnecting(): return None
         listens = time.time() - self.seen() <= self.watch_after()
         told = r.get("computer_told") and (on_computer(r.get("session_id")) or not listens)   # _quiet_alert
-        true = told or self.wake_missed() or (r.get("down_alerted") == r.get("session_id") and not listens)
+        true = told or self.wake_missed() or self.waiting_for_events() or (r.get("down_alerted") == r.get("session_id") and not listens)
         return text if true else None
 
     def _clear_activity(self):
@@ -425,6 +474,7 @@ class Bot:
         if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return f"{name} connected, setting up…"
         if self.no_waker(): return f"{name} connected, ⚠️ its waker isn't running"
+        if self.waiting_for_events(): return f"{name} connected, " + ("⚠️ new messages don't reach it yet" if self._subscribe_late() else "setting up…")
         if self.wake_missed(): return f"{name} connected, ⚠️ it didn't pick up new messages"
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
         return f"{name} connected, ⚠️ not listening" if down else f"{name} listening 🟢"
@@ -480,7 +530,9 @@ class Bot:
             return
         self.waiting.clear()   # before the flag: a DM right after it must stay noted, or it's told twice
         with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w.pop("back_pending", None)
-        with st.editing(READY_FILE) as r: r.pop("notified", None); r["reconnecting"] = int(time.time())
+        with st.editing(READY_FILE) as r:
+            for k in ("notified", "events_pending", "events_told"): r.pop(k, None)
+            r["reconnecting"] = int(time.time())
         self.log("reconnecting: waiting for the new router's setup")
 
     def reconnecting(self):
@@ -763,7 +815,7 @@ class Bot:
                     try: more = self._read_inbox(True, chats)
                     except self.R.router.NotSetUp: pass
                 os.remove(self._held_path()); self.held = (None, None)
-                self._picked_up(text, batch)
+                self._picked_up(text, batch); self.in_hand = True
                 self.log("events: messages picked up from the event" + (", with newer ones" if more and more != text else ""))
                 if not more or more == text: return None
                 return NOT_SENT + more
@@ -901,24 +953,28 @@ class Bot:
         held = self._held_answer()
         if not held: self.new_listener = False   # nothing waits for it: what comes next goes to it anyway
         if held:
-            if now - self.wake_at >= REWAKE_S or self.new_listener: self.new_listener = False; self.wake_at = now; EVENTS.fire(self.id, self.handle(), held, self._new_batch(held))
+            if now - self.wake_at >= REWAKE_S or self.new_listener:
+                batch = _batch_of(held)   # first sent to this chat, or held before a restart. Else its first event's time stays
+                if self.new_listener or self.woken[0] != batch: self.woken = (batch, now)
+                self.new_listener = False; self.wake_at = now; EVENTS.fire(self.id, self.handle(), held, self._new_batch(held))
             return
         if self.lingering or now < self.linger_due: return   # the chat's open next_events call takes them
         for p in (self.W.INBOX, self.W.DONE):
             if not os.path.exists(p): open(p, "a").close()
         try: text = self._take_batch(settle=False)
         except self.R.router.NotSetUp: return
-        if text:   # wake_at first: the watchdog must never see this batch held with the last wake's time
-            self.wake_at = now; self._hold(text)
+        if text:   # woken first: the watchdog must never see this batch held with the last wake's time
+            self.wake_at = now; self.woken = (_batch_of(text), now); self._hold(text)
             EVENTS.fire(self.id, self.handle(), text, self._new_batch(text))
 
     def dot_picture(self, url):
-        """Dots' own look from its profile picture's URL -> "set", or what went wrong. Only from OpenAI's image host,
-        so the connector never fetches anything else; the same URL again changes nothing."""
+        """Dots' own look from its profile picture's URL -> "set", or what went wrong. Only from OpenAI's image hosts,
+        so the connector never fetches anything else; the same URL or the same picture again changes nothing."""
         url = str(url or "").strip()
         p = urllib.parse.urlsplit(url)
-        if p.scheme != "https" or (p.hostname or "").lower() not in DOT_PICTURE_HOSTS:
-            return ("(not set: the URL must be https on " + " or ".join(sorted(DOT_PICTURE_HOSTS))
+        host = (p.hostname or "").lower()
+        if p.scheme != "https" or not any(host.endswith(h) if h.startswith(".") else host == h for h in DOT_PICTURE_HOSTS):
+            return ("(not set: the URL must be https on " + " or ".join(sorted(("*" + h if h.startswith(".") else h for h in DOT_PICTURE_HOSTS), reverse=True))
                     + f", not {p.scheme or '?'}://{(p.hostname or '?')[:60]})")
         mark = os.path.join(self.dir, "picture_url.txt")
         try:
@@ -930,8 +986,14 @@ class Bot:
         except Exception as e: return f"(not set: couldn't fetch it: {str(e)[:80]})"
         if len(data) > MAX_PICTURE: return "(not set: over 1 MB)"
         if data[:8] != b"\x89PNG\r\n\x1a\n" and data[:3] != b"\xff\xd8\xff": return "(not set: not a PNG or JPEG)"
-        with open(os.path.join(self.dir, "avatar.png"), "wb") as f: f.write(framed(data))
+        look, path = framed(data), os.path.join(self.dir, "avatar.png")
+        try:
+            with open(path, "rb") as f: had = f.read()
+        except OSError: had = None
+        if look != had:
+            with open(path, "wb") as f: f.write(look)
         with open(mark, "w", encoding="utf-8") as f: f.write(url + "\n")
+        if look == had: return "set"   # a new address of the picture the bot has
         self.apply_identity()
         self.log("dot: Dots' own picture set (from its profile URL)")
         return "set"
@@ -1039,6 +1101,7 @@ class Bot:
             self.last_poll = 0.0; self.watch = {"since": time.time()}
             with R.state.editing(R.state.ROUTER) as r:
                 for k in ("back_pending", "down_alerted", "computer_told"): r.pop(k, None)
+            with R.state.editing(READY_FILE) as r: r.pop("events_told", None)   # the chat before was told of, not this one
         self.in_hand = False   # what an earlier chat had to answer isn't this one's
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
@@ -1072,8 +1135,12 @@ class Bot:
             with R.state.editing(READY_FILE) as r:
                 r.pop("notified", None); new = not r.get("waker_pending"); r["waker_pending"] = int(time.time())
             if new: self.waker_note()
+        elif kind == "dot" and EVENTS and not self.events_on():   # "I'm ready" waits for its subscription (now_listening)
+            with R.state.editing(READY_FILE) as r: r.pop("waker_pending", None); r["events_pending"] = int(time.time())
+            if self.events_on(): self.now_listening()   # it came this very moment
         else:
-            with R.state.editing(READY_FILE) as r: r.pop("waker_pending", None)
+            with R.state.editing(READY_FILE) as r:
+                for k in ("waker_pending", "events_pending", "events_told"): r.pop(k, None)
             self.became_ready()
         pend = (self.R.access.load().get("name_pending") or [None, 0])
         if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
@@ -1345,6 +1412,20 @@ class Bot:
             with self.R.state.editing(self.R.state.ROUTER) as w: w.pop("computer_told", None); w.pop("alert_held", None)
             self.keep_state(); self.log("watchdog: router back")
 
+    def _subscribe_tick(self):
+        """The watchdog for a Dots that hasn't subscribed yet: it never listened, so it can't have stopped, or be back. The owner is
+        told once what's missing."""
+        if self.events_on() or not EVENTS: return self.now_listening()   # a restart came in between, or there's nothing to subscribe to
+        r = self.R.state.read_json(READY_FILE, {})
+        if r.get("events_told") or not self._subscribe_late(): return
+        self._clear_activity()
+        self.away_told[self.R.state.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
+        with self.R.state.editing(READY_FILE) as w:
+            if not w.get("events_pending"): return   # it subscribed this very moment
+            w["events_told"] = int(time.time())   # kept, so a restart doesn't say it again
+        told = self._alert(self._not_subscribed_note())
+        self.keep_state(); self.log(f"watchdog: Dots hasn't subscribed to its messages, {told}")
+
     def _watchdog_tick(self):
         st = self.R.state
         if (self.R.access.load().get("name_pending") or [None, 9e99])[1] <= time.time():   # a rename Telegram put off (429)
@@ -1352,22 +1433,21 @@ class Bot:
         r = st.read_json(st.ROUTER, {})
         sid = r.get("session_id")
         if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch
+        if self.waiting_for_events(): return self._subscribe_tick()
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
-        # the held batch before wake_at (event_tick sets them the other way round), so a batch held this moment is
-        # always seen with its own wake's time, never the last one's: that once alerted a second before the wake
         chatgpt = str(sid).startswith(CHATGPT_SESSION) and self.events_on()
-        held = chatgpt and self._held_answer(); woke = self.wake_at
-        if chatgpt and woke and held and time.time() - woke > DOT_MISSED_S and r.get("wake_missed") != _batch_of(held):
+        late = chatgpt and self._overdue()
+        if late and r.get("wake_missed") != late:
             # an event's wake is best effort: when it didn't come, say so, so the owner can send continue. Once per batch:
             # event_tick wakes ChatGPT for the same one again every REWAKE_S, for as long as it waits
             self.away_told[st.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
-            with st.editing(st.ROUTER) as w: w["wake_missed"] = _batch_of(held)   # kept, so a restart doesn't say it again
+            with st.editing(st.ROUTER) as w: w["wake_missed"] = late   # kept, so a restart doesn't say it again
             told = self._alert(self.missed_note())
             self.keep_state(); self.log(f"watchdog: {self.chatgpt_name()} missed a wake, {told}")
             return
         if on_computer(sid): return self._computer_tick(sid, r, down)
         if self.loops_in_turn(sid): return self._loop_tick(sid, r, down)
-        late = self._overdue()
+        late = self.duet() and self._overdue()
         if late and r.get("wake_missed") != late and r.get("down_alerted") != sid:   # one alert for one outage
             self.away_told[st.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
             with st.editing(st.ROUTER) as w: w["wake_missed"] = late   # before the alert: no typing under it
@@ -1376,7 +1456,8 @@ class Bot:
             return
         never = self.waiting_for_waker()
         # Duet reading its messages because the person wrote to it isn't listening: with a waker, only the waker is
-        back = bool(self.waker_poll) and not self.no_waker() if self.uses_waker() else bool(self.seen())
+        # (nor is a Dots that asks for its messages, with no subscription to wake it)
+        back = bool(self.waker_poll) and not self.no_waker() if self.uses_waker() else self.events_on() if EVENTS and self.chatgpt_kind() == "dot" else bool(self.seen())
         # (a missed wake was this outage's alert, while its messages wait. A new setup whose waker never started is another)
         if down and r.get("down_alerted") != sid and (never or not self.wake_missed()):
             self._clear_activity()   # nothing is working on them now: no typing, and no "Still working…" over the alert

@@ -160,6 +160,7 @@ class Events:
             if new: self.bots[bid].new_listener = True   # messages that already wait go to it now (event_tick)
         self.log(f"[{bid}] events: {'subscribed' if new else 'refreshed'} {name} {sid}" + (f" until {_iso(exp)}" if exp else ""))
         if new: self.arrived.set()
+        self.bots[bid].subscribed()   # also when it isn't new: it may have expired
         return {"id": sid, "refreshBefore": _iso(exp) if exp else None, "cursor": None, "truncated": False}
 
     def moved(self, bid):

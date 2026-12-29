@@ -230,7 +230,8 @@ The server is stdlib only. It holds connections open for minutes, so it needs a 
 | `CLOUD_GROKBUILD_HOLD_S`, `CLOUD_GROKBUILD_BEAT_S` | How long one request of a waiting Grok Build chat stays open (default 5400 s), and how often it gets a few bytes meanwhile (30 s). The hosted service sets 840 s: Render's free plan stops a server that gets no new request for 15 minutes, even with one open. |
 | `CLOUD_GROKBUILD_RENEW_S` | After how long a Grok Build cloud chat is told to set its restart timer again (default 432000 s, 5 days): Grok Build removes one after 7 days. |
 | `CLOUD_CHATGPT_WAIT` | How long `next_events` waits for a ChatGPT session (ChatGPT ends a connector call at ~120 s). Default 90 s. |
-| `CLOUD_DOT_MISSED_S`, `CLOUD_DOT_PICTURE_HOSTS` | Dots: a wake not picked up after this long counts as missed (default 150 s); the hosts its profile picture may come from (default `persistent.oaistatic.com`). |
+| `CLOUD_DOT_MISSED_S`, `CLOUD_DOT_PICTURE_HOSTS` | Dots: a wake not picked up after this long counts as missed (default 150 s); the hosts its profile picture may come from, separated by commas; one that starts with a dot is an ending (default `persistent.oaistatic.com,.oaiusercontent.com`). |
+| `CLOUD_DOT_SUBSCRIBE_S` | Dots: with no subscription to the bot's messages this long after `router_setup`, the owner is told what's missing. Default 60 s (the watchdog looks every 30 s). |
 | `CLOUD_DUET_MISSED_S` | Claude Duet: messages it was woken for and hasn't picked up after this long count as missed, and the owner is told. Default 90 s. |
 | `CLOUD_EVENTS_TTL_S` | How long a ChatGPT MCP events subscription lasts unless ChatGPT asks for less. Default 86400 s. |
 | `CLOUD_SAVE_EVERY`, `CLOUD_HANDOVER_TIMEOUT` | How often state is snapshotted to Postgres (default 600 s), and how long a new server waits for the old one's `/_handover` save (default 90 s). |

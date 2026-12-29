@@ -132,9 +132,9 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         self.assertEqual(look(), (6, (221, 228, 242), (200, 200, 0)))   # 4 px, with room around it
         self.assertEqual(_post(self.base + path, png, {})[0], 404)   # the link works once
 
-        # or its profile picture's URL in router_setup: fetched from OpenAI's image host only, once per URL
+        # or its profile picture's URL in router_setup: fetched from OpenAI's image hosts only, once per URL
         out = t.t_router_setup("chatgpt:dot", agent="dot", picture="https://evil.example/p.png")
-        self.assertIn("PICTURE (not set: the URL must be https on persistent.oaistatic.com, not https://evil.example)", out)
+        self.assertIn("PICTURE (not set: the URL must be https on persistent.oaistatic.com or *.oaiusercontent.com, not https://evil.example)", out)
         got = []
         class R:
             def __init__(s, d): s.d = d
@@ -152,6 +152,24 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
             self.assertIn("PICTURE_SET", t.t_router_setup("chatgpt:dot", agent="dot", picture=pic))
         self.assertEqual(got, [pic])   # the same URL again isn't fetched again
         wait_for(lambda: len(self.tg.by(BOT, "setMyProfilePhoto")) > photos, "Dots' picture from its URL")
+        # ChatGPT also gives an address that names a region and is signed, so it's a new one each time: taken too, and the
+        # same picture at a new address isn't given to Telegram again. A host that only looks like it is refused.
+        got.clear(); O.color = [40, 50, 60]
+        O.open = lambda s, req, timeout=None: (got.append(req.full_url), R(A._png(4, 4, [O.color * 4] * 4)))[1]
+        signed = ["https://sdmntprcentralus.oaiusercontent.com/files/p/raw?sig=1", "https://sdmntpreastus2.oaiusercontent.com/files/p/raw?sig=2"]
+        sent = len(self.tg.by(BOT, "setMyProfilePhoto"))
+        with mock.patch("urllib.request.build_opener", lambda *a: O()):
+            self.assertIn("\nPICTURE_SET ", t.t_router_setup("chatgpt:dot", agent="dot", picture=signed[0]))
+            self.assertEqual(look(), (6, (221, 228, 242), (40, 50, 60)))
+            wait_for(lambda: len(self.tg.by(BOT, "setMyProfilePhoto")) > sent, "Dots' picture from a signed URL")
+            sent = len(self.tg.by(BOT, "setMyProfilePhoto"))
+            with mock.patch.object(t, "apply_identity") as again:
+                self.assertIn("\nPICTURE_SET ", t.t_router_setup("chatgpt:dot", agent="dot", picture=signed[1]))
+                again.assert_not_called()
+            for bad in ("https://oaiusercontent.com.example.com/p", "https://eviloaiusercontent.com/p", "https://oaiusercontent.com/p",
+                        "https://x.oaiusercontent.com@example.com/p", "http://x.oaiusercontent.com/p"):
+                self.assertIn("PICTURE (not set: the URL must be https on ", t.t_router_setup("chatgpt:dot", agent="dot", picture=bad), bad)
+        self.assertEqual(got, signed)   # nothing else was fetched
 
         def dm(text): self.dm(OWNER, text)
         # not subscribed yet: next_events never holds Dots up, and tells it to subscribe
@@ -202,7 +220,7 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         # Dots wasn't woken (best effort): the owner hears so, once for this wake
         def missed(): return [m for m in self.tg.by(BOT, "sendMessage") if "didn't pick up new messages" in m["text"]]
         t._watchdog_tick(); self.assertEqual(missed(), [])   # not yet
-        t.wake_at -= sys.modules["server.bot"].DOT_MISSED_S + 1
+        age = sys.modules["server.bot"].DOT_MISSED_S + 1; t.woken = (t.woken[0], t.woken[1] - age); t.duet_call -= age
         t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(len(missed()), 1); self.assertIn("send: continue", missed()[0]["text"])
         out, _ = self.ucall(DOT_UA, "next_events", bot="@bot3001")
@@ -222,10 +240,10 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         self.assertNotIn("MORE_WAITING", self.ucall(DOT_UA, "send", bot="@bot3001", chat=str(OWNER), text="all done")[0])
         # a new batch is held with its own wake's time already set, so a watchdog looking in between never pairs it
         # with the last wake's (stale) time: that once alerted a second before the event even went out
-        t.wake_at -= sys.modules["server.bot"].DOT_MISSED_S + 1
+        t.woken = (t.woken[0], t.woken[1] - age)
         ages, real, batch = [], t.inbox_lock, ["held text"]
-        class Spy:   # inbox_lock: how old wake_at is each time the held batch is read or written
-            def __enter__(s): ages.append(time.time() - t.wake_at); return real.__enter__()
+        class Spy:   # inbox_lock: how old the wake is each time the held batch is read or written
+            def __enter__(s): ages.append(time.time() - t.woken[1]); return real.__enter__()
             def __exit__(s, *a): return real.__exit__(*a)
         with mock.patch.object(t, "_take_batch", lambda **k: batch.pop() if batch else None), \
                 mock.patch.object(self.app.EVENTS, "fire", lambda *a: None):
@@ -233,7 +251,7 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
             t.inbox_lock = Spy()
             try: t.event_tick()
             finally: t.inbox_lock = real
-        self.assertLess(ages[-1], 1)   # written: wake_at was already this wake's
+        self.assertLess(ages[-1], 1)   # written: woken was already this wake's
         t._watchdog_tick(); self.assertEqual(len(missed()), 1)
         t._take_held()
         self.assertGreater(t.seen(), time.time() - 30)   # the event tick counts as listening (the watchdog stays quiet)
