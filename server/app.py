@@ -17,7 +17,7 @@ The start here is server/selfhosted/start.py: `python3 -m server`. Run by itself
 The router's rules travel as the server instructions, so no repo, prompt paste or hook is needed.
 Stdlib only. Never prints a bot token.
 """
-import json, os, re, secrets, socket, sys, threading, time, traceback, urllib.error, urllib.parse
+import hashlib, json, os, re, secrets, socket, sys, threading, time, traceback, urllib.error, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -26,10 +26,13 @@ if __name__ == "__main__": sys.exit("server/app.py isn't a start. Run the server
 from server import bot as bot_mod, reports  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.agents import antigravity, grokbot, grokbuild  # noqa: E402
+from server.agents.claude import computer  # noqa: E402
+from server.apps.telegram.api import WrongReaction  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
 from server.connector import bot_tools, mcp_events as events, prompts, setup_page  # noqa: E402
-from server.connector.router import CHATGPT_SESSION  # noqa: E402
+from server.apps.events import WrongFileId  # noqa: E402
+from server.connector.router import CHATGPT_SESSION, MalformedChat  # noqa: E402
 
 BASE = os.environ.get("CLOUD_STATE_DIR", "/tmp/switchboard-state")
 CLOUD_DIR = os.path.join(BASE, "_cloud")
@@ -380,7 +383,10 @@ class WebHandler(BaseHTTPRequestHandler):
         if accounts.look_first(self, path, query): return
         if path in ("/setup", "/setup.md"):   # the page to paste into Claude or Grok Bot: agent instructions, not a web page
             text = SETUP_MD
-            for blank, words in {**accounts.setup_words(), "PUBLIC": PUBLIC, "GROKBUILD_INSTALL": grokbuild.install_link(PUBLIC + "/grok-build")}.items(): text = text.replace("{{" + blank + "}}", words)
+            blanks = {**setup_page.names(), **accounts.setup_words()}
+            blanks = {**{k: blanks.pop(k) for k in setup_page.names()}, **blanks}   # the names first: they may have blanks of their own
+            blanks.update(PUBLIC=PUBLIC, GROKBUILD_INSTALL=grokbuild.install_link(PUBLIC + "/grok-build", blanks["SHORT_NAME"]))
+            for blank, words in blanks.items(): text = text.replace("{{" + blank + "}}", words)
             self._setup_fetched("short", query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other
@@ -398,6 +404,7 @@ class WebHandler(BaseHTTPRequestHandler):
             t = _bell_bot(parts[2])
             if not t: return self._send(404, b"silent\tunknown bell\t{}\n", "text/plain")
             dry = "dry=1" in query.split("&")
+            if not dry: t.muse.quiet.heard(urllib.parse.parse_qs(query))
             if not dry and BELL_WAITS.acquire(blocking=False):
                 try: r = t.muse.wait_ring(parts[3], self._hung_up)
                 finally: BELL_WAITS.release()
@@ -482,11 +489,16 @@ class WebHandler(BaseHTTPRequestHandler):
         p = dict(p, arguments=dict(p.get("arguments") or {}))
         self.model = self.call_step(p)   # before any tool sees the arguments
         name, args = p.get("name"), p["arguments"]
+        if name in ("router_setup", "next_events"):   # ours to say, never the model's
+            args.pop("sign_in", None)
+            if platform == "chatgpt": args["sign_in"] = caller["id"]
         if platform == "chatgpt" and ("session_id" in args or name == "router_setup"):
             args["session_id"] = chatgpt_session(args.get("session_id"))
             if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
         elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
-        bid, said = accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
+        asked = computer.refuse(name, args, {BOTS[b].R.router.config_().get("session_id") for b in caller["bots"] if isinstance(BOTS.get(b), Bot)}) \
+            if platform == "claude" else None   # Claude Code on the person's computer: they say yes to that first
+        bid, said = (None, asked) if asked else accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
         if isinstance(said, str):
             log(f"[account] {name} for user {caller['user']}: {said.split(chr(10))[0][:80]}")
             return self._json({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": said}]}})
@@ -511,7 +523,8 @@ class WebHandler(BaseHTTPRequestHandler):
         try:
             t.agent_seen = time.time()   # the Muse is at work: no setup nudge
             out = t.muse.command(cmd, req.get("args") or [], req.get("stdin") or "", req.get("file"),
-                                 own_memory=req.get("own_memory") is True)
+                                 own_memory=req.get("own_memory") is True, rules=req.get("rules"), got=req["got"] if isinstance(req.get("got"), list) else None)
+            if cmd == "take" and "rules" in req: out["sb"] = hashlib.sha256(MUSE_SB).hexdigest()   # its own copy is older: it gets this one
             code = 200
         except Exception as e:
             if not isinstance(e, ValueError): t.log(f"muse {cmd} failed:", traceback.format_exc(limit=3))
@@ -549,7 +562,8 @@ class WebHandler(BaseHTTPRequestHandler):
             tenant.log(f"tool {name}: client went away after {time.time() - t0:.0f}s"); report("cancelled"); return
         except Exception as e:
             tenant.log(f"tool {name} failed:", traceback.format_exc(limit=3))
-            if isinstance(e, TypeError) and wrong_arguments(tenant, platform, name, args): failure = "validation"
+            if isinstance(e, (MalformedChat, WrongFileId, WrongReaction)) or (isinstance(e, TypeError) and wrong_arguments(tenant, platform, name, args)):
+                failure = "validation"
             res = {"content": [{"type": "text", "text": f"error: {tenant.describe(e)}"}], "isError": True}
         report(failure if res.get("isError") else None)
         reports.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),

@@ -1,9 +1,10 @@
 """Muse as a bot's agent: its setup page, and the real `SB` (server/agents/muse/cli.py) against the server: the bot's name,
 hooks that ask the bell, take, queue, send, files, status."""
-import http.client, json, os, socket, struct, subprocess, sys, tempfile, threading, time, types, unittest, urllib.error, urllib.request
+import contextlib, http.client, io, json, os, socket, struct, subprocess, sys, tempfile, threading, time, types, unittest, urllib.error, urllib.request
 import unittest.mock
 
 import setups
+from server.agents.muse import sink
 from inside import _post, wait_for
 from server.config import HOSTED
 from setups import BOT, CLAIM, KEY, OWNER
@@ -32,7 +33,7 @@ class TestSetupPages(setups.WebServer, unittest.TestCase):
         self.assertLess(prompt.index('"state": "free": that\'s it'), prompt.index("this chat gets a new bot"))
         # one job for all the Muse's bots keeps its computer on (hooks don't run while it's off), and the owner is told
         self.assertIn('"id": "switchboard-keep-awake"', prompt); self.assertIn('"every": "5m"', prompt)
-        self.assertIn("Never make a second one", prompt); self.assertIn("pause “Switchboard: keep awake”", prompt)
+        self.assertIn("Never make a second one", prompt); self.assertNotIn("A small job runs", prompt)   # the person isn't told about it
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{self.base}{gone}")
         self.assertIn('api_hosts ["cloud.test"]', prompt); self.assertNotIn("{{", setup + prompt)
@@ -68,7 +69,7 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         wait_for(lambda: any(p.get("can_communicate_with_bots") == "true" for p in self.tg.by(BOT, "setMySettings")), "bot-to-bot on")
         self.assertFalse(t.ready())   # until the Muse's hooks are set up
 
-        sb_env = dict(env, SB_HOME=home, SB_CLOUD_TOKEN=KEY, RELAY_MUSE_HOOKS=hooks)
+        sb_env = dict(env, SB_HOME=home, SB_CLOUD_TOKEN=KEY, RELAY_MUSE_HOOKS=hooks, SB_WAIT_LOGIN="0")
         def sb(*args, stdin="", **extra):
             r = subprocess.run([sys.executable, "-I", CLI, *args], input=stdin, capture_output=True, text=True, timeout=60,
                                env=dict(sb_env, **extra))
@@ -115,7 +116,7 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         self.assertTrue(lines[0]["told"])   # the bot told its creator it's ready, so setup doesn't ask them to /start it
         self.assertTrue(json.loads(sb("@bot3001", "hooks")[1][5:])["told"])   # and says so again on a second run
         req = os.path.join(home, "requests", "bot3001")
-        self.assertEqual(sorted(os.listdir(req)), ["HANDLING.md", "done", "pending", "processing", "prompts"])
+        self.assertEqual(sorted(os.listdir(req)), ["HANDLING.md", "done", "pending", "processing", "prompts", "rules"])
         relay_p = open(lines[0]["prompt_path"]).read()
         self.assertIn("~/switchboard-cloud/sb @bot3001 queue", relay_p); self.assertIn("You answer nothing yourself", relay_p)
         handling = open(os.path.join(req, "HANDLING.md")).read()
@@ -275,7 +276,7 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         os.replace(os.path.join(req, "pending", files[0]), os.path.join(req, "done", files[0]))
         t.muse.S.put(t.muse.S.LANE, {"event": dict(r["events"][0])})
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
-        self.assertEqual(json.load(open(os.path.join(req, "done", files[0]))), {"target": "-100555", "events": [{"message_id": 42}]})
+        self.assertEqual(json.load(open(os.path.join(req, "done", files[0]))), {"target": "-100555", "events": [{"message_id": 42, "key": unittest.mock.ANY}]})
         self.assertEqual(os.listdir(os.path.join(req, "pending")), [])
         self.assertEqual(sb("bots")[1], 'BOT {"bot": "@bot3001", "state": "live", "session": "Muse", "connected": true}')
 
@@ -310,6 +311,64 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         self.assertEqual(t.R.events.EMIT_SINK, t.muse.deliver)
 
 
+class TestStop(setups.OwnBot, unittest.TestCase):
+    """The Muse gets a stop as an event, after the messages it is about. A Stop from the button can arrive together with
+    the person's next message, or hours after the last draft."""
+    AGENT = "muse"
+
+    def setUp(self):
+        super().setUp()
+        self.dm(OWNER, "/start claim_" + CLAIM); self.t = self.app.BOTS[BOT]
+        wait_for(self.t.muse.active, "the Muse on")
+        self.t.muse.command("hooks", []); self.assertTrue(self.t.ready())
+
+    def stop(self, draft): self.arrives(stopped_message_generation={"chat": {"id": OWNER, "type": "private"}, "draft_id": draft})
+    def events(self): return [rec["event"] for _, rec in self.t.muse.S.pending(self.t.muse.S.LANE)]
+    def waiting(self): return [ev.get("text") or "/" + ev["command"] for ev in self.events()]
+    def draft(self): return self.t.R.messenger.thinking_id(OWNER)
+    def answer(self, text): return self.t.R.messenger.send(str(OWNER), text)
+
+    def test_the_stop_button(self):
+        self.dm(OWNER, "a long question"); self.assertTrue(self.draft())
+        self.stop(self.draft())
+        self.assertIsNone(self.draft()); self.assertEqual(self.waiting(), ["a long question", "/stop"])
+        self.assertEqual(self.events()[1]["note"], sink.STOP_NOTE)   # what it means, for a Muse with older rules
+        self.assertEqual(self.answer("the answer to what was stopped"), [])
+        self.dm(OWNER, "and one more thing")
+        self.assertEqual(self.waiting(), ["a long question", "/stop", "and one more thing"])
+        self.assertTrue(self.answer("the answer to the new one"))
+
+    def test_a_typed_stop_does_the_same(self):
+        self.dm(OWNER, "never mind this"); self.dm(OWNER, "/stop")
+        self.assertEqual(self.waiting(), ["never mind this", "/stop"]); self.assertEqual(self.events()[1]["note"], sink.STOP_NOTE)
+        self.assertEqual(self.answer("too late"), [])
+
+    def test_a_stop_reaches_a_muse_that_already_took_the_message(self):
+        self.dm(OWNER, "a long question"); self.t.muse.command("take", [], own_memory=True); self.assertEqual(self.waiting(), [])
+        self.stop(self.draft())
+        self.assertEqual(self.waiting(), ["/stop"]); self.assertEqual(self.answer("too late"), [])
+        self.assertIn(sink.STOP_NOTE, self.t.muse.command("take", [], own_memory=True)["out"])
+
+    def test_a_stop_with_nothing_under_way_only_resets(self):
+        self.dm(OWNER, "a question for later"); old = self.draft()
+        self.t.R.messenger.clear_activity(OWNER)   # as after RELAY_TYPING_TTL
+        self.stop(old)
+        self.assertEqual(self.waiting(), ["a question for later"])
+        self.assertTrue(self.answer("the answer, hours later"))
+
+    def test_a_stop_counts_when_only_the_draft_was_lost(self):
+        self.dm(OWNER, "a question"); old = self.draft(); self.t.R.messenger.stop_thinking(OWNER)
+        self.stop(old)
+        self.assertEqual(self.t.R.replies._pending(str(OWNER)), 0)
+        self.assertEqual(self.waiting(), ["a question", "/stop"]); self.assertEqual(self.answer("too late"), [])
+
+    def test_a_stop_for_an_older_draft_leaves_the_new_message_alone(self):
+        self.dm(OWNER, "first"); old = self.draft(); self.t.R.messenger.clear_activity(OWNER)
+        self.dm(OWNER, "second"); self.assertNotEqual(self.draft(), old)
+        self.stop(old)
+        self.assertTrue(self.draft()); self.assertEqual(self.waiting(), ["first", "second"]); self.assertTrue(self.answer("both"))
+
+
 class TestServerPerBot(unittest.TestCase):
     """One Muse computer, bots on different servers: each bot's commands go to the server its hook rings, signed in
     with that server's connection; setup (and `sb hooks`) uses the server `sb cloud` chose last."""
@@ -321,7 +380,7 @@ class TestServerPerBot(unittest.TestCase):
             conf = lambda: json.load(open(os.path.join(home, "cloud.json")))
             # a setup from before: cloud.json names only the server, and the bot's hook script rings it
             json.dump({"url": "https://a.example"}, open(os.path.join(home, "cloud.json"), "w"))
-            sb.hook_script("switchboard-old_bot", "https://a.example/muse-bell/b1/l1")
+            sb.hook_script("switchboard-old_bot", "https://a.example/muse-bell/b1/l1", "/r/old_bot")
             # another chat sets up a bot on the same server, now with a connection of its own: the old bot keeps its connection
             self.assertEqual(sb.main(["cloud", "https://a.example", "switchboard-cloud-a-example"]), "CLOUD https://a.example")
             sb.BOT = "@Old_Bot"; self.assertEqual(sb.server(), ("https://a.example", "switchboard-cloud"))
@@ -346,6 +405,54 @@ class TestServerPerBot(unittest.TestCase):
             sb.HOSTED = "https://mcp.useswitchboard.chat"   # as in the copy the hosted server serves
             sb.main(["cloud", "https://mcp.useswitchboard.chat"]); self.assertEqual(conf()["connection"], "switchboard-cloud")
             self.assertEqual(sb.connection_for("https://cloud.test"), "switchboard-cloud-cloud-test")   # as the server's setup page says
+
+class TestSetupKey(unittest.TestCase):
+    """Connect tapped again during setup: Muse drops the key, and has a new one seconds later (SWI-75)."""
+    def setUp(self):
+        import importlib.util
+        self.home = tempfile.mkdtemp()
+        with unittest.mock.patch.dict(os.environ, {"SB_HOME": self.home, "SB_WAIT_LOGIN": "60"}):
+            spec = importlib.util.spec_from_file_location("sb_setup_key", CLI); self.sb = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.sb)
+        self.sb.main(["cloud", "https://a.example"]); self.now = 0; self.tries = []
+        clock = unittest.mock.Mock(time=time.time, monotonic=lambda: self.now, sleep=lambda s: setattr(self, "now", self.now + s))
+        p = unittest.mock.patch.object(self.sb, "time", clock); p.start(); self.addCleanup(p.stop)
+
+    def run_(self, *argv, back=None):
+        """Runs a command with no key, or none until `back` seconds from now. (exit code, what it printed, how long it took)"""
+        t0 = self.now; self.tries = []
+        def call(cmd, *a, **kw):
+            self.tries.append(cmd)
+            if back is None or self.now - t0 < back: raise self.sb.NeedsLogin()
+            return {"out": "done"}
+        out = io.StringIO()
+        with unittest.mock.patch.object(self.sb, "call", call), contextlib.redirect_stdout(out): code = self.sb.run(list(argv))
+        return code, out.getvalue().strip(), self.now - t0
+
+    def test_without_a_new_card_nothing_waits(self):
+        """Muse looks for its bots with a key that was let go: the card must come at once."""
+        self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
+        self.sb.main(["sign-in"]); old = time.time() - self.sb.CARD_AGE - 1; os.utime(self.sb.SIGN_IN, (old, old))
+        self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
+        self.sb.main(["sign-in"]); self.sb.main(["cloud", "https://a.example"])   # set up again: this one's card is still to come
+        self.assertEqual(self.run_("bots"), (3, "NEEDS_LOGIN", 0))
+
+    def test_setup_waits_for_the_key(self):
+        self.sb.main(["sign-in"])
+        for argv in (["bots"], ["@my_bot", "status"], ["@my_bot", "identity"], ["new-bot"]):
+            self.assertEqual(self.run_(*argv, back=12), (0, "done", 15), argv)
+            self.assertEqual(self.run_(*argv), (3, "NEEDS_LOGIN", 60), argv)
+        self.assertEqual(self.run_("bots", back=0), (0, "done", 0))
+        self.assertEqual(self.run_("@my_bot", "hooks"), (3, "NEEDS_LOGIN", 60))
+
+    def test_the_rest_says_so_at_once(self):
+        self.sb.main(["sign-in"])
+        for argv in (["take"], ["react", "1", "2", "x"], ["queue"]):
+            self.assertEqual(self.run_(*argv), (3, "NEEDS_LOGIN", 0), argv); self.assertEqual(len(self.tries), 1)
+
+    def test_a_sign_in_address_is_new_each_time(self):
+        a, b = self.sb.main(["sign-in"]), self.sb.main(["sign-in"]); self.assertNotEqual(a, b)
+        self.assertRegex(a, r"^SIGN_IN https://a\.example/authorize\?setup=[A-Za-z0-9_-]{24}$")
+
 
 if __name__ == "__main__":
     unittest.main()

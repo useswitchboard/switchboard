@@ -60,6 +60,37 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
             self.look(); self.assertEqual(len(self.events), n)
         self.assertEqual([l for l in self.logs if "events loop" in l], [])
 
+    def test_a_chat_that_subscribes_gets_what_already_waits(self):
+        """At once, not five minutes after the last try, and once. A renewal sends nothing."""
+        self.subscribe("a"); self.look(); self.dm(OWNER, "hello"); T.wait_for(lambda: self.events, "the event")
+        self.subscribe("a"); self.look(); self.assertEqual(self.events, ["a"])
+        self.subscribe("a", method="events/unsubscribe"); self.subscribe("b"); T.wait_for(lambda: self.events == ["a", "b"], "the waiting message")
+        self.look(); self.assertEqual(self.events, ["a", "b"]); self.assertIn("hello", self.use("next_events"))
+        self.subscribe("c"); self.look(); self.assertEqual(self.events, ["a", "b"])   # nothing waits
+
+    def test_a_chat_connected_again_starts_with_no_subscription(self):
+        """The same chat with a new sign-in: what it subscribed to with the old one ends, and it's told to subscribe anew. The same
+        address may do that. Setting up again with the same sign-in ends nothing."""
+        t = self.app.BOTS[BOT]; old = "it doesn't wake you any more"
+        for agent in ("dot", "codex"):
+            t.t_router_setup("chatgpt:x", agent=agent, take_over=True); self.app.EVENTS.revoked.clear(); self.subscribe("a"); mine = next(iter(self.app.EVENTS.subs.values()))["grant"]
+            self.assertNotIn(old, t.t_router_setup("chatgpt:x", agent=agent, sign_in=mine)); self.assertEqual(self.kept(), ["a"])
+            for _ in range(2): self.assertIn(old, t.t_router_setup("chatgpt:x", agent=agent, sign_in="new")); self.assertEqual(self.kept(), [])   # twice: Dots calls again for its picture
+            self.assertIn("result", self.subscribe("a")); self.assertNotIn(old, t.t_router_setup("chatgpt:x", agent=agent, sign_in=mine)); self.assertEqual(self.kept(), ["a"])
+
+    def test_a_chat_connected_again_that_only_asks_for_messages_is_told_to_set_up(self):
+        """Dots says "I'm listening" and calls next_events, not router_setup: nothing would wake it. The messages stay for the setup."""
+        t = self.app.BOTS[BOT]; ask = lambda who: t.next_events(lambda: None, chatgpt=True, sign_in=who)
+        for agent in ("dot", "codex"):
+            t.t_router_setup("chatgpt:x", agent=agent, take_over=True); self.app.EVENTS.revoked.clear(); self.subscribe("a"); mine = next(iter(self.app.EVENTS.subs.values()))["grant"]
+            self.assertEqual(ask(mine), "NO ACTIONS"); self.dm(OWNER, "hello"); self.assertTrue(ask("new").startswith("ROUTER_NOT_SET_UP"))
+            t.t_router_setup("chatgpt:x", agent=agent, sign_in="new"); self.assertIn("hello", ask("new"))   # its setup ended the old subscription
+            self.subscribe("a"); self.assertEqual(ask(mine), "NO ACTIONS")
+
+    def test_the_sign_in_is_never_the_models_say(self):
+        self.subscribe("a"); self.use("router_setup", session_id="chat-a", sign_in="another"); self.assertEqual(self.kept(), ["a"])
+        self.assertNotIn("ROUTER_NOT_SET_UP", self.use("next_events", sign_in="another"))
+
     def test_messages_nobody_picks_up_are_told_once(self):
         """However often their event is sent again, and after a restart too. A new message then gets the same note at once, instead
         of "typing". Once ChatGPT took them, the next ones it misses are told again."""
@@ -78,7 +109,7 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
         self.dm(OWNER, "anyone?"); self.dm(OWNER, "hm"); self.assertEqual(notes(), 2); self.assertFalse(typing())   # at most once a minute
         t = self.restart(); self.look(); later(160); later(301); later(160); self.assertEqual(notes(), 2)
         self.assertIn("hello", self.use("next_events")); self.assertIsNone(t.away_note()); self.assertTrue(typing())
-        self.use("next_events"); n = len(self.events)
+        self.assertIn("anyone?", self.use("next_events")); self.assertIn("NO ACTIONS", self.use("next_events")); n = len(self.events)   # idle again
         self.dm(OWNER, "and now?"); T.wait_for(lambda: len(self.events) > n, "the next event"); self.assertTrue(typing())
         later(160); later(160); self.assertEqual(notes(), 3)
 

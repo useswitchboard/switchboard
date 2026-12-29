@@ -15,6 +15,21 @@ OWN = ", self-hosted"
 CONNECTOR_OF = {"codex": "chatgpt", "dot": "chatgpt"}   # on a page of their own: whose connector line is theirs too
 
 
+def names(own=None):
+    """What the page calls the connector, for its {{BLANKS}}. own: the name of a test server's connector. Someone who tests has the
+    hosted server's connector too, so there the page has that one name and says to leave every other Switchboard connector alone."""
+    if not own:
+        return {"CHAT_NAME": "Switchboard Chat", "SHORT_NAME": "Switchboard", "BUILD_HAS": "a Switchboard connector",
+                "SKIP_IF": "Skip this if you have tools from a connector called **Switchboard Chat** or **Switchboard**",
+                "DUET_ADD": "you can't add connectors yourself. Switchboard Chat is listed in Claude's connector directory. Tell the person, in your own words: "
+                            'search for "Switchboard Chat" in Settings > Plugins (or Connections), connect it and sign in. Wait for "done".'}
+    return {"CHAT_NAME": own, "SHORT_NAME": own, "BUILD_HAS": f"the connector **{own}**",
+            "SKIP_IF": f"This is a test server, and its connector is called **{own}**. Any other Switchboard connector belongs to another server: never use it, "
+                       f"turn it on or add it, even when {own} is missing. Skip this step if you have tools from {own}",
+            "DUET_ADD": 'tell the person, as your whole message: "Open https://claude.ai/settings/connectors and tap **Add custom connector**. '
+                        f'Name: `{own}`. URL: `{{{{CONNECTOR}}}}`. Then come back here and say: done."'}
+
+
 def _read(path):
     with open(path, encoding="utf-8") as f: return re.sub(r"<!--.*?-->\n?", "", f.read(), flags=re.S)
 

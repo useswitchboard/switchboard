@@ -11,6 +11,10 @@ CTX = ssl.create_default_context(cafile=CA) if os.path.exists(CA) else None
 TIME_SCALE = float(os.environ.get("RELAY_TIME_SCALE") or 1)
 EFFECTS = {"🔥": "5104841245755180586", "👍": "5107584321108051014", "👎": "5104858069142078462",
            "❤️": "5159385139981059251", "🎉": "5046509860389126442", "💩": "5046589136895476101"}
+# The only emoji a bot can react with: core.telegram.org/bots/api#reactiontypeemoji
+REACTIONS = ("❤ 👍 👎 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 ❤‍🔥 "
+             "🌚 🌭 💯 🤣 ⚡ 🍌 🏆 💔 🤨 😐 🍓 🍾 💋 🖕 😈 😴 😭 🤓 👻 👨‍💻 👀 🎃 🙈 😇 😨 "
+             "🤝 ✍ 🤗 🫡 🎅 🎄 ☃ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 💊 🙊 😎 👾 🤷‍♂ 🤷 🤷‍♀ 😡")
 
 
 def redact(R, s):
@@ -40,6 +44,15 @@ def unreachable(e):
     if not isinstance(e, urllib.error.HTTPError): return False
     desc = (getattr(e, "description", "") or str(e)).lower()
     return e.code == 403 or (e.code == 400 and any(s in desc for s in ("chat not found", "user not found", "user is deactivated")))
+
+
+def never_opened(e):
+    """True when Telegram refused because this person never opened a chat with the bot. Not when they blocked it: they
+    chose to hear nothing from it."""
+    import urllib.error
+    if not isinstance(e, urllib.error.HTTPError): return False
+    desc = (getattr(e, "description", "") or str(e)).lower()
+    return (e.code == 403 and "can't initiate conversation" in desc) or (e.code == 400 and "chat not found" in desc)
 
 
 def no_network(e):

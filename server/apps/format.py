@@ -8,7 +8,10 @@ the format exactly right.
 
 Code (fenced blocks and `inline code`), table rows, and the BUTTONS: line are never changed.
 
-hard_breaks() is separate, for the Rich Markdown send only: it keeps single newlines as line breaks there.
+code_blocks() is for notices of our own that hold something to copy.
+
+hard_breaks() and prices() are separate, for the Rich Markdown send only: the first keeps single newlines as line breaks
+there, the second keeps prices from becoming a formula.
 """
 import re
 
@@ -78,6 +81,15 @@ _TABLE_DELIM = re.compile(r"\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$")   # a t
 _MARKUP = re.compile(r"[*_`~\\\[\]<>&|#$]|^\s*([-+]\s|\d+[.)]\s|-{3,}\s*$|={3,}\s*$)", re.M)
 
 
+def code_blocks(text):
+    """A notice of ours without its ``` lines, and where each block's code is in it: (plain text, [(start, end)])."""
+    out, blocks = "", []
+    for k, seg in enumerate(re.split(r"```\n(.*?)\n```", text, flags=re.S)):
+        if k % 2: blocks.append((len(out), len(out) + len(seg)))
+        out += seg
+    return out, blocks
+
+
 def has_markdown(text):
     """Whether text has anything Rich Markdown would render: emphasis, code, links, headings, lists, quotes,
     tables, rules, math, escapes, HTML or entities. A reply with none of it is sent as a plain message instead,
@@ -111,6 +123,50 @@ def hard_breaks(text):
             line = line.rstrip() + "  "
         out.append(line)
     return "\n".join(out)
+
+
+_LINK = re.compile(r"\]\([^)\s]*\)|https?://\S+")
+_MATH_SIGN = re.compile(r"[\\^_={}]")   # what a formula that starts with a number has, and a price doesn't
+
+
+def prices(text):
+    """Rich Markdown shows $…$ as a formula, and Telegram takes any two $ on a line for one when the first is followed by
+    a character and the second comes right after one: "$300-$500" shows as "300-500" in formula type, "US$20 and C$18"
+    as "US20andC18". This escapes the $ of a price (one with a digit after it), so that it shows as it is.
+
+    A formula stays one: "$x^2$", and "$2x + 3 = 7$", which starts with a digit but has a sign no price has. Code, links,
+    $$ blocks and a $ that is escaped already are left alone too."""
+    if not text or "$" not in text:
+        return text
+    out, fenced, block = [], False, False
+    for line in text.split("\n"):
+        if not block and _FENCE.match(line):
+            fenced = not fenced
+        elif not fenced and "$$" in line:
+            if line.count("$$") % 2: block = not block
+        elif not fenced and not block and "$" in line:
+            line = _outside_code(line, _outside_links)
+        out.append(line)
+    return "\n".join(out)
+
+
+def _outside_links(s):
+    out, pos = [], 0
+    for m in _LINK.finditer(s):
+        out += [_escape_prices(s[pos:m.start()]), m.group(0)]; pos = m.end()
+    return "".join(out) + _escape_prices(s[pos:])
+
+
+def _escape_prices(s):
+    signs = [m.start() for m in re.finditer(r"(?<!\\)\$", s)]
+    out, pos, skip = [], 0, -1
+    for k, at in enumerate(signs):
+        if at <= skip or not re.match(r"\.?\d", s[at + 1:]): continue
+        end = signs[k + 1] if k + 1 < len(signs) else None
+        if end and _MATH_SIGN.search(s[at + 1:end]) and not s[end - 1].isspace() and not s[end + 1:end + 2].isdigit():
+            skip = end; continue   # a formula
+        out += [s[pos:at], "\\"]; pos = at
+    return "".join(out) + s[pos:]
 
 
 def _plain(line):

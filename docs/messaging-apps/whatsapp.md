@@ -82,6 +82,6 @@ Agent chats aren't end-to-end encrypted: WhatsApp says a Meta service handles th
 - **"That agent already answers another AI"**: each agent talks to one AI. Add a new agent in WhatsApp for this one.
 - **"That took too long"**: the page waits 30 minutes for your first message to the agent. Paste the key again and say hi.
 - **The agent says "⏳ Connecting … to me"**: the setup isn't finished. Go back to your AI and follow it.
-- **"⚠️ Your Claude agent stopped listening"**: the Claude Code session that answers the agent ended. Open the link in that message and send *resume*.
+- **"⚠️ Your Claude agent stopped listening"**: the Claude Code session that answers the agent ended, or waits for a permission. Open the link in that message: allow what it asks for, or if it asks nothing, send *resume*.
 
 Muse is on Telegram only for now: it can't connect a WhatsApp agent.

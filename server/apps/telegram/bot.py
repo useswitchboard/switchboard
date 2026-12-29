@@ -10,8 +10,8 @@ what every app's bot shares). What only Telegram does:
 import json, os, re, secrets, threading, time, traceback
 
 from server import reports
-from server.apps.telegram import poll
-from server.bot import (AGENT_PLATFORM, ANTIGRAVITY_AVATAR, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, Bot, load_relay)
+from server.apps.telegram import api, connect, poll
+from server.bot import (AGENT_PLATFORM, ANTIGRAVITY_AVATAR, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
 
@@ -25,7 +25,8 @@ def _tg_error(e):
 def update_line(u, ready, now=None):
     """One log line per Telegram update: its kind, the chat type, the command if it is one, how long after it was sent
     it reached us, and whether the agent was set up. Never the text or who sent it. A late update (say a /start that
-    Telegram held until our webhook was set) shows up as its age."""
+    Telegram held until our webhook was set) shows up as its age. A Stop has no time of its own: it names its draft, so a
+    late one can be matched with an earlier one."""
     kind = next((k for k in u if k != "update_id"), "?")
     obj = u.get(kind) if isinstance(u.get(kind), dict) else {}
     m = obj.get("message") if kind == "callback_query" else obj
@@ -33,6 +34,7 @@ def update_line(u, ready, now=None):
     parts = [x for x in ((m.get("chat") or {}).get("type"),) if x]
     cmd = _COMMAND.match(m.get("text") or "") if kind == "message" else None
     if cmd: parts.append(cmd.group(0))
+    if kind == "stopped_message_generation": parts.append(f"draft {obj.get('draft_id', '?')}")
     sent = m.get("edit_date") or m.get("date") if kind != "callback_query" else None
     age = f", {int((now if now is not None else time.time()) - sent)}s old" if isinstance(sent, (int, float)) else ""
     return (f"update {u.get('update_id', '?')}: {kind}" + (f" ({', '.join(parts)})" if parts else "") + age
@@ -54,12 +56,14 @@ class TelegramBot(Bot):
         self.setup_done = None   # start()'s thread for the setup after the webhook (_finish_start)
         self.claim_code = ""   # the start sets one where only its claim link makes an owner (_claimed)
         self.connect_note = ""   # and one where "go back to your agent" isn't the way to finish the setup (_not_ready_text)
+        self.setup_note = None   # how far the setup is, for the owner only (the start sets it)
+        self.note_sent = lambda t, chat, message, text: None   # the start sets it: this chat was told how the setup stands, in this message
         super().__init__(bot_id, state_dir, log)
         self.poller = poll.Poller(self) if arrive == "poll" else None
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
         self.R.handler.ALL_HANDED = self.all_handed   # a reply answers every message the agent was handed: typing stops
-        self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker: /start says so, and nothing shows "typing"
+        self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
 
     def _load_relay(self, state_dir):
         return load_relay(self.id, self._token, state_dir)
@@ -156,9 +160,9 @@ class TelegramBot(Bot):
     def _joins_loop(self):
         while not self.stopped:
             try:
-                with self.update_lock: self.R.handler.flush_joins()
+                with self.update_lock: self.R.handler.flush_joins(); self.R.handler.release_held()
             except Exception:
-                self.log("flush_joins failed:", traceback.format_exc(limit=2))
+                self.log("joins or held messages failed:", traceback.format_exc(limit=2))
             time.sleep(5)
 
     def set_agent(self, agent):
@@ -239,7 +243,7 @@ class TelegramBot(Bot):
         body += f'--{b}\r\nContent-Disposition: form-data; name="pic"; filename="avatar.{ext}"\r\nContent-Type: image/{mime}\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
         try:
             req = urllib.request.Request(self.R.config.API + "setMyProfilePhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
-            with urllib.request.urlopen(req, timeout=60, context=self.R.config.CTX) as r: r.read()
+            with connect.urlopen(req, timeout=60) as r: r.read()
             return data
         except Exception as e:
             self.log("setMyProfilePhoto failed:", type(e).__name__); return None
@@ -315,9 +319,11 @@ class TelegramBot(Bot):
             if i: time.sleep(every)
             with self.gen_lock:
                 if self.ready() or self.stopped or creator in self.noted: return
-            try: self.R.messenger.call("sendMessage", chat_id=creator, text=self._not_ready_text())
+            text = self._not_ready_text()
+            try: r = self.R.messenger.call("sendMessage", chat_id=creator, text=text)
             except Exception: continue   # mostly "bot can't initiate conversation": they haven't started it yet
-            with self.gen_lock: self.noted.add(creator); self.waiting.add(creator)
+            with self.gen_lock: self.noted[creator] = time.time(); self.waiting.add(creator)
+            self._note_sent(creator, r, text)
             self.log("setting-up note sent"); return
 
     def waker_note(self):
@@ -326,11 +332,12 @@ class TelegramBot(Bot):
             try:
                 self.R.messenger.call("sendMessage", chat_id=chat, text=DUET_WAKER_NOTE); self.log(f"waker note to {chat}: sent")
                 self.away_due(chat)   # counts as this chat's note: a message right after it isn't told the same again
-                with self.gen_lock: self.noted.add(chat); self.waiting.add(chat)   # told "I'm ready" once the waker starts
+                with self.gen_lock: self.noted[chat] = time.time(); self.waiting.add(chat)   # told "I'm ready" once the waker starts
             except Exception as e: self.log(f"waker note to {chat} failed: {_tg_error(e)}")
 
-    def _not_ready_text(self):
+    def _not_ready_text(self, theirs=True):
         if self.waiting_for_waker(): return DUET_WAKER_NOTE
+        if theirs and self.setup_note: return self.setup_note
         if self.connect_note: return self.connect_note
         if self.agent == "Grok Bot":
             return "⏳ Grok Bot is setting me up. It takes about a minute: I'll message you here when I'm ready."
@@ -353,13 +360,32 @@ class TelegramBot(Bot):
         """Before the agent is set up, nothing would answer: say so in DMs instead of taking the message."""
         m = self._private_dm(u)
         if not m: return
-        with self.gen_lock:   # the bot already said so on its own (setting_up_note): once is enough
-            if str(m["chat"]["id"]) in self.noted: return
-        with self.gen_lock: self.noted.add(str(m["chat"]["id"]))   # so setting_up_note doesn't say it again
-        text = self._not_ready_text()
+        chat = str(m["chat"]["id"])
+        theirs = chat == str(self.owner() or self.creator_fn() or "")
+        with self.gen_lock:   # webhooks run in parallel: check and note in one step
+            told = self.noted.get(chat)
+            if told and (not theirs or time.time() - told < SETUP_EVERY): return   # anyone else is told once
+            self.noted[chat] = time.time()
+        text = self.still_setting_up() if told else self._not_ready_text(theirs)
         self.waiting.add(m["chat"]["id"])
         r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text)
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
+        if theirs: self._note_sent(chat, r, text)
+
+    def _note_sent(self, chat, r, text):
+        message = (r.get("result") or {}).get("message_id") if isinstance(r, dict) else None
+        if message: self.note_sent(self, str(chat), message, text)
+
+    def _held_reply(self, u):
+        """The owner opened the bot's chat: an alert that couldn't reach them before (held_alert) is told now."""
+        m = self._private_dm(u)
+        if not m or str(m["chat"]["id"]) != self.owner(): return
+        said = (m.get("text") or "").startswith("/start") and self.away_note()   # the /start reply says it itself (AWAY_NOTE)
+        text = self.held_alert()
+        if not text or said: return
+        self.away_due(self.owner())   # counts as this chat's note
+        self.R.messenger.call("sendMessage", chat_id=self.owner(), **api.with_code(text), link_preview_options=json.dumps({"is_disabled": True}))
+        self.log("the owner opened the bot: told what they couldn't be told before")
 
     def _away_reply(self, u):
         """A DM while the agent isn't getting its messages (away_note): say so instead of "typing"."""
@@ -368,8 +394,8 @@ class TelegramBot(Bot):
         chat = str(m["chat"]["id"])
         if chat not in self.R.access.load().get("allowFrom", []) and chat != str(self.creator_fn() or ""): return   # not answered anyway
         if not self.away_due(chat): return
-        if self.waiting_for_waker(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once the waker starts
-        self.R.messenger.call("sendMessage", chat_id=chat, text=note); self.log("the agent isn't getting messages: said so in a DM")
+        if self.starting(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once its messages reach the agent
+        self.R.messenger.call("sendMessage", chat_id=chat, **api.with_code(note)); self.log("the agent isn't getting messages: said so in a DM")
 
     def webhook(self, headers, body):
         if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403
@@ -390,8 +416,10 @@ class TelegramBot(Bot):
             try: self._not_ready_reply(u)
             except Exception: self.log("not-ready reply failed:", traceback.format_exc(limit=2))
             return 200
+        try: self._held_reply(u)
+        except Exception: self.log("held alert failed:", traceback.format_exc(limit=2))
         if not ((u.get("message") or {}).get("text") or "").startswith("/"):
-            try: self._away_reply(u)   # the message is still taken, for when the waker runs
+            try: self._away_reply(u)   # the message is still taken, for when the agent gets its messages
             except Exception: self.log("waker note failed:", traceback.format_exc(limit=2))
         if self.reconnecting():
             try: self._reconnecting_note(u)
@@ -434,4 +462,5 @@ class TelegramBot(Bot):
 
     def _owner_alert(self, text):
         owner = self.owner()
-        if owner: self.R.messenger.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        if not owner: return False
+        self.R.messenger.call("sendMessage", chat_id=owner, **api.with_code(text), link_preview_options=json.dumps({"is_disabled": True}))

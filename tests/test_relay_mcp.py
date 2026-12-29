@@ -422,9 +422,18 @@ class TestShare(Base):
                                                          "old_chat_member": {"status": "left"}, "new_chat_member": {"status": "member"}}},
                      gm(2, EVE, "/help@testbot"))
         self.start(); self.tg.wait_for("reply")
-        welcome = next(p for m, p in self.tg.calls if m == "sendMessage" and p["text"].startswith("👋 Hi! Ann added me"))
+        welcome = next(p for m, p in self.tg.calls if m == "sendMessage" and p["text"].startswith("👋 Hi!"))
         self.assertEqual(welcome["parse_mode"], "HTML"); self.assertIn("utm_medium=welcome", welcome["text"])
         self.assertIn("utm_medium=group", self.sent()[-1])
+
+    def test_a_channel_tells_only_the_owner_that_channels_arent_supported(self):
+        self.tg.push({"update_id": 1, "my_chat_member": {"chat": {"id": -1002003, "type": "channel", "title": "News"}, "from": ANN,
+                                                         "old_chat_member": {"status": "left"}, "new_chat_member": {"status": "administrator"}}})
+        p = self.start(); self.assertEqual(p.channel()["meta"]["kind"], "group_added"); time.sleep(0.5)
+        sent = [(str(c["chat_id"]), c["text"]) for m, c in self.tg.calls if m == "sendMessage"]
+        self.assertEqual(sent, [(str(OWNER), "⚠️ You added me to “News”, but channels aren't supported yet, so I won't answer posts there. "
+                                             "To talk with me together with others, add me to a group.")])
+        self.assertEqual(self.tg.find("leaveChat"), [])
 
     def joined(self, status="member"):
         self.tg.push({"update_id": 1, "my_chat_member": {"chat": {"id": -2003, "type": "group", "title": "Fam"}, "from": ANN,
@@ -435,8 +444,8 @@ class TestShare(Base):
     def test_privacy_mode_on_warns_the_group_and_the_owner(self):
         self.tg.me = {"can_read_all_group_messages": False}
         texts = self.joined()
-        hi = next(t for t in texts if t.startswith("👋 Hi! Ann added me"))
-        self.assertIn("privacy mode is on", hi); self.assertIn("/send@testbot", hi)
+        hi = next(t for t in texts if t.startswith("👋 Hi!"))
+        self.assertTrue(hi.startswith("👋 Hi! To talk to me, reply to me or use /send.\n\nTry it: /send@testbot hi"), hi)
         owner = next(t for t in texts if t.startswith("⚠️ My privacy mode is on"))
         self.assertIn("“Fam”", owner); self.assertIn("/setprivacy → @testbot → Disable", owner)
 
@@ -445,7 +454,7 @@ class TestShare(Base):
             with self.subTest(status=status, me=me):
                 self.tearDown(); self.setUp(); self.tg.me = me
                 texts = self.joined(status)
-                self.assertTrue(any(t.startswith("👋 Hi! Ann added me. Mention me") for t in texts))
+                self.assertTrue(any(t.startswith("👋 Hi! I answer when you tag me or reply to me.\n\nTry it: @testbot hi") for t in texts))
                 self.assertFalse(any("privacy mode" in t for t in texts))
 
     def test_relay_share_off(self):
@@ -490,11 +499,64 @@ class TestGroups(Base):
         self.assertEqual(self.tg.find("leaveChat")[0]["chat_id"], "-2002")
         texts = self.sent()
         self.assertTrue(any("tried to add me" in t and "Spam" in t for t in texts))
-        self.assertTrue(any(t.startswith("👋 Hi! Ann added me") for t in texts))
+        self.assertTrue(any(t.startswith("👋 Hi! I answer when you tag me") for t in texts))
         self.assertEqual(self.acc()["groups"][str(GROUP)]["title"], "Team")
         self.tg.push(mcm(3, ANN, G, "administrator", "left"))
         ev = p.channel(); self.assertEqual((ev["meta"]["kind"], ev["meta"]["group_removed"]), ("group_removed", str(GROUP)))
         self.assertNotIn(str(GROUP), self.acc()["groups"])
+
+    def added(self, uid, gid, old="left", new="member", kind="group"):
+        return {"update_id": uid, "my_chat_member": {"chat": {"id": gid, "type": kind, "title": f"T{gid}"}, "from": ANN,
+                                                     "old_chat_member": {"status": old}, "new_chat_member": {"status": new}}}
+
+    def notices(self):
+        return [c for m, c in self.tg.calls if m == "sendMessage" and c["text"].startswith("✅ You added me")]
+
+    def test_first_group_asks_for_the_mode_and_a_tap_makes_it_the_default(self):
+        self.tg.push(self.added(1, -1009, kind="channel", new="administrator"), self.added(2, -31))   # a channel isn't a group
+        p = self.start(); p.channel(); p.channel()
+        n, = self.notices(); self.assertEqual(str(n["chat_id"]), str(OWNER)); self.assertEqual(n["text"],
+            "✅ You added me to “T-31”. When should I reply in groups?\n\n💬 Mention: only when mentioned or replied to (current)\n"
+            "🧠 Smart: I read everything and reply when it's for me")
+        mention, smart = json.loads(n["reply_markup"])["inline_keyboard"][0]
+        self.assertEqual((mention["text"], smart["text"]), ("Mention 💬", "Smart 🧠")); data = smart["callback_data"]
+        self.assertNotIn("mode", self.acc())   # only a tap changes it
+        mine = {"id": OWNER, "type": "private"}
+        self.tg.push(tap(3, EVE, data, G), tap(4, ANN, data, mine, text=n["text"]))   # EVE isn't the owner
+        self.tg.wait_for("editMessageText")
+        self.assertEqual(self.acc()["mode"], "smart")
+        self.assertEqual([c["text"] for c in self.tg.find("answerCallbackQuery")], ["Only the owner can choose this.", "🧠 Smart is on for all your groups."])
+        self.assertEqual(self.tg.find("editMessageText")[0]["text"], n["text"] + "\n\n🧠 Smart is on for all your groups. Change it with /mode.")
+        self.assertNotIn("reply_markup", self.tg.find("editMessageText")[0])
+        self.tg.push(gm(5, EVE, "what time do we meet", chat={"id": -31, "type": "group", "title": "T"}), self.added(6, -32),
+                     gm(7, EVE, "and where do we meet", chat={"id": -32, "type": "group", "title": "T"}))
+        ev = p.channel(); self.assertEqual((ev["content"], ev["meta"]["maybe_for_you"]), ("what time do we meet", "true"))   # the tap itself isn't an event
+        self.assertEqual(p.channel()["meta"]["kind"], "group_added")
+        self.assertEqual(p.channel()["meta"]["maybe_for_you"], "true")   # a group added later has it too
+        self.assertEqual(self.notices()[1]["text"], "✅ You added me to “T-32”. I'm ready there.")
+        hi = [t for t in self.sent() if t.startswith("👋 Hi!")]   # the first group came before the tap, the second after it
+        self.assertTrue(hi[0].startswith("👋 Hi! I answer when you tag me or reply to me."), hi)
+        self.assertTrue(hi[1].startswith("👋 Hi! Just write here, and I'll answer when it's for me."), hi); self.assertNotIn("tag me", hi[1])
+
+    def test_a_tap_on_mention_keeps_groups_at_mentions(self):
+        self.tg.push(self.added(1, -31)); p = self.start(); p.channel(); n, = self.notices()
+        data = json.loads(n["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
+        self.tg.push(tap(2, ANN, data, {"id": OWNER, "type": "private"}, text=n["text"]),
+                     gm(3, EVE, "what time do we meet", chat={"id": -31, "type": "group", "title": "T"}))
+        self.tg.wait_for("editMessageText"); p.no_channel()   # neither the tap nor the unaddressed message
+        self.assertEqual(self.acc()["mode"], "mention")
+        self.assertTrue(self.tg.find("editMessageText")[0]["text"].endswith("💬 Mention is on for all your groups. Change it with /mode."))
+
+    def test_the_mode_is_asked_once_and_not_to_who_has_a_group_or_chose_a_mode(self):
+        self.tg.push(self.added(1, -31), self.added(2, -32), self.added(3, -31, "member", "left"), self.added(4, -32, "member", "left"),
+                     self.added(5, -31))
+        p = self.start(); [p.channel() for _ in range(5)]
+        self.assertEqual(["reply_markup" in n for n in self.notices()], [True, False, False])
+        for more in ({"groups": {str(GROUP): {"title": "Team"}}}, {"mode": "mention"}):
+            with self.subTest(more):
+                p.close(); self.tg.calls.clear(); json.dump(dict(self.access, **more), open(f"{self.dir}/access.json", "w"))
+                self.tg.push(self.added(10 + len(more["mode"]) if "mode" in more else 9, -33)); p = self.start(); p.channel()
+                self.assertEqual(["reply_markup" in n for n in self.notices()], [False])
 
     def test_topic_routing_titles_names_receipts_and_quote(self):
         self.tg.push(gm(1, ANN, "no mention"),
@@ -656,6 +718,36 @@ class TestGroups(Base):
         self.tg.push({"update_id": 1, "message": {"message_id": 1, "chat": G, "from": EVE, "caption": "/start@otherbot", "photo": [{"file_id": "s", "file_size": 3}]}})
         p = self.start(); p.no_channel()
 
+    def test_smart_mode_forwards_a_photo_whatever_its_caption_says(self):
+        """"/" or "👍" under a photo is no command and no small talk: the photo was left out, and the agent answered about an older one."""
+        self.smart(); shot = lambda i, caption: {"update_id": i, "message": {"message_id": i, "chat": G, "from": EVE, "caption": caption,
+                                                                             "photo": [{"file_id": f"shot{i}", "file_size": 3}]}}
+        self.tg.push(shot(1, "/"), shot(2, "👍"), shot(3, "ok"), gm(4, EVE, "ok"), gm(5, EVE, "/"), gm(6, EVE, "/новости покажи"))
+        p = self.start()
+        for i, caption in (1, "/"), (2, "👍"), (3, "ok"):
+            ev = p.channel(); self.assertEqual((ev["content"], ev["meta"]["image_file_id"]), (caption, f"shot{i}"))
+        self.assertEqual(p.channel()["content"], "/новости покажи")   # Telegram's commands have Latin letters only
+        p.no_channel()
+
+    def test_smart_mode_reply_brings_what_it_replies_to(self):
+        self.smart(); photo = {"message_id": 1, "chat": G, "from": EVE, "photo": [{"file_id": "shot", "file_size": 3}]}
+        pdf = {"file_id": "pdf", "file_name": "a.pdf", "mime_type": "application/pdf", "file_size": 3}
+        self.tg.push({"update_id": 2, "message": {"message_id": 2, "chat": G, "from": EVE, "text": "what does it cost?", "reply_to_message": photo}},
+                     {"update_id": 3, "message": {"message_id": 3, "chat": G, "from": EVE, "text": "and this?",
+                                                  "reply_to_message": {"message_id": 1, "chat": G, "from": EVE, "document": pdf}}},
+                     {"update_id": 4, "message": {"message_id": 4, "chat": G, "from": EVE, "caption": "here", "document": pdf, "reply_to_message": photo}})
+        p = self.start(); a, b, c = (p.channel()["meta"] for _ in range(3))
+        self.assertEqual(a["image_file_id"], "shot"); self.assertEqual(b["file_id"], "pdf")
+        self.assertEqual(c["file_id"], "pdf"); self.assertNotIn("image_file_id", c)   # its own attachment goes first
+
+    def test_a_picture_sent_as_a_file_keeps_its_id_in_context(self):
+        logo = {"file_id": "logo", "file_name": "logo.svg", "mime_type": "image/svg+xml", "file_size": 3}
+        self.tg.push({"update_id": 1, "message": {"message_id": 1, "chat": G, "from": EVE, "document": logo}},
+                     {"update_id": 2, "message": {"message_id": 2, "chat": G, "from": EVE, "caption": "our logo", "document": logo}},
+                     gm(3, EVE, "@testbot what does it say?"))
+        p = self.start(); ctx = p.channel()["meta"]["context"]
+        self.assertEqual(ctx.count("image_file_id logo"), 2); self.assertNotIn("[non-text]", ctx); self.assertIn("our logo [photo: ", ctx)
+
     def test_rich_fallback_long_code_block_parts_fit(self):
         """The HTML fallback splits after converting: every part fits 4096 chars and keeps its code block closed."""
         self.tg.rich = False; p = self.start(poll=False)
@@ -703,7 +795,7 @@ class TestGroups(Base):
         e1 = p.channel(); self.assertEqual(e1["meta"]["from"], "Other @OtherBot [bot]")
         self.assertEqual(p.channel()["content"], "@testbot 2"); p.no_channel()
         self.tg.push(gm(4, ANN, "@testbot reset"), gm(5, OBOT, "@testbot after reset"))
-        self.assertEqual(p.channel()["content"], "@testbot reset"); self.assertEqual(p.channel()["content"], "@testbot after reset")
+        self.assertEqual([p.channel()["content"] for _ in range(3)], ["@testbot 3 (capped)", "@testbot reset", "@testbot after reset"])   # what waited goes first
 
     def test_bot_allowlist_when_all_bots_off(self):
         json.dump(dict(self.access, allowAllBots=False, botAllow={str(GROUP): ["otherbot"]}), open(f"{self.dir}/access.json", "w"))
@@ -713,7 +805,7 @@ class TestGroups(Base):
 
     def test_bot_loop_guard_dedupe(self):
         self.tg.push(gm(1, OBOT, "@testbot same"), gm(2, ANN, "@testbot human"), gm(3, OBOT, "@testbot same"))
-        p = self.start()
+        p = self.start(RELAY_BOT_MIN_INTERVAL="60")
         self.assertEqual([p.channel()["content"] for _ in range(2)], ["@testbot same", "@testbot human"]); p.no_channel()
 
     def test_bot_loop_guard_min_interval(self):
@@ -764,7 +856,14 @@ class TestGroups(Base):
         self.assertIn("Other [bot]: just chatting", ev["meta"]["context"]); self.assertIn("still chatting", ev["meta"]["context"])
         self.assertEqual(p.channel()["content"], "b"); p.no_channel()
         self.tg.push(gm(6, ANN, "@testbot reset"))
-        ev = p.channel(); self.assertIn("@testbot c (capped)", ev["meta"]["context"])   # a dropped one isn't lost
+        self.assertEqual([p.channel()["content"] for _ in range(2)], ["@testbot c (capped)", "@testbot reset"])   # it only waited
+
+    def test_fifty_bot_messages_in_a_row_by_default(self):
+        del self.env["RELAY_BOT_MAX"]
+        self.tg.push(*[gm(i, OBOT, f"@testbot message {i}") for i in range(1, 52)])
+        p = self.start()
+        self.assertEqual([p.channel()["content"] for _ in range(50)], [f"@testbot message {i}" for i in range(1, 51)])
+        p.no_channel()   # the 51st waits for a person
 
     def test_unaddressed_files_keep_their_file_id_in_context(self):
         # a file nobody addressed (another bot's FILE: block, a member's PDF) reaches the agent with the next mention
@@ -782,11 +881,6 @@ class TestGroups(Base):
         p = self.start(RELAY_BOT_MIN_INTERVAL="60")
         self.assertEqual(p.channel()["content"], "@testbot photo please")
         self.assertEqual(json.loads(self.tg.find("setMessageReaction")[0]["reaction"])[0]["emoji"], "👀")
-
-    def test_bot_loop_guard_timeout(self):
-        self.tg.push(gm(1, OBOT, "@testbot a"))
-        p = self.start(RELAY_BOT_TIMEOUT="-1")
-        p.no_channel(2)
 
     def test_a_quiet_exchange_ends_so_a_late_answer_gets_through(self):
         # the other bot answers a request long after its last message: a new exchange, not one that ran too long
@@ -876,6 +970,23 @@ class TestReplyQuotesAndTopics(Base):
         self.assertIn(b'"message_id": 1', body)
         self.assertFalse(os.path.exists(f"{self.dir}/quote/{GROUP}:77"))
         self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}:77"))
+
+    def test_a_picture_telegram_refuses_as_a_photo_goes_as_a_file(self):
+        """A very long or wide picture (a 20:1 strip, a tall screenshot) can't be a photo there."""
+        self.tg.push(gm(1, EVE, "@testbot send me the chart"))
+        self.tg.fail["sendPhoto"] = (400, "Bad Request: PHOTO_INVALID_DIMENSIONS")
+        p = self.start(); p.channel()
+        img = os.path.join(tempfile.mkdtemp(), "chart.png"); open(img, "wb").write(b"\x89PNGfake")
+        self.assertIn("sent file", p.ok("send_file", chat=GROUP, path=img, caption="the chart"))
+        body = self.tg.find("sendDocument")[0]["_multipart"]
+        for has in (b'name="document"; filename="chart.png"', b"the chart", b'"message_id": 1'): self.assertIn(has, body)
+
+    def test_a_picture_refused_for_another_reason_is_an_error(self):
+        self.tg.fail["sendPhoto"] = (400, "Bad Request: chat not found")
+        p = self.start(poll=False)
+        img = os.path.join(tempfile.mkdtemp(), "chart.png"); open(img, "wb").write(b"\x89PNGfake")
+        r = p.tool("send_file", chat=OWNER, path=img)
+        self.assertTrue(r["isError"]); self.assertEqual(self.tg.find("sendDocument"), [])
 
     def test_smart_mode_claims_per_topic(self):
         """A smart-mode message in one topic is claimed by a reply in that topic only."""

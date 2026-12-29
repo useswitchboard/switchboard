@@ -3,17 +3,19 @@ images, forum topics, and the typing indicator / Thinking… placeholder."""
 import io, json, os, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 from server import reports
-from server.config import CTX, EFFECTS, TIME_SCALE, no_network
-from server.apps.telegram import reach
-from server.apps.format import has_markdown, hard_breaks, normalize
+from server.config import EFFECTS, REACTIONS, TIME_SCALE, no_network
+from server.apps.events import WrongFileId
+from server.apps.telegram import connect, reach
+from server.apps.format import code_blocks, has_markdown, hard_breaks, normalize, prices
 from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl,  # noqa: F401 (shared by every app)
                                       Queued, clear_quotes, clear_stopped, extract_files, late, mark_stopped,
                                       queue_quote, square_image, stopped_at, take_quote)
 
-# One Telegram call's limit, for each step (connect, TLS handshake, each read). The Bot API answers in about a second,
-# so a call this slow is a network that doesn't get through: failing soon lets the reply wait in the outbox (send).
+# One Telegram call's limit once it's connected, for each step (sending, each read). The Bot API answers in about a second,
+# so a call this slow is a network that doesn't get through. Connecting has its own, shorter limit (connect.py).
 CALL_TIMEOUT = 20
-UPLOAD_TIMEOUT = 120   # files take longer to go up
+UPLOAD_TIMEOUT = 120   # the wait for the answer to a file, once it's all sent
+UPLOAD_STALL = 20      # a file Telegram takes nothing of for this long is sent again, once, on a new connection
 OUTBOX_RETRY = 15      # seconds between tries to send what waits in the outbox
 OUTBOX_MAX_AGE = 3600  # a reply still not out after an hour is dropped, and the drop logged
 
@@ -38,7 +40,7 @@ def call(R, method, **p):
     if not R.config.TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
     data = urllib.parse.urlencode(p).encode()
     try:
-        with urllib.request.urlopen(R.config.API + method, data, timeout=CALL_TIMEOUT, context=CTX) as r:
+        with connect.urlopen(R.config.API + method, data, timeout=CALL_TIMEOUT) as r:
             out = json.load(r)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
@@ -59,7 +61,7 @@ def upload(R, method, field, name, data, **p):
     req = urllib.request.Request(R.config.API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
     sent = dict(p, **{field: {"name": name, "size": len(data)}})   # the file's name and size, never its bytes
     try:
-        with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT, context=CTX) as r: out = json.load(r)
+        with connect.upload(req, timeout=UPLOAD_TIMEOUT, stall=UPLOAD_STALL) as r: out = json.load(r)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
         reports.outbound(R, "telegram", method, sent, out); raise err from None
@@ -190,6 +192,14 @@ def md_to_plain(text):
     t = re.sub(r"\*\*(.+?)\*\*", r"\1", t); t = re.sub(r"~~(.+?)~~", r"\1", t)
     return re.sub(r"`([^`\n]+)`", r"\1", t)
 
+def with_code(text):
+    """sendMessage's text for a notice of ours: a code block in it is one in Telegram too, which a tap copies. Everything else
+    stays as it is, so a group's name can't be taken for formatting."""
+    plain, blocks = code_blocks(text); units = lambda s: len(s.encode("utf-16-le")) // 2   # what Telegram counts in
+    ents = [{"type": "pre", "offset": units(plain[:a]), "length": units(plain[a:b])} for a, b in blocks]
+    return {"text": plain, **({"entities": json.dumps(ents)} if ents else {})}
+
+
 def _is_fence(line): return line.lstrip().startswith("```")
 
 def md_parts(text, n=4096):
@@ -315,7 +325,7 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
                 if eff and n == 0 and not chat.startswith("-"): extra["message_effect_id"] = eff
                 if quote and n == 0: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
                 if rich:
-                    try: ids.append(_mid(R.messenger.call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(c)}), **extra))); continue
+                    try: ids.append(_mid(R.messenger.call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(prices(c))}), **extra))); continue
                     except Exception as e:
                         if no_network(e): raise   # not the format: HTML wouldn't get through either
                         print(f"sendRichMessage failed, falling back to HTML: {R.config.describe(e)}", file=sys.stderr, flush=True)
@@ -366,6 +376,8 @@ def flush_outbox(R):
             with ob._OUTBOX_LOCK: ob._OUTBOX.pop(0)
 
 
+_NOT_A_PHOTO = re.compile(r"PHOTO_INVALID_DIMENSIONS|IMAGE_PROCESS_FAILED")   # too long or wide, or not one Telegram can read
+
 def send_file(R, chat, path, caption=None, thread_id=None):
     """The send_file tool: images up to 10 MB as photos, anything else as a document. Returns a status line."""
     chat = str(chat); th = str(thread_id) if thread_id else None
@@ -380,7 +392,11 @@ def send_file(R, chat, path, caption=None, thread_id=None):
     if th: p["message_thread_id"] = th
     quote = R.replies.take_quote(key)   # like send: the file answers the oldest request waiting in its chat or topic
     if quote: p["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
-    r = R.messenger.upload(method, field, os.path.basename(path).replace('"', "_"), open(path, "rb").read(), **p)
+    name = os.path.basename(path).replace('"', "_"); data = open(path, "rb").read()
+    try: r = R.messenger.upload(method, field, name, data, **p)
+    except urllib.error.HTTPError as e:
+        if not photo or not _NOT_A_PHOTO.search(getattr(e, "description", "")): raise
+        r = R.messenger.upload("sendDocument", "document", name, data, **p)   # as it is, in a file
     R.messenger.answered(key)
     return f"sent file, message_id={r['result']['message_id']}"
 
@@ -394,10 +410,18 @@ def edit_message(R, chat, message_id, text, buttons=None, approval=False, parse_
         except Exception: pass
     return R.messenger.call("editMessageText", **p)
 
+
+class WrongReaction(ValueError):
+    """The agent reacted with something Telegram doesn't take as a reaction: its own mistake (server/app.py tool_call)."""
+
+
 def react(R, chat, message_id, emoji):
-    """Set (or with an empty emoji, clear) the bot's reaction on a message."""
-    return R.messenger.call("setMessageReaction", chat_id=chat, message_id=message_id,
+    """Set (or with an empty emoji, clear) the bot's reaction on a message. Telegram decides what it takes: its list grows."""
+    try: return R.messenger.call("setMessageReaction", chat_id=chat, message_id=message_id,
                 reaction=json.dumps([{"type": "emoji", "emoji": emoji}] if emoji else []))
+    except urllib.error.HTTPError as e:
+        if e.code != 400 or "REACTION_INVALID" not in (getattr(e, "description", "") or ""): raise
+        raise WrongReaction(f"{R.config.describe(e)}. Nothing was set. Telegram takes one emoji of these, with no skin tone (a group may allow fewer): {REACTIONS}") from None
 
 
 def reply_thread(R, chat, agent=True):
@@ -542,7 +566,7 @@ def _download(R, fid, stem, default_ext=".jpg"):
     fp = r["result"]["file_path"]
     os.makedirs(f"{R.config.STATE}/media", exist_ok=True)
     out = f"{R.config.STATE}/media/{stem}{os.path.splitext(fp)[1] or default_ext}"
-    with urllib.request.urlopen(f"{R.config.BASE}/file/bot{R.config.TOKEN}/{fp}", timeout=60, context=CTX) as r:
+    with connect.urlopen(f"{R.config.BASE}/file/bot{R.config.TOKEN}/{fp}", timeout=60) as r:
         open(out, "wb").write(r.read())
     return out
 
@@ -564,9 +588,13 @@ def fetch_image(R, m):
 def fetch_by_id(R, fid, prefix="img", default_ext=".jpg"):
     """Download the file behind an event's image_file_id or file_id, full size (the fetch_image and fetch_file tools)."""
     fid = str(fid).strip()
-    if not re.fullmatch(r"[A-Za-z0-9_-]{8,256}", fid): raise ValueError("that isn't a Telegram file_id")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,256}", fid):
+        raise (WrongFileId if R.events.miscopied(fid) else ValueError)("that isn't a Telegram file_id")
     import hashlib
-    return R.messenger._download(fid, f"{prefix}-" + hashlib.sha256(fid.encode()).hexdigest()[:16], default_ext)
+    try: return R.messenger._download(fid, f"{prefix}-" + hashlib.sha256(fid.encode()).hexdigest()[:16], default_ext)
+    except urllib.error.HTTPError as e:
+        if e.code == 400 and R.events.miscopied(fid): raise WrongFileId(R.config.describe(e)) from None
+        raise
 
 def set_thread(R, m):
     """Remember the forum topic of the latest forwarded message (thread/<chat>): the fallback topic for a reply
@@ -693,7 +721,7 @@ def set_group_photo(R, chat, data, name="group.png"):
     body = f'--{b}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat}\r\n'.encode()
     body += f'--{b}\r\nContent-Disposition: form-data; name="photo"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
     req = urllib.request.Request(R.config.API + "setChatPhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
-    with urllib.request.urlopen(req, timeout=60, context=CTX) as r: return json.load(r)
+    with connect.urlopen(req, timeout=60) as r: return json.load(r)
 
 def set_group_description(R, chat, text):
     """setChatDescription (max 255 characters)."""

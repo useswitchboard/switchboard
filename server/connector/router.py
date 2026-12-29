@@ -11,10 +11,15 @@ chat that reached it (check_target).
 """
 import json, re
 
+from server.agents.claude import computer
 from server.storage import state
 
 QUIET = ("owner_claimed", "pairing_request")   # the relay already handled these
 CHATGPT_SESSION = "chatgpt:"   # a ChatGPT chat's session id (Codex or Dots), as the server stores it
+
+
+class MalformedChat(ValueError):
+    """The agent wrote a chat in a form no chat has, such as with quotes around it: its own mistake (server/app.py tool_call)."""
 
 
 class NotSetUp(RuntimeError):
@@ -60,6 +65,7 @@ def session_where(session_id, duet=False):
     if sid.startswith("grokbuild:"):
         from server.agents import grokbuild
         return grokbuild.chat_link(sid) or "a Grok Build chat on your computer"
+    if computer.session(sid): return "a Claude Code session on your computer"
     return f"https://claude.ai/code/{sid}"
 
 
@@ -108,6 +114,9 @@ def status_text(R):
                     "If it doesn't answer, open that chat in Grok Build and send: continue")
         return (f"**Sessions**\n\nOne Grok Build chat answers every chat with this bot: [open it](https://cursor.com/agents/{chat})\n\n"
                 "If it doesn't answer, open it and send: continue")
+    if computer.session(sid):
+        return ("**Sessions**\n\nOne Claude Code session on your computer answers every chat with this bot, while the computer is on and awake, with Claude Code open.\n\n"
+                "If it doesn't answer, open that session and send: resume")
     return (f"**Sessions**\n\nOne Claude session answers every chat with this bot: [open it](https://claude.ai/code/{sid})\n\n"
             "If it doesn't answer, open it and send: resume")
 
@@ -207,7 +216,7 @@ def remember_reply(R, target, text):
 def check_target(R, target):
     """The session may only answer chats that reached it. A group that became a supergroup is answered at its new id
     (the session may still know the old one)."""
-    if not state.valid_key(target): raise ValueError(f"not a chat target: {target!r}. Nothing was sent.")
+    if not state.valid_key(target): raise MalformedChat(f"not a chat target: {target!r}. Nothing was sent.")
     target = R.state.resolve(target)
     chats = {state.chat_of(k) for k in R.state.routes()}
     if state.chat_of(target) not in chats:

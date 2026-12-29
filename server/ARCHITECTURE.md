@@ -59,6 +59,7 @@ Paths are under `server/`. The hosted service's own code isn't here.
 | `apps/telegram/bot.py` | Telegram: a bot the person made, its webhook, its commands and settings, its name and picture for its agent. |
 | `apps/telegram/api.py`, `apps/telegram/handler.py` | Telegram's side of the relay (a bot's `R.messenger` and `R.handler`): the Bot API, and one update in, events out. |
 | `apps/telegram/poll.py` | Telegram messages by polling instead of the webhook, for a server with no public address: the loop, its place, and the lock that lets one server on a computer poll a bot ([README.md](README.md#telegram-by-polling-appstelegrampollpy)). Off on the hosted server, on in the self-hosted one (`TELEGRAM` in `app.py`). |
+| `apps/telegram/connect.py` | How a call to Telegram connects: a short limit, one more try while nothing was sent, and an error that names every address tried. |
 | `apps/telegram/reach.py` | Whether the server reaches Telegram right now (one state for every bot): logs when calls stop and start getting through. |
 | `apps/whatsapp/bot.py`, `apps/whatsapp/onboard.py`, `storage/keybox.py` | WhatsApp: a bot is one agent, its key polled from the server; what's behind the page where a key is pasted (the page itself is the hosted service's); the keys sealed at rest. |
 | `static/` | The bots' default pictures and the connector icon. What the hosted service's pages are made of is in its own repo. |
@@ -109,13 +110,18 @@ A cloud session has no background process to wake it, so `next_events` is the wa
 - Claude Code moves a call still running at 120 s to the background and ends the turn; the call's result wakes the idle session.
 - Claude Code cuts a connector call at 60 s unless the session's `MCP_TOOL_TIMEOUT` is higher. `next_events` asks the session for that value (`CHECK_TIMEOUT`) and waits 50 s until it knows; setup asks the user to set `MCP_TOOL_TIMEOUT=2400000` on the environment. Claude Duet's waker raises its own instead, in Claude Code's settings file ([Claude Duet](agents/duet/ARCHITECTURE.md)).
 - The connector proxy ends any call at about 300 s, so a call returns at 270 s at the latest (`CLOUD_WAIT_MAX`).
-- A newer `next_events` call for the same bot supersedes an older one (`SUPERSEDED`), so events are never handed out twice.
+- A newer `next_events` call for the same bot supersedes an older one (`SUPERSEDED`), so two calls never get the same events.
+- A call whose computer went to sleep, or whose network is gone, looks open for minutes, and what it returns goes nowhere. An agent that got messages makes a call about them (`send`, `skip`, `progress`, `fetch_image` …) before it asks for more. So when `next_events` comes and none did, the same messages are handed over again with what came since, and an `AGAIN` line at the end: twice at most, and only if they need an answer (`bot._unseen_batch`). Not for ChatGPT, whose events have batch ids. This is kept in memory: a restart in between forgets it.
 
 The session answers with the reply tools (`send`, `progress`, `skip`, `claim`) between `next_events` calls.
 
 ## Watchdog
 
 A session's long poll dies with its container. When a bot has had no `next_events` call for 6 minutes (`CLOUD_WATCHDOG_S`), the bot DMs its owner once with a link to the session and how to restart it, and again when it's back. Events wait on the server meanwhile.
+
+Some chats stop as a matter of course: Grok Build on a computer that sleeps, and a ChatGPT chat that loops in its turn (a Codex thread, or a Work chat that didn't subscribe to events), which ChatGPT ends sooner or later. Their owner is told only when messages wait, once until the chat is back, at most once in 6 hours, and never that it's back (`_quiet_alert` in `bot.py`).
+
+In Telegram a bot can't write first to someone who never opened its chat, and an owner may only use it in a group. The alert then goes the way the start gives the bot (`tell_through`). With no such way, or when that fails too, it's kept (`alert_held` in `router.json`) and told once the owner opens the bot, if it's still true. The log says which of these happened, and "owner alerted" only when it was delivered. An owner who blocked the bot isn't told another way.
 
 ## State
 
@@ -125,7 +131,7 @@ Telegram bot tokens are never stored. WhatsApp keys are the only credentials Swi
 
 A bot deleted in Telegram is forgotten within about 10 minutes, and one whose owner taps "Delete my data" in `/mybots` at once: its state, its snapshot and its sign-ins. While Telegram can't be reached, that check stops at the first bot and tries again 10 minutes later.
 
-**When Telegram can't be reached.** Outbound calls to `api.telegram.org` can fail on their own while Telegram's webhooks still come in (2026-12-20, 20:49–21:04 UTC, from Render's Oregon region, while the database and ChatGPT were reached). Each call then fails within 20 s, an agent's reply waits in its bot's outbox and goes out when Telegram answers again, and the outage is logged once (see [README.md](README.md), under the relay's settings). A bot whose start fails this way is started again in the background (after 5, 15, 30, then every 60 s) until it's up: each start gives it a new webhook address, so until Telegram has that address the bot gets no messages.
+**When Telegram can't be reached.** Outbound calls to `api.telegram.org` can fail on their own while Telegram's webhooks still come in (2026-12-20, 20:49–21:04 UTC, from Render's Oregon region, while the database and ChatGPT were reached). Single connections fail too, now and then, and the next one works. So a connection that doesn't open within seconds is tried once more (`apps/telegram/connect.py`). When that fails too, an agent's reply waits in its bot's outbox and goes out when Telegram answers again, and the outage is logged once (see [README.md](README.md), under the relay's settings). A bot whose start fails this way is started again in the background (after 5, 15, 30, then every 60 s) until it's up: each start gives it a new webhook address, so until Telegram has that address the bot gets no messages.
 
 ## The web server and the hosted side
 
@@ -152,7 +158,7 @@ Nine questions, each a method of `accounts`. The answers here are the class `Acc
 | 4. `still_theirs`: may this caller still use this bot? (before each ChatGPT event) | The caller's `id`, a bot | Yes or no | `AUTH.grant_bots` | Yes, while the key is the same: the `id` is made from the key, so a new key ends old subscriptions |
 | 5. `look_first`: do you answer this request before I look at it? | The request | Answered, or not | The handover (`/_handover`, then 503 to everything but `/healthz`), then the reviewer demo | Never |
 | 6. `other_address`: I don't have this address. Do you? | The request | Answered, or not | The sign-in: `authorize`, `poll`, `page_event`, `register`, `token`, `resource_metadata`, `server_metadata`. Adding a bot: `add_page`, `add_status`, `add_tag`, `add_code`, `choices`, `guide`, `_page`. WhatsApp's key page: `ONBOARD`, `wa_add_open`, `finish_wa_add`, `approve_bot`. The manager bot: `mhook`, `manager_update`. Then `/claude`, `/duet`, `/assets`, the plugins, and the 404 page | Never: a plain 404 |
-| 7. `setup_words`: what do the setup pages say about connecting? | Nothing | The texts for the pages' blanks | The connector's address, the `/claude` link, `AUTH.manager_username`, and Muse's sign-in card with its connection name | The page is open to everyone, as on the hosted server, so the key is never on it. The setup command prints the connector's address with the key, and the person adds the connector themselves. Muse's card asks them for the key. It also names the server's one agent, and its messaging app |
+| 7. `setup_words`: what do the setup pages say about connecting? | Nothing | The texts for the pages' blanks | The connector's address, the `/claude` link, `AUTH.manager_username`, and Muse's sign-in card with its connection name. A test server also gives its connector's own name (`setup_page.names`) | The page is open to everyone, as on the hosted server, so the key is never on it. The setup command prints the connector's address with the key, and the person adds the connector themselves. Muse's card asks them for the key. It also names the server's one agent, and its messaging app |
 
 The web server knows the connector's address as `/mcp`. The self-hosted start's handler makes `/mcp/<key>` that address, with the key as its Bearer token, before the web server looks at a request (`H` in `selfhosted/start.py`). So nothing there can log, report or repeat the key.
 
@@ -169,6 +175,7 @@ The web server knows the connector's address as `/mcp`. The self-hosted start's 
 | Its agent (`agent_fn`) | `AUTH.agent_of` | The one named at setup |
 | What it says until its agent is set up (`connect_note`) | Nothing: the bot's own words, which send the person back to the agent they signed in from | To do the setup command's last step, which is where the person comes from |
 | What to do once it's ready (`on_ready`) | `AUTH.step`, and `AUTH.tell` when the bot couldn't tell its owner itself | Nothing: the bot tells its owner itself |
+| Another way to tell its owner that the agent stopped, when they never opened the bot's chat (`tell_through`) | The manager bot, naming the bot | None: the alert is kept until they open the bot |
 | WhatsApp: codes, `/unlink`, the owner's first message | `check_code`, `approve_code`, `ident`, `linked`, `unlink`, `wa_owner_known`, `step` | None: the bot already works without them |
 
 Two things need no question. Every bot gets the `bots` and `add_bot` tools (`extra_tools`) and the `bot` argument (`extra_args`) from the web server, on both kinds of server. And one setting, `TELEGRAM`, says how its Telegram messages arrive: `webhook`, or `poll` on a server with no public address (`apps/telegram/poll.py`).
@@ -224,7 +231,9 @@ The server is stdlib only. It holds connections open for minutes, so it needs a 
 | `CLOUD_GROKBUILD_HOLD_S`, `CLOUD_GROKBUILD_BEAT_S` | How long one request of a waiting Grok Build chat stays open (default 5400 s), and how often it gets a few bytes meanwhile (30 s). The hosted service sets 840 s: Render's free plan stops a server that gets no new request for 15 minutes, even with one open. |
 | `CLOUD_GROKBUILD_RENEW_S` | After how long a Grok Build cloud chat is told to set its restart timer again (default 432000 s, 5 days): Grok Build removes one after 7 days. |
 | `CLOUD_CHATGPT_WAIT` | How long `next_events` waits for a ChatGPT session (ChatGPT ends a connector call at ~120 s). Default 90 s. |
-| `CLOUD_DOT_MISSED_S`, `CLOUD_DOT_PICTURE_HOSTS` | Dots: a wake not picked up after this long counts as missed (default 150 s); the hosts its profile picture may come from (default `persistent.oaistatic.com`). |
+| `CLOUD_DOT_MISSED_S`, `CLOUD_DOT_PICTURE_HOSTS` | Dots: a wake not picked up after this long counts as missed (default 150 s); the hosts its profile picture may come from, separated by commas; one that starts with a dot is an ending (default `persistent.oaistatic.com,.oaiusercontent.com`). |
+| `CLOUD_DOT_SUBSCRIBE_S` | Dots: with no subscription to the bot's messages this long after `router_setup`, the owner is told what's missing. Default 60 s (the watchdog looks every 30 s). |
+| `CLOUD_DOT_GONE_S` | Dots: with no new subscription this long after ChatGPT ended the bot's last one, the owner is told. Default 10 s. |
 | `CLOUD_DUET_MISSED_S` | Claude Duet: messages it was woken for and hasn't picked up after this long count as missed, and the owner is told. Default 90 s. |
 | `CLOUD_EVENTS_TTL_S` | How long a ChatGPT MCP events subscription lasts unless ChatGPT asks for less. Default 86400 s. |
 | `CLOUD_SAVE_EVERY`, `CLOUD_HANDOVER_TIMEOUT` | How often state is snapshotted to Postgres (default 600 s), and how long a new server waits for the old one's `/_handover` save (default 90 s). |

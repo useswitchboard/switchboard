@@ -81,6 +81,22 @@ def ready_notice(creator, bot_id, ok, agent):
     """The agent became ready, and the bot told its creator so (ok), or couldn't."""
     _tell("ready_notice", creator, bot_id, ok, agent)
 
+def runs_in(owner, bot_id, agent, place):
+    """Where the Claude Code session that runs a bot is, once, when a new bot is first set up: "cloud", "terminal",
+    "desktop", another app's own word for itself, or "computer" when it didn't say (server/agents/claude/computer.py place)."""
+    _tell("runs_in", owner, bot_id, agent, place)
+
+def muse_state(owner, bot_id, where, waited_s, **counts):
+    """Where a Muse bot's messages are now (agents/muse/quiet.py where, or how the wait ended), and for how long someone has
+    waited. counts: what its computer said last: pending, pending_s, processing, processing_s, used (percent)."""
+    _tell("muse_state", owner, bot_id, where, waited_s, **counts)
+
+def subscription(owner, bot_id, agent, step, seconds):
+    """A ChatGPT chat's (Dots', a Work chat's) subscription to its bot's messages. step: "ended": ChatGPT ended the bot's last one,
+    after so many seconds. "told": Dots made no new one, so its owner was told, so long after that. "back": it made one after
+    all, so long after the end. Without "told", it only replaced it."""
+    _tell("subscription", owner, bot_id, agent, step, seconds)
+
 def onboard_step(uid, what, bot=None):
     """A step of someone's onboarding, in a fixed text."""
     _tell("onboard_step", uid, what, bot)
@@ -108,6 +124,7 @@ def connected(user, bot, app, app_version, **client):
 
 def tool_called(user, bot, tool, description, started, error, model, **client):
     """A tool call ended. bot: None for the account's own tools. error: None; "validation" when the agent sent
-    arguments the tool doesn't have, or left out a required one; "internal" for any other failure; "cancelled" when the app went
+    arguments the tool doesn't have, left out a required one, wrote a chat in a form no chat has, copied a file id wrong, or
+    reacted with an emoji Telegram doesn't take; "internal" for any other failure; "cancelled" when the app went
     away. model: (the AI model that called, how that's known), or None."""
     _tell("tool_called", user, bot, tool, description, started, error, model, **client)

@@ -16,7 +16,7 @@ Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new ke
 import json, os, re, threading, time, traceback
 
 from server.storage import keybox
-from server.bot import DUET_WAKER_NOTE, READY_FILE, Bot, connect_steps, load_relay
+from server.bot import DUET_WAKER_NOTE, READY_FILE, SETUP_EVERY, Bot, connect_steps, load_relay
 
 KEYS_FILE = "wa_keys.sealed.json"
 CODE = re.compile(r"\d{4} ?\d{4}")
@@ -41,7 +41,7 @@ class WhatsAppBot(Bot):
         self.Wa, self.H = self.R.messenger, self.R.handler
         self.H.INTERCEPT = self._intercept
         self.H.AGENT = lambda: self.own_name() or self.agent   # named in the /start reply
-        self.H.AWAY_NOTE = self.away_note   # Claude Duet without its waker: /start says so, and nothing shows "typing"
+        self.H.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
         self.on_code = None      # set by the app: (tenant, agent, user, code) -> agent name if a sign-in took it, else None
         self.on_code_check = None   # set by the app: (tenant, code) -> (agent name, app host) of that sign-in, else None
         self.on_unlink = None    # set by the app: (sender) -> what /unlink says, or None when the number isn't linked
@@ -52,7 +52,6 @@ class WhatsAppBot(Bot):
         self.connect_note = ""   # the start sets one where "go back to your agent" isn't the way to finish the setup
         self.loops = {}          # key id -> thread
         self.problems = {}       # key id -> what's wrong with it (rejected, another poller)
-        self._told = {}          # agent -> when it was last told "not set up yet"
         self._save_keys()
         for k in keys: self._prime(k, since)
 
@@ -211,13 +210,14 @@ class WhatsAppBot(Bot):
             self._first_dm()
             note = None if text.startswith("/") else self.away_note()
             if note and self.away_due(agent):
-                if self.waiting_for_waker(): self.waiting.add(agent)   # told "I'm ready" once the waker starts
-                self.H.say(agent, note)   # the message is still taken, for when the waker runs
+                if self.starting(): self.waiting.add(agent)   # told "I'm ready" once its messages reach the agent
+                self.H.say(agent, note)   # the message is still taken, for when the agent gets its messages
             return False
         self.waiting.add(agent)
-        if time.time() - self._told.get(agent, 0) > 60:
-            self._told[agent] = time.time()
-            self.H.say(agent, self._not_ready_text())
+        told = self.noted.get(agent, 0)
+        if time.time() - told >= SETUP_EVERY:
+            self.noted[agent] = time.time()
+            self.H.say(agent, self.still_setting_up() if told else self._not_ready_text())
         return True
 
     def _first_dm(self):
@@ -270,4 +270,5 @@ class WhatsAppBot(Bot):
 
     def _owner_alert(self, text):
         chat = self.R.state.owner_chat()
-        if chat: self.H.say(chat, text)
+        if not chat: return False
+        self.H.say(chat, text)

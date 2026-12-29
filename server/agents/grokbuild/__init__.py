@@ -109,11 +109,11 @@ COMPUTER = {"KEEP": "You run on the person's computer, so you answer while it's 
 3. It printed that WAKE: call Switchboard messages, answer everything it returns (below), then go back to 2 at once, with the new number. It printed STOP: this chat no longer runs {bot}. Tell me so in one line, and end your turn. The command ended without STOP: call Switchboard listen again."""}
 
 
-def install_link(connector):
+def install_link(connector, name="Switchboard"):
     """Adds the connector, at this address, to the Grok Build app on this computer, for its chats there. Those don't see the account's connectors,
     and the app drops an install, without a word, when the account has one of that name: so it has a name of its own."""
     config = base64.b64encode(json.dumps({"url": connector}).encode()).decode()
-    return "cursor://anysphere.cursor-deeplink/mcp/install?" + urllib.parse.urlencode({"name": "Switchboard Local", "config": config}, quote_via=urllib.parse.quote)
+    return "cursor://anysphere.cursor-deeplink/mcp/install?" + urllib.parse.urlencode({"name": f"{name} Local", "config": config}, quote_via=urllib.parse.quote)
 
 
 class GrokBuild:

@@ -79,6 +79,68 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
         def told(): clock.ahead += 16; return [(a[2], a[5]) for what, a, _ in hears.got if what == "tool_called"]   # it says that it's still there every 15 s
         self.assertEqual(wait_for(told, "its report"), [("next_events", "cancelled")])
 
+    def test_a_malformed_chat_is_the_agents_mistake_and_a_refused_one_is_not(self):
+        self.set_up(); hears = Hears(); self.app.reports.listen(hears)
+        def send(chat):
+            hears.got.clear()
+            _, _, body = http(f"{self.base}/mcp/{KEY}", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "send", "arguments": {"chat": chat, "text": "hi"}}})
+            self.assertIn(b"isError", body); self.assertIn(b"Nothing was sent.", body)
+            return [a[5] for what, a, _ in hears.got if what == "tool_called"]
+        for chat in ('"-100123:9"', "-100123:", "general", ""):   # the first: a chat with quotes around it, as an agent sent on 2026-12-26
+            with self.subTest(chat=chat): self.assertEqual(send(chat), ["validation"])
+        for chat in ("-100123:9", "999"):   # well formed, but it never wrote to this bot
+            with self.subTest(chat=chat): self.assertEqual(send(chat), ["internal"])
+
+    def test_a_file_id_copied_wrong_is_the_agents_mistake_and_any_other_failure_is_not(self):
+        t = self.set_up(); hears = Hears(); self.app.reports.listen(hears); self.tg.refuse, self.tg.refuse_why = {"getFile"}, "Bad Request: invalid file_id"
+        photo, doc, seen = ("AgACAgEAAyEFAAMB" + c * 16 + "AQADAgADeAADPQQ" for c in ("aB3_", "dE5-", "gH7x"))
+        def arrives(**what): self.arrives(message={"message_id": self.n + 1, "date": 1, "chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER, "first_name": "U"}, **what})
+        arrives(photo=[{"file_id": photo, "file_size": 300000}]); arrives(document={"file_id": doc, "file_name": "a.pdf", "file_size": 900})
+        group = {"chat": {"id": -5, "type": "group"}}   # said in a group before the bot was addressed: its id comes in the context lines
+        t.R.access.remember_context({**group, "from": {"first_name": "U"}, "photo": [{"file_id": seen, "file_size": 300000}]}, ""); self.assertIn(seen, t.R.access.take_context(group)[0])
+        def fetch(tool, fid):
+            hears.got.clear(); said, failed = self.ucall(None, tool, file_id=fid); self.assertTrue(failed)
+            return [a[5] for what, a, _ in hears.got if what == "tool_called"], said
+        for tool, own in (("fetch_image", photo), ("fetch_file", doc), ("fetch_image", seen)):
+            for wrong in (own[:50] + "Z" + own[51:], own[:50] + own[55:], own[:40], own[:50] + "\u2026", own[:50] + " " + own[50:]):
+                with self.subTest(tool=tool, wrong=wrong): self.assertEqual(fetch(tool, wrong)[0], ["validation"])
+            with self.subTest("the id it was given", tool=tool): self.assertEqual(fetch(tool, own), (["internal"], "error: Telegram 400: Bad Request: invalid file_id"))
+        self.assertEqual(fetch("fetch_image", photo[:50] + "Z" + photo[51:])[1], "error: Telegram 400: Bad Request: invalid file_id")   # the agent is told the same
+        another = "AgACAgEAAyEFAAMB" + "kL9w" * 16 + "AQADAgADeAADPQQ"   # not near one it was given: it can be from before a restart, or ours
+        self.assertEqual(fetch("fetch_image", another)[0], ["internal"])
+        self.tg.retry_after = 1   # Telegram fails for a reason of its own: never the agent's mistake
+        self.assertEqual(fetch("fetch_image", photo[:50] + "Z" + photo[51:])[0], ["internal"])
+
+    def test_an_emoji_telegram_does_not_take_is_the_agents_mistake_and_any_other_failure_is_not(self):
+        self.set_up(); hears = Hears(); self.app.reports.listen(hears); self.tg.refuse = {"setMessageReaction"}
+        self.arrives(message={"message_id": 7, "date": 1, "chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER, "first_name": "U"}, "text": "hi"})
+        def react(emoji):
+            hears.got.clear(); said, failed = self.ucall(None, "react", chat=str(OWNER), message_id=7, emoji=emoji)
+            return [a[5] for what, a, _ in hears.got if what == "tool_called"], said, failed
+        self.tg.refuse_why = "Bad Request: REACTION_INVALID"; kind, said, failed = react("\U0001f680")
+        self.assertEqual((kind, failed), (["validation"], True)); self.assertTrue(said.startswith("error: Telegram 400: Bad Request: REACTION_INVALID. Nothing was set."), said)
+        for one in ("\U0001f44d", "\u2764", "\U0001f937\u200d\u2640"): self.assertIn(one, said.split(": ")[-1].split())   # what it can choose from
+        self.tg.refuse_why = "Bad Request: message to react not found"
+        self.assertEqual(react("\U0001f44d"), (["internal"], "error: Telegram 400: Bad Request: message to react not found", True))
+        self.tg.refuse_why, self.tg.retry_after = "Bad Request: REACTION_INVALID", 1; self.assertEqual(react("\U0001f680")[0], ["internal"])   # a 429
+        self.tg.refuse = (); self.assertEqual(react("\U0001f44d"), ([None], "reacted", False))
+
+    def test_the_same_on_whatsapp(self):
+        from server.apps.events import WrongFileId
+        from server.apps.whatsapp.api import WAError
+        from server.relay import Relay
+        R = Relay(self.home, "whatsapp", whatsapp_keys=["a-made-up-key"]); own = "0b9f7c1e-55aa-4d0e-9c37-1f2e3d4c5b6a"
+        def refuse(status):
+            def request(*a, **kw): raise WAError(status, 0, "made-up reason")
+            R.messenger.request = request
+        def failure(fid):
+            with self.assertRaises(Exception) as got: R.messenger.fetch_by_id(fid)
+            return type(got.exception)
+        R.events.EMIT_SINK = lambda d, u: None; R.events.emit({"image_file_id": own}, None); refuse(404)
+        self.assertEqual([failure(x) for x in (own[:-1] + "b", own[:20], own[:5])], [WrongFileId] * 3)
+        self.assertEqual([failure(x) for x in (own, "7d1c2b3a-9e8f-4a6b-8c5d-e4f3a2b1c0d9")], [RuntimeError] * 2)
+        refuse(500); self.assertIs(failure(own[:-1] + "b"), WAError)
+
     def test_nor_a_setup_page_an_app_that_connects_or_a_tool_call(self):
         """And these reports hold fields of their own: nothing else of the request, which can hold a key or what someone wrote."""
         t = self.set_up(); fails, hears = Fails(), Hears(); self.app.reports.listen(fails, hears)
@@ -98,7 +160,7 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
         self.assertEqual(got[:4], [("setup_fetched", ("short", "made-up-app/1", "site.test", "somewhere"), {}), ("setup_fetched", ("muse", "made-up-app/1", None, None), {}),
                                    ("setup_fetched", ("short", "made-up-app/1", None, None), {}), ("connected", ("owner", BOT, "MadeUp", "1"), {**client, "session": sid})])
         told = {x["name"]: x["description"] for x in t.tools("claude")}
-        for (what, (user, bot, tool, description, started, error, model), said), want in zip(got[4:], [("bots", None, None, (None, None)), ("react", BOT, "internal", (None, None))], strict=True):
+        for (what, (user, bot, tool, description, started, error, model), said), want in zip(got[4:], [("bots", None, None, (None, None)), ("react", BOT, "validation", (None, None))], strict=True):
             self.assertEqual((what, user, tool, bot, error, model, said), ("tool_called", "owner", *want, {**client, "session": "s1"}))
             self.assertIn(description[:200], told[tool]); self.assertIsInstance(started, float)
         for secret in (KEY, "not-for-reports"): self.assertNotIn(secret, str(got))
