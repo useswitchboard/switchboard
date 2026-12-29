@@ -1,6 +1,6 @@
 """Set-ups that several test files share: a class to put next to unittest.TestCase, which starts the server in setUp and
 brings the steps those tests take. OwnBot is the one to use: a server with a key, and one bot. No tests here."""
-import io, json, os, shutil, tempfile, threading, time
+import io, json, os, shutil, subprocess, sys, tempfile, threading, time
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
 
@@ -182,3 +182,31 @@ class OwnBot:
         t = self.app.BOTS[BOT]
         self.assertEqual(t.owner(), str(OWNER)); self.assertTrue(t.ready())
         return t
+
+
+class MuseBot(OwnBot):
+    """A bot that a Muse answers, set up: self.t is the bot, self.m its Muse side."""
+    AGENT = "muse"
+
+    def setUp(self):
+        super().setUp()
+        self.dm(OWNER, "/start claim_" + CLAIM); self.t = self.app.BOTS[BOT]; self.m = self.t.muse
+        _until(self.m.active, "the Muse on"); self.m.command("hooks", [])
+
+
+SB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server", "agents", "muse", "sb.py")   # what a Muse saves as its SB
+
+
+class OnTheMuse:
+    """With MuseBot: the real SB, as it's saved on a Muse. self.d is the bot's request folders there."""
+    def setUp(self):
+        super().setUp()
+        self.home, self.hooks = tempfile.mkdtemp(), tempfile.mkdtemp(); self.sb = os.path.join(self.home, "sb")
+        shutil.copy(SB, self.sb); self.d = os.path.join(self.home, "requests", "bot3001")
+        self.env = dict({k: v for k, v in os.environ.items() if not k.startswith("SB_")}, SB_HOME=self.home, SB_CLOUD_TOKEN=KEY, RELAY_MUSE_HOOKS=self.hooks, SB_WAIT_LOGIN="0")
+        with self.t.R.state.editing("muse.json") as m: m["identity_at"] = 1
+        self.run_sb("cloud", self.base); self.run_sb("@bot3001", "hooks")
+
+    def run_sb(self, *args):
+        r = subprocess.run([sys.executable, self.sb, *args], capture_output=True, text=True, timeout=60, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr); return r.stdout.strip()
