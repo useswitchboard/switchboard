@@ -1,5 +1,7 @@
 # Gemini platform (Gemini's Agent chat)
 
+> **Parked.** Gemini ends a listening task after about 116 tool calls, under two hours, and no new one starts until the person writes "continue". So a bot can't run for good.
+
 ## Architecture
 
 **Gemini's Agent** ([gemini.google.com/agent](https://gemini.google.com/agent)) is one lasting chat per Google account, which works on tasks on Google's servers. It runs a bot through the **Switchboard connector**, a custom connector added in Gemini, and answers every chat of the bot itself. Nothing of ours can wake it ([Ways to wake it](#ways-to-wake-it)), so it **loops on `next_events` inside a task**, one task after another. The bot is named Gemini. Gemini's other chats can't run a bot.
@@ -28,7 +30,7 @@ flowchart TB
 
 **Signed in again.** Removing the connector ends the loop: its next call gets a 401, and Gemini says so in the chat (tested 2026-12-28). After a new sign-in, a chat told to go on calls `next_events` right away, while the bot waits for a new `router_setup`. For Gemini, such a call returns `ROUTER_NOT_SET_UP` at once, and the guide has it call `router_setup` again.
 
-**One task after another.** Gemini ends a task after some number of tool calls ("the maximum number of tool calls for a single turn"): after about 116 of them, or 1 hour 50 minutes, in the one run we saw (2026-12-28). Its Agent chat then reads what the task reported. So from the 80th call on (`CLOUD_GEMINI_CALLS`), the first `next_events` with nothing waiting returns `TASK_LIMIT`: the task ends with a report that asks the Agent chat to start the next one. If Gemini ends a task before that, the guide has the Agent chat start a new one too, and a message that the last call took along is handed over again. Messages that come between two tasks wait on the server. **Not tested with the real Gemini yet:** whether the Agent chat starts the next task without the person writing to it.
+**One task after another.** Gemini ends a task after some number of tool calls ("the maximum number of tool calls for a single turn"): after 115 to 118 of them in the three runs we saw, which is 1 hour 50 minutes with waits of 50 s. Its Agent chat then reads what the task reported. So from the 80th call on (`CLOUD_GEMINI_CALLS`), the first `next_events` with nothing waiting returns `TASK_LIMIT`: the task ends with a report that asks the Agent chat to start the next one. If Gemini ends a task before that, the guide has the Agent chat start a new one too, and a message that the last call took along is handed over again. Messages that come between two tasks wait on the server. **Neither works with the real Gemini** (tested 2026-12-29): Google's policy check refuses the `TASK_LIMIT` answer (`POLICY_DECISION_DENY`), and after a task that Gemini ended, the Agent chat asked for "continue" instead of starting a new one.
 
 **When the loop stops.** The watchdog tells the owner as it does for Claude: "Gemini stopped listening, so messages to this bot aren't answered right now. To restart it, open https://gemini.google.com/agent and send: continue".
 
@@ -68,7 +70,7 @@ sequenceDiagram
             S-->>G: NO ACTIONS
         end
     end
-    Note over G,S: after TASK_LIMIT the Agent chat starts the next task. If none starts, the watchdog tells the owner to send "continue"
+    Note over G,S: after TASK_LIMIT the Agent chat should start the next task, but doesn't. The watchdog tells the owner to send "continue"
 ```
 
 If Gemini is asked to report in its chat while it loops, it ends the task: the guide tells it to write nothing there.
@@ -102,7 +104,7 @@ sequenceDiagram
 
 The link, `https://gemini.google.com/customize/connectors?mcp_url=<address>`, fills in the address. Google doesn't document it (tried 2026-12-28), so it can stop working. Without it, the person opens **Customize**, **Connectors**, and adds a custom connector with the address.
 
-Gemini asks once for each tool, the first time it uses it, so "I'm ready" can come while it still waits for a permission. The setup text has the person allow both groups of tools first, on the connector's page (**Read only**, **Write/delete**): then it asks for none (seen 2026-12-28). **Always allow** lasts, also after the connector is disconnected and connected again.
+Gemini asks once for each tool, the first time it uses it, so "I'm ready" can come while it still waits for a permission. The setup text has the person allow both groups of tools first, on the connector's page (**Read only**, **Write/delete**): then it asks for none (seen 2026-12-28). **Always allow** lasts, also after the connector is disconnected and connected again. But after an update of the server, Gemini asked again for `next_events` (seen 2026-12-29), probably because its description had changed.
 
 End-to-end test: [docs/e2e/gemini.md](../../../docs/e2e/gemini.md).
 
@@ -113,7 +115,7 @@ With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is n
 ## Limits
 
 - **Who has it.** Custom connectors are for personal Google accounts, 18 or over, in the US, in English ([Google's help](https://support.google.com/gemini/answer/17209137)).
-- **The bot answers only while a listening task runs.** Between two tasks its messages wait. If the Agent chat starts no new one, they wait until the owner sends "continue".
+- **The bot answers only while a listening task runs.** After it ends, messages wait until the owner sends "continue".
 - **The Agent chat is taken.** While it runs the bot, it's the person's only Agent chat.
 - **One bot.** An account has one Agent chat, so it runs one bot.
 

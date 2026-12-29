@@ -37,6 +37,8 @@ While the loop runs, disconnect the connector (Gemini says that its listener sto
 
 ## Extra: one task after another
 
+Both fail with the real Gemini (2026-12-29): [why](../../server/agents/gemini/ARCHITECTURE.md).
+
 Run the server with `CLOUD_GEMINI_WAIT=5`, so a task's calls are used up in minutes, and write nothing in Gemini during the test.
 
 1. With `CLOUD_GEMINI_CALLS=12`: wait for three changes of task. Pass: after each `TASK_LIMIT` in the server log, "Gemini listens again" follows by itself, and a message sent between two tasks is answered.
