@@ -283,6 +283,16 @@ class TestRelay(Base):
         ev, _ = self.message(p, "about that", context=w1)
         self.assertEqual(ev["meta"]["reply_to"], "remember this")
 
+    def test_a_quoted_message_comes_whole(self):
+        p = self.started()
+        for n, end in ((3000, "x the end"), (9000, "… [cut here: 1008 more characters]")):
+            with self.subTest(n):
+                _, w1 = self.message(p, "x" * n + " the end"); ev, _ = self.message(p, "do that", context=w1)
+                got = ev["meta"]["reply_to"]; self.assertTrue(got.endswith(end), f"{len(got)} characters: …{got[-40:]}")
+        p.ok("send", chat=str(AGENT), text="y" * 2500 + " the end")
+        last_out = json.load(open(f"{self.dir}/wa_agents.json"))[str(AGENT)]["last_out"]
+        ev, _ = self.message(p, "and that", context=last_out); self.assertTrue(ev["meta"]["reply_to"].endswith("y the end"))
+
     def test_send_retries_after_429(self):
         p = self.started()
         self.message(p, "hi")
