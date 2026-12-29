@@ -971,6 +971,23 @@ class TestReplyQuotesAndTopics(Base):
         self.assertFalse(os.path.exists(f"{self.dir}/quote/{GROUP}:77"))
         self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}:77"))
 
+    def test_a_picture_telegram_refuses_as_a_photo_goes_as_a_file(self):
+        """A very long or wide picture (a 20:1 strip, a tall screenshot) can't be a photo there."""
+        self.tg.push(gm(1, EVE, "@testbot send me the chart"))
+        self.tg.fail["sendPhoto"] = (400, "Bad Request: PHOTO_INVALID_DIMENSIONS")
+        p = self.start(); p.channel()
+        img = os.path.join(tempfile.mkdtemp(), "chart.png"); open(img, "wb").write(b"\x89PNGfake")
+        self.assertIn("sent file", p.ok("send_file", chat=GROUP, path=img, caption="the chart"))
+        body = self.tg.find("sendDocument")[0]["_multipart"]
+        for has in (b'name="document"; filename="chart.png"', b"the chart", b'"message_id": 1'): self.assertIn(has, body)
+
+    def test_a_picture_refused_for_another_reason_is_an_error(self):
+        self.tg.fail["sendPhoto"] = (400, "Bad Request: chat not found")
+        p = self.start(poll=False)
+        img = os.path.join(tempfile.mkdtemp(), "chart.png"); open(img, "wb").write(b"\x89PNGfake")
+        r = p.tool("send_file", chat=OWNER, path=img)
+        self.assertTrue(r["isError"]); self.assertEqual(self.tg.find("sendDocument"), [])
+
     def test_smart_mode_claims_per_topic(self):
         """A smart-mode message in one topic is claimed by a reply in that topic only."""
         json.dump(dict(self.access, groups={str(GROUP): {"mode": "smart"}}), open(f"{self.dir}/access.json", "w"))

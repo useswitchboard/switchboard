@@ -75,6 +75,26 @@ class TestFormat(unittest.TestCase):
         self.assertEqual(fmt.hard_breaks("already  \nbroken\\\nhere"), "already  \nbroken\\\nhere")
         self.assertEqual(fmt.hard_breaks("trailing \nspace"), "trailing  \nspace")
 
+    def test_prices_are_not_a_formula(self):
+        """Telegram shows $…$ as a formula when the second $ comes right after another character: $300-$500 lost its signs."""
+        for text, want in {
+            "Range $300-$500 for it": r"Range \$300-\$500 for it",
+            "High ($5,000) / Medium ($2,500)": r"High (\$5,000) / Medium (\$2,500)",
+            "US$20 and C$18": r"US\$20 and C\$18",
+            "$729→$749": r"\$729→\$749",
+            "**$140(new)**, **$120(old)**": r"**\$140(new)**, **\$120(old)**",
+            "From $5 (was $9$) odd": r"From \$5 (was \$9$) odd",
+            "costs 5$, was 9$": "costs 5$, was 9$",
+            "| A | ~$11 | ~$12 |": r"| A | ~\$11 | ~\$12 |",
+            "$.50-$.75": r"\$.50-\$.75",
+        }.items(): self.assertEqual(fmt.prices(text), want)
+
+    def test_prices_leave_formulas_code_and_links_alone(self):
+        for text in (r"Real math $x^2 + y^2$ here", r"$2x + 3 = 7$ and $5^2$", r"$\frac{1}{2}$ of $n$", "$$300-500$$", "$$\n5 + 5\n$$",
+                     "`$48,580 ~ $48,860`", "```sh\necho $1-$2\n```", r"already \$300-\$500", "no money here", "",
+                     "[shop](https://a.example/?min=$5-$9)", "https://a.example/?min=$5-$9"):
+            self.assertEqual(fmt.prices(text), text)
+
     def test_hard_breaks_leave_other_blocks_alone(self):
         for text in ("one line", "", "a\n\nb", "```\nx = 1\ny = 2\n```", "~~~\nx\ny\n~~~", "- a\n- b\n* c\n1. d\n2) e",
                      "# Title\nbody", "Title\n=====", "Title\n---", "> quote\n> more", "| a | b |\n|---|---|\n| 1 | 2 |",
