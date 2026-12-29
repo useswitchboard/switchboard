@@ -144,6 +144,11 @@ class TestFilesOnTheMuse(setups.OnTheMuse, Quiet, unittest.TestCase):
         self.assertEqual(open(self.sb, "rb").read(), open(setups.SB, "rb").read()); self.assertTrue(os.access(self.sb, os.X_OK)); self.assertTrue(os.path.exists(script))
         self.assertTrue(self.read("rules").strip().endswith(hashlib.sha256(open(setups.SB, "rb").read()).hexdigest())); self.assertTrue(self.m.ready())
 
+    def test_a_copy_with_its_setups_id_is_todays(self):
+        mine = self.app.muse_sb_for("6b3400000a1b2c3d").decode(); self.assertIn('\nSETUP_FROM = "6b34', mine); open(self.sb, "w").write(mine)
+        self.assertIn("TELEGRAM REQUESTS WAITING", self.event()); self.assertEqual(open(self.sb).read(), mine)   # not downloaded again
+        self.assertRegex(self.run_sb("sign-in"), r"/authorize\?setup=[\w-]{24}&from=6b3400000a1b2c3d$")
+
     def test_with_bots_on_two_servers_the_program_stays(self):
         with open(self.sb, "a") as f: f.write("\n# older\n")
         conf = json.load(open(os.path.join(self.home, "cloud.json"))); conf["bots"]["other"] = {"url": "https://other.test", "connection": "x"}

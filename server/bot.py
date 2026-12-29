@@ -747,7 +747,7 @@ class Bot:
         chats = self.batch[1] if self.batch[0] == text else None
         self.handed = {"at": time.time(), "text": text, "chats": chats, "more": False} if chats and len(chats) == 1 else None
         if self.handed and len(self.W._lines()) > self.W._int_file(self.W.DONE): self.handed["more"] = True   # came just now
-        self.in_hand = True
+        self.in_hand = True; reports.handed(self.id)
         if again:
             told = self.unseen["again"] if self.unseen else 0
             self.unseen = {"text": text, "chats": chats, "again": told} if not chats or self._wants_answer(chats) else None
@@ -845,7 +845,7 @@ class Bot:
                     try: more = self._read_inbox(True, chats)
                     except self.R.router.NotSetUp: pass
                 os.remove(self._held_path()); self.held = (None, None)
-                self._picked_up(text, batch); self.in_hand = True
+                self._picked_up(text, batch); self.in_hand = True; reports.handed(self.id)
                 self.log("events: messages picked up from the event" + (", with newer ones" if more and more != text else ""))
                 if not more or more == text: return None
                 return NOT_SENT + more

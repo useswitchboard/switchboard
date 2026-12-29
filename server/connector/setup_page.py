@@ -6,13 +6,21 @@ lines are in server/agents/<agent>/SETUP.md, under up to three headings:
 A server that someone runs for themselves (server/selfhosted/) has a page for its one agent: selfhosted/SETUP.md, with that agent's
 lines. There, a heading that ends in ", self-hosted" takes the place of the one without it, which is what every other server shows.
 HTML comments (<!-- -->) are notes for whoever edits the files, never served."""
-import os, re
+import os, re, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENTS = ("claude", "duet", "chatgpt", "codex", "dot", "grokbot", "grokbuild", "antigravity", "muse")   # their order on the page
 PARTS = {"Which agent": "AGENTS", "Connector": "CONNECTORS", "Page": "PAGES"}
 OWN = ", self-hosted"
 CONNECTOR_OF = {"codex": "chatgpt", "dot": "chatgpt"}   # on a page of their own: whose connector line is theirs too
+
+
+def setup_id():
+    """A setup's id: when it began (seconds, 8 hex digits) and 8 random ones. It says nothing else, and opens nothing."""
+    return f"{int(time.time()):08x}{os.urandom(4).hex()}"
+
+
+SETUP_ID = re.compile(r"[0-9a-f]{16}")
 
 
 def names(own=None):
