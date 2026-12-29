@@ -4,7 +4,7 @@ import html, json, os, random, re, string, sys, time, urllib.error
 
 from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
-from server.apps.telegram.api import file_info, image_file_id, msg_text, square_image
+from server.apps.telegram.api import file_info, image_file_id, msg_text, square_image, with_code
 from server.apps import share
 from server.connector.tools import LONG_TEXT
 from server.storage import state
@@ -355,7 +355,7 @@ def _welcome(R, chat, title, wname, owner, u, admin=False):
         ready = "\n\n" + away + ("\n\n" + MODE_OFFER if offer else "") if away else " " + (MODE_OFFER if offer else "I'm ready there.")
         extra = {"reply_markup": MODE_BUTTONS} if offer else {}
         try:
-            sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=f"✅ You added me to “{title}”.{ready}", **extra)["result"]["message_id"]))
+            sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, **with_code(f"✅ You added me to “{title}”.{ready}"), **extra)["result"]["message_id"]))
             if offer: a = R.access.load(); a["mode_offered"] = True; R.access.save(a)
         except Exception: pass
         if hidden:

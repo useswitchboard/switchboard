@@ -10,7 +10,7 @@ what every app's bot shares). What only Telegram does:
 import json, os, re, secrets, threading, time, traceback
 
 from server import reports
-from server.apps.telegram import connect, poll
+from server.apps.telegram import api, connect, poll
 from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
@@ -384,7 +384,7 @@ class TelegramBot(Bot):
         text = self.held_alert()
         if not text or said: return
         self.away_due(self.owner())   # counts as this chat's note
-        self.R.messenger.call("sendMessage", chat_id=self.owner(), text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        self.R.messenger.call("sendMessage", chat_id=self.owner(), **api.with_code(text), link_preview_options=json.dumps({"is_disabled": True}))
         self.log("the owner opened the bot: told what they couldn't be told before")
 
     def _away_reply(self, u):
@@ -395,7 +395,7 @@ class TelegramBot(Bot):
         if chat not in self.R.access.load().get("allowFrom", []) and chat != str(self.creator_fn() or ""): return   # not answered anyway
         if not self.away_due(chat): return
         if self.starting(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once its messages reach the agent
-        self.R.messenger.call("sendMessage", chat_id=chat, text=note); self.log("the agent isn't getting messages: said so in a DM")
+        self.R.messenger.call("sendMessage", chat_id=chat, **api.with_code(note)); self.log("the agent isn't getting messages: said so in a DM")
 
     def webhook(self, headers, body):
         if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403
@@ -463,4 +463,4 @@ class TelegramBot(Bot):
     def _owner_alert(self, text):
         owner = self.owner()
         if not owner: return False
-        self.R.messenger.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        self.R.messenger.call("sendMessage", chat_id=owner, **api.with_code(text), link_preview_options=json.dumps({"is_disabled": True}))

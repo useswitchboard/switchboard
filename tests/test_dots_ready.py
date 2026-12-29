@@ -33,6 +33,12 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
     def subscribes(self, **more): r = self.mcp("events/subscribe", {**SUBSCRIBE, "arguments": {"bot": "@bot" + BOT}, **more}); self.assertIn("result", r); self.settle()
     def settle(self): time.sleep(0.3)   # what now_listening says goes out beside the answer
     def said(self, *starts): return [m["text"] for m in self.tg.by(BOT, "sendMessage") if m["chat_id"] == str(OWNER) and m["text"].startswith(starts or ("🟢", "⚠️", "✅", "⏳"))]
+    WORDS = f"Subscribe to Switchboard's bot.inbox event for @bot{BOT}"
+    def copied(self):
+        """What a tap copies in the last ⚠️ message: its code blocks, by Telegram's UTF-16 offsets."""
+        m = [m for m in self.tg.by(BOT, "sendMessage") if MISSING in m.get("text", "")][-1]; raw = m["text"].encode("utf-16-le")
+        self.assertNotIn("```", m["text"]); ents = json.loads(m["entities"]); self.assertEqual({e["type"] for e in ents}, {"pre"})
+        return [raw[2 * e["offset"]:2 * (e["offset"] + e["length"])].decode("utf-16-le") for e in ents]
     def later(self, s):
         self.clock.ahead += s
         for _ in range(2): self.t._watchdog_tick()
@@ -47,7 +53,7 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
 
     def test_the_owner_hears_once_what_is_missing(self):
         self.sets_up(); self.later(59); self.assertEqual(self.said(), []); self.later(2)
-        said = self.said(); self.assertEqual(len(said), 1); self.assertTrue(said[0].startswith(MISSING)); self.assertIn(f"send: Subscribe to Switchboard's bot.inbox event for @bot{BOT}\n", said[0])
+        said = self.said(); self.assertEqual(len(said), 1); self.assertTrue(said[0].startswith(MISSING)); self.assertIn(f"send:\nSubscribe to Switchboard's bot.inbox event for @bot{BOT}\n\n", said[0]); self.assertEqual(self.copied(), [self.WORDS])
         self.assertIn("⚠️ new messages don't reach it yet", self.t.status())
         for _ in range(3): self.use("next_events"); self.later(400)   # it was "continued", and still nothing wakes it: it never listened, so it didn't stop and isn't back
         self.sets_up(); self.later(400); self.assertEqual(self.said(), said)
@@ -62,12 +68,13 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         self.sets_up(); self.dm(OWNER, "hello PLUM-1"); self.dm(OWNER, "anyone?"); self.assertEqual([x[:len(STARTING)] for x in self.said()], [STARTING]); self.assertFalse(self.typing())
         self.dm(OWNER, "/start"); self.assertIn("Dots is starting to listen", str(self.tg.calls)[-3000:])
         self.later(61); self.assertEqual(len(self.said(MISSING)), 1); self.dm(OWNER, "still PLUM-2"); self.assertEqual(len(self.said(MISSING)), 1)   # just told
-        self.clock.ahead += 61; self.dm(OWNER, "and PLUM-3"); self.assertEqual(len(self.said(MISSING)), 2); self.assertFalse(self.typing())
+        n = len(self.tg.calls); self.dm(OWNER, "/start"); self.assertIn("send:\n```\n" + self.WORDS + "\n```", "\n".join(str(v) for _, _, p in self.tg.calls[n:] for v in p.values()).replace("\\n", "\n"))
+        self.clock.ahead += 61; self.dm(OWNER, "and PLUM-3"); self.assertEqual(len(self.said(MISSING)), 2); self.assertEqual(self.copied(), [self.WORDS]); self.assertFalse(self.typing())
         def join(gid):
-            self.arrives(my_chat_member={"date": int(time.time()), "chat": {"id": gid, "type": "group", "title": "Fam"}, "from": {"id": OWNER, "first_name": "U"},
+            self.arrives(my_chat_member={"date": int(time.time()), "chat": {"id": gid, "type": "group", "title": "Fam 🏡 <b>`x`"}, "from": {"id": OWNER, "first_name": "U"},
                                          "old_chat_member": {"status": "left", "user": {"id": int(BOT)}}, "new_chat_member": {"status": "member", "user": {"id": int(BOT)}}})
             T._until(lambda: any(m["chat_id"] == str(gid) for m in self.tg.by(BOT, "sendMessage")), "the hello"); T._until(lambda: self.said("✅ You added me"), "the owner's note"); return self.said("✅ You added me")[-1]
-        out = join(-55); self.assertIn(MISSING, out); self.assertNotIn("ready there", out)
+        out = join(-55); self.assertIn(MISSING, out); self.assertIn("“Fam 🏡 <b>`x`”", out); self.assertEqual(self.copied(), [self.WORDS]); self.assertNotIn("ready there", out)
         self.assertEqual(self.events, []); self.subscribes(); self.assertEqual(len(self.said(READY)), 1)
         T.wait_for(lambda: self.events, "the event with what waited"); [self.assertIn(x, self.events[0]) for x in ("PLUM-1", "PLUM-2", "PLUM-3")]; self.assertTrue(self.typing())
 
@@ -112,6 +119,7 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
             self.t.reconnect(); self.app.EVENTS.subs.clear(); self.sets_up(); self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Bad Request: chat not found"; self.later(61)
             if subscribed: self.subscribes()
             self.tg.refuse = (); self.tg.calls.clear(); self.clock.ahead += 61; self.dm(OWNER, "hi"); self.assertEqual(len(self.said(MISSING)), 0 if subscribed else 1)
+            if not subscribed: self.assertEqual(self.copied(), [self.WORDS])
 
 
 class TestDotsReadyOnWhatsApp(setups.WebServer, unittest.TestCase):
@@ -126,7 +134,7 @@ class TestDotsReadyOnWhatsApp(setups.WebServer, unittest.TestCase):
         t = self.app.start_whatsapp_bot("wa777", keys=[self.key]); clock = T.Clock(sys.modules["server.bot"]); self.wa.say(self.key, "hi"); T.wait_for(lambda: self.wa.sent(self.key), "the first note")
         t.t_router_setup("chatgpt:dot", agent="dot"); time.sleep(0.3); self.assertEqual(self.said(READY), [])
         self.wa.say(self.key, "hello PLUM-4"); T.wait_for(lambda: self.said(STARTING), "the note on a message")
-        clock.ahead += 61; t._watchdog_tick(); t._watchdog_tick(); self.assertEqual(len(self.said(MISSING)), 1)
+        clock.ahead += 61; t._watchdog_tick(); t._watchdog_tick(); self.assertEqual(len(self.said(MISSING)), 1); self.assertIn("```", self.said(MISSING)[0])
         clock.ahead += 400; t._watchdog_tick(); self.assertEqual(self.said("stopped listening") + self.said("back and listening"), [])
         self.app.EVENTS.subscribe({"user": "50", "id": "g", "bots": ["wa777"]}, {**SUBSCRIBE, "arguments": {"bot": "wa777"}})
         T.wait_for(lambda: self.said(READY), "the bot to say it's ready"); t._watchdog_tick(); self.assertEqual(len(self.said(READY)), 1)

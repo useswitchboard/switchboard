@@ -9,6 +9,7 @@ import base64, hashlib, json, mimetypes, os, re, secrets, threading, time, trace
 import urllib.parse, urllib.request
 
 from server import reports
+from server.apps.format import code_blocks
 from server.connector import guides
 from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
@@ -92,7 +93,7 @@ DUET_NO_WAKER = ("\nNO_WAKER: nothing wakes you when messages to <bot> arrive, b
 # "continue" doesn't help then: the words the owner sends have to name the step.
 DOT_STARTING_NOTE = "⏳ Almost there: Dots is starting to listen for messages to this bot. I'll message you here when I'm ready."
 DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this bot don't reach it yet: it skipped the last step of the setup.\n\n"
-                           "To finish it, open Dots in ChatGPT and send: Subscribe to Switchboard's <event> event for <bot>\n\n"
+                           "To finish it, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                            "Your messages here are kept until then. I'll message you here when I'm ready.")
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
@@ -366,7 +367,7 @@ class Bot:
         except Exception as e:   # e.g. a revoked WhatsApp key
             self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
             if self.R.config.never_opened(e):
-                try: other = bool(self.tell_through(self, text))
+                try: other = bool(self.tell_through(self, code_blocks(text)[0]))   # as plain text
                 except Exception as x: self.log("telling the owner another way failed:", type(x).__name__, str(x)[:200])
                 kept = not other
         if not went: self.away_told.pop(st.owner_chat(), None)   # that chat was told nothing yet (away_due)
