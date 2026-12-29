@@ -176,7 +176,7 @@ def handle_message(R, agent, msg, name):
         if approval: d["by_owner"] = True
     ctx = msg.get("context") or {}
     if ctx.get("id"):
-        d["reply_to"] = (R.messenger.text_of(agent, ctx["id"]) or "[an earlier message]")[:500]
+        d["reply_to"] = R.messenger.text_of(agent, ctx["id"]) or "[an earlier message]"
     if t == "reaction":   # usually needs no answer (the agent skips it): blue ticks, but no typing and no pending request
         R.messenger.mark_read(agent, msg["id"])
     else:

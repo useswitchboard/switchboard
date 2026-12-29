@@ -160,9 +160,9 @@ class TelegramBot(Bot):
     def _joins_loop(self):
         while not self.stopped:
             try:
-                with self.update_lock: self.R.handler.flush_joins()
+                with self.update_lock: self.R.handler.flush_joins(); self.R.handler.release_held()
             except Exception:
-                self.log("flush_joins failed:", traceback.format_exc(limit=2))
+                self.log("joins or held messages failed:", traceback.format_exc(limit=2))
             time.sleep(5)
 
     def set_agent(self, agent):

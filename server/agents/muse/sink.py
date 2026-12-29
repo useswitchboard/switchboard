@@ -6,11 +6,12 @@ hook's worker relays them to the bot's Muse chat, which answers on Telegram (pro
 Handled here, with no agent: system events (owner_claimed, group_added, group_migrated, pairing_request); the bot
 leaving a chat (its history and waiting events are forgotten); /status; /new (older setups only:
 the chat's waiting events and history are dropped).
-Everything else goes to the lane as {"event": ...}. An edited message carries "edited": true. A stop (/stop or the Stop
+Everything else goes to the lane as {"event": ...}. An edited message carries "edited": true and "edited_at",
+and is left out when its text didn't change (Telegram also sends an edit for a link's preview or a moving location). A stop (/stop or the Stop
 button) goes there too, after the messages it is about, with a note that says what it means: a Muse set up before
 prompts/handling.md explained it has only that. server/apps/telegram/handler.py drops late replies.
 """
-import sys
+import collections, sys
 
 from server.agents.muse import spool
 from server.apps import events
@@ -67,8 +68,19 @@ def deliver(R, d, u):
     if not isinstance(d, dict): return
     if R.muse_sink.handled_here(d): return True   # answered here (server/events.emit passes it on)
     if "chat_id" not in d: return
-    if isinstance(u, dict) and "edited_message" in u and "message" not in u: d["edited"] = True
+    if isinstance(u, dict) and "edited_message" in u and "message" not in u:
+        m = u["edited_message"]
+        if m.get("location") or R.muse_sink.TEXTS.get((d["chat_id"], d.get("message_id"))) == hash(d.get("text")): return True
+        d.update(edited=True, edited_at=m.get("edit_date") or m.get("date"))
     if d.get("command") == "stop": d = dict(d, note=STOP_NOTE)
     try: R.spool.put(spool.lane_of(d["chat_id"]), {"event": d})
     except OSError as e: raise events.DeliveryError(f"spool write failed: {e}")
+    if d.get("message_id") is not None:   # only now: when it failed, the same edit comes again
+        R.muse_sink.TEXTS[(d["chat_id"], d["message_id"])] = hash(d.get("text"))
+        while len(R.muse_sink.TEXTS) > 500: R.muse_sink.TEXTS.popitem(last=False)
 
+
+
+def per_bot(R):
+    """What each of the last messages said, to tell an edit from Telegram's news of the same text."""
+    return {"TEXTS": collections.OrderedDict()}
