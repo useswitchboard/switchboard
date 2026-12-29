@@ -33,6 +33,10 @@ Without the waker: don't tap the card, send the bot a DM, then write anything to
 
 In a second Duet channel, paste the setup link while the first channel's waker runs. Pass: it doesn't take over the first channel's bot, and offers no second waker. For now Claude Duet runs one bot: Duet says Switchboard already runs @<bot> in another Claude Duet chat, which answers it. The bot still answers from the first channel. (One bot per Duet channel is planned; then this becomes a new bot, as for Claude Code.)
 
+## S7. The waker's session ends
+
+With everything answered, leave the waker alone for half an hour (Claude pauses its session after a few quiet minutes), close its page, and send the bot a DM. Pass: Duet answers within a few minutes, and nobody touched the waker. Then the same with a crash: ask the waker's session to run `nohup setsid sh -c 'sleep 45; pkill -9 -x claude' >/dev/null 2>&1 &`, wait until it shows an error, and send a DM.
+
 ## S10. Moving the bot
 
 Paste the setup link in a new Claude Code cloud session while Duet runs the bot. Pass: after the user confirms, the Claude Code session runs the bot, and Duet's waker gets `NOT_DUET` and says Claude Duet no longer answers the bot (Duet itself is usually not told: it only hears `MOVED` in a `next_events` call open at that moment).
