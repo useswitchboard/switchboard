@@ -47,6 +47,14 @@ class TestDuetWakerStops(setups.OwnBot, unittest.TestCase):
         self.writes(1, "are you there?"); time.sleep(1)
         self.assertIsNone(c.answer)   # nobody is told, and nothing here can start the session again
 
+    def test_the_owner_hears_of_a_stopped_waker_after_ten_minutes(self):
+        t = self.duet(); alerts = lambda: [m["text"] for m in self.tg.by(BOT, "sendMessage") if m["text"].startswith("⚠️")]
+        def quiet(minutes): t.last_poll = 0.0; t.watch = {"since": time.time() - minutes * 60}; t._watchdog_tick()
+        quiet(20); self.assertEqual(alerts(), [])   # never started: that alert keeps its 75 minutes
+        self.call("wake_duet", project="chan_D")
+        for minutes, told in ((8, 0), (11, 1), (30, 1)):
+            t.waker_poll = time.time() - minutes * 60; quiet(minutes); self.assertEqual(len(alerts()), told, minutes)
+
     def test_a_task_outlives_its_session_and_our_restart(self):
         t = self.duet(); v = self.wake(project="chan_D")
         self.assertEqual((v["resultType"], v["status"]), ("task", "working"))   # no CHECK_TIMEOUT: no call to time out

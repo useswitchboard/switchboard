@@ -112,6 +112,7 @@ WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events 
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
 COMPUTER_QUIET_S = 6 * 3600   # a chat on the owner's computer, or one that loops in its ChatGPT turn: how long until the owner may be told again that it's away
 WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
+WATCH_AFTER_WAKER = int(os.environ.get("CLOUD_WATCHDOG_WAKER_S", "600"))   # Claude Duet's waker ran and stopped: it seldom comes back by itself after this
 DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
 # throttled background save, so a restart or deploy right after setup can't lose them.
@@ -1001,6 +1002,7 @@ class Bot:
         return bool(EVENTS and self.chatgpt_kind() and EVENTS.has(self.id))
 
     def watch_after(self):
+        if self.uses_waker() and not self.waiting_for_waker(): return WATCH_AFTER_WAKER
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
 
     def t_router_setup(self, session_id, agent=None, take_over=False, name=None, picture=None, app=None, sign_in=None):
