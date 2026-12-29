@@ -5,7 +5,7 @@ import html, json, os, random, re, string, sys, time, urllib.error
 from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
 from server.apps.telegram.api import file_info, image_file_id, msg_text, square_image, with_code
-from server.apps import share
+from server.apps import replies, share
 from server.connector.tools import LONG_TEXT
 from server.storage import state
 
@@ -163,7 +163,7 @@ def owner_command(R, m, text):
         R.events.emit(ev, {}); R.handler.send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
     if cmd in ("/help", "/start"):
         R.handler.send(m["chat"]["id"], help_text(R) if cmd == "/help" else
-                       (R.handler.AWAY_NOTE() or start_text(R.handler.AGENT()))); return True
+                       (R.handler.AWAY_NOTE(m["chat"]["id"]) or start_text(R.handler.AGENT()))); return True
     if cmd == "/settings":
         a = R.access.load()
         R.handler.send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
@@ -491,6 +491,10 @@ def release_held(R, cid=None):
 
 def handle(R, u, released=False):
     """released: a bot's message that waited (release_held), let through now."""
+    again = R.events.UNDELIVERED.get(u.get("update_id"))
+    if again is not None:   # its delivery failed and it comes again: everything else about it is done (it was let past the guards, its context was taken)
+        if replies.counted(again): R.messenger.mark_typing(again["chat_id"], again.get("thread_id"))
+        R.events.emit(again, u); return
     smg = u.get("stopped_message_generation")
     if smg:
         cid = smg["chat"]["id"]; on_screen = R.messenger.thinking_id(cid)
@@ -638,8 +642,8 @@ def handle(R, u, released=False):
             ctx = R.access.take_context(m)
             if ctx: d["context"] = ctx
             _put_bots(d, acc, cid)
+            if not edited: R.handler._note_part(m, cid, uid, t, goes_on)   # before the delivery, which can fail
             R.events.emit(d, u)
-            if not edited: R.handler._note_part(m, cid, uid, t, goes_on)
         return
     name = m["from"].get("first_name", "") + (" @" + m["from"]["username"] if m["from"].get("username") else "")
     text = msg_text(m, "[non-text message]")
@@ -763,7 +767,7 @@ def per_bot(R):
         "LONG": {},   # (chat, topic, sender) -> the last part of a long text to the bot, whose next part may follow (_goes_on)
         "CLAIMER": lambda: None,
         "AGENT": lambda: None,   # the agent's name for /start ("Codex", "Claude Duet"…): Switchboard Cloud sets it   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
-        "AWAY_NOTE": lambda: None,   # what to say while nothing hands the agent its messages (Claude Duet without its waker), else None
+        "AWAY_NOTE": lambda chat=None: None,   # what to say (to the owner, or in this chat) while nothing hands the agent its messages (Claude Duet without its waker), else None
         "ALL_HANDED": lambda key: False,   # whether the agent was handed all of a chat's messages, so one reply answers them all; False: one reply, one message
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
         "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration

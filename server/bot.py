@@ -313,9 +313,10 @@ class Bot:
         if ended: self._report_subscription("back", time.time() - since)
         self.log("dot: subscribed to its messages"); self.became_ready(); self.keep_state()
 
-    def away_note(self):
-        """What to tell someone who writes while no waker runs, before Dots subscribed, or while the agent hasn't picked up what
-        it was woken for, or None. While there is something to tell, nothing shows "typing"."""
+    def away_note(self, chat=None):
+        """What to tell someone who writes (the owner, or whoever writes in this chat) while no waker runs, before Dots subscribed, while Grok
+        Bot's routine doesn't take messages, or while the agent hasn't picked up what it was woken for, or None. While there is something to tell, nothing shows "typing"."""
+        if note := self.grok.away_note(chat): return note
         if self.waiting_for_events():
             return self._not_subscribed_note() if self._events_ended() or self._subscribe_late() else DOT_STARTING_NOTE
         if self.no_waker(): return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
@@ -428,7 +429,7 @@ class Bot:
         if not text or self.reconnecting(): return None
         listens = time.time() - self.seen() <= self.watch_after()
         told = r.get("computer_told") and (on_computer(r.get("session_id")) or not listens)   # _quiet_alert
-        true = told or self.wake_missed() or self.waiting_for_events() or (r.get("down_alerted") == r.get("session_id") and not listens)
+        true = told or self.wake_missed() or self.waiting_for_events() or bool(self.grok.away_note()) or (r.get("down_alerted") == r.get("session_id") and not listens)
         return text if true else None
 
     def _clear_activity(self):
@@ -482,10 +483,11 @@ class Bot:
         from server.agents.grokbot import GROK_FILE
         from server.agents.muse import MUSE_FILE
         self.grokbuild.stand_down()
+        self.grok.kept.to_inbox()
         R, st = self.R, self.R.state
         for f in (st.ROUTER, st.ROUTES, READY_FILE, TIMEOUT_FILE, LEGACY_FILE, GROK_FILE, MUSE_FILE):
             if os.path.exists(st.path(f)): os.remove(st.path(f))
-        self.grok.P.WEBHOOK = None
+        self.grok.P.WEBHOOK, self.grok.old = None, False
         self.grok.use_memory()
         self.muse.on, self.muse.bell = False, None
         R.events.set_emit(R.tools.event_sink)   # events wait in the inbox for the next agent
@@ -496,7 +498,7 @@ class Bot:
     def status(self):
         """One line for the owner's /mybots: which agent answers, and whether it's listening right now."""
         if not self.agent: return "no agent connected yet"
-        if self.agent not in SESSION_AGENTS: return f"{self.agent} connected"
+        if self.agent not in SESSION_AGENTS: return f"{self.agent} connected" + (", ⚠️ it doesn't get new messages" if self.grok.away_note() else "")
         name = DUET if self.duet() else self.agent
         if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return f"{name} connected, setting up…"
