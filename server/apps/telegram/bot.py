@@ -14,6 +14,7 @@ from server.apps.telegram import api, poll
 from server.apps.telegram.api import IDLE_LOOK
 from server.bot import (AGENT_PLATFORM, ANTIGRAVITY_AVATAR, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
+_FINISHING = threading.BoundedSemaphore(4)   # bots that do the rest of their start at once (_finish_start): a server that starts many has messages to answer meanwhile
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
 
 
@@ -54,6 +55,8 @@ class TelegramBot(Bot):
         self._menu_new = None   # and whether it offered /new
         self._menu_retry = None   # the thread of the loop's last menu retry (_housekeeping): one at a time
         self._menu_lock = threading.Lock()   # start() and a sign-in's set_agent can refresh it at once: one at a time
+        self.known = {}   # what the start asked Telegram about this bot just before, so start() doesn't ask again: "me" (getMe's answer) and "webhook" (True: Telegram has our address)
+        self.before_rest = lambda: None   # the start sets it: returns when there's time for the rest of the setup (_finish_start), such as after every bot is up
         self.setup_done = None   # start()'s thread for the setup after the webhook (_finish_start)
         self.claim_code = ""   # the start sets one where only its claim link makes an owner (_claimed)
         self.connect_note = ""   # and one where "go back to your agent" isn't the way to finish the setup (_not_ready_text)
@@ -76,35 +79,46 @@ class TelegramBot(Bot):
         os.makedirs(R.config.TYP, exist_ok=True)
         # Telegram can fail any call here, and the server then runs start() again (server/app.py _start_again): the loops
         # begin only at the end, once.
+        known, self.known = self.known, {}   # for the first try only: a later one asks Telegram
         # what a webhook update needs first: who we are (group @mentions) and where Grok Bot's or Muse's events go
         if self.agent: self._use_agent(self.agent)   # a known agent first: the menu sent below is already its own
-        R.handler.init_bot()
+        me = known.get("me") or R.messenger.call("getMe").get("result") or {}
+        if me: R.handler.init_bot(me)
         self._own_by_creator()
         self.grok.start()
         self.muse.start()
         self._legacy_update()
-        self.username = (R.messenger.call("getMe").get("result") or {}).get("username")
-        if self.username and not R.handler.BOT: R.handler.BOT = self.username.lower()   # init_bot's getMe failed: @mentions need it
+        self.username = me.get("username")
         # then the webhook, before the slow setup below: a new bot's first /start comes seconds after it's created
         if self.poller: self.poller.start(); self.log("started @", self.username, "polling")
-        else:
-            r = R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
-                                allowed_updates="[]")
-            self.log("started @", self.username, "setWebhook:", r.get("ok"), r.get("description", ""))
-        # the rest on its own thread: a deploy's server listens only once every bot has started, and until then the old
-        # one answers 503. The menus alone are a call per owner per group.
-        self.setup_done = threading.Thread(target=self._finish_start, daemon=True); self.setup_done.start()
+        elif known.get("webhook"): self.log("started @", self.username, "webhook: set already")
+        else: self._set_webhook("started @", self.username, "setWebhook:")
+        # the rest on its own thread: nobody waits for it
+        self.setup_done = threading.Thread(target=self._finish_start, args=(me, bool(known.get("webhook"))), daemon=True); self.setup_done.start()
         threading.Thread(target=R.messenger.typing_loop, daemon=True).start()
         threading.Thread(target=self._joins_loop, daemon=True).start()
         threading.Thread(target=self._watchdog_loop, daemon=True).start()
 
-    def _finish_start(self):
-        """What start() leaves for after the webhook is up: group settings, the command menus and the bot's profile."""
-        try:
-            self._privacy_off()
-            self._refresh_menu(force=True); self.R.share.ensure_profile()
-        except Exception:
-            self.log("setup after start failed:", traceback.format_exc(limit=2))
+    def _set_webhook(self, *said):
+        """Have Telegram send the bot's messages here."""
+        r = self.R.messenger.call("setWebhook", url=f"{self.public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
+                                 allowed_updates="[]")
+        self.log(*said, r.get("ok"), r.get("description", ""))
+
+    def _finish_start(self, me, webhook=False):
+        """What start() leaves for after the webhook is up: group settings, the command menus and the bot's profile. me: getMe's
+        answer. webhook: it was up before, so it's set again now: Telegram then sends at once what the server before this one
+        didn't take, instead of when it would try next."""
+        self.before_rest()
+        with _FINISHING:
+            try:
+                if webhook and not self.stopped: self._set_webhook("setWebhook again:")
+            except Exception as e: self.log("setWebhook again failed:", type(e).__name__)   # it's the address Telegram had
+            try:
+                self._privacy_off(me)
+                self._refresh_menu(force=True); self.R.share.ensure_profile()
+            except Exception:
+                self.log("setup after start failed:", traceback.format_exc(limit=2))
 
     def _own_by_creator(self):
         """A bot we created for someone is theirs from the start: no claim step, so their first DM (the /start Telegram
@@ -116,13 +130,12 @@ class TelegramBot(Bot):
         except Exception as e:
             self.log("setting the owner failed:", type(e).__name__, str(e)[:200])
 
-    def _privacy_off(self):
+    def _privacy_off(self, me):
         """Privacy mode off, so @mentions and smart mode work in groups, and Bot-to-Bot Communication Mode on, so it
         hears other bots there (two agents in one group): the bot sets both on itself (setMySettings), no BotFather
         needed. Privacy only when getMe says it's on; bot-to-bot once (getMe doesn't report it). Groups the bot was in
         before keep the old privacy mode until it's re-added (Telegram's rule)."""
         try:
-            me = self.R.messenger.call("getMe").get("result") or {}
             talk = self.R.state.read_json("settings.json", {}).get("bots_talk")
             params = {**({"can_read_all_group_messages": "true"} if me.get("can_read_all_group_messages") is False else {}),
                       **({} if talk else {"can_communicate_with_bots": "true"})}
@@ -147,9 +160,7 @@ class TelegramBot(Bot):
         if not token or token == C.TOKEN: return False
         C.TOKEN, C.API = token, f"{C.BASE}/bot{token}/"   # the bot's settings: every relay call reads them there
         if self.poller: self.poller.wake(); self.log("new token; polling goes on with it"); return True
-        r = self.R.messenger.call("setWebhook", url=f"{public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
-                                 allowed_updates="[]")
-        self.log("new token; setWebhook:", r.get("ok"), r.get("description", ""))
+        self.public = public; self._set_webhook("new token; setWebhook:")
         return True
 
     def session_title(self):

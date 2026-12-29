@@ -19,6 +19,7 @@ thinking/
 stopped/
 context.json
 held.json
+settings.json
 share.json
 sizecheck
 .pytest_cache/
