@@ -1,6 +1,6 @@
 """What a start asks Telegram: each thing once, nothing that the start knows already, and no command menu that Telegram has.
 A server that starts many bots at once needs its time for the messages that come meanwhile."""
-import tempfile, unittest
+import json, tempfile, threading, unittest
 
 import setups
 
@@ -71,6 +71,20 @@ class TestStartCalls(setups.WebServer, unittest.TestCase):
             return [p["scope"] for b, m, p in self.tg.calls[n:] if m == "setMyCommands"]
         self.assertEqual(moved("member", "left"), [])
         again = moved("left", "member"); self.assertEqual(len(again), 1); self.assertIn("-100", again[0])
+
+    def test_a_claim_during_the_start_has_the_last_word(self):
+        """The start's own thread is sending the menu of a bot with no owner when the owner claims it."""
+        t = self.app.TelegramBot("5001", "5001:made-up", tempfile.mkdtemp(), lambda *a: None, "webhook"); self.addCleanup(t.stop)
+        real, held, go_on = t.R.handler._ok, threading.Event(), threading.Event(); self.addCleanup(go_on.set)
+        def slow(args):   # the first menu is on its way while the claim comes
+            if not held.is_set(): held.set(); go_on.wait(20)
+            return real(args)
+        t.R.handler._ok = slow
+        t.start("https://bots.example"); self.assertTrue(held.wait(20))
+        claim = threading.Thread(target=t.R.handler.make_owner, args=("7",), daemon=True); claim.start(); claim.join(1)
+        go_on.set(); claim.join(20); t.setup_done.join(20); self.assertFalse(claim.is_alive() or t.setup_done.is_alive())
+        private = [p["commands"] for p in self.tg.by("5001", "setMyCommands") if "all_private_chats" in p["scope"]]
+        self.assertIn("new", [c["command"] for c in json.loads(private[-1])])
 
     def test_a_stopped_bot_doesnt_take_its_address_back(self):
         t, _ = self.bot(self.state()); t.stop(); n = len(self.tg.by("5001", "setWebhook"))

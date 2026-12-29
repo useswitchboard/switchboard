@@ -1,6 +1,6 @@
 """One Telegram update in, events out: access rules, the owner claim, group membership, owner commands,
 smart mode, rate limits, bot loop guards, and the event fields every platform receives."""
-import hashlib, html, json, os, random, re, string, sys, time, urllib.error
+import hashlib, html, json, os, random, re, string, sys, threading, time, urllib.error
 
 from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
@@ -414,7 +414,7 @@ def on_membership(R, mcm, u):
         R.state.drop_migrations(ch["id"])          # a later re-add is a new group
         R.handler.PENDING_JOINS.pop(str(ch["id"]), None)
         a.get("groups", {}).pop(str(ch["id"]), None); R.access.save(a)
-        _forget_menus(R, lambda k: k.startswith(f"chat_member:{ch['id']}:"))
+        with R.handler.COMMANDS_LOCK: _forget_menus(R, lambda k: k.startswith(f"chat_member:{ch['id']}:"))
         if owner and uid not in a.get("allowFrom", []) + [str(R.messenger._ME.get("id"))]:
             try: R.messenger.call("sendMessage", chat_id=owner, text=f"ℹ️ I was removed from “{title}” by {wname}.")
             except Exception: pass
@@ -746,6 +746,12 @@ def _forget_menus(R, gone):
 
 
 def set_commands(R, private_only=False):
+    """_set_commands, one at a time for a bot: the start and a claim can both send the menus at once, and the last one sent must be
+    the one made from who owns the bot now."""
+    with R.handler.COMMANDS_LOCK: return _set_commands(R, private_only)
+
+
+def _set_commands(R, private_only):
     """Register command menus (Telegram's / autocomplete):
     - private chats: just /start until someone claims the bot, then the DM commands (without /start)
     - every group: /help for everyone
@@ -804,5 +810,6 @@ def per_bot(R):
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
         "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration
         "COMMANDS_WAIT": [0.0],   # until when Telegram asked us not to send command menus (a 429's retry_after)
+        "COMMANDS_LOCK": threading.Lock(),   # one set_commands at a time
         "COMMANDS_PENDING": [True],   # the whole menu (the groups' too) isn't all set yet: the cloud's 30-second loop sends it again
     }
