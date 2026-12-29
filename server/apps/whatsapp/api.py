@@ -39,6 +39,7 @@ STILL_WORKING_AFTER = 900 * TIME_SCALE        # a request pending with no news (
 AFTER_REPLY = 90 * TIME_SCALE                 # a reply went out but requests are still counted as pending: refresh typing only this long,
                                  # unless something new happens (one reply often answers several quick messages)
 PROGRESS_FIRST, PROGRESS_EVERY = 60 * TIME_SCALE, 180 * TIME_SCALE
+IDLE_LOOK = 60                   # an idle bot's typing folder is looked at this often all the same (typing_loop)
 LIMIT_PER_MIN = 12               # sends, statuses and each media method, per agent ("6. Rate limits")
 
 # "Accepted media types". Anything else goes out as a document of type application/octet-stream.
@@ -422,6 +423,7 @@ def mark_typing(R, chat, thread=None, message_id=None):
     R.replies.clear_stopped(key)
     n = R.replies._pending(key) + 1
     open(f"{R.config.TYP}/{key}", "w").write(str(n))
+    R.messenger._BUSY.set()   # typing_loop goes on from here
     p = R.messenger._read("progress", key, {})
     p.pop("after_reply", None)   # a new request: typing runs until it's answered
     p.setdefault("last", 0)
@@ -433,11 +435,15 @@ def mark_typing(R, chat, thread=None, message_id=None):
 
 
 def typing_loop(R):
+    """Every second while a request is pending; else it sleeps until one comes (server/apps/telegram/api.py typing_loop)."""
     while True:
-        for f in sorted(os.listdir(R.config.TYP)) if os.path.isdir(R.config.TYP) else []:
+        R.messenger._BUSY.clear()   # before looking: a request that comes in between is not missed
+        files = sorted(os.listdir(R.config.TYP)) if os.path.isdir(R.config.TYP) else []
+        for f in files:
             try: R.messenger.activity_tick(f)
             except Exception: pass
-        time.sleep(TIME_SCALE)
+        if not files: R.messenger._BUSY.wait(IDLE_LOOK)
+        time.sleep(TIME_SCALE)   # also for a new request: mark_typing shows its first "typing" itself
 
 
 def activity_tick(R, key, now=None):
@@ -533,5 +539,6 @@ def fetch_by_id(R, fid, prefix="img", default_ext=".jpg"):
 
 
 def per_bot(R):
-    """This bot's own: its rate limiter, when typing was last refreshed per chat, and its send locks per agent."""
-    return {"LIMIT": _Limiter(LIMIT_PER_MIN), "_REFRESHED": {}, "_SEND_LOCKS": {}, "_SL": threading.Lock()}
+    """This bot's own: its rate limiter, when typing was last refreshed per chat, whether a request came in (_BUSY, which
+    typing_loop waits for), and its send locks per agent."""
+    return {"LIMIT": _Limiter(LIMIT_PER_MIN), "_REFRESHED": {}, "_BUSY": threading.Event(), "_SEND_LOCKS": {}, "_SL": threading.Lock()}

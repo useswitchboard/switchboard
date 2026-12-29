@@ -400,7 +400,8 @@ def on_membership(R, mcm, u):
                 R.events.emit({"group_added": ch["id"], "group": title, "added_by": wname}, u); return
             admin = new == "administrator"
             if ch["type"] == "supergroup":   # maybe a migration: welcome once JOIN_WAIT passes with none (flush_joins)
-                R.handler.PENDING_JOINS[str(ch["id"])] = (time.time() + JOIN_WAIT, (ch["id"], title, wname, owner, u, admin)); return
+                R.handler.PENDING_JOINS[str(ch["id"])] = (time.time() + JOIN_WAIT, (ch["id"], title, wname, owner, u, admin))
+                R.access.WAITS.set(); return
             R.handler._welcome(ch["id"], title, wname, owner, u, admin)
         else:
             try: R.messenger.call("leaveChat", chat_id=ch["id"])
@@ -487,6 +488,11 @@ def release_held(R, cid=None):
             except Exception as e: print(f"a held message failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             finally: R.access._save_held()
         if not R.access.HELD.get(k): R.access.HELD.pop(k, None)
+
+
+def waiting(R):
+    """Whether flush_joins or release_held will have something to do: a welcome, or a bot's message with a time to go."""
+    return bool(R.handler.PENDING_JOINS) or any(x["due"] for q in R.access.HELD.values() for x in q)
 
 
 def handle(R, u, released=False):

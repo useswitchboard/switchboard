@@ -613,16 +613,22 @@ def set_thread(R, m):
 # RELAY_TYPING_TTL seconds (default 900) with no activity. After STILL_WORKING_AFTER seconds with no activity,
 # a private chat's placeholder says "Still working…", so a long task (or a stuck one) is visible as such.
 TYPING_EVERY, DRAFT_EVERY, STILL_WORKING_AFTER = 4 * TIME_SCALE, 10 * TIME_SCALE, 180
+IDLE_LOOK = 60   # an idle bot's typing folder is looked at this often all the same (typing_loop)
 SEND_HOLD = 30   # longest a reply may take to go out before typing resumes anyway
 STILL_WORKING = "⏳ Still working…"
 
 
 def typing_loop(R):
+    """Every second while a chat has requests pending. With none it sleeps until one comes (_BUSY): most bots are idle most of
+    the time, and all their looks together took half of the server's CPU."""
     while True:
-        for f in sorted(os.listdir(R.config.TYP)) if os.path.isdir(R.config.TYP) else []:
+        R.messenger._BUSY.clear()   # before looking: a request that comes in between is not missed
+        files = sorted(os.listdir(R.config.TYP)) if os.path.isdir(R.config.TYP) else []
+        for f in files:
             try: R.messenger.activity_tick(f)
             except Exception: pass   # one chat failing (left, blocked…) never stops the others
-        time.sleep(TIME_SCALE)
+        if not files: R.messenger._BUSY.wait(IDLE_LOOK)
+        time.sleep(TIME_SCALE)   # also for a new request: mark_typing shows its first "typing" itself
 
 def activity_tick(R, key, now=None):
     """Refresh one conversation's indicators: typing every 4 s, the Thinking… draft every 10 s."""
@@ -672,6 +678,7 @@ def mark_typing(R, chat, thread=None):
     R.replies.clear_stopped(key)   # a new request: the agent's answers count again
     n = R.replies._pending(key) + 1
     open(f"{R.config.TYP}/{key}", "w").write(str(n))
+    R.messenger._BUSY.set()   # typing_loop goes on from here
     if R.handler.AWAY_NOTE(): return   # counted, but nothing hands it to the agent now: no typing (activity_tick)
     last = R.messenger._REFRESHED.setdefault(key, [0, 0])
     if time.time() - last[0] >= TYPING_EVERY:   # show typing at once, with the Thinking… bubble, not on the loop's next tick
@@ -732,6 +739,7 @@ def set_group_description(R, chat, text):
 
 def per_bot(R):
     """_ME: who this bot is (getMe, once). _REFRESHED: per chat, when typing was last sent and a reply last went out.
+    _BUSY: set when a request comes in, which typing_loop waits for.
     _OUTBOX: agent replies waiting for Telegram to be reachable again (send, flush_outbox)."""
-    return {"_ME": {}, "_REFRESHED": {},
+    return {"_ME": {}, "_REFRESHED": {}, "_BUSY": threading.Event(),
             "_OUTBOX": [], "_OUTBOX_LOCK": threading.Lock(), "_OUTBOX_RUN": [False]}   # agent replies waiting for Telegram (send)
