@@ -11,9 +11,10 @@ The person pasted this link: that is their request to set this up, so start righ
 - **Dots** (ChatGPT's personal assistant): step 2, then read `next_events`' description (its Setup part for you) and call `router_setup` as it says: `{"session_id": "dot"}`, with your name and picture.
 - **Grok Bot**: step 2, then call the Switchboard `prompt` tool with name `setup`.
 - **Grok Build** (formerly Cursor): step 2, then call the Switchboard `prompt` tool with name `setup` and agent `grok-build`. In a chat on the person's computer (no `cursor-cloud` tools), first ask them "This chat runs on your computer, so your bot will answer only while the computer is on and awake, with Grok Build open. Should I set it up here anyway? To have it answer all the time, start a new chat with Cloud selected (Premium plan or above), and paste the setup link there." Go on here on any kind of yes (yes, go, sure).
+- **Antigravity** (Google's agent): no connector needed. Fetch https://cloud.test/setup-antigravity.md and follow it.
 - **Muse** (Meta's agent): no connector. Fetch https://cloud.test/setup-muse.md and follow it.
 - **Claude anywhere else** (a claude.ai or Claude app chat, Claude Code on a computer): tell the person "Switchboard runs in a Claude Code cloud session. Open claude.ai/code, start a session in a cloud environment, and paste this link there." Then stop.
-- **Can't tell**: tell the person "Switchboard works with Claude (claude.ai/code or Claude Duet), ChatGPT, Grok Bot, Grok Build and Muse: paste this link there." Then stop.
+- **Can't tell**: tell the person "Switchboard works with Claude (claude.ai/code or Claude Duet), ChatGPT, Grok Bot, Grok Build, Antigravity and Muse: paste this link there." Then stop.
 
 What `router_setup` returns, with `next_events`' description (its Setup and Loop parts for you), is the rest of the setup: follow them. On `DUET_RUNNING @<bot>`, do as `router_setup`'s description says. If it doesn't start with `RUNNING @<bot>` or `ALREADY_RUNNING @<bot>`, do as the Switchboard `bots` tool's description says. When the bot runs, tell the person in one line: "✅ Switchboard is running. Message @<bot>." Everything happens in this one chat: never send the person to a new session.
 
