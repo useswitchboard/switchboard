@@ -95,6 +95,10 @@ DOT_STARTING_NOTE = "⏳ Almost there: Dots is starting to listen for messages t
 DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this bot don't reach it yet: it skipped the last step of the setup.\n\n"
                            "To finish it, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                            "Your messages here are kept until then. I'll message you here when I'm ready.")
+# It was subscribed, and ChatGPT ended that: at Dots' own wish, its person's or ChatGPT's (we can't tell)
+DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subscription to them was ended in ChatGPT.\n\n"
+                  "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
+                  "Your messages here are kept until then. I'll message you here when I'm ready.")
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
@@ -114,6 +118,7 @@ TOGETHER_S = 5   # a message this soon after a batch was handed over belongs wit
 LINGER_PING = 2   # often: a chat that went away must not be handed a message
 DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots hasn't fetched this long after = missed
 DOT_SUBSCRIBE_S = int(os.environ.get("CLOUD_DOT_SUBSCRIBE_S", "60"))   # Dots subscribes 11 to 29 s after router_setup: this long after, it skipped it
+DOT_GONE_S = int(os.environ.get("CLOUD_DOT_GONE_S", "10"))   # Dots' last subscription was ended: how long it has to make a new one (it may only replace it)
 DUET_MISSED_S = int(os.environ.get("CLOUD_DUET_MISSED_S", "90"))   # the same for Claude Duet (_overdue)
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
@@ -247,8 +252,8 @@ class Bot:
         return self.uses_waker() and time.time() - max(self.waker_poll, self.watch["since"]) >= WAKER_LIVE_S
 
     def waiting_for_events(self):
-        """Dots is set up, and hasn't subscribed to the bot's messages yet: nothing would wake it, so the bot isn't ready to say
-        so. Messages are still taken: they go out as an event once it subscribes. (Another ChatGPT chat may loop instead.)"""
+        """Dots is set up, and hasn't subscribed to the bot's messages yet, or its subscription was ended: nothing would wake it, so
+        the bot isn't ready to say so. Messages are still taken: they go out as an event once it subscribes. (Another ChatGPT chat may loop instead.)"""
         return self.chatgpt_kind() == "dot" and bool(self.R.state.read_json(READY_FILE, {}).get("events_pending"))
 
     def starting(self):
@@ -258,20 +263,45 @@ class Bot:
     def _subscribe_late(self):
         """Whether Dots had its time to subscribe (from this server's start too, so a deploy gives it time), or the owner was told."""
         r = self.R.state.read_json(READY_FILE, {})
-        return bool(r.get("events_told")) or time.time() - max(r.get("events_pending") or 0, self.watch["since"]) >= DOT_SUBSCRIBE_S
+        wait = DOT_GONE_S if r.get("events_ended") else DOT_SUBSCRIBE_S
+        return bool(r.get("events_told")) or time.time() - max(r.get("events_pending") or 0, self.watch["since"]) >= wait
 
-    def _not_subscribed_note(self): return DOT_NOT_SUBSCRIBED_NOTE.replace("<event>", events_name()).replace("<bot>", self.handle())
+    def _events_ended(self):
+        """Whether Dots waits for a subscription because the one it had was ended, not because it never made one."""
+        return self.waiting_for_events() and bool(self.R.state.read_json(READY_FILE, {}).get("events_ended"))
+
+    def _not_subscribed_note(self): return (DOT_ENDED_NOTE if self._events_ended() else DOT_NOT_SUBSCRIBED_NOTE).replace("<event>", events_name()).replace("<bot>", self.handle())
 
     def subscribed(self):
         """A chat subscribed to this bot's messages (mcp_events.py), which waits for our answer: what we say goes out beside it."""
         if self.waiting_for_events(): threading.Thread(target=self.now_listening, daemon=True).start()
 
+    def unsubscribed(self):
+        """ChatGPT ended a subscription to this bot's messages (mcp_events.py). When it was Dots' last one, nothing wakes Dots any more:
+        it waits for a new one as after its setup (waiting_for_events), so nothing shows "typing" from now on, and the owner is told
+        once if none comes within DOT_GONE_S. Another ChatGPT chat may loop from here on: it gets the time a loop has. A bot
+        that was picked again in a sign-in waits for its setup, which says what's missing."""
+        if self.events_on() or not self.chatgpt_kind() or self.reconnecting(): return
+        if self.chatgpt_kind() != "dot": self.last_poll = max(self.last_poll or 0.0, self.waker_poll); return
+        with self.R.state.editing(READY_FILE) as r: r["events_pending"] = int(time.time()); r["events_ended"] = True
+        if self.events_on(): return self.now_listening()   # a new one came this very moment
+        threading.Thread(target=self._ended_tick, daemon=True).start()
+
+    def _ended_tick(self):
+        """Tell the owner in seconds, not at the watchdog's next look. After a restart in between, the watchdog does it."""
+        try:
+            self.keep_state(); time.sleep(DOT_GONE_S)
+            if not self.stopped and not self.reconnecting() and self.waiting_for_events(): self._subscribe_tick()
+        except Exception: self.log("telling that the subscription ended failed:", traceback.format_exc(limit=2))
+
     def now_listening(self):
-        """Dots' first subscription is there: now messages wake it, so the bot is ready. Once, whoever sees it first."""
+        """Dots' subscription is there, its first or a new one: now messages wake it, so the bot is ready. Once, whoever sees it first."""
         st = self.R.state
         self.waker_poll = time.time()   # it listens from now on: the watchdog must not take the wait for an outage
         with st.editing(READY_FILE) as r:
+            if EVENTS and not EVENTS.has(self.id): return   # ended again before we got here
             if not r.pop("events_pending", None): return
+            r.pop("events_ended", None)
             if r.pop("events_told", None): r.pop("notified", None)   # they heard that it isn't ready: they hear that it is
             new = not r.get("notified")
         if new:   # "I'm ready" says it's back
@@ -282,7 +312,7 @@ class Bot:
         """What to tell someone who writes while no waker runs, before Dots subscribed, or while the agent hasn't picked up what
         it was woken for, or None. While there is something to tell, nothing shows "typing"."""
         if self.waiting_for_events():
-            return self._not_subscribed_note() if self._subscribe_late() else DOT_STARTING_NOTE
+            return self._not_subscribed_note() if self._events_ended() or self._subscribe_late() else DOT_STARTING_NOTE
         if self.no_waker(): return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
         return self.missed_note() if self.wake_missed() else None
 
@@ -331,7 +361,9 @@ class Bot:
                 + (f" If something is wrong, write to @{support} on Telegram for support." if support else ""))
 
     def away_due(self, chat):
-        """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent."""
+        """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent. Not while Dots may only be replacing its
+        subscription (DOT_GONE_S)."""
+        if self._events_ended() and not self._subscribe_late(): return False
         with self.gen_lock:
             if time.time() - self.away_told.get(str(chat), 0) < AWAY_EVERY: return False
             self.away_told[str(chat)] = time.time(); return True
@@ -464,7 +496,7 @@ class Bot:
         if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return f"{name} connected, setting up…"
         if self.no_waker(): return f"{name} connected, ⚠️ its waker isn't running"
-        if self.waiting_for_events(): return f"{name} connected, " + ("⚠️ new messages don't reach it yet" if self._subscribe_late() else "setting up…")
+        if self.waiting_for_events(): return f"{name} connected, " + ("⚠️ it no longer gets new messages" if self._events_ended() else "⚠️ new messages don't reach it yet" if self._subscribe_late() else "setting up…")
         if self.wake_missed(): return f"{name} connected, ⚠️ it didn't pick up new messages"
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
         return f"{name} connected, ⚠️ not listening" if down else f"{name} listening 🟢"
@@ -521,7 +553,7 @@ class Bot:
         self.waiting.clear()   # before the flag: a DM right after it must stay noted, or it's told twice
         with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w.pop("back_pending", None)
         with st.editing(READY_FILE) as r:
-            for k in ("notified", "events_pending", "events_told"): r.pop(k, None)
+            for k in ("notified", "events_pending", "events_ended", "events_told"): r.pop(k, None)
             r["reconnecting"] = int(time.time())
         self.log("reconnecting: waiting for the new router's setup")
 
@@ -1073,11 +1105,11 @@ class Bot:
                 r.pop("notified", None); new = not r.get("waker_pending"); r["waker_pending"] = int(time.time())
             if new: self.waker_note()
         elif kind == "dot" and EVENTS and not self.events_on():   # "I'm ready" waits for its subscription (now_listening)
-            with R.state.editing(READY_FILE) as r: r.pop("waker_pending", None); r["events_pending"] = int(time.time())
+            with R.state.editing(READY_FILE) as r: r.pop("waker_pending", None); r.pop("events_ended", None); r["events_pending"] = int(time.time())
             if self.events_on(): self.now_listening()   # it came this very moment
         else:
             with R.state.editing(READY_FILE) as r:
-                for k in ("waker_pending", "events_pending", "events_told"): r.pop(k, None)
+                for k in ("waker_pending", "events_pending", "events_ended", "events_told"): r.pop(k, None)
             self.became_ready()
         pend = (self.R.access.load().get("name_pending") or [None, 0])
         if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
@@ -1350,18 +1382,19 @@ class Bot:
             self.keep_state(); self.log("watchdog: router back")
 
     def _subscribe_tick(self):
-        """The watchdog for a Dots that hasn't subscribed yet: it never listened, so it can't have stopped, or be back. The owner is
-        told once what's missing."""
+        """The watchdog for a Dots with no subscription: it hasn't made one yet, or it was ended (unsubscribed). "Stopped listening" and
+        "is back" aren't for it: the owner is told once what's missing, and "I'm ready" follows."""
         if self.events_on() or not EVENTS: return self.now_listening()   # a restart came in between, or there's nothing to subscribe to
         r = self.R.state.read_json(READY_FILE, {})
         if r.get("events_told") or not self._subscribe_late(): return
         self._clear_activity()
         self.away_told[self.R.state.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
         with self.R.state.editing(READY_FILE) as w:
-            if not w.get("events_pending"): return   # it subscribed this very moment
+            if not w.get("events_pending") or w.get("events_told"): return   # it subscribed this very moment, or _ended_tick was first
             w["events_told"] = int(time.time())   # kept, so a restart doesn't say it again
+            ended = w.get("events_ended")
         told = self._alert(self._not_subscribed_note())
-        self.keep_state(); self.log(f"watchdog: Dots hasn't subscribed to its messages, {told}")
+        self.keep_state(); self.log(f"watchdog: Dots' subscription to its messages " + ("was ended" if ended else "is missing") + f", {told}")
 
     def _watchdog_tick(self):
         st = self.R.state
