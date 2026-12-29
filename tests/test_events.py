@@ -109,7 +109,7 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
         self.dm(OWNER, "anyone?"); self.dm(OWNER, "hm"); self.assertEqual(notes(), 2); self.assertFalse(typing())   # at most once a minute
         t = self.restart(); self.look(); later(160); later(301); later(160); self.assertEqual(notes(), 2)
         self.assertIn("hello", self.use("next_events")); self.assertIsNone(t.away_note()); self.assertTrue(typing())
-        self.use("next_events"); n = len(self.events)
+        self.assertIn("anyone?", self.use("next_events")); self.assertIn("NO ACTIONS", self.use("next_events")); n = len(self.events)   # idle again
         self.dm(OWNER, "and now?"); T.wait_for(lambda: len(self.events) > n, "the next event"); self.assertTrue(typing())
         later(160); later(160); self.assertEqual(notes(), 3)
 
