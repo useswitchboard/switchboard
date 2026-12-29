@@ -1446,7 +1446,9 @@ class Bot:
                         f"To restart it, open {where} and send: continue")
             else:
                 text = ("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
-                        f"To restart it, open https://claude.ai/code/{sid} and send: resume")
+                        f"Open https://claude.ai/code/{sid}\n\n"
+                        "• If it's asking for permission, allow it. To be asked less often, choose Auto in the mode menu next to the message box.\n"
+                        "• If not, send: resume")
             told = self._alert(text)
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = not never   # "I'm ready" follows a first start
             self.keep_state()
