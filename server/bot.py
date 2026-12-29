@@ -25,7 +25,8 @@ DUET_AVATAR = os.path.join(ROOT, "server", "static", "duet-avatar.png")   # Clau
 CODEX_AVATAR = os.path.join(ROOT, "server", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
 CHATGPT_AVATAR = os.path.join(ROOT, "server", "static", "chatgpt-avatar.png")   # the OpenAI mark (LobeHub Icons, MIT) on white
 DOT_AVATAR = os.path.join(ROOT, "server", "static", "dot-avatar.png")   # Dots' default look (Blossie), from ChatGPT's own assets
-DOT_PICTURE_HOSTS = {h for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com").split(",") if h}   # where Dots' profile pictures live
+# Where Dots' profile pictures live. One that starts with a dot is an ending: ChatGPT also gives <a region's name>.oaiusercontent.com
+DOT_PICTURE_HOSTS = {h.strip().lower() for h in os.environ.get("CLOUD_DOT_PICTURE_HOSTS", "persistent.oaistatic.com,.oaiusercontent.com").split(",") if h.strip()}
 
 
 def paste_places(app):
@@ -897,12 +898,13 @@ class Bot:
             EVENTS.fire(self.id, self.handle(), text, self._new_batch(text))
 
     def dot_picture(self, url):
-        """Dots' own look from its profile picture's URL -> "set", or what went wrong. Only from OpenAI's image host,
-        so the connector never fetches anything else; the same URL again changes nothing."""
+        """Dots' own look from its profile picture's URL -> "set", or what went wrong. Only from OpenAI's image hosts,
+        so the connector never fetches anything else; the same URL or the same picture again changes nothing."""
         url = str(url or "").strip()
         p = urllib.parse.urlsplit(url)
-        if p.scheme != "https" or (p.hostname or "").lower() not in DOT_PICTURE_HOSTS:
-            return ("(not set: the URL must be https on " + " or ".join(sorted(DOT_PICTURE_HOSTS))
+        host = (p.hostname or "").lower()
+        if p.scheme != "https" or not any(host.endswith(h) if h.startswith(".") else host == h for h in DOT_PICTURE_HOSTS):
+            return ("(not set: the URL must be https on " + " or ".join(sorted(("*" + h if h.startswith(".") else h for h in DOT_PICTURE_HOSTS), reverse=True))
                     + f", not {p.scheme or '?'}://{(p.hostname or '?')[:60]})")
         mark = os.path.join(self.dir, "picture_url.txt")
         try:
@@ -914,8 +916,14 @@ class Bot:
         except Exception as e: return f"(not set: couldn't fetch it: {str(e)[:80]})"
         if len(data) > MAX_PICTURE: return "(not set: over 1 MB)"
         if data[:8] != b"\x89PNG\r\n\x1a\n" and data[:3] != b"\xff\xd8\xff": return "(not set: not a PNG or JPEG)"
-        with open(os.path.join(self.dir, "avatar.png"), "wb") as f: f.write(framed(data))
+        look, path = framed(data), os.path.join(self.dir, "avatar.png")
+        try:
+            with open(path, "rb") as f: had = f.read()
+        except OSError: had = None
+        if look != had:
+            with open(path, "wb") as f: f.write(look)
         with open(mark, "w", encoding="utf-8") as f: f.write(url + "\n")
+        if look == had: return "set"   # a new address of the picture the bot has
         self.apply_identity()
         self.log("dot: Dots' own picture set (from its profile URL)")
         return "set"
