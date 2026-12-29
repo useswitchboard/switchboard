@@ -132,9 +132,9 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         self.assertEqual(look(), (6, (221, 228, 242), (200, 200, 0)))   # 4 px, with room around it
         self.assertEqual(_post(self.base + path, png, {})[0], 404)   # the link works once
 
-        # or its profile picture's URL in router_setup: fetched from OpenAI's image host only, once per URL
+        # or its profile picture's URL in router_setup: fetched from OpenAI's image hosts only, once per URL
         out = t.t_router_setup("chatgpt:dot", agent="dot", picture="https://evil.example/p.png")
-        self.assertIn("PICTURE (not set: the URL must be https on persistent.oaistatic.com, not https://evil.example)", out)
+        self.assertIn("PICTURE (not set: the URL must be https on persistent.oaistatic.com or *.oaiusercontent.com, not https://evil.example)", out)
         got = []
         class R:
             def __init__(s, d): s.d = d
@@ -152,6 +152,24 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
             self.assertIn("PICTURE_SET", t.t_router_setup("chatgpt:dot", agent="dot", picture=pic))
         self.assertEqual(got, [pic])   # the same URL again isn't fetched again
         wait_for(lambda: len(self.tg.by(BOT, "setMyProfilePhoto")) > photos, "Dots' picture from its URL")
+        # ChatGPT also gives an address that names a region and is signed, so it's a new one each time: taken too, and the
+        # same picture at a new address isn't given to Telegram again. A host that only looks like it is refused.
+        got.clear(); O.color = [40, 50, 60]
+        O.open = lambda s, req, timeout=None: (got.append(req.full_url), R(A._png(4, 4, [O.color * 4] * 4)))[1]
+        signed = ["https://sdmntprcentralus.oaiusercontent.com/files/p/raw?sig=1", "https://sdmntpreastus2.oaiusercontent.com/files/p/raw?sig=2"]
+        sent = len(self.tg.by(BOT, "setMyProfilePhoto"))
+        with mock.patch("urllib.request.build_opener", lambda *a: O()):
+            self.assertIn("\nPICTURE_SET ", t.t_router_setup("chatgpt:dot", agent="dot", picture=signed[0]))
+            self.assertEqual(look(), (6, (221, 228, 242), (40, 50, 60)))
+            wait_for(lambda: len(self.tg.by(BOT, "setMyProfilePhoto")) > sent, "Dots' picture from a signed URL")
+            sent = len(self.tg.by(BOT, "setMyProfilePhoto"))
+            with mock.patch.object(t, "apply_identity") as again:
+                self.assertIn("\nPICTURE_SET ", t.t_router_setup("chatgpt:dot", agent="dot", picture=signed[1]))
+                again.assert_not_called()
+            for bad in ("https://oaiusercontent.com.example.com/p", "https://eviloaiusercontent.com/p", "https://oaiusercontent.com/p",
+                        "https://x.oaiusercontent.com@example.com/p", "http://x.oaiusercontent.com/p"):
+                self.assertIn("PICTURE (not set: the URL must be https on ", t.t_router_setup("chatgpt:dot", agent="dot", picture=bad), bad)
+        self.assertEqual(got, signed)   # nothing else was fetched
 
         def dm(text): self.dm(OWNER, text)
         # not subscribed yet: next_events never holds Dots up, and tells it to subscribe
