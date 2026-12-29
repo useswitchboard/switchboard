@@ -131,6 +131,7 @@ def _authorize(req):
 
 
 def call(cmd, args=(), stdin="", upload=None, **more):
+    if SETUP_FROM and cmd in SETUP: more["setup"] = SETUP_FROM   # which setup this is, also with a key it already had
     body = json.dumps(dict(more, args=list(args), stdin=stdin, file=upload, bot=BOT)).encode()
     req = urllib.request.Request(f"{cloud_url()}/muse/{cmd}", data=body, headers={"Content-Type": "application/json"})
     _authorize(req)
