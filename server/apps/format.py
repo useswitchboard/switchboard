@@ -8,6 +8,8 @@ the format exactly right.
 
 Code (fenced blocks and `inline code`), table rows, and the BUTTONS: line are never changed.
 
+code_blocks() is for notices of our own that hold something to copy.
+
 hard_breaks() is separate, for the Rich Markdown send only: it keeps single newlines as line breaks there.
 """
 import re
@@ -76,6 +78,15 @@ _TABLE_DELIM = re.compile(r"\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$")   # a t
 
 
 _MARKUP = re.compile(r"[*_`~\\\[\]<>&|#$]|^\s*([-+]\s|\d+[.)]\s|-{3,}\s*$|={3,}\s*$)", re.M)
+
+
+def code_blocks(text):
+    """A notice of ours without its ``` lines, and where each block's code is in it: (plain text, [(start, end)])."""
+    out, blocks = "", []
+    for k, seg in enumerate(re.split(r"```\n(.*?)\n```", text, flags=re.S)):
+        if k % 2: blocks.append((len(out), len(out) + len(seg)))
+        out += seg
+    return out, blocks
 
 
 def has_markdown(text):

@@ -42,6 +42,8 @@ A busy Dots isn't reported: ChatGPT starts no run while one goes on, so the batc
 
 A chat that was just set up, or set up again, counts as idle.
 
+**"I'm ready" waits for the subscription.** Only a subscription lets a message wake Dots, and some Dots call `router_setup` and never subscribe. So with none at `router_setup`, `cloud_ready.json` gets `events_pending`, and the first successful `events/subscribe` sends "🟢 I'm ready" (`now_listening` in `server/bot.py`). Those that subscribe do it 11 to 29 s after `router_setup`. After `DOT_SUBSCRIBE_S` (`CLOUD_DOT_SUBSCRIBE_S`, 60 s) the owner is told once that a step is missing, with the words to send to Dots: they name the event, because "continue" got an answer and no subscription. Until it subscribes, the status, `/start`, the note on a DM and the hello in a group say so too, nothing shows "typing", and the owner hears neither "stopped listening" nor "is back". Messages are kept, and go out as an event once it subscribes. A bot that was ready before keeps its mark: set up again, it says "I'm ready" again only if its owner was told of the missing step. A Work chat or a Codex thread may loop instead, so its "I'm ready" doesn't wait; nor does Dots' on a server without events. Not known: why a Dots skips the step.
+
 **The event carries the messages.** `bot.inbox`'s data has the whole ANSWER block (`answer`) and a batch id (`batch`), so the chat answers in its first call, with no `next_events` first. ChatGPT takes 14-20 s to start a run for any event (measured 2026-12-23 with a one-tool server; typing the same request takes 3 s), so a trip less counts. The chat passes the batch in every `send`, `progress`, `claim` and `skip`; the first call that names it picks the held batch up (`take_event` in `server/bot.py`). A run whose batch `next_events` or an earlier event already handed over gets `ALREADY_HANDLED`, so nothing is answered twice. If newer messages came while the chat was waking, its first `send` or `skip` isn't done: it returns `NOT_SENT` with everything, to answer together. A block over 48,000 characters isn't carried: the event says to fetch it. `bot.message` is the older event, with only a preview, for chats that subscribed before `bot.inbox`; they fetch with `next_events` as before. A bot subscribed to both gets only `bot.inbox`.
 
 **One open call after a reply.** `send` and `skip` end with `NEXT`: the chat calls `next_events` once more with `wait_s` 30 (`CLOUD_LINGER_S`). A message that comes meanwhile is returned by that call and starts no event, so a quick follow-up skips ChatGPT's start time. Messages that come in the few seconds before that call opens wait for it (`LINGER_DUE_S`), instead of starting a second run. At `NO ACTIONS` the turn ends, and events wake the chat again.
@@ -88,6 +90,7 @@ Dots runs a bot and answers every chat of it.
 | Waking | MCP events: each starts a new turn in Dots' chat |
 | Wait per call | none, except one `next_events` call of up to 30 s after a reply |
 | Session id | `dot`, stored as `chatgpt:dot` |
+| When it never subscribed | after a minute the bot tells the owner which step is missing, and what to send to Dots |
 | When it stops answering | a missed event DMs the owner to send "continue" to Dots |
 | `/status` | says Dots answers every chat |
 
@@ -116,12 +119,13 @@ sequenceDiagram
     end
     D->>G: subscribe to bot.inbox {"bot": "@bot"}
     G->>S: events/subscribe (webhook URL, whsec_ secret), challenge
+    S-->>P: the bot says "I'm ready"
     Note over D: ends its turn
 ```
 
 1. In ChatGPT: open chatgpt.com/plugins → **Add** → **Add custom MCP server**: name `Switchboard Chat`, URL `https://mcp.useswitchboard.chat/mcp`; tick "I understand" and **Create as a plugin**. ChatGPT opens the sign-in page: **Log in with Telegram** (the manager bot creates the bot, or the person picks one of theirs), or WhatsApp. Then tell Dots "done, start listening".
 2. To Dots: "Start Switchboard".
-3. Dots calls `router_setup` with `session_id` "dot", its name and picture. `RUNNING @<bot>` means it runs the bot. Dots then subscribes to `bot.inbox` (the LISTEN line) and ends its turn.
+3. Dots calls `router_setup` with `session_id` "dot", its name and picture. `RUNNING @<bot>` means it runs the bot. Dots then subscribes to `bot.inbox` (the LISTEN line) and ends its turn. The bot says "I'm ready" once the subscription is there.
 
 End-to-end test: [docs/e2e/dot.md](../../../docs/e2e/dot.md).
 

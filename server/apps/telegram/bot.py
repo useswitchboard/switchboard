@@ -10,7 +10,7 @@ what every app's bot shares). What only Telegram does:
 import json, os, re, secrets, threading, time, traceback
 
 from server import reports
-from server.apps.telegram import connect, poll
+from server.apps.telegram import api, connect, poll
 from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
@@ -63,7 +63,7 @@ class TelegramBot(Bot):
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
         self.R.handler.ALL_HANDED = self.all_handed   # a reply answers every message the agent was handed: typing stops
-        self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker: /start says so, and nothing shows "typing"
+        self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
 
     def _load_relay(self, state_dir):
         return load_relay(self.id, self._token, state_dir)
@@ -384,7 +384,7 @@ class TelegramBot(Bot):
         text = self.held_alert()
         if not text or said: return
         self.away_due(self.owner())   # counts as this chat's note
-        self.R.messenger.call("sendMessage", chat_id=self.owner(), text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        self.R.messenger.call("sendMessage", chat_id=self.owner(), **api.with_code(text), link_preview_options=json.dumps({"is_disabled": True}))
         self.log("the owner opened the bot: told what they couldn't be told before")
 
     def _away_reply(self, u):
@@ -394,8 +394,8 @@ class TelegramBot(Bot):
         chat = str(m["chat"]["id"])
         if chat not in self.R.access.load().get("allowFrom", []) and chat != str(self.creator_fn() or ""): return   # not answered anyway
         if not self.away_due(chat): return
-        if self.waiting_for_waker(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once the waker starts
-        self.R.messenger.call("sendMessage", chat_id=chat, text=note); self.log("the agent isn't getting messages: said so in a DM")
+        if self.starting(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once its messages reach the agent
+        self.R.messenger.call("sendMessage", chat_id=chat, **api.with_code(note)); self.log("the agent isn't getting messages: said so in a DM")
 
     def webhook(self, headers, body):
         if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403
@@ -419,7 +419,7 @@ class TelegramBot(Bot):
         try: self._held_reply(u)
         except Exception: self.log("held alert failed:", traceback.format_exc(limit=2))
         if not ((u.get("message") or {}).get("text") or "").startswith("/"):
-            try: self._away_reply(u)   # the message is still taken, for when the waker runs
+            try: self._away_reply(u)   # the message is still taken, for when the agent gets its messages
             except Exception: self.log("waker note failed:", traceback.format_exc(limit=2))
         if self.reconnecting():
             try: self._reconnecting_note(u)
@@ -463,4 +463,4 @@ class TelegramBot(Bot):
     def _owner_alert(self, text):
         owner = self.owner()
         if not owner: return False
-        self.R.messenger.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        self.R.messenger.call("sendMessage", chat_id=owner, **api.with_code(text), link_preview_options=json.dumps({"is_disabled": True}))
