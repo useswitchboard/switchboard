@@ -13,15 +13,17 @@ from server.apps.format import code_blocks
 from server.connector import guides
 from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
+from server.agents.antigravity import Antigravity
 from server.agents.grokbuild import GrokBuild
 from server.agents.muse import Muse
 from server.agents.claude import computer, wait
-from server.agents import grokbuild
+from server.agents import antigravity, grokbuild
 from server.relay import Relay
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GROK_AVATAR = os.path.join(ROOT, "server", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
 GROKBUILD_AVATAR = os.path.join(ROOT, "server", "static", "grokbuild-avatar.png")   # Grok Build's mark, black on white
+ANTIGRAVITY_AVATAR = os.path.join(ROOT, "server", "static", "antigravity-avatar.png")   # the Antigravity mark (LobeHub Icons, MIT) on white
 DUET_AVATAR = os.path.join(ROOT, "server", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
 CODEX_AVATAR = os.path.join(ROOT, "server", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
 CHATGPT_AVATAR = os.path.join(ROOT, "server", "static", "chatgpt-avatar.png")   # the OpenAI mark (LobeHub Icons, MIT) on white
@@ -32,7 +34,7 @@ DOT_PICTURE_HOSTS = {h.strip().lower() for h in os.environ.get("CLOUD_DOT_PICTUR
 
 def paste_places(app):
     """The agents a person can paste the setup link into, as our messages name them (WhatsApp has its own Muse built in)."""
-    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build"]
+    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build", "Antigravity (on your computer)"]
     if app == "telegram": places.append("a new Muse chat")
     return ", ".join(places[:-1]) + " or " + places[-1]
 
@@ -49,17 +51,17 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 # thread) or Dots: server/app.py tells those two apart by User-Agent. A Codex client's bot is named ChatGPT, or Codex when
 # the chat says it's a Codex thread (router_setup's app: the two look alike to the server). Like Duet does for Claude.
 CHATGPT_KINDS = {"codex": "ChatGPT", "dot": "Dots"}
-AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Grok Build": "grokbuild", "Muse": "muse",
+AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Grok Build": "grokbuild", "Antigravity": "antigravity", "Muse": "muse",
                   "ChatGPT": "chatgpt",
                   "Codex": "codex", "Dots": "dot"}   # Muse: no generated picture (its own comes with SB identity)
-GROK_PLATFORMS = ("grokbot", "grokbuild")   # the reply tools, and their own setup tools
+GROK_PLATFORMS = ("grokbot", "grokbuild", "antigravity")   # the reply tools, and their own setup tools
 READY_FILE = "cloud_ready.json"
 WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connector proxy ends calls at ~300 s
 # ChatGPT (Codex and Dots) ends a connector call at ~120 s, pings or not ("MCP request timed out", tested 2026-12-14),
 # and has no MCP_TOOL_TIMEOUT to report: its next_events waits this long, with no CHECK_TIMEOUT.
 CHATGPT_WAIT = int(os.environ.get("CLOUD_CHATGPT_WAIT", "90"))
 CHATGPT_AGENTS = ("ChatGPT", "Codex", "Dots")
-SESSION_AGENTS = ("Claude", "Claude Duet", "Grok Build") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
+SESSION_AGENTS = ("Claude", "Claude Duet", "Grok Build", "Antigravity") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
 # Claude Code cuts a connector call at 60 s unless the session's MCP_TOOL_TIMEOUT says otherwise, and a session sees a
 # changed environment variable only once Claude Code gives it a new machine. So next_events waits WAIT_SHORT until the
 # router reports MCP_TOOL_TIMEOUT (CHECK_TIMEOUT), asks again every RECHECK_S while it's short, and drops back to short
@@ -131,8 +133,8 @@ SAVE_NOW = {"router_setup", "webhook_key", "set_router_webhook", "listen"}
 
 
 def on_computer(session_id):
-    """Whether the bot's session runs on its owner's own computer: a Grok Build chat's, or Claude Code's."""
-    return grokbuild.on_computer(session_id) or computer.session(session_id)
+    """Whether the bot's session runs on its owner's own computer: a Grok Build or Antigravity chat's, or Claude Code's."""
+    return grokbuild.on_computer(session_id) or str(session_id).startswith(antigravity.SESSION) or computer.session(session_id)
 
 
 # ---------------------------------------------------------------- a bot's relay
@@ -188,8 +190,9 @@ class Bot:
         self.grok = Grok(self)
         self.grok_funcs = self.grok.funcs()
         self.grokbuild = GrokBuild(self)
+        self.antigravity = Antigravity(self)
         self.on_agent = lambda t, agent: t.set_agent(agent)   # app.py also saves it: Grok Bot's and Grok Build's bots can change hands
-        self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
+        self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build", "Antigravity" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.on_setup = lambda t, step: None   # the start sets it: a Muse's setup finished a step ("started", "identity", "ready")
         self.on_silent = self.on_usage = None   # the start sets them: a Muse doesn't answer, or nears its usage limit (server/agents/muse/quiet.py)
@@ -482,7 +485,7 @@ class Bot:
         """Forget the connected agent: its router and routes, Grok Bot routines, Muse hooks. Under update_lock."""
         from server.agents.grokbot import GROK_FILE
         from server.agents.muse import MUSE_FILE
-        self.grokbuild.stand_down()
+        self.grokbuild.stand_down(); self.antigravity.stand_down()
         R, st = self.R, self.R.state
         for f in (st.ROUTER, st.ROUTES, READY_FILE, TIMEOUT_FILE, LEGACY_FILE, GROK_FILE, MUSE_FILE):
             if os.path.exists(st.path(f)): os.remove(st.path(f))
@@ -540,7 +543,7 @@ class Bot:
 
     # ------------------------------------------------------------ ready = the agent finished setting up
     def ready(self):
-        """Claude and ChatGPT: router_setup was called. Grok Build: listen was. Grok Bot: its webhook is set. Muse: its hooks are set."""
+        """Claude and ChatGPT: router_setup was called. Grok Build and Antigravity: listen was. Grok Bot: its webhook is set. Muse: its hooks are set."""
         return bool(self.R.router.config_().get("session_id")) or self.grok.active() or self.muse.ready()
 
     def reconnect(self):
@@ -1200,6 +1203,7 @@ class Bot:
 
     def _call_tool(self, name, args, ping, platform):
         if platform in GROK_PLATFORMS:   # the reply tools, and the setup tools of server/agents/grokbot/ or grokbuild/
+            if platform == "antigravity" and name in antigravity.NAMES: return self.antigravity.call(name, args, ping)
             if platform == "grokbuild" and name in grokbuild.NAMES: return self.grokbuild.call(name, args, ping)
             if platform == "grokbot" and name in grokbuild.SHARED_NAMES: return self.grokbuild.call(name, args, ping)
             if platform == "grokbot" and name in self.grok_funcs: return self.grok_funcs[name](**args)
@@ -1292,7 +1296,7 @@ class Bot:
         gives its own); app: the sign-in's, for the extra tools' guides; wake_duet only for Claude Duet's side."""
         extra = self.extra_tools(platform, agent, app)
         if platform in GROK_PLATFORMS:
-            own = grokbuild.TOOLS if platform == "grokbuild" else GROK_TOOLS + grokbuild.SHARED
+            own = {"grokbuild": grokbuild.TOOLS, "antigravity": antigravity.TOOLS}.get(platform) or GROK_TOOLS + grokbuild.SHARED
             return [with_args(t, self.extra_args) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + own] + extra
         duet = agent in (None, "duet", "claude")
         own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
@@ -1338,10 +1342,16 @@ class Bot:
     def _housekeeping(self):
         """Every 30 s, on the watchdog's thread: what an app's bot retries on its own (Telegram: its command menu)."""
 
+    def _stuck(self):
+        """Whether an agent took a message a while ago, and neither answered it nor said how it's going."""
+        typ, old = self.R.config.TYP, time.time() - self.watch_after()
+        try: return any(os.path.getmtime(os.path.join(typ, key)) < old for key in os.listdir(typ))
+        except OSError: return False   # none, or answered right now
+
     def _computer_tick(self, sid, r, down):
         """The watchdog for a chat on the owner's computer. That one sleeps every night, and may wake for seconds at a time:
-        the owner is told only when messages wait for it, once until the chat takes them (GrokBuild.t_messages, or a Claude session's next call), at most
-        once in COMPUTER_QUIET_S, and never that it's back."""
+        the owner is told only when messages wait for it (or a Grok Build or Antigravity chat took them, and stopped on a permission card), once until the
+        chat takes them (GrokBuild.t_messages, or a Claude session's next call), at most once in COMPUTER_QUIET_S, and never that it's back."""
         if computer.session(sid):
             if down: self._quiet_alert(r, "the session on the owner's computer is away",
                 "⚠️ Messages to this bot are waiting, and Claude Code isn't answering.\n\n"
@@ -1350,15 +1360,17 @@ class Bot:
             elif self.seen() and r.get("computer_told") and not self.batch_waits():
                 with self.R.state.editing(self.R.state.ROUTER) as w: w.pop("computer_told", None)
             return
+        who, how = (("Antigravity", "if it asks to allow a Switchboard command, choose the \"Yes, and always allow\" that ends with \"in this conversation\"")
+                    if str(sid).startswith(antigravity.SESSION) else ("Grok Build", "choose Always Run if it asks to run a step"))
         if down: self._quiet_alert(r, "the chat on the owner's computer is away",
-            "⚠️ Messages to this bot are waiting, and Grok Build isn't answering.\n\n"
-            "It runs on your computer, and answers while the computer is on and awake, with Grok Build open. If "
-            "it still doesn't answer then, open its chat in Grok Build: choose Always Run if it asks to run a step, or send: continue")
+            f"⚠️ Messages to this bot are waiting, and {who} isn't answering.\n\n"
+            f"It runs on your computer, and answers while the computer is on and awake, with {who} open. If "
+            f"it still doesn't answer then, open its chat in {who}: {how}, or send: continue", self._stuck())
 
-    def _quiet_alert(self, r, what, text):
-        """The alert for a chat that stops as a matter of course: only when messages wait for it, once until it's back, and
-        at most once in COMPUTER_QUIET_S. computer_told and computer_alerted keep that, for ChatGPT too."""
-        if r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S or not self.batch_waits(): return
+    def _quiet_alert(self, r, what, text, stuck=False):
+        """The alert for a chat that stops as a matter of course: only when messages wait for it (stuck: it took
+        them, and did nothing since), once until it's back, and at most once in COMPUTER_QUIET_S. computer_told and computer_alerted keep that, for ChatGPT too."""
+        if r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S or not (stuck or self.batch_waits()): return
         self._clear_activity()
         with self.R.state.editing(self.R.state.ROUTER) as w: w["computer_alerted"] = time.time(); w["computer_told"] = True
         told = self._alert(text)

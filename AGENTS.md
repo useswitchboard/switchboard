@@ -10,7 +10,7 @@ Everything is in `server/`. `python3 -m server` starts it ([docs/self-hosting.md
 - `server/apps/`: the messaging core every agent shares, with one folder per messaging app (`telegram/`, `whatsapp/`) and the shared parts (access control, loop guards, replies, identity). Stdlib only. [server/README.md](server/README.md) lists each module.
 - `server/connector/`: the MCP connector at `/mcp`: the tools, the `ANSWER` block (`router.py`), the guides in tool descriptions (`guides.py`) and the setup page agents read ([server/connector/SETUP.md](server/connector/SETUP.md)).
 - `server/selfhosted/`: a server of your own: its setup (`setup.py`), its start (`start.py`), its folder (`folder.py`) and its setup page ([server/selfhosted/SETUP.md](server/selfhosted/SETUP.md)). `server/__main__.py` runs them.
-- `server/agents/<id>/`: one folder per agent (Claude, Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Grok Build, Muse), each with its `ARCHITECTURE.md` and its lines for the setup page. [server/agents/README.md](server/agents/README.md) shows how to add one.
+- `server/agents/<id>/`: one folder per agent (Claude, Claude Duet, ChatGPT, Codex, Dots, Grok Bot, Grok Build, Antigravity, Muse), each with its `ARCHITECTURE.md` and its lines for the setup page. [server/agents/README.md](server/agents/README.md) shows how to add one.
 - `server/storage/`: state files and sealed WhatsApp keys.
 - `docs/`: how to run your own server ([docs/self-hosting.md](docs/self-hosting.md)), the guides for each messaging app ([docs/messaging-apps/](docs/messaging-apps)) and the manual end-to-end tests ([docs/e2e/](docs/e2e)).
 - `tests/`: tests against a fake Telegram API and a fake WhatsApp, so they never need a real bot. They start a server with a key and one bot (`OwnBot` in `tests/setups.py`; [CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test)). A guide change also updates `tests/data/guides/` (`python3 tests/test_guide_layers.py --update`).
@@ -32,6 +32,10 @@ After moving code between files, also run `python3 tests/lost_code.py <the serve
 - Never put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots. The relay never prints or logs the bot token.
 - When behaviour or setup changes, update the docs with it: the README, [docs/self-hosting.md](docs/self-hosting.md), [docs/messaging-apps/](docs/messaging-apps), [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the agent's `ARCHITECTURE.md`. Something a user of this repo would notice also gets a line in [CHANGELOG.md](CHANGELOG.md).
 - Keep each pull request to one change. PRs are squash-merged, so the PR title becomes the commit message.
+- Write a pull request's description for someone who sees only this repo, and keep it short:
+  - Nothing about another repo they can't open: no mention, link, pull request number or test count of it.
+  - Say what changed and what you tested. No list of what wasn't tested: a pass in an agent's app on one system is enough for the others.
+  - No status notes or history on top (merges, earlier versions, what goes with what).
 - Report security problems privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
 
 ### The open source version and the hosted service
