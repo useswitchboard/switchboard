@@ -81,6 +81,7 @@ class TestItsStart(setups.WebServer, unittest.TestCase):
         t = self.start(); self.assertTrue(self.tg.by(BOT, "setMyCommands")); self.assertTrue(self.tg.by(BOT, "setMyDescription"))
         settings = self.tg.by(BOT, "setMySettings"); self.assertEqual([p["can_communicate_with_bots"] for p in settings], ["true"])
         with open(os.path.join(t.R.config.TYP, str(OWNER)), "w"): pass
+        t.R.messenger._BUSY.set()   # as mark_typing does: an idle bot's loop sleeps
         wait_for(lambda: self.tg.by(BOT, "sendChatAction"), "typing")
         self.app.stop_bot(BOT); self.start(); self.assertEqual(len(self.tg.by(BOT, "setMySettings")), 1)
 

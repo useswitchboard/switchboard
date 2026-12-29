@@ -302,6 +302,7 @@ class TestMenuRetryThread(unittest.TestCase):
         import threading
         gate, runs = threading.Event(), []
         t = TelegramBot.__new__(TelegramBot); t.username, t._menu_retry = "b", None
+        t._menu_stale = lambda: True
         t._retry_menu = lambda: (runs.append(1), gate.wait(5))
         t._housekeeping(); t._housekeeping()   # returns at once (the watchdog goes on), and no second one while it runs
         self.assertEqual(len(runs), 1); gate.set(); t._menu_retry.join(2)
