@@ -63,7 +63,7 @@ class TelegramBot(Bot):
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
         self.R.handler.ALL_HANDED = self.all_handed   # a reply answers every message the agent was handed: typing stops
-        self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker: /start says so, and nothing shows "typing"
+        self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
 
     def _load_relay(self, state_dir):
         return load_relay(self.id, self._token, state_dir)
@@ -394,7 +394,7 @@ class TelegramBot(Bot):
         chat = str(m["chat"]["id"])
         if chat not in self.R.access.load().get("allowFrom", []) and chat != str(self.creator_fn() or ""): return   # not answered anyway
         if not self.away_due(chat): return
-        if self.waiting_for_waker(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once the waker starts
+        if self.starting(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once its messages reach the agent
         self.R.messenger.call("sendMessage", chat_id=chat, text=note); self.log("the agent isn't getting messages: said so in a DM")
 
     def webhook(self, headers, body):
@@ -419,7 +419,7 @@ class TelegramBot(Bot):
         try: self._held_reply(u)
         except Exception: self.log("held alert failed:", traceback.format_exc(limit=2))
         if not ((u.get("message") or {}).get("text") or "").startswith("/"):
-            try: self._away_reply(u)   # the message is still taken, for when the waker runs
+            try: self._away_reply(u)   # the message is still taken, for when the agent gets its messages
             except Exception: self.log("waker note failed:", traceback.format_exc(limit=2))
         if self.reconnecting():
             try: self._reconnecting_note(u)

@@ -24,9 +24,18 @@ As in [codex.md](codex.md).
 1. Tell Dots only: `Set up <server>/setup.md` (after a page change, add `?v=<n>`: ChatGPT's web tool caches pages).
 2. Pass: Dots reads the page and sends the five steps to add the connector (name `Switchboard Chat` and URL inline, step 4 "Tick "I understand", tap Create as a plugin, and follow the steps there", step 5 "say: done, start listening"). Dots can't add the connector itself, and ChatGPT has no link that fills the form in.
 3. Follow them: Plugins → Add → Add custom MCP server, the name (another one if it's taken) and URL, Create as a plugin, Continue, Open Telegram, pick or create the bot. Then send Dots `done, start listening`.
-4. Pass: Dots calls `router_setup`, subscribes to `bot.inbox` and gives the bot its picture by URL, without asking again (no background task in the sidebar); the bot says it's ready, has Dots' look on a soft blue background, and is named as Dots' profile shows it. If Telegram is renaming too often (429), the name follows by itself once Telegram allows it, and Dots says so if asked.
+4. Pass: Dots calls `router_setup`, subscribes to `bot.inbox` and gives the bot its picture by URL, without asking again (no background task in the sidebar); the bot says it's ready, once, and only after the server log has `events: subscribed bot.inbox`; it has Dots' look on a soft blue background, and is named as Dots' profile shows it. If Telegram is renaming too often (429), the name follows by itself once Telegram allows it, and Dots says so if asked.
 5. DM the bot a marker and a question. Pass: answered within 1 min, without touching ChatGPT.
 6. Ask Dots something in ChatGPT. Pass: it answers at once.
+
+## S1b. Dots doesn't subscribe
+
+Only if it happens, or if the person stops Dots right after `router_setup` (server log: `tool router_setup done`, and no `events: subscribed`).
+
+1. Pass: the bot doesn't say it's ready. 60 to 90 s after `router_setup` it says once that new messages don't reach Dots yet, and what to send to Dots.
+2. DM the bot a marker and a question. Pass: it says that Dots isn't listening yet, and shows no "typing".
+3. Send Dots exactly the words the bot gave. Pass: `events: subscribed bot.inbox` in the log, then "I'm ready" once, and the message from step 2 is answered without sending it again.
+4. Record what Dots said and did before it stopped: why a Dots skips this step by itself isn't known.
 
 ## S2b. Wake reliability
 

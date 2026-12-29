@@ -41,7 +41,7 @@ class WhatsAppBot(Bot):
         self.Wa, self.H = self.R.messenger, self.R.handler
         self.H.INTERCEPT = self._intercept
         self.H.AGENT = lambda: self.own_name() or self.agent   # named in the /start reply
-        self.H.AWAY_NOTE = self.away_note   # Claude Duet without its waker: /start says so, and nothing shows "typing"
+        self.H.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
         self.on_code = None      # set by the app: (tenant, agent, user, code) -> agent name if a sign-in took it, else None
         self.on_code_check = None   # set by the app: (tenant, code) -> (agent name, app host) of that sign-in, else None
         self.on_unlink = None    # set by the app: (sender) -> what /unlink says, or None when the number isn't linked
@@ -210,8 +210,8 @@ class WhatsAppBot(Bot):
             self._first_dm()
             note = None if text.startswith("/") else self.away_note()
             if note and self.away_due(agent):
-                if self.waiting_for_waker(): self.waiting.add(agent)   # told "I'm ready" once the waker starts
-                self.H.say(agent, note)   # the message is still taken, for when the waker runs
+                if self.starting(): self.waiting.add(agent)   # told "I'm ready" once its messages reach the agent
+                self.H.say(agent, note)   # the message is still taken, for when the agent gets its messages
             return False
         self.waiting.add(agent)
         told = self.noted.get(agent, 0)
