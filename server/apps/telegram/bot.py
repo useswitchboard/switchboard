@@ -410,8 +410,13 @@ class TelegramBot(Bot):
         if not note: return
         if self.grok.away_note() and self.reconnecting(): return   # its setup is under way: _reconnecting_note says so
         if chat not in self.R.access.load().get("allowFrom", []) and chat != str(self.creator_fn() or ""): return   # not answered anyway
-        if not self.away_due(chat): return
-        if self.starting(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once its messages reach the agent
+        if self.grok.kept.tell_after(chat, lambda: self._say_away(chat)): return   # its routine may take this very message
+        self._say_away(chat, note)
+
+    def _say_away(self, chat, note=None):
+        note = note or self.away_note(chat)
+        if not note or not self.away_due(chat): return
+        if self.starting(): self.waiting.add(int(chat))   # told "I'm ready" once its messages reach the agent
         self.R.messenger.call("sendMessage", chat_id=chat, **api.with_code(note)); self.log("the agent isn't getting messages: said so in a DM")
 
     def webhook(self, headers, body):

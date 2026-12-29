@@ -75,6 +75,15 @@ class TestRefused(Refused, unittest.TestCase):
             self.routine.status = 400; self.takes("fourth"); self.works(); wait_for(lambda: self.got("fourth"), "it, with no new message")
         self.assertEqual(sum("doesn't take new messages" in m for m in self.said()), 2)   # each outage once
 
+    def test_the_message_that_gets_through_isnt_told_it_waits(self):
+        """The routine is tried before anyone hears that it refuses: the first message after it works again is only answered."""
+        self.routine.status = 400; self.takes("first"); self.assertEqual(len(self.notes()), 1)
+        self.t.away_told.clear(); self.takes("second")   # over a minute later, and it still refuses
+        wait_for(lambda: len(self.notes()) == 2, "the note again"); time.sleep(0.3)   # past that try
+        self.t.away_told.clear(); self.works(); self.takes("third")
+        wait_for(lambda: not self.t.grok.kept.waiting, "nothing left"); time.sleep(0.2)
+        self.assertEqual([self.woken(x) for x in ("first", "second", "third")], [1, 1, 1]); self.assertEqual(len(self.notes()), 2)
+
     def test_one_message_that_it_refuses(self):
         """The others go past it, and it's given up."""
         self.routine.refuses = "poison"; self.takes("poison"); self.assertEqual(self.kept(), ["poison"]); self.takes("fine")

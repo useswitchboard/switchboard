@@ -67,7 +67,7 @@ sequenceDiagram
 It refuses the wake (a 4xx such as 400, but not 408 or 429), or it's from before one routine answered every chat. Then:
 
 - **The messages are kept** in `grok.json` (300 at most: past that the oldest go), and the app is told that all is well, so it doesn't send the same one for hours.
-- **The owner is told once**, in their DM, what to paste in Grok Bot. If they never opened the bot, they hear it when they do. Whoever writes meanwhile, or sends `/start`, gets the same note (at most once a minute), and someone who isn't the owner a shorter one, without the steps. In a group nothing is said.
+- **The owner is told once**, in their DM, what to paste in Grok Bot. If they never opened the bot, they hear it when they do. Whoever writes meanwhile, or sends `/start`, gets the same note (at most once a minute, and only once Grok Bot has refused that message too: it may take them again by now), and someone who isn't the owner a shorter one, without the steps. In a group nothing is said.
 - **Nothing shows "typing"**, and a kept message doesn't count as open until it's sent.
 - **They go out** when the bot is set up again (`set_router_webhook`), and also with no new setup: a routine that refused for two hours has taken the same message again. So a refusing routine is tried again when a message comes, and after 1, 2, 4… minutes, 30 at most. One wake carries a chat's waiting messages, as many as fit. `/new` and `/stop` drop what waits in that chat.
 - **One message that Grok refuses while it takes others** is given up after 3 more tries, so it can't hold up the rest.
