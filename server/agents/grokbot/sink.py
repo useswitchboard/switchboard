@@ -22,6 +22,7 @@ keeps the message until the routine takes it.
 """
 import json, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
+from server import reports
 from server.apps import events
 from server.apps.access import cut
 from server.connector import router
@@ -124,9 +125,10 @@ def wake(R, block, d=None, u=None):
         block = P.shorten(block)   # only as much history as fits: the new message comes last, and a longer body loses its end
         if d is not None and len(P.body(block)) > READ: block, d = P.without_context(block, d)
         if d is not None and len(P.body(block)) > READ: return P.too_long(d)
-        return P._post(P.WEBHOOK, P.SECRET, P.body(block).encode())
+        P._post(P.WEBHOOK, P.SECRET, P.body(block).encode()); return reports.handed(getattr(R, "bot_id", None))
     text, fits = P.hand_over(block)
     P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
+    if fits: reports.handed(getattr(R, "bot_id", None))   # else once it fetches them (the messages tool)
     if d is not None and not d.get("maybe_for_you"): P.handed(router.key_of(d))
     if not fits and d is not None: R.tools.note_more(u); R.tools.inbox_write(d)   # only now: when the wake fails, the update comes again
     keys = _keys(block)

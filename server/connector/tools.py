@@ -15,6 +15,7 @@ Stdlib only. Never prints or logs the bot token.
 """
 import json, os, threading, time
 
+from server import reports
 from server.apps.replies import Queued
 from server.connector import router
 from server.storage import state
@@ -107,6 +108,7 @@ def t_send(R, chat, text, buttons=None, thread_id=None, reply_to_message_id=None
         return str(q)
     if not ids: return R.messenger.STOPPED   # a late reply to work the user stopped: dropped, and that's not an error
     R.router.remember_reply(f"{c}:{th}" if th else c, text)
+    reports.answered(getattr(R, "bot_id", None), c)
     return f"sent {len(ids)} message(s), message_id={','.join(str(i) for i in ids)}"
 
 
@@ -140,7 +142,9 @@ def t_send_file(R, chat, path, caption=None, thread_id=None):
     c, th = R.tools._target(chat, thread_id)
     rp = R.tools._local_file(path)
     if os.path.getsize(rp) > 50 * 1024 * 1024: raise ValueError("file larger than 50MB")
-    return R.messenger.send_file(f"{c}:{th}" if th else c, rp, caption)
+    out = R.messenger.send_file(f"{c}:{th}" if th else c, rp, caption)
+    if str(out).startswith("sent"): reports.answered(getattr(R, "bot_id", None), c)
+    return out
 
 
 def _local_file(R, path):

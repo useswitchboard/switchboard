@@ -18,6 +18,7 @@ chat's recent conversation, oldest first; "you" is the bot). Remove it once no b
 """
 import fcntl, json, os, re
 
+from server import reports
 from server.agents.muse import spool
 
 
@@ -72,7 +73,7 @@ def take(R, lane=None, own_memory=False, note=False, got=None):
                 if not own_memory: R.spool.remember(chat, ev.get("from") or "?", ev.get("text") or f"/{ev.get('command', '')}", thread_id=ev.get("thread_id"),
                                                   edited=ev.get("edited"))
         if got is None: R.spool.done(lane, [n for n, _ in items])
-        if chats: R.spool.set_busy(lane, chats)
+        if chats: R.spool.set_busy(lane, chats); reports.handed(getattr(R, "bot_id", None))
         else:
             took = R.spool.clear_busy(lane)
             if not own_memory: R.muse_cli._clear_typing(took)

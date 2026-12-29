@@ -194,6 +194,7 @@ class Bot:
         self.on_agent = lambda t, agent: t.set_agent(agent)   # app.py also saves it: Grok Bot's and Grok Build's bots can change hands
         self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build", "Antigravity" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
+        self.came_at = None        # when its last update came, before anything was done with it
         self.on_setup = lambda t, step: None   # the start sets it: a Muse's setup finished a step ("started", "identity", "ready")
         self.on_silent = self.on_usage = None   # the start sets them: a Muse doesn't answer, or nears its usage limit (server/agents/muse/quiet.py)
         self.keep_state = lambda: None   # called when a change must outlive a crash; the start says how (app.py: to the database)
@@ -756,7 +757,7 @@ class Bot:
         chats = self.batch[1] if self.batch[0] == text else None
         self.handed = {"at": time.time(), "text": text, "chats": chats, "more": False} if chats and len(chats) == 1 else None
         if self.handed and len(self.W._lines()) > self.W._int_file(self.W.DONE): self.handed["more"] = True   # came just now
-        self.in_hand = True
+        self.in_hand = True; reports.handed(self.id)
         if again:
             told = self.unseen["again"] if self.unseen else 0
             self.unseen = {"text": text, "chats": chats, "again": told} if not chats or self._wants_answer(chats) else None
@@ -855,7 +856,7 @@ class Bot:
                     try: more = self._read_inbox(True, chats)
                     except self.R.router.NotSetUp: pass
                 os.remove(self._held_path()); self.held = (None, None)
-                self._picked_up(text, batch); self.in_hand = True
+                self._picked_up(text, batch); self.in_hand = True; reports.handed(self.id)
                 self.log("events: messages picked up from the event" + (", with newer ones" if more and more != text else ""))
                 if not more or more == text: return None
                 return NOT_SENT + more

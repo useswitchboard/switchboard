@@ -157,8 +157,9 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
             ask("tools/call", name="not-for-reports", arguments={})   # not a tool: its name is something an agent wrote
         client = {"platform": "claude", "protocol": "2025-06-18", "version": self.app.VERSION, "user_agent": "made-up-app/1", "vendor": "MadeUp"}
         got = [r for r in hears.got if r[0] in ("setup_fetched", "connected", "tool_called")]; self.assertEqual(got, [r for r in fails.got if r in got])
-        self.assertEqual(got[:4], [("setup_fetched", ("short", "made-up-app/1", "site.test", "somewhere"), {}), ("setup_fetched", ("muse", "made-up-app/1", None, None), {}),
-                                   ("setup_fetched", ("short", "made-up-app/1", None, None), {}), ("connected", ("owner", BOT, "MadeUp", "1"), {**client, "session": sid})])
+        self.assertRegex(got[1][1][4], "^[0-9a-f]{16}$")   # this copy of Muse's page has an id
+        self.assertEqual(got[:4], [("setup_fetched", ("short", "made-up-app/1", "site.test", "somewhere", None), {}), ("setup_fetched", ("muse", "made-up-app/1", None, None, got[1][1][4]), {}),
+                                   ("setup_fetched", ("short", "made-up-app/1", None, None, None), {}), ("connected", ("owner", BOT, "MadeUp", "1"), {**client, "session": sid})])
         told = {x["name"]: x["description"] for x in t.tools("claude")}
         for (what, (user, bot, tool, description, started, error, model), said), want in zip(got[4:], [("bots", None, None, (None, None)), ("react", BOT, "validation", (None, None))], strict=True):
             self.assertEqual((what, user, tool, bot, error, model, said), ("tool_called", "owner", *want, {**client, "session": "s1"}))

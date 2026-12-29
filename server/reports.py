@@ -77,6 +77,14 @@ def message(bot_id, agent, owner, chat, private, from_owner, delivered, **flags)
     wasn't delivered: from_bot, reply, has_media and the reason."""
     _tell("message", bot_id, agent, owner, chat, private, from_owner, delivered, **flags)
 
+def handed(bot_id):
+    """The agent got messages that waited for this bot: it fetched them, or its wake carried them."""
+    _tell("handed", bot_id)
+
+def answered(bot_id, chat):
+    """The agent's reply (a text or a file) reached a chat."""
+    _tell("answered", bot_id, str(chat))
+
 def ready_notice(creator, bot_id, ok, agent):
     """The agent became ready, and the bot told its creator so (ok), or couldn't."""
     _tell("ready_notice", creator, bot_id, ok, agent)
@@ -112,9 +120,10 @@ def telegram_reachable(seconds, failed_calls):
 
 # ---------------------------------------------------------------- what the web server was asked
 
-def setup_fetched(page, user_agent, referrer_host, utm_source):
-    """Someone, or their agent, read a setup page: "short" (/setup.md) or "muse" (/setup-muse.md)."""
-    _tell("setup_fetched", page, user_agent, referrer_host, utm_source)
+def setup_fetched(page, user_agent, referrer_host, utm_source, setup=None):
+    """Someone, or their agent, read a setup page: "short" (/setup.md) or "muse" (/setup-muse.md). setup: the random id this
+    copy of the page got (Muse's only), which its own sign-in then names."""
+    _tell("setup_fetched", page, user_agent, referrer_host, utm_source, setup)
 
 def connected(user, bot, app, app_version, **client):
     """An app connected to the connector (MCP's initialize), for this user and their first bot ("" if none). client, here and
