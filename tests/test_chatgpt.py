@@ -110,6 +110,7 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         self.assertEqual(t.R.handler.AGENT(), "Pip")   # /start and the ready note name Dots by its own name
         wait_for(lambda: self.tg.by(BOT, "setMyName")[-1]["name"] == "Pip", "Dots' own name")   # before it has a picture
         # Dots doesn't loop in its own chat: router_setup tells it to subscribe to the bot.message event
+        self.assertIn("The subscription is permanent, not a test", out); self.assertNotIn("The subscription is permanent", listen)   # for Dots, not a Codex chat, which may loop
         self.assertIn("\nLISTEN: ", out); self.assertNotIn("WAITER", out); self.assertNotIn("wait_dot", out)
         self.assertNotIn("wait_dot", {x["name"] for x in self.mcp("tools/list")["result"]["tools"]})
         # and a one-time link for its own look: uploaded, framed for the round crop, and the bot's picture

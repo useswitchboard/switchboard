@@ -1121,7 +1121,7 @@ class Bot:
             token = secrets.token_urlsafe(24); self.dot_upload = (token, time.time() + UPLOAD_TTL)
             url = f"{self.public}/dot-avatar/{self.id}/{token}"
             listen = ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it with {\"bot\": \"" + self.handle() + "\"}, "
-                      "and as what to do each time it fires: \"" + self.on_event() + "\" That's how new messages reach you." + old + ONLY_OLD_EVENT)
+                      "and as what to do each time it fires: \"" + self.on_event() + "\" That's how new messages reach you." + guides.KEEP_LISTENING + old + ONLY_OLD_EVENT)
             picture_step = ("\nPICTURE_SET the bot has your picture now." if pic == "set" else
                      ("\nPICTURE " + (pic + " " if pic else "") + "Do this first, before you subscribe: give the bot your look. Get your saved Dots profile with its image, and call "
                       "router_setup again with \"picture\": the image's URL (a PNG on persistent.oaistatic.com), right now, "
