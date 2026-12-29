@@ -257,7 +257,7 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.assertEqual(self.ucall(None, "messages")[0], "NO ACTIONS")
         self.assertIn("short", self.wake("short"))
         # a wake that fails: the app sends the update again, so it isn't also left in the inbox
-        self.router.status = 400
+        self.router.status = 429
         with self.assertRaises(Exception): self.t.grok.deliver({"chat_id": str(OWNER), "from": "U", "text": long, "message_id": 9}, {"update_id": 99})
         self.assertEqual(self.ucall(None, "messages")[0], "NO ACTIONS")
 

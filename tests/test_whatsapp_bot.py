@@ -1,9 +1,10 @@
 """A WhatsApp bot on the web server (server/app.py) and what the start hands in. test_selfhosted_whatsapp.py has a whole server on
 WhatsApp, test_whatsapp.py what the bot does with messages."""
-import unittest
+import json, os, unittest
 
 import setups
 from fake_whatsapp import FakeWhatsApp
+from inside import Routine, wait_for
 
 
 class TestWhatsAppBot(setups.WebServer, unittest.TestCase):
@@ -28,6 +29,16 @@ class TestWhatsAppBot(setups.WebServer, unittest.TestCase):
                     if x["name"] in ("send", "wake_duet", "set_router_webhook") or platform.startswith("grok") and x["name"] in ("bots", "add_bot"):
                         self.assertNotRegex(x["description"], "Telegram|WhatsApp")
         self.assertNotIn("Telegram", self.app.grokbot.INSTRUCTIONS)
+
+    def test_a_message_that_grok_bot_refuses(self):
+        """It's kept, its owner is told what to do, and it goes out once the routine takes messages (as on Telegram: test_grokbot_refused.py)."""
+        os.environ["RELAY_DIRECT_ALLOW_HTTP"] = "1"; routine = Routine(); self.addCleanup(routine.shutdown)
+        t = self.app.start_whatsapp_bot("wa777", keys=[self.key]); t.set_agent("Grok Bot"); t.grok.t_webhook_key(); t.grok.t_set_router_webhook(routine.url)
+        self.wa.say(self.key, "hello"); wait_for(lambda: routine.posts, "the first wake"); routine.status = 400; routine.posts.clear()
+        said = lambda: [m for m in map(json.dumps, self.wa.sent(self.key)) if "take new messages" in m]
+        self.wa.say(self.key, "refused one"); wait_for(said, "the note"); self.assertTrue(t.away_note()); self.assertEqual(len(said()), 1)
+        routine.status = 200; routine.posts.clear(); self.wa.say(self.key, "next one"); woken = lambda text: [b for _, b in routine.posts if text in b.decode()]
+        wait_for(lambda: woken("refused one") and woken("next one"), "both"); wait_for(lambda: not t.grok.kept.waiting, "nothing left"); self.assertIsNone(t.away_note())
 
     def test_a_muse_is_only_for_telegram(self):
         """WhatsApp has a Muse of its own built in, so its messages don't offer one."""

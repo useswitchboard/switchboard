@@ -79,6 +79,18 @@ def _pending(R, key):
     except FileNotFoundError: return 0
     except Exception: return 1
 
+def counted(d):
+    """Whether an event is a request that mark_typing counted: not a command, and not one that may need no answer."""
+    return "chat_id" in d and not d.get("command") and "owner_claimed" not in d and not d.get("maybe_for_you") and not str(d.get("text") or "").startswith("[reaction]")
+
+def not_handed(R, key):
+    """The newest request here isn't handed to the agent now, so it doesn't count as pending: mark_typing counts it once it is."""
+    n = R.replies._pending(key) - 1
+    if n > 0: open(f"{R.config.TYP}/{key}", "w").write(str(n)); return
+    try: os.remove(f"{R.config.TYP}/{key}")
+    except FileNotFoundError: pass
+    if ":" not in str(key) and hasattr(R.messenger, "stop_thinking"): R.messenger.stop_thinking(key)
+
 def _touch(R, key):
     if os.path.exists(f"{R.config.TYP}/{key}"):
         try: os.utime(f"{R.config.TYP}/{key}")
