@@ -82,4 +82,4 @@ What only the hosted service needs isn't in this repo. `tests/test_border.py` fa
 
 ## Licence
 
-By contributing, you agree that your contributions are licensed under the [GNU Affero General Public License v3.0](LICENSE), and you sign the [Contributor License Agreement](CLA.md) once: a bot asks on your first pull request. The Switchboard name and logo are covered by the [trademark policy](TRADEMARK.md), and [NOTICE](NOTICE) lists the copyright holder and the third-party files.
+By contributing, you agree that your contributions are licensed under the [GNU Affero General Public License v3.0](LICENSE), and you sign the [Contributor License Agreement](CLA.md) once: a bot asks on your first pull request. If an AI agent wrote your commits, you sign for them as the person who opens the pull request. The Switchboard name and logo are covered by the [trademark policy](TRADEMARK.md), and [NOTICE](NOTICE) lists the copyright holder and the third-party files.
