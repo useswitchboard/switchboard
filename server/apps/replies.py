@@ -58,6 +58,16 @@ def take_quote(R, key, message_id=None):
 def clear_quotes(R, key):
     with R.replies._QLOCK: R.replies._quotes_save(str(key), [])
 
+def left_open(R, key, at=None):
+    """How many requests of this conversation still wait after a reply (or skip: at None), by the bot's STILL_OPEN. The reply
+    took one message to quote off the queue: those of the others it answered go too, so the next reply quotes its own."""
+    n = R.replies._pending(key)
+    if n <= 0: return 0
+    left = R.handler.STILL_OPEN(key, n, at)
+    if 0 < left < n - 1:
+        with R.replies._QLOCK: R.replies._quotes_save(key, R.replies._quotes(key)[-left:])
+    return left
+
 MAYBE_TTL = 900   # a smart-mode message not answered within 15 min is no longer claimed implicitly
 
 def _maybe_load(R, chat):

@@ -305,7 +305,7 @@ def _quote_for(R, key, reply_to, claim_pending):
 def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     """Send a reply (Markdown + BUTTONS / APPROVAL / EFFECT / FILE directives), as server/apps/telegram/api.py's send does.
     Returns the sent wamids; [] when the user stopped this work (see late)."""
-    key = str(chat).split(":", 1)[0]
+    at = time.time(); key = str(chat).split(":", 1)[0]
     text, files = extract_files(text)
     markdown = not parse_mode or parse_mode.lower() not in ("none", "plain", "html", "markdownv2")
     text = normalize(text, markdown=markdown)
@@ -337,17 +337,17 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
             R.messenger.remember_text(key, ids[-1], p)
     for name, data in files:
         ids.append(R.messenger.send_media(key, name, data))
-    if claim_pending: R.messenger.answered(key)
+    if claim_pending: R.messenger.answered(key, at)
     return ids
 
 
 def send_file(R, chat, path, caption=None, thread_id=None):
     """The send_file tool: a local file as an image, video, audio or document message."""
-    key = str(chat).split(":", 1)[0]
+    at = time.time(); key = str(chat).split(":", 1)[0]
     if R.replies.late(key): return STOPPED
     quote = R.messenger._quote_for(key, None, True)
     wid = R.messenger.send_media(key, os.path.basename(path), open(path, "rb").read(), caption, quote)
-    R.messenger.answered(key)
+    R.messenger.answered(key, at)
     return f"sent file, message_id={wid}"
 
 
@@ -480,10 +480,11 @@ def clear_progress(R, key):
     R.messenger._drop("progress", str(key).split(":", 1)[0])
 
 
-def answered(R, key):
-    """A reply went out: one request fewer. Typing goes on (refreshed) while others are pending."""
+def answered(R, key, at=None):
+    """A reply went out (at: when it was started), or skip said that none comes (at None): it answers every message the agent
+    was handed, else one request (STILL_OPEN). Typing goes on (refreshed) while others are pending."""
     key = str(key).split(":", 1)[0]
-    n = R.replies._pending(key) - 1
+    n = R.replies.left_open(key, at)
     if n <= 0: R.messenger.clear_activity(key); return
     open(f"{R.config.TYP}/{key}", "w").write(str(n))
     R.messenger._write("progress", key, {"since": time.time(), "last": 0, "after_reply": time.time()})
