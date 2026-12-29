@@ -50,6 +50,7 @@ SIGN_IN = os.path.join(ROOT, "sign-in")   # written by `sb sign-in`: its age is 
 CARD_AGE = 1800   # and the wait is only for a card this new: with an older one the key isn't coming back by itself
 CREDENTIAL = os.environ.get("SB_CLOUD_CREDENTIAL")   # tests: one connection name for every server
 DEFAULT_PROVIDER = "switchboard-cloud"   # the connection setups made before each server had its own
+SETUP_FROM = ""   # this setup's id, when the setup page had one: the server writes it here too (muse_sb_for)
 HOSTED = ""   # the hosted server's address: that server writes it here as it serves this file (server/app.py muse_sb)
 
 
@@ -130,6 +131,7 @@ def _authorize(req):
 
 
 def call(cmd, args=(), stdin="", upload=None, **more):
+    if SETUP_FROM and cmd in SETUP: more["setup"] = SETUP_FROM   # which setup this is, also with a key it already had
     body = json.dumps(dict(more, args=list(args), stdin=stdin, file=upload, bot=BOT)).encode()
     req = urllib.request.Request(f"{cloud_url()}/muse/{cmd}", data=body, headers={"Content-Type": "application/json"})
     _authorize(req)
@@ -317,7 +319,8 @@ def _sha(data): return hashlib.sha256(data).hexdigest()
 
 
 def _me():
-    with open(os.path.abspath(__file__), "rb") as f: return f.read()
+    """This program as the server has it: without the setup's id written into this copy."""
+    with open(os.path.abspath(__file__), "rb") as f: return re.sub(rb'\nSETUP_FROM = "[0-9a-f]*"', b'\nSETUP_FROM = ""', f.read(), count=1)
 
 
 def _keep_current(has, got):
@@ -373,7 +376,7 @@ def main(argv):
         return f"CLOUD {url}"
     if c == ["sign-in"] and n == 1:
         os.makedirs(ROOT, exist_ok=True); open(SIGN_IN, "w").close()
-        return f"SIGN_IN {_conf()['url']}/authorize?setup={secrets.token_urlsafe(18)}"
+        return f"SIGN_IN {_conf()['url']}/authorize?setup={secrets.token_urlsafe(18)}" + (f"&from={SETUP_FROM}" if SETUP_FROM else "")
     if c == ["health"]: return "running (Switchboard Cloud)"
     if c == ["hooks"]:
         SETUP_SERVER = True   # a bot moving servers gets its hook rung by the new one
