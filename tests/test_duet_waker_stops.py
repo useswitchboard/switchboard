@@ -32,9 +32,7 @@ class TestDuetWakerStops(setups.OwnBot, unittest.TestCase):
         self.arrives(message={"message_id": n, "date": int(time.time()), "chat": {"id": U, "type": "private"},
                              "from": {"id": U, "first_name": "Ann"}, "text": text})
 
-    def test_only_a_duet_owners_app_that_takes_tasks_is_told_we_have_them(self):
-        self.assertEqual(self.rpc("server/discover")["error"]["code"], -32601)   # no Duet bot: the protocol of today
-        self.duet()
+    def test_only_an_app_that_takes_tasks_is_told_we_have_them(self):
         got = self.rpc("server/discover")["result"]
         self.assertIn("io.modelcontextprotocol/tasks", got["capabilities"]["extensions"])
         self.assertEqual(self.mcp("server/discover", {"_meta": {**META, "io.modelcontextprotocol/clientCapabilities": {}}})["error"]["code"], -32601)

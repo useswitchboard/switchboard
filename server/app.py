@@ -496,7 +496,7 @@ class WebHandler(BaseHTTPRequestHandler):
         bid, said = (None, asked) if asked else accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
         if isinstance(said, str):
             log(f"[account] {name} for user {caller['user']}: {said.split(chr(10))[0][:80]}")
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": self._done({"content": [{"type": "text", "text": said}]})})
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": _done(self, {"content": [{"type": "text", "text": said}]})})
         answers = said or BOTS.get(bid)
         if not answers: return self._send(503, b'{"error":"bot not running"}')
         return self.tool_call(answers, mid, p, platform, (caller["user"], bid))
@@ -528,15 +528,15 @@ class WebHandler(BaseHTTPRequestHandler):
         return self._send(code, t.redact(json.dumps(out)).encode(), extra={"Cache-Control": "no-store"})
 
     def modern(self, caller, mid, method, p, platform):
-        """MCP 2026-07-28, for tasks (server/connector/tasks.py): only an app that takes them, of someone with a Claude Duet
-        bot, is told we speak it. Everyone else's gets -32601 for server/discover, and so keeps the protocol it uses today."""
+        """MCP 2026-07-28, for tasks (server/connector/tasks.py): only an app that takes them is told we speak it. Every other one
+        gets -32601 for server/discover, and so keeps the protocol it uses today. It can't wait until the person has a Claude
+        Duet bot: Claude remembers a "no" for later sessions too, and most people connect before they set Duet up."""
         self.is_modern = True
         ok = lambda r: self._json({"jsonrpc": "2.0", "id": mid, "result": {"resultType": "complete", **r}})
         err = lambda code, why: self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": why}})
         _, self.takes_tasks, app = tasks.about(p)
         if method == "server/discover":
-            if not self.takes_tasks or not any(BOTS[b].duet() for b in caller["bots"] if isinstance(BOTS.get(b), Bot)):
-                return err(-32601, f"method not found: {method}")
+            if not self.takes_tasks: return err(-32601, f"method not found: {method}")
             log(f"[account] mcp {tasks.PROTOCOL} for user {caller['user']} ({str(app.get('version'))[:30]})")
             reports.connected(caller["user"], (caller["bots"] or [""])[0], app.get("name"), app.get("version"), **self._client(platform, None, tasks.PROTOCOL))
             return ok({"supportedVersions": [tasks.PROTOCOL, PROTOCOLS[-1]], "capabilities": {"tools": {}, "extensions": {tasks.EXT: {}}},
@@ -554,10 +554,6 @@ class WebHandler(BaseHTTPRequestHandler):
             if method == "tasks/cancel": return ok(t.cancel_wake_task(tid)) if t else self._send(503, b'{"error":"bot not running"}')
             return ok(t.wake_task_state(tid) if t else tasks.view(tid, time.time(), 3600))   # not started yet: asked again in a second
         return err(-32601, f"method not found: {method}")
-
-    def _done(self, res):
-        """A tool's result, as the app's protocol wants it: 2026-07-28 has every result say that it's complete."""
-        return {"resultType": "complete", **res} if getattr(self, "is_modern", False) else res
 
     def tool_call(self, tenant, mid, p, platform, who=None):
         """Answer as an SSE stream: comments keep a long call alive, then one result event."""
@@ -596,12 +592,17 @@ class WebHandler(BaseHTTPRequestHandler):
         reports.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),
                       **({"chat": str(args["chat"])} if isinstance(args, dict) and args.get("chat") is not None else {}),
                       "ok": not res.get("isError"), **({"result": _result_kind(res)} if name in ("next_events", "wake_duet") else {})})
-        line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": self._done(res)})
+        line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": _done(self, res)})
         try:
             with lk: self.wfile.write(b"event: message\ndata: " + tenant.redact(line).encode() + b"\n\n"); self.wfile.flush()
             tenant.log(f"tool {name} done in {time.time() - t0:.0f}s" + (f": {_result_kind(res)}" if name in ("next_events", "wake_duet") else ""))
         except (BrokenPipeError, ConnectionResetError):
             tenant.log(f"tool {name}: client went away before the result ({time.time() - t0:.0f}s)")
+
+
+def _done(request, res):
+    """A tool's result, as the app's protocol wants it: 2026-07-28 has every result say that it's complete."""
+    return {"resultType": "complete", **res} if getattr(request, "is_modern", False) else res
 
 
 def wrong_arguments(tenant, platform, name, args):
