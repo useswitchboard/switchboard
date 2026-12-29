@@ -83,6 +83,9 @@ class FakeH(BaseHTTPRequestHandler):
                 self.send_response(409); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
         if method == "getMe": res = {"id": int(bot), "is_bot": True, "username": f"bot{bot}", "first_name": "Claude",
                                      "can_read_all_group_messages": any(m == "setMySettings" for b, m, _ in self.server.calls if b == bot)}
+        elif method == "getWebhookInfo":
+            last = next((p.get("url", "") for b, m, p in reversed(self.server.calls) if b == bot and m in ("setWebhook", "deleteWebhook")), "")
+            res = {"url": last, "has_custom_certificate": False, "pending_update_count": 0}
         elif method == "getManagedBotToken": res = f"{p['user_id']}:token-of-{p['user_id']}"
         elif method == "getMyName":   # the last name set, else the one the bot was created with
             set_ = [q["name"] for b, m, q in self.server.calls if b == bot and m == "setMyName"]

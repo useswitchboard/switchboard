@@ -1,6 +1,6 @@
 """One Telegram update in, events out: access rules, the owner claim, group membership, owner commands,
 smart mode, rate limits, bot loop guards, and the event fields every platform receives."""
-import html, json, os, random, re, string, sys, time, urllib.error
+import hashlib, html, json, os, random, re, string, sys, threading, time, urllib.error
 
 from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
@@ -414,6 +414,7 @@ def on_membership(R, mcm, u):
         R.state.drop_migrations(ch["id"])          # a later re-add is a new group
         R.handler.PENDING_JOINS.pop(str(ch["id"]), None)
         a.get("groups", {}).pop(str(ch["id"]), None); R.access.save(a)
+        with R.handler.COMMANDS_LOCK: _forget_menus(R, lambda k: k.startswith(f"chat_member:{ch['id']}:"))
         if owner and uid not in a.get("allowFrom", []) + [str(R.messenger._ME.get("id"))]:
             try: R.messenger.call("sendMessage", chat_id=owner, text=f"ℹ️ I was removed from “{title}” by {wname}.")
             except Exception: pass
@@ -680,10 +681,11 @@ def handle(R, u, released=False):
         note = R.share.stranger_reply(uid)
         if note: R.handler.send(m["chat"]["id"], note)
 
-def init_bot(R):
+def init_bot(R, me=None):
     """Learn who we are: our @username (for group mention detection) if TELEGRAM_BOT_USERNAME isn't set, and our id
-    (a new bot behind the same state gets the platform's name and avatar, see identity.track_bot)."""
-    try: me = R.messenger.call("getMe")["result"]
+    (a new bot behind the same state gets the platform's name and avatar, see identity.track_bot). me: getMe's answer, when
+    it was asked already."""
+    try: me = me or R.messenger.call("getMe")["result"]
     except Exception as e:
         print(f"getMe failed, group @mentions won't be detected: {e}", file=sys.stderr, flush=True); return
     if not R.handler.BOT: R.handler.BOT = me["username"].lower()   # no TELEGRAM_BOT_USERNAME set: ask Telegram who we are
@@ -709,17 +711,53 @@ def _ok(R, method_args):
     return bool(isinstance(r, dict) and r.get("ok"))
 
 
-def _ok_or_gone(R, method_args):
-    return R.handler._ok(method_args) is not False
+def _which_menu(args):
+    """A name for the menu that a setMyCommands call sets: its scope."""
+    scope = json.loads(args["scope"])
+    return ":".join(str(scope[k]) for k in ("type", "chat_id", "user_id") if k in scope)
+
+
+def _send_menus(R, menus):
+    """Sends each menu, setMyCommands' arguments, that Telegram doesn't have yet: settings.json keeps a mark of each one it took,
+    so a restart sends none again. Stops at a 429, or when the first one, the private chats', doesn't go through. Returns
+    (whether Telegram has the first one, whether none is left to send again: one refused for good isn't)."""
+    had = R.state.read_json("settings.json", {}).get("menus") or {}
+    bot, took, first, all_ok = R.access.load().get("bot_id"), {}, None, True   # bot: another one behind the same state has no menus yet
+    for args in menus:
+        if first is not None and time.time() < R.handler.COMMANDS_WAIT[0]: all_ok = False; break   # a 429 just now: the rest is sent after the wait
+        which, mark = _which_menu(args), hashlib.sha256(f"{bot} {args['commands']}".encode()).hexdigest()[:16]
+        ok = True if had.get(which) == mark else R.handler._ok(args)
+        if ok and had.get(which) != mark: took[which] = mark
+        if first is None:
+            first = bool(ok)
+            if not first: all_ok = False; break
+        elif ok is False: all_ok = False
+    if took:
+        with R.state.editing("settings.json") as st: st["menus"] = {**(st.get("menus") or {}), **took}
+    return bool(first), all_ok
+
+
+def _forget_menus(R, gone):
+    """Drops the marks of the menus for which gone(menu) is true: of a group the bot left, or of someone who isn't an owner any
+    more. Back there, they're sent again."""
+    old = [k for k in R.state.read_json("settings.json", {}).get("menus") or {} if gone(k)]
+    if not old: return
+    with R.state.editing("settings.json") as st: st["menus"] = {k: v for k, v in (st.get("menus") or {}).items() if k not in old}
 
 
 def set_commands(R, private_only=False):
+    """_set_commands, one at a time for a bot: the start and a claim can both send the menus at once, and the last one sent must be
+    the one made from who owns the bot now."""
+    with R.handler.COMMANDS_LOCK: return _set_commands(R, private_only)
+
+
+def _set_commands(R, private_only):
     """Register command menus (Telegram's / autocomplete):
     - private chats: just /start until someone claims the bot, then the DM commands (without /start)
     - every group: /help for everyone
     - for the owner and co-owners in each known group: the full owner command list
-    A bot without /new (NO_NEW) has it in none of them.
-    Returns whether Telegram took the private-chat menu (the one that changes with the agent). private_only: just that
+    A bot without /new (NO_NEW) has it in none of them. A menu that Telegram has already isn't sent (_send_menus).
+    Returns whether Telegram has the private-chat menu (the one that changes with the agent). private_only: just that
     one (the agent's pictures changed: the group menus don't depend on those). While Telegram's last 429 wait runs, nothing is
     sent (False). A full update that didn't all go through (skipped for the wait, or a call turned down) leaves
     COMMANDS_PENDING set, so it's sent again; one that did clears it."""
@@ -737,10 +775,10 @@ def set_commands(R, private_only=False):
                 {"command": "status", "description": "Who answers this chat"}, {"command": "mode", "description": "smart | mention: default for all groups"}] + ([{"command": "newavatar", "description": "Generate a new profile picture"}] if R.identity.generates_avatars() else [])
     else:   # unclaimed bot: the first /start makes its sender the owner
         cmds = [{"command": "start", "description": "Claim this bot as its owner"}]
-    sent = bool(R.handler._ok(dict(commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))))
-    if private_only: return sent
-    all_ok = sent and R.handler._ok_or_gone(dict(commands=json.dumps([{"command": "help", "description": "What I can do"},
-                                                    {"command": "send", "description": "Message me (works with privacy mode on)"}]), scope=json.dumps({"type": "all_group_chats"})))
+    menus = [dict(commands=json.dumps(cmds), scope=json.dumps({"type": "all_private_chats"}))]
+    if private_only: return _send_menus(R, menus)[0]
+    menus.append(dict(commands=json.dumps([{"command": "help", "description": "What I can do"},
+                                           {"command": "send", "description": "Message me (works with privacy mode on)"}]), scope=json.dumps({"type": "all_group_chats"})))
     owner_cmds = [{"command": "refreshgroup", "description": "New group photo + description from the chat"},
                   {"command": "mode", "description": "smart | mention | default: when I reply in this group"},
                   {"command": "groupphoto", "description": "New group photo (reply to a photo to use it)"},
@@ -750,14 +788,12 @@ def set_commands(R, private_only=False):
                   {"command": "help", "description": "What I can do"},
                   {"command": "send", "description": "Message me (works with privacy mode on)"}]
     people = set(a.get("allowFrom", [])) | {str(x) for x in a.get("coowners", [])}
-    for gid in (a.get("groups", {}) if all_ok else ()):
+    for gid in a.get("groups", {}):
         for uid in people:
-            if time.time() < R.handler.COMMANDS_WAIT[0]: break   # a 429 just now: stop the sweep, the rest is sent after the wait
-            try: args = dict(commands=json.dumps(owner_cmds), scope=json.dumps({"type": "chat_member", "chat_id": int(gid), "user_id": int(uid)}))
+            try: menus.append(dict(commands=json.dumps(owner_cmds), scope=json.dumps({"type": "chat_member", "chat_id": int(gid), "user_id": int(uid)})))
             except (TypeError, ValueError): continue   # not a numeric id: nothing Telegram could take
-            all_ok = R.handler._ok_or_gone(args) and all_ok   # one refused for good isn't tried again
-        else: continue
-        all_ok = False; break
+    ours = set(map(_which_menu, menus)); _forget_menus(R, lambda k: k not in ours)
+    sent, all_ok = _send_menus(R, menus)
     R.handler.COMMANDS_PENDING[0] = not all_ok
     return sent
 
@@ -774,5 +810,6 @@ def per_bot(R):
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
         "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration
         "COMMANDS_WAIT": [0.0],   # until when Telegram asked us not to send command menus (a 429's retry_after)
+        "COMMANDS_LOCK": threading.Lock(),   # one set_commands at a time
         "COMMANDS_PENDING": [True],   # the whole menu (the groups' too) isn't all set yet: the cloud's 30-second loop sends it again
     }
