@@ -421,7 +421,7 @@ class TestShare(Base):
         self.tg.push({"update_id": 1, "my_chat_member": {"chat": {"id": -2003, "type": "group", "title": "Fam"}, "from": ANN,
                                                          "old_chat_member": {"status": "left"}, "new_chat_member": {"status": "member"}}},
                      gm(2, EVE, "/help@testbot"))
-        self.start(); self.tg.wait_for("reply")
+        self.start(); self.tg.wait_for("reply", 2)   # the notice to the owner, then the /help answer
         welcome = next(p for m, p in self.tg.calls if m == "sendMessage" and p["text"].startswith("👋 Hi!"))
         self.assertEqual(welcome["parse_mode"], "HTML"); self.assertIn("utm_medium=welcome", welcome["text"])
         self.assertIn("utm_medium=group", self.sent()[-1])
