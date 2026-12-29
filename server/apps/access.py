@@ -1,5 +1,5 @@
 """Who may use the bot (access.json), member rate limits, bot-to-bot loop guards, and the group context buffer."""
-import json, os, re, time
+import json, os, re, threading, time
 
 
 
@@ -140,6 +140,8 @@ def _load_held(R):
     except Exception: return {}
 
 def _save_held(R):
+    """After every change to what waits, so the loop that lets it through (server/apps/telegram/bot.py _joins_loop) looks too."""
+    R.access.WAITS.set()
     try: R.state.write_json("held.json", {k: v for k, v in R.access.HELD.items() if v})
     except Exception: pass
 
@@ -153,5 +155,6 @@ def rate_ok(R, cid, uid):
 
 def per_bot(R):
     """This bot's own: the group context buffer and the bot messages that wait (both kept on disk), bot-to-bot exchanges
-    (BOTRUN, BOTSEEN, BOTLAST) and the members' rate limits."""
-    return {"CONTEXT": R.access._load_context(), "LEFT_OUT": {}, "HELD": R.access._load_held(), "BOTRUN": {}, "BOTSEEN": {}, "BOTLAST": {}, "RATE": {}}
+    (BOTRUN, BOTSEEN, BOTLAST) and the members' rate limits. WAITS: set when a bot message or a group's welcome starts to
+    wait, for the loop that sees to them (server/apps/telegram/bot.py _joins_loop)."""
+    return {"CONTEXT": R.access._load_context(), "LEFT_OUT": {}, "HELD": R.access._load_held(), "WAITS": threading.Event(), "BOTRUN": {}, "BOTSEEN": {}, "BOTLAST": {}, "RATE": {}}

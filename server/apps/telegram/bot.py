@@ -11,6 +11,7 @@ import json, os, re, secrets, threading, time, traceback
 
 from server import reports
 from server.apps.telegram import api, poll
+from server.apps.telegram.api import IDLE_LOOK
 from server.bot import (AGENT_PLATFORM, ANTIGRAVITY_AVATAR, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
@@ -134,7 +135,7 @@ class TelegramBot(Bot):
             self.log("group settings failed:", type(e).__name__, str(e)[:200])
 
     def stop(self):
-        self.stopped = True
+        self.stopped = True; self.R.access.WAITS.set()   # _joins_loop ends
         if self.poller: self.poller.stop(); return
         try: self.R.messenger.call("deleteWebhook")
         except Exception: pass
@@ -158,12 +159,16 @@ class TelegramBot(Bot):
         return f"Telegram {name} ({self.handle()})" if name else f"Telegram {self.handle()}"
 
     def _joins_loop(self):
+        """Every 5 s while a group's welcome or another bot's message waits for its time; else it sleeps until one does (WAITS)."""
+        H, waits = self.R.handler, self.R.access.WAITS
         while not self.stopped:
+            waits.clear(); more = True
             try:
-                with self.update_lock: self.R.handler.flush_joins(); self.R.handler.release_held()
+                with self.update_lock: H.flush_joins(); H.release_held(); more = H.waiting()
             except Exception:
                 self.log("joins or held messages failed:", traceback.format_exc(limit=2))
-            time.sleep(5)
+            if more: time.sleep(5)
+            else: waits.wait(IDLE_LOOK)
 
     def set_agent(self, agent):
         """Give this tenant's relay the agent's platform, and the bot that agent's name and picture (once per
@@ -214,8 +219,13 @@ class TelegramBot(Bot):
 
     def _housekeeping(self):
         """On its own thread, one at a time: a slow Bot API call never holds up the watchdog's router checks."""
-        if not self.username or (self._menu_retry and self._menu_retry.is_alive()): return
+        if not self.username or (self._menu_retry and self._menu_retry.is_alive()) or not self._menu_stale(): return
         self._menu_retry = threading.Thread(target=self._retry_menu, daemon=True); self._menu_retry.start()
+
+    def _menu_stale(self):
+        """Whether _retry_menu has something to send: almost never, so an idle bot starts no thread for it."""
+        H = self.R.handler
+        return bool(H.COMMANDS_PENDING[0] or (not H.NO_NEW()) != self._menu_new or bool(self.R.identity.generates_avatars()) != self._menu_avatars)
 
     def _retry_menu(self):
         """A menu Telegram turned down is sent again (all of it, if the groups' didn't go through); else no call."""

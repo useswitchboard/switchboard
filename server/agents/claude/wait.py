@@ -26,6 +26,12 @@ def _lines(R):
     with open(R.wait.INBOX, encoding="utf-8") as f: return f.read().splitlines()
 
 
+def stamp(R):
+    """Which inbox and count these are: another one after any change to either (an event makes the inbox longer). None: not there."""
+    try: return tuple((s.st_ino, s.st_mtime_ns, s.st_size) for s in (os.stat(R.wait.INBOX), os.stat(R.wait.DONE)))
+    except OSError: return None
+
+
 def collect(R, done, settle=True):
     """All lines after `done`. settle: first wait for the rest of an album (False: whoever fetches the batch later
     gets the rest too)."""
