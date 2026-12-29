@@ -107,13 +107,16 @@ class Muse:
         """ring(), but with nothing new it waits up to HOLD seconds for an event, so the hook hears of one at once
         instead of at its next poll. None when the hook hung up meanwhile: no wake is spent on it, so the next hook
         hears of the event at once."""
-        t0 = time.time(); end = t0 + HOLD; held = False
+        t0 = time.time(); end = t0 + HOLD; held = False; look = True
         with self.came:   # taken before looking: an event that comes in between is not missed
             while True:
                 if hung_up(): self.t.log(f"muse: a hook hung up after {time.time() - t0:.0f}s of waiting"); return None
-                r = self.ring(lane, held=held); left = end - time.time()
+                left = end - time.time()
+                if look or left <= 0: r = self.ring(lane, held=held)
                 if r[0] == "wake" or lane not in self.S.LANES or left <= 0: return r
-                self.came.wait(min(left, 1)); held = True   # 1 s: the lane's worker finishing is not notified
+                # every second: whether the hook is still there, which costs little. Looking at the lane costs more, so only when an
+                # event came, or while some wait there: their worker finishing, or the time to say it again, is not notified
+                look = self.came.wait(min(left, 1)) or bool(r[2].get("waiting")); held = True
 
     def ring(self, lane, dry=False, held=False):
         S = self.S

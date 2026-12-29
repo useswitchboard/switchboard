@@ -164,6 +164,7 @@ class Bot:
         self.gen_lock = threading.Lock(); self.gen = 0
         self.open_call = (0.0, None)   # the open next_events call: since when, whose session (next_events)
         self.last_poll = 0.0
+        self.nothing_new = None   # the inbox's stamp (wait.py) when it was last read with nothing new in it
         self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet), and MCP events
         self.new_listener = False   # a chat just subscribed to this bot's events: event_tick sends it what already waits
         self.old_listener = False   # the chat's subscription ended with its earlier connection: router_setup says so until it subscribes
@@ -775,9 +776,10 @@ class Bot:
 
     def _read_inbox(self, settle, chats=None):
         """_take_batch, under inbox_lock. chats: a batch the agent hasn't seen, which the new events join."""
-        W = self.W
+        W = self.W; now = W.stamp()
+        if now and now == self.nothing_new: return None   # a call that waits asks every second
         done = W._int_file(W.DONE)
-        if len(W._lines()) <= done: return None
+        if len(W._lines()) <= done: self.nothing_new = now; return None   # as it was before looking: what came since has another stamp
         new = W.collect(done, settle)
         chats = W.gather(W.items_for(new), chats)   # NotSetUp: the events stay unread
         text = self.R.router.render(chats) or ""

@@ -9,7 +9,7 @@ and answering an ANSWER block are fixed text in next_events' description (server
 routes.json lists the chats the session has been handed (each key points at the session), so a reply can only go to a
 chat that reached it (check_target).
 """
-import json, re
+import json, os, re
 
 from server.agents.claude import computer
 from server.storage import state
@@ -29,7 +29,18 @@ class NotSetUp(RuntimeError):
 # ---------------------------------------------------------------- router.json
 
 def config_(R):
-    return R.state.read_json(state.ROUTER, {})
+    """router.json, to read only (state.editing changes it). Asked for all the time, also for a bot nobody writes to, and it
+    hardly ever changes: read again only when it was written since, which gives it another inode and date (state.write_json)."""
+    try: s = os.stat(R.state.path(state.ROUTER)); now = (s.st_ino, s.st_mtime_ns, s.st_size)
+    except OSError: return R.state.read_json(state.ROUTER, {})
+    was, data = R.router.KEPT[0]
+    if was != now: data = R.state.read_json(state.ROUTER, {}); R.router.KEPT[0] = (now, data)   # stamped before reading: never older than its stamp
+    return data
+
+
+def per_bot(R):
+    """KEPT: router.json as it was last read, and which one that was (config_)."""
+    return {"KEPT": [(None, None)]}
 
 
 def agent_id(R):
