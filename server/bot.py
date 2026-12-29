@@ -94,6 +94,7 @@ WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and
 WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it
 EVENTS = None   # server/connector/mcp_events.py Events, set by app.py: ChatGPT subscribes to a bot's messages (MCP events)
 WAKE_TASK_S = int(os.environ.get("CLOUD_WAKE_TASK_S", "21600"))   # a waker's task that wakes nobody ends after this, and the waker asks for the next
+WAKE_TASK_RESUME_S = int(os.environ.get("CLOUD_WAKE_TASK_RESUME_S", "240"))   # how long a session may take to start again on its task's result: 67 s after a pause, 132 s after a crash (seen December 29)
 WAKE_TASK_QUIET_S = 60   # a waker's app that asks for its task again after longer than this is logged
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
 PING = 15
@@ -256,7 +257,8 @@ class Bot:
         """The id of the batch Claude Duet should have picked up by now, or None. Its time counts from the batch's first
         WAKE, or from Duet's last call if that came later. Until Duet has heard NO ACTIONS it may be on a long task, also
         after a reply ("I'll take it on"): then it gets as long as "typing" does, from its last call. A batch this server
-        hasn't sent a WAKE for (it was held before a restart) is late only once the waker has had its time to call again."""
+        hasn't sent a WAKE for (it was held before a restart) is late only once the waker has had its time to call again.
+        A waker on a task tells Duet once its session is back, and then calls again: Duet's time counts from that call."""
         if not self.duet() or self.waiting_for_waker(): return None
         held = self._held_answer()
         if not held: return None
@@ -264,7 +266,9 @@ class Bot:
         if woken != batch: return batch if self.no_waker() else None
         now = time.time()
         if self.in_hand and now - self.duet_call <= self.R.replies._ttl(): return None
-        return batch if now - max(at, self.duet_call) > DUET_MISSED_S else None
+        task = self.R.state.read_json(WAKER_FILE, {}).get("task") or {}
+        if task.get("said"): return batch if now - max(at, self.duet_call) > WAKE_TASK_RESUME_S else None   # its session is still starting
+        return batch if now - max(at, self.duet_call, task.get("at") or 0) > DUET_MISSED_S else None
 
     def wake_missed(self):
         """Whether the messages that wait are the ones the owner was told Claude Duet or ChatGPT didn't pick up. It ends by

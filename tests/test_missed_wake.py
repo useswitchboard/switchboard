@@ -98,7 +98,9 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
         self.duet(); self.dm(U, "research solar"); self.group("coffee?"); self.wake(); self.takes("research solar", "coffee?")
         self.answers(text="I'll take it on, give me a few minutes"); self.call("skip", chat=str(self.GROUP))
         self.dm(U, "also wind power"); self.wake(); self.assertEqual(self.after(95), []); self.assertTrue(self.typing())
-        self.answers(text="Solar: done"); self.assertEqual(self.after(890), []); self.waker_starts(); self.assertEqual(self.after(20), [self.MISSED])
+        self.answers(text="Solar: done")
+        for _ in range(2): self.assertEqual(self.after(445), []); self.waker_starts()   # the waker runs all along
+        self.assertEqual(self.after(20), [self.MISSED])
         self.takes("also wind power"); self.answers(); self.hears_no_actions()
         self.dm(U, "thanks"); self.wake(); self.assertEqual(self.after(60), [self.MISSED]); self.assertEqual(self.after(35), [self.MISSED] * 2)
 

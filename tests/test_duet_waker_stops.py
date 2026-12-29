@@ -74,6 +74,15 @@ class TestDuetWakerStops(setups.OwnBot, unittest.TestCase):
         t.wake_at = time.time() - bot_mod.REWAKE_S - 1   # still not fetched: again
         self.assertEqual(self.text(self.state(n["taskId"])), WAKE)
 
+    def test_a_paused_waker_gets_its_time_to_start_again(self):
+        t = self.duet(); v = self.wake(project="chan_D"); self.writes(1, "hi"); self.assertEqual(self.text(self.state(v["taskId"])), WAKE)
+        late = lambda s: (setattr(t, "duet_call", 0.0), setattr(t, "woken", (t.woken[0], time.time() - s)), bool(t._overdue()))[2]
+        self.assertEqual([late(100), late(230), late(250)], [False, False, True])   # its session is starting again
+        self.wake()   # it's back, and told Duet
+        self.assertFalse(late(250))
+        with t.R.state.editing(bot_mod.WAKER_FILE) as w: w["task"]["at"] -= 100
+        self.assertTrue(late(250))   # Duet had its 90 s
+
     def test_a_task_ends_by_itself_and_when_duet_leaves(self):
         t = self.duet(); v = self.wake()
         with t.R.state.editing(bot_mod.WAKER_FILE) as w: w["task"]["at"] -= bot_mod.WAKE_TASK_S + 1
