@@ -65,6 +65,28 @@ class TestRefused(Refused, unittest.TestCase):
         self.assertIsNone(self.t.away_note()); self.assertEqual(self.open(), 1)   # one wake, which one reply answers
         self.call("send", chat=str(OWNER), text="both"); self.assertEqual(self.open(), 0); self.assertEqual(len(self.notes()), 1); self.assertEqual(self.t.status(), "Grok Bot connected")
 
+    def test_the_setup_finds_the_bot_whose_routine_is_gone(self):
+        """The Bot has no routine of that name any more, so what `bots` says is how it knows which bot to set up again. Others still see it as taken."""
+        line = lambda: json.loads(self.call("bots").split("BOT ", 1)[1])
+        self.assertEqual((line()["state"], line()["session"]), ("live", "Grok Bot"))
+        self.routine.status = 401; self.takes("first")
+        self.assertEqual((line()["state"], line()["session"]), ("live", "Grok Bot, but its routine doesn't take messages now"))
+        self.assertIn("its routine doesn't take messages now", self.call("prompt", name="setup"))
+        self.routine.shutdown(); self.routine = Routine(); self.set_routine()
+        self.assertEqual(line()["session"], "Grok Bot")
+
+    def test_one_reply_to_all_that_was_kept(self):
+        """The Bot's own conversation answers what was kept in one reply: nothing stays open, also when a delivery failed in between."""
+        self.t.grok.P.OWN = True; self.routine.status = 400; self.takes("first"); self.takes("second"); self.assertEqual(self.open(), 0)
+        self.works(); self.takes("third")
+        wait_for(lambda: all(self.got(x) for x in ("first", "second", "third")), "all three"); wait_for(lambda: not self.t.grok.kept.waiting, "nothing left"); time.sleep(0.2)
+        self.assertGreater(self.open(), 0); time.sleep(0.5)   # past READ_S: 0.4 s here
+        self.call("send", chat=str(OWNER), text="all three"); self.assertEqual(self.open(), 0); self.quiet()
+        self.routine.status = 503; u = self.update("fourth")
+        for _ in range(3): self.assertEqual(self.t.take_update(u), 500)
+        self.works(); self.assertEqual(self.t.take_update(u), 200); self.assertEqual(self.open(), 1); time.sleep(0.5)
+        self.call("send", chat=str(OWNER), text="four"); self.assertEqual(self.open(), 0)
+
     def test_the_same_routine_takes_messages_again(self):
         """As it did on 2026-12-25, with no new setup: the next message, or a while, brings what waited."""
         self.routine.status = 400; self.takes("first"); self.works(); self.takes("second")
