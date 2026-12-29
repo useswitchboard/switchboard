@@ -13,15 +13,17 @@ from server.apps.format import code_blocks
 from server.connector import guides, tasks
 from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
+from server.agents.antigravity import Antigravity
 from server.agents.grokbuild import GrokBuild
 from server.agents.muse import Muse
 from server.agents.claude import computer, wait
-from server.agents import grokbuild
+from server.agents import antigravity, grokbuild
 from server.relay import Relay
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GROK_AVATAR = os.path.join(ROOT, "server", "static", "grokbot-avatar.png")   # Grok Bot's mark, black on white
 GROKBUILD_AVATAR = os.path.join(ROOT, "server", "static", "grokbuild-avatar.png")   # Grok Build's mark, black on white
+ANTIGRAVITY_AVATAR = os.path.join(ROOT, "server", "static", "antigravity-avatar.png")   # the Antigravity mark (LobeHub Icons, MIT) on white
 DUET_AVATAR = os.path.join(ROOT, "server", "static", "duet-avatar.png")   # Claude Duet's app icon, from its App Store listing
 CODEX_AVATAR = os.path.join(ROOT, "server", "static", "codex-avatar.png")   # the Codex mark (LobeHub Icons, MIT) on white
 CHATGPT_AVATAR = os.path.join(ROOT, "server", "static", "chatgpt-avatar.png")   # the OpenAI mark (LobeHub Icons, MIT) on white
@@ -32,7 +34,7 @@ DOT_PICTURE_HOSTS = {h.strip().lower() for h in os.environ.get("CLOUD_DOT_PICTUR
 
 def paste_places(app):
     """The agents a person can paste the setup link into, as our messages name them (WhatsApp has its own Muse built in)."""
-    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build"]
+    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build", "Antigravity (on your computer)"]
     if app == "telegram": places.append("a new Muse chat")
     return ", ".join(places[:-1]) + " or " + places[-1]
 
@@ -49,17 +51,17 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 # thread) or Dots: server/app.py tells those two apart by User-Agent. A Codex client's bot is named ChatGPT, or Codex when
 # the chat says it's a Codex thread (router_setup's app: the two look alike to the server). Like Duet does for Claude.
 CHATGPT_KINDS = {"codex": "ChatGPT", "dot": "Dots"}
-AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Grok Build": "grokbuild", "Muse": "muse",
+AGENT_PLATFORM = {"Claude": "claude", "Claude Duet": "duet", "Grok Bot": "grokbot", "Grok Build": "grokbuild", "Antigravity": "antigravity", "Muse": "muse",
                   "ChatGPT": "chatgpt",
                   "Codex": "codex", "Dots": "dot"}   # Muse: no generated picture (its own comes with SB identity)
-GROK_PLATFORMS = ("grokbot", "grokbuild")   # the reply tools, and their own setup tools
+GROK_PLATFORMS = ("grokbot", "grokbuild", "antigravity")   # the reply tools, and their own setup tools
 READY_FILE = "cloud_ready.json"
 WAIT_MAX = int(os.environ.get("CLOUD_WAIT_MAX", "270"))   # Anthropic's connector proxy ends calls at ~300 s
 # ChatGPT (Codex and Dots) ends a connector call at ~120 s, pings or not ("MCP request timed out", tested 2026-12-14),
 # and has no MCP_TOOL_TIMEOUT to report: its next_events waits this long, with no CHECK_TIMEOUT.
 CHATGPT_WAIT = int(os.environ.get("CLOUD_CHATGPT_WAIT", "90"))
 CHATGPT_AGENTS = ("ChatGPT", "Codex", "Dots")
-SESSION_AGENTS = ("Claude", "Claude Duet", "Grok Build") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
+SESSION_AGENTS = ("Claude", "Claude Duet", "Grok Build", "Antigravity") + CHATGPT_AGENTS   # a session runs the bot (router_setup), and is watched
 # Claude Code cuts a connector call at 60 s unless the session's MCP_TOOL_TIMEOUT says otherwise, and a session sees a
 # changed environment variable only once Claude Code gives it a new machine. So next_events waits WAIT_SHORT until the
 # router reports MCP_TOOL_TIMEOUT (CHECK_TIMEOUT), asks again every RECHECK_S while it's short, and drops back to short
@@ -95,6 +97,10 @@ DOT_STARTING_NOTE = "⏳ Almost there: Dots is starting to listen for messages t
 DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this bot don't reach it yet: it skipped the last step of the setup.\n\n"
                            "To finish it, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                            "Your messages here are kept until then. I'll message you here when I'm ready.")
+# It was subscribed, and ChatGPT ended that: at Dots' own wish, its person's or ChatGPT's (we can't tell)
+DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subscription to them was ended in ChatGPT.\n\n"
+                  "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
+                  "Your messages here are kept until then. I'll message you here when I'm ready.")
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
@@ -117,6 +123,7 @@ TOGETHER_S = 5   # a message this soon after a batch was handed over belongs wit
 LINGER_PING = 2   # often: a chat that went away must not be handed a message
 DOT_MISSED_S = int(os.environ.get("CLOUD_DOT_MISSED_S", "150"))   # a WAKE Dots hasn't fetched this long after = missed
 DOT_SUBSCRIBE_S = int(os.environ.get("CLOUD_DOT_SUBSCRIBE_S", "60"))   # Dots subscribes 11 to 29 s after router_setup: this long after, it skipped it
+DOT_GONE_S = int(os.environ.get("CLOUD_DOT_GONE_S", "10"))   # Dots' last subscription was ended: how long it has to make a new one (it may only replace it)
 DUET_MISSED_S = int(os.environ.get("CLOUD_DUET_MISSED_S", "90"))   # the same for Claude Duet (_overdue)
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
@@ -130,8 +137,8 @@ SAVE_NOW = {"router_setup", "webhook_key", "set_router_webhook", "listen"}
 
 
 def on_computer(session_id):
-    """Whether the bot's session runs on its owner's own computer: a Grok Build chat's, or Claude Code's."""
-    return grokbuild.on_computer(session_id) or computer.session(session_id)
+    """Whether the bot's session runs on its owner's own computer: a Grok Build or Antigravity chat's, or Claude Code's."""
+    return grokbuild.on_computer(session_id) or str(session_id).startswith(antigravity.SESSION) or computer.session(session_id)
 
 
 # ---------------------------------------------------------------- a bot's relay
@@ -187,8 +194,9 @@ class Bot:
         self.grok = Grok(self)
         self.grok_funcs = self.grok.funcs()
         self.grokbuild = GrokBuild(self)
+        self.antigravity = Antigravity(self)
         self.on_agent = lambda t, agent: t.set_agent(agent)   # app.py also saves it: Grok Bot's and Grok Build's bots can change hands
-        self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
+        self.agent = None          # "Claude", "ChatGPT", "Grok Bot", "Grok Build", "Antigravity" or "Muse" once a sign-in approved this bot (ChatGPT: then Codex or Dots); see set_agent
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.on_setup = lambda t, step: None   # the start sets it: a Muse's setup finished a step ("started", "identity", "ready")
         self.on_silent = self.on_usage = None   # the start sets them: a Muse doesn't answer, or nears its usage limit (server/agents/muse/quiet.py)
@@ -252,8 +260,8 @@ class Bot:
         return self.uses_waker() and time.time() - max(self.waker_poll, self.watch["since"]) >= WAKER_LIVE_S
 
     def waiting_for_events(self):
-        """Dots is set up, and hasn't subscribed to the bot's messages yet: nothing would wake it, so the bot isn't ready to say
-        so. Messages are still taken: they go out as an event once it subscribes. (Another ChatGPT chat may loop instead.)"""
+        """Dots is set up, and hasn't subscribed to the bot's messages yet, or its subscription was ended: nothing would wake it, so
+        the bot isn't ready to say so. Messages are still taken: they go out as an event once it subscribes. (Another ChatGPT chat may loop instead.)"""
         return self.chatgpt_kind() == "dot" and bool(self.R.state.read_json(READY_FILE, {}).get("events_pending"))
 
     def starting(self):
@@ -263,31 +271,61 @@ class Bot:
     def _subscribe_late(self):
         """Whether Dots had its time to subscribe (from this server's start too, so a deploy gives it time), or the owner was told."""
         r = self.R.state.read_json(READY_FILE, {})
-        return bool(r.get("events_told")) or time.time() - max(r.get("events_pending") or 0, self.watch["since"]) >= DOT_SUBSCRIBE_S
+        wait = DOT_GONE_S if r.get("events_ended") else DOT_SUBSCRIBE_S
+        return bool(r.get("events_told")) or time.time() - max(r.get("events_pending") or 0, self.watch["since"]) >= wait
 
-    def _not_subscribed_note(self): return DOT_NOT_SUBSCRIBED_NOTE.replace("<event>", events_name()).replace("<bot>", self.handle())
+    def _events_ended(self):
+        """Whether Dots waits for a subscription because the one it had was ended, not because it never made one."""
+        return self.waiting_for_events() and bool(self.R.state.read_json(READY_FILE, {}).get("events_ended"))
+
+    def _not_subscribed_note(self): return (DOT_ENDED_NOTE if self._events_ended() else DOT_NOT_SUBSCRIBED_NOTE).replace("<event>", events_name()).replace("<bot>", self.handle())
 
     def subscribed(self):
         """A chat subscribed to this bot's messages (mcp_events.py), which waits for our answer: what we say goes out beside it."""
         if self.waiting_for_events(): threading.Thread(target=self.now_listening, daemon=True).start()
 
+    def unsubscribed(self, lasted=0):
+        """ChatGPT ended a subscription to this bot's messages (mcp_events.py), which lasted so many seconds. When it was Dots' last one, nothing wakes Dots any more:
+        it waits for a new one as after its setup (waiting_for_events), so nothing shows "typing" from now on, and the owner is told
+        once if none comes within DOT_GONE_S. Another ChatGPT chat may loop from here on: it gets the time a loop has. A bot
+        that was picked again in a sign-in waits for its setup, which says what's missing."""
+        if self.events_on() or not self.chatgpt_kind() or self.reconnecting(): return
+        self._report_subscription("ended", lasted)
+        if self.chatgpt_kind() != "dot": self.last_poll = max(self.last_poll or 0.0, self.waker_poll); return
+        with self.R.state.editing(READY_FILE) as r: r["events_pending"] = int(time.time()); r["events_ended"] = True
+        if self.events_on(): return self.now_listening()   # a new one came this very moment
+        threading.Thread(target=self._ended_tick, daemon=True).start()
+
+    def _report_subscription(self, step, seconds): reports.subscription(self.owner() or self.creator_fn(), self.id, self.agent, step, max(0, round(seconds)))
+
+    def _ended_tick(self):
+        """Tell the owner in seconds, not at the watchdog's next look. After a restart in between, the watchdog does it."""
+        try:
+            self.keep_state(); time.sleep(DOT_GONE_S)
+            if not self.stopped and not self.reconnecting() and self.waiting_for_events(): self._subscribe_tick()
+        except Exception: self.log("telling that the subscription ended failed:", traceback.format_exc(limit=2))
+
     def now_listening(self):
-        """Dots' first subscription is there: now messages wake it, so the bot is ready. Once, whoever sees it first."""
+        """Dots' subscription is there, its first or a new one: now messages wake it, so the bot is ready. Once, whoever sees it first."""
         st = self.R.state
         self.waker_poll = time.time()   # it listens from now on: the watchdog must not take the wait for an outage
         with st.editing(READY_FILE) as r:
-            if not r.pop("events_pending", None): return
+            if EVENTS and not EVENTS.has(self.id): return   # ended again before we got here
+            since = r.pop("events_pending", None)
+            if not since: return
+            ended = r.pop("events_ended", None)
             if r.pop("events_told", None): r.pop("notified", None)   # they heard that it isn't ready: they hear that it is
             new = not r.get("notified")
         if new:   # "I'm ready" says it's back
             with st.editing(st.ROUTER) as r: [r.pop(k, None) for k in ("down_alerted", "back_pending", "alert_held")]
+        if ended: self._report_subscription("back", time.time() - since)
         self.log("dot: subscribed to its messages"); self.became_ready(); self.keep_state()
 
     def away_note(self):
         """What to tell someone who writes while no waker runs, before Dots subscribed, or while the agent hasn't picked up what
         it was woken for, or None. While there is something to tell, nothing shows "typing"."""
         if self.waiting_for_events():
-            return self._not_subscribed_note() if self._subscribe_late() else DOT_STARTING_NOTE
+            return self._not_subscribed_note() if self._events_ended() or self._subscribe_late() else DOT_STARTING_NOTE
         if self.no_waker(): return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
         return self.missed_note() if self.wake_missed() else None
 
@@ -341,7 +379,9 @@ class Bot:
                 + (f" If something is wrong, write to @{support} on Telegram for support." if support else ""))
 
     def away_due(self, chat):
-        """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent."""
+        """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent. Not while Dots may only be replacing its
+        subscription (DOT_GONE_S)."""
+        if self._events_ended() and not self._subscribe_late(): return False
         with self.gen_lock:
             if time.time() - self.away_told.get(str(chat), 0) < AWAY_EVERY: return False
             self.away_told[str(chat)] = time.time(); return True
@@ -454,7 +494,7 @@ class Bot:
         """Forget the connected agent: its router and routes, Grok Bot routines, Muse hooks. Under update_lock."""
         from server.agents.grokbot import GROK_FILE
         from server.agents.muse import MUSE_FILE
-        self.grokbuild.stand_down()
+        self.grokbuild.stand_down(); self.antigravity.stand_down()
         R, st = self.R, self.R.state
         for f in (st.ROUTER, st.ROUTES, READY_FILE, TIMEOUT_FILE, LEGACY_FILE, GROK_FILE, MUSE_FILE):
             if os.path.exists(st.path(f)): os.remove(st.path(f))
@@ -474,7 +514,7 @@ class Bot:
         if self.reconnecting(): return f"{name} reconnecting…"
         if not self.R.router.config_().get("session_id"): return f"{name} connected, setting up…"
         if self.no_waker(): return f"{name} connected, ⚠️ its waker isn't running"
-        if self.waiting_for_events(): return f"{name} connected, " + ("⚠️ new messages don't reach it yet" if self._subscribe_late() else "setting up…")
+        if self.waiting_for_events(): return f"{name} connected, " + ("⚠️ it no longer gets new messages" if self._events_ended() else "⚠️ new messages don't reach it yet" if self._subscribe_late() else "setting up…")
         if self.wake_missed(): return f"{name} connected, ⚠️ it didn't pick up new messages"
         down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
         return f"{name} connected, ⚠️ not listening" if down else f"{name} listening 🟢"
@@ -512,7 +552,7 @@ class Bot:
 
     # ------------------------------------------------------------ ready = the agent finished setting up
     def ready(self):
-        """Claude and ChatGPT: router_setup was called. Grok Build: listen was. Grok Bot: its webhook is set. Muse: its hooks are set."""
+        """Claude and ChatGPT: router_setup was called. Grok Build and Antigravity: listen was. Grok Bot: its webhook is set. Muse: its hooks are set."""
         return bool(self.R.router.config_().get("session_id")) or self.grok.active() or self.muse.ready()
 
     def reconnect(self):
@@ -531,7 +571,7 @@ class Bot:
         self.waiting.clear()   # before the flag: a DM right after it must stay noted, or it's told twice
         with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w.pop("back_pending", None)
         with st.editing(READY_FILE) as r:
-            for k in ("notified", "events_pending", "events_told"): r.pop(k, None)
+            for k in ("notified", "events_pending", "events_ended", "events_told"): r.pop(k, None)
             r["reconnecting"] = int(time.time())
         self.log("reconnecting: waiting for the new router's setup")
 
@@ -1136,11 +1176,11 @@ class Bot:
                 r.pop("notified", None); new = not r.get("waker_pending"); r["waker_pending"] = int(time.time())
             if new: self.waker_note()
         elif kind == "dot" and EVENTS and not self.events_on():   # "I'm ready" waits for its subscription (now_listening)
-            with R.state.editing(READY_FILE) as r: r.pop("waker_pending", None); r["events_pending"] = int(time.time())
+            with R.state.editing(READY_FILE) as r: r.pop("waker_pending", None); r.pop("events_ended", None); r["events_pending"] = int(time.time())
             if self.events_on(): self.now_listening()   # it came this very moment
         else:
             with R.state.editing(READY_FILE) as r:
-                for k in ("waker_pending", "events_pending", "events_told"): r.pop(k, None)
+                for k in ("waker_pending", "events_pending", "events_ended", "events_told"): r.pop(k, None)
             self.became_ready()
         pend = (self.R.access.load().get("name_pending") or [None, 0])
         if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
@@ -1224,6 +1264,7 @@ class Bot:
 
     def _call_tool(self, name, args, ping, platform):
         if platform in GROK_PLATFORMS:   # the reply tools, and the setup tools of server/agents/grokbot/ or grokbuild/
+            if platform == "antigravity" and name in antigravity.NAMES: return self.antigravity.call(name, args, ping)
             if platform == "grokbuild" and name in grokbuild.NAMES: return self.grokbuild.call(name, args, ping)
             if platform == "grokbot" and name in grokbuild.SHARED_NAMES: return self.grokbuild.call(name, args, ping)
             if platform == "grokbot" and name in self.grok_funcs: return self.grok_funcs[name](**args)
@@ -1316,7 +1357,7 @@ class Bot:
         gives its own); app: the sign-in's, for the extra tools' guides; wake_duet only for Claude Duet's side."""
         extra = self.extra_tools(platform, agent, app)
         if platform in GROK_PLATFORMS:
-            own = grokbuild.TOOLS if platform == "grokbuild" else GROK_TOOLS + grokbuild.SHARED
+            own = {"grokbuild": grokbuild.TOOLS, "antigravity": antigravity.TOOLS}.get(platform) or GROK_TOOLS + grokbuild.SHARED
             return [with_args(t, self.extra_args) for t in [t for t in self.rs.TOOLS if t["name"] in REPLY_TOOLS] + own] + extra
         duet = agent in (None, "duet", "claude")
         own = [_with_guide(t, duet) for t in self.rs.TOOLS if t["name"] not in HIDDEN] + [next_events_tool(agent)] + \
@@ -1362,10 +1403,16 @@ class Bot:
     def _housekeeping(self):
         """Every 30 s, on the watchdog's thread: what an app's bot retries on its own (Telegram: its command menu)."""
 
+    def _stuck(self):
+        """Whether an agent took a message a while ago, and neither answered it nor said how it's going."""
+        typ, old = self.R.config.TYP, time.time() - self.watch_after()
+        try: return any(os.path.getmtime(os.path.join(typ, key)) < old for key in os.listdir(typ))
+        except OSError: return False   # none, or answered right now
+
     def _computer_tick(self, sid, r, down):
         """The watchdog for a chat on the owner's computer. That one sleeps every night, and may wake for seconds at a time:
-        the owner is told only when messages wait for it, once until the chat takes them (GrokBuild.t_messages, or a Claude session's next call), at most
-        once in COMPUTER_QUIET_S, and never that it's back."""
+        the owner is told only when messages wait for it (or a Grok Build or Antigravity chat took them, and stopped on a permission card), once until the
+        chat takes them (GrokBuild.t_messages, or a Claude session's next call), at most once in COMPUTER_QUIET_S, and never that it's back."""
         if computer.session(sid):
             if down: self._quiet_alert(r, "the session on the owner's computer is away",
                 "⚠️ Messages to this bot are waiting, and Claude Code isn't answering.\n\n"
@@ -1374,15 +1421,17 @@ class Bot:
             elif self.seen() and r.get("computer_told") and not self.batch_waits():
                 with self.R.state.editing(self.R.state.ROUTER) as w: w.pop("computer_told", None)
             return
+        who, how = (("Antigravity", "if it asks to allow a Switchboard command, choose the \"Yes, and always allow\" that ends with \"in this conversation\"")
+                    if str(sid).startswith(antigravity.SESSION) else ("Grok Build", "choose Always Run if it asks to run a step"))
         if down: self._quiet_alert(r, "the chat on the owner's computer is away",
-            "⚠️ Messages to this bot are waiting, and Grok Build isn't answering.\n\n"
-            "It runs on your computer, and answers while the computer is on and awake, with Grok Build open. If "
-            "it still doesn't answer then, open its chat in Grok Build: choose Always Run if it asks to run a step, or send: continue")
+            f"⚠️ Messages to this bot are waiting, and {who} isn't answering.\n\n"
+            f"It runs on your computer, and answers while the computer is on and awake, with {who} open. If "
+            f"it still doesn't answer then, open its chat in {who}: {how}, or send: continue", self._stuck())
 
-    def _quiet_alert(self, r, what, text):
-        """The alert for a chat that stops as a matter of course: only when messages wait for it, once until it's back, and
-        at most once in COMPUTER_QUIET_S. computer_told and computer_alerted keep that, for ChatGPT too."""
-        if r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S or not self.batch_waits(): return
+    def _quiet_alert(self, r, what, text, stuck=False):
+        """The alert for a chat that stops as a matter of course: only when messages wait for it (stuck: it took
+        them, and did nothing since), once until it's back, and at most once in COMPUTER_QUIET_S. computer_told and computer_alerted keep that, for ChatGPT too."""
+        if r.get("computer_told") or time.time() - r.get("computer_alerted", 0) < COMPUTER_QUIET_S or not (stuck or self.batch_waits()): return
         self._clear_activity()
         with self.R.state.editing(self.R.state.ROUTER) as w: w["computer_alerted"] = time.time(); w["computer_told"] = True
         told = self._alert(text)
@@ -1413,18 +1462,20 @@ class Bot:
             self.keep_state(); self.log("watchdog: router back")
 
     def _subscribe_tick(self):
-        """The watchdog for a Dots that hasn't subscribed yet: it never listened, so it can't have stopped, or be back. The owner is
-        told once what's missing."""
+        """The watchdog for a Dots with no subscription: it hasn't made one yet, or it was ended (unsubscribed). "Stopped listening" and
+        "is back" aren't for it: the owner is told once what's missing, and "I'm ready" follows."""
         if self.events_on() or not EVENTS: return self.now_listening()   # a restart came in between, or there's nothing to subscribe to
         r = self.R.state.read_json(READY_FILE, {})
         if r.get("events_told") or not self._subscribe_late(): return
         self._clear_activity()
         self.away_told[self.R.state.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
         with self.R.state.editing(READY_FILE) as w:
-            if not w.get("events_pending"): return   # it subscribed this very moment
+            if not w.get("events_pending") or w.get("events_told"): return   # it subscribed this very moment, or _ended_tick was first
             w["events_told"] = int(time.time())   # kept, so a restart doesn't say it again
+            ended, since = w.get("events_ended"), w["events_pending"]
+        if ended: self._report_subscription("told", time.time() - since)
         told = self._alert(self._not_subscribed_note())
-        self.keep_state(); self.log(f"watchdog: Dots hasn't subscribed to its messages, {told}")
+        self.keep_state(); self.log(f"watchdog: Dots' subscription to its messages " + ("was ended" if ended else "is missing") + f", {told}")
 
     def _watchdog_tick(self):
         st = self.R.state

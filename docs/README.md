@@ -34,6 +34,7 @@ server/             the server: every bot runs here, one process (see server/ARC
     dot/            ARCHITECTURE.md · SETUP.md (ChatGPT's Dots: woken by MCP events, with its own name and picture)
     grokbot/        ARCHITECTURE.md · SETUP.md · the adapter · prompts/ · sink.py (avatar: the Bot's own picture)
     grokbuild/      ARCHITECTURE.md · SETUP.md · the adapter (a chat that listens) · prompts/
+    antigravity/    ARCHITECTURE.md · SETUP.md · the adapter (Grok Build's, with its own values) · sb.py · prompts/
     muse/           ARCHITECTURE.md · SETUP.md · the adapter · sb.py · prompts/ · sink.py, spool.py, cli.py
   connector/        what the agents call over MCP
     tools.py        the tools: replies for every platform, and the session's setup; the event inbox
