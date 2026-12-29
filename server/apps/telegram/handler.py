@@ -45,8 +45,9 @@ def mark_chosen(R, cm, label):
 
 
 def _put_image(R, d, *msgs):
-    """The first of msgs with an image: image_file_id (the agent fetches it with the fetch_image tool) and,
-    when the download works, image (a small copy in this container)."""
+    """The attachment of the first of msgs that has one, so a message's own goes before the one it replies to. An image:
+    image_file_id (the agent fetches it with the fetch_image tool) and, when the download works, image (a small copy in
+    this container). Any other file (a PDF, text, audio …): what the agent downloads with fetch_file."""
     for x in msgs:
         fid = image_file_id(x) if x else None
         if fid:
@@ -54,7 +55,6 @@ def _put_image(R, d, *msgs):
             img = R.messenger.fetch_image(x)
             if img: d["image"] = img
             return
-    for x in msgs:   # no image: the first other file (a PDF, text, audio …), which the agent downloads with fetch_file
         f = file_info(x)
         if f:
             d.update(f)
@@ -608,14 +608,15 @@ def handle(R, u, released=False):
             R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], f"🔒 Only my owner can use {cmd}."); return
         smart = acc.get("groups", {}).get(cid, {}).get("mode", acc.get("mode", "mention")) == "smart"   # group's own mode, else the DM-set default
         has_media = bool(m.get("photo") or (m.get("document") or {}).get("mime_type", "").startswith("image/") or file_info(m))
-        if smart and not to_bot and human_ok and (has_media or t) and not (t and (t.startswith("/") or is_chatter(t))):
+        # a command ("/" and a Latin letter, a digit or _) isn't for the agent. Small talk ("ok", "👍", "/") isn't either, except as a caption
+        if smart and not to_bot and human_ok and (has_media or t) and not re.match(r"/[a-z0-9_]", t, re.I) and (has_media or not is_chatter(t)):
             d = {"chat_id": m["chat"]["id"], "group": m["chat"].get("title"), "user_id": m["from"]["id"], "message_id": m["message_id"],
                  "text": t or "[image]", "maybe_for_you": True,
                  "from": m["from"].get("first_name", "") + (" @" + m["from"]["username"] if m["from"].get("username") else "")}
             if m.get("is_topic_message") and m.get("message_thread_id"): d["thread_id"] = m["message_thread_id"]
             r = m.get("reply_to_message")
             if r: d["reply_to"] = cut(msg_text(r, "[non-text]"))
-            R.handler._put_image(d, m); _put_bots(d, acc, cid)
+            R.handler._put_image(d, m, r); _put_bots(d, acc, cid)
             R.messenger.set_thread(m); R.messenger.remember_maybe(m); R.events.emit(d, u); return
         if not (to_bot and (human_ok or bot_ok)):
             print(f"skip group msg chat={cid} from={uid} bot={bool(is_bot)} to_bot={bool(to_bot)} human_ok={bool(human_ok)} bot_ok={bool(bot_ok)}", file=sys.stderr, flush=True)
