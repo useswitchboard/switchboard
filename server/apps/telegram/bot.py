@@ -66,7 +66,7 @@ class TelegramBot(Bot):
         self.poller = poll.Poller(self) if arrive == "poll" else None
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
-        self.R.handler.ALL_HANDED = self.all_handed   # a reply answers every message the agent was handed: typing stops
+        self.R.handler.STILL_OPEN = self.still_open   # a reply answers every message the agent was handed: typing stops
         self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
 
     def _load_relay(self, state_dir):
