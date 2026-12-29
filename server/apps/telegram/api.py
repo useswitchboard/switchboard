@@ -6,7 +6,7 @@ from server import reports
 from server.config import EFFECTS, REACTIONS, TIME_SCALE, no_network
 from server.apps.events import WrongFileId
 from server.apps.telegram import connect, reach
-from server.apps.format import code_blocks, has_markdown, hard_breaks, normalize
+from server.apps.format import code_blocks, has_markdown, hard_breaks, normalize, prices
 from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl,  # noqa: F401 (shared by every app)
                                       Queued, clear_quotes, clear_stopped, extract_files, late, mark_stopped,
                                       queue_quote, square_image, stopped_at, take_quote)
@@ -14,7 +14,8 @@ from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, 
 # One Telegram call's limit once it's connected, for each step (sending, each read). The Bot API answers in about a second,
 # so a call this slow is a network that doesn't get through. Connecting has its own, shorter limit (connect.py).
 CALL_TIMEOUT = 20
-UPLOAD_TIMEOUT = 120   # files take longer to go up
+UPLOAD_TIMEOUT = 120   # the wait for the answer to a file, once it's all sent
+UPLOAD_STALL = 20      # a file Telegram takes nothing of for this long is sent again, once, on a new connection
 OUTBOX_RETRY = 15      # seconds between tries to send what waits in the outbox
 OUTBOX_MAX_AGE = 3600  # a reply still not out after an hour is dropped, and the drop logged
 
@@ -60,7 +61,7 @@ def upload(R, method, field, name, data, **p):
     req = urllib.request.Request(R.config.API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
     sent = dict(p, **{field: {"name": name, "size": len(data)}})   # the file's name and size, never its bytes
     try:
-        with connect.urlopen(req, timeout=UPLOAD_TIMEOUT) as r: out = json.load(r)
+        with connect.upload(req, timeout=UPLOAD_TIMEOUT, stall=UPLOAD_STALL) as r: out = json.load(r)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
         reports.outbound(R, "telegram", method, sent, out); raise err from None
@@ -324,7 +325,7 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
                 if eff and n == 0 and not chat.startswith("-"): extra["message_effect_id"] = eff
                 if quote and n == 0: extra["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
                 if rich:
-                    try: ids.append(_mid(R.messenger.call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(c)}), **extra))); continue
+                    try: ids.append(_mid(R.messenger.call("sendRichMessage", chat_id=chat, rich_message=json.dumps({"markdown": hard_breaks(prices(c))}), **extra))); continue
                     except Exception as e:
                         if no_network(e): raise   # not the format: HTML wouldn't get through either
                         print(f"sendRichMessage failed, falling back to HTML: {R.config.describe(e)}", file=sys.stderr, flush=True)
@@ -375,6 +376,8 @@ def flush_outbox(R):
             with ob._OUTBOX_LOCK: ob._OUTBOX.pop(0)
 
 
+_NOT_A_PHOTO = re.compile(r"PHOTO_INVALID_DIMENSIONS|IMAGE_PROCESS_FAILED")   # too long or wide, or not one Telegram can read
+
 def send_file(R, chat, path, caption=None, thread_id=None):
     """The send_file tool: images up to 10 MB as photos, anything else as a document. Returns a status line."""
     chat = str(chat); th = str(thread_id) if thread_id else None
@@ -389,7 +392,11 @@ def send_file(R, chat, path, caption=None, thread_id=None):
     if th: p["message_thread_id"] = th
     quote = R.replies.take_quote(key)   # like send: the file answers the oldest request waiting in its chat or topic
     if quote: p["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
-    r = R.messenger.upload(method, field, os.path.basename(path).replace('"', "_"), open(path, "rb").read(), **p)
+    name = os.path.basename(path).replace('"', "_"); data = open(path, "rb").read()
+    try: r = R.messenger.upload(method, field, name, data, **p)
+    except urllib.error.HTTPError as e:
+        if not photo or not _NOT_A_PHOTO.search(getattr(e, "description", "")): raise
+        r = R.messenger.upload("sendDocument", "document", name, data, **p)   # as it is, in a file
     R.messenger.answered(key)
     return f"sent file, message_id={r['result']['message_id']}"
 
