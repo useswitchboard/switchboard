@@ -189,7 +189,7 @@ class TestChatThatLoopsInItsTurn(setups.OwnBot, unittest.TestCase):
     def test_dots_is_always_told(self):
         """Dots never loops: events wake it, so when it has none, something is wrong. One that never subscribed didn't stop
         (test_dots_ready.py)."""
-        t = self.loops("dot", None); t.now_listening(); self.app.EVENTS.subs.clear(); t.waker_poll = 0.0
+        t = self.loops("dot", None); self.app.EVENTS.subs["s"] = {"bot": t.id, "exp": None}; t.now_listening(); self.app.EVENTS.subs.clear(); t.waker_poll = 0.0
         self.stops(t); self.assertEqual(len(self.told()), 1); self.assertIn("stopped listening", self.told()[0])
 
 

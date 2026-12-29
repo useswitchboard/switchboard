@@ -195,6 +195,8 @@ class Events:
             s = self.subs.pop(sid, None)
             if s: self._write()
         if s: self.log(f"[{s['bot']}] events: unsubscribed {sid}")
+        bot = self.bots.get(s["bot"]) if s and (s["exp"] is None or s["exp"] >= time.time()) else None   # an expired one woke nobody already
+        if bot: bot.unsubscribed()
         return {}
 
     def _verify(self, user, url, secret, sid):

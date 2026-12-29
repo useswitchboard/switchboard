@@ -37,6 +37,15 @@ Only if it happens, or if the person stops Dots right after `router_setup` (serv
 3. Send Dots exactly the words the bot gave. Pass: `events: subscribed bot.inbox` in the log, then "I'm ready" once, and the message from step 2 is answered without sending it again.
 4. Record what Dots said and did before it stopped: why a Dots skips this step by itself isn't known.
 
+## S1c. The subscription is ended
+
+1. With the bot running, send it a marker and a question. Pass: answered.
+2. Send the bot: `Look up the weather in five capitals, then answer with OAK-3.` As soon as the log has `events: delivered`, tell Dots in ChatGPT: `Stop listening to @<bot>'s events: unsubscribe from them now.` Note the time of `events: unsubscribed` in the log. If Dots doesn't unsubscribe, record what it says, and end the subscription in ChatGPT's own list of Dots' tasks, if it shows one.
+3. Pass: "typing" is gone within 5 s of `events: unsubscribed`, or 10 s on a phone. 10 to 15 s after it the bot says, once, that Dots no longer gets its messages, and what to send to Dots. (If Dots was already at work on the message from step 2, its answer may still come: that's fine.)
+4. Send the bot a marker and a question, and wait 7 minutes. Pass: no "typing", no "Still working…", no "stopped listening" and no "is back". A message more than a minute after the note gets the same note once more.
+5. Send Dots exactly the words the bot gave: one tap on them copies them. Pass: `events: subscribed bot.inbox` in the log, then "I'm ready" once, and the message from step 4 is answered without sending it again.
+6. Tell Dots: `Unsubscribe from @<bot>'s bot.inbox event and subscribe to it again right away.` Pass, if the log has the new `events: subscribed` within 10 s of `events: unsubscribed`: the bot says nothing about it. Record how long it took.
+
 ## S2b. Wake reliability
 
 Send 5 Telegram messages, one at a time, waiting for each reply. Send one of them within 10 s of the previous reply, while Dots' turn may still run. Pass: every one is answered without touching ChatGPT, each within 1 min.
