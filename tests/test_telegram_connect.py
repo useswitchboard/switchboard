@@ -1,6 +1,6 @@
 """How a call to Telegram connects (server/apps/telegram/connect.py): it gives up on a connection soon and tries once more,
 but never once the request may have been sent, and the error names every address tried."""
-import http.client, itertools, os, socket, ssl, struct, sys, tempfile, threading, time, unittest, urllib.error
+import http.client, itertools, os, re, socket, ssl, struct, sys, tempfile, threading, time, unittest, urllib.error
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -14,14 +14,16 @@ _ids = itertools.count(8910)
 OK = b'{"ok": true, "result": {"message_id": 7}}'
 V4, V6 = "192.0.2.1", "2001:db8::1"   # addresses that exist only in documentation
 NO_ROUTE = OSError(101, "Network is unreachable")
+BIG = 12_000_000   # more than the sockets' buffers hold, so that sending it waits for the other side
 
 
 class Telegram:
     """Takes connections and does with each what `does` says, the last one for all that follow: "answer", "late" (answers
-    after 0.6 s), "silent" (reads, never answers) or "reset" (reads the request, then cuts the connection)."""
+    after 0.6 s), "silent" (reads, never answers), "reset" (reads the request, then cuts the connection), "whole" (reads the
+    whole request, however long, then answers) or "slow" (the same, a piece every 0.05 s)."""
 
     def __init__(self, *does):
-        self.does, self.connections, self.requests, self._open = list(does), 0, [], []
+        self.does, self.connections, self.requests, self.whole, self._open = list(does), 0, [], 0, []
         self.sock = socket.create_server(("127.0.0.1", 0)); self.port = self.sock.getsockname()[1]
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -41,6 +43,14 @@ class Telegram:
             if do == "reset":
                 c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); c.close(); return
             if do == "late": time.sleep(0.6)
+            if do in ("whole", "slow"):
+                size = int(re.search(rb"(?i)content-length: (\d+)", got).group(1)); have = len(got.partition(b"\r\n\r\n")[2])
+                while have < size:
+                    if do == "slow": time.sleep(0.05)
+                    more = c.recv(65536)
+                    if not more: return
+                    have += len(more)
+                self.whole += 1
             c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(OK) + OK); c.close()
         except OSError: pass
 
@@ -176,6 +186,39 @@ class TestTelegramConnect(unittest.TestCase):
         tried = self._connections(NO_ROUTE)
         self.assertTrue(T.upload("sendDocument", "document", "a.txt", b"hi", chat_id="-100")["ok"])
         self.assertEqual((len(tried), len(tg.requests)), (2, 1))
+
+    def test_an_upload_that_stops_moving_is_sent_again(self):
+        """Telegram took no more of a file for 120 s, and the agent was told it failed. Sent again, it went through at once."""
+        R, T, tg = self._bot("silent", "whole")
+        self._patch(api, "UPLOAD_STALL", 0.4)
+        t0 = time.time()
+        self.assertTrue(T.upload("sendDocument", "document", "a.pdf", b"x" * BIG, chat_id="-100")["ok"])
+        self.assertLess(time.time() - t0, 5)   # not UPLOAD_TIMEOUT
+        self.assertEqual((tg.connections, tg.whole), (2, 1))   # the file went out once
+        self.assertIsNone(reach.down_since())
+
+    def test_a_slow_upload_that_keeps_moving_is_not_given_up(self):
+        R, T, tg = self._bot("slow")
+        self._patch(api, "UPLOAD_STALL", 0.6)
+        t0 = time.time()
+        self.assertTrue(T.upload("sendDocument", "document", "a.pdf", b"x" * BIG, chat_id="-100")["ok"])
+        self.assertGreater(time.time() - t0, 0.6)
+        self.assertEqual((tg.connections, tg.whole), (1, 1))
+
+    def test_an_upload_that_stops_moving_twice_is_an_error(self):
+        R, T, tg = self._bot("silent")
+        self._patch(api, "UPLOAD_STALL", 0.3)
+        with self.assertRaises(urllib.error.URLError): T.upload("sendDocument", "document", "a.pdf", b"x" * BIG, chat_id="-100")
+        self.assertEqual(tg.connections, 2)
+
+    def test_an_upload_waiting_for_its_answer_is_not_sent_again(self):
+        """All of it was sent, so Telegram may have posted the file: a second one would be a double."""
+        R, T, tg = self._bot("silent")
+        self._patch(api, "UPLOAD_STALL", 0.2); self._patch(api, "UPLOAD_TIMEOUT", 0.6)
+        t0 = time.time()
+        with self.assertRaises(TimeoutError): T.upload("sendDocument", "document", "a.txt", b"hi", chat_id="-100")
+        self.assertGreater(time.time() - t0, 0.5)   # the answer has UPLOAD_TIMEOUT, not UPLOAD_STALL
+        self.assertEqual(tg.connections, 1)
 
     def test_the_error_names_every_address(self):
         R, T, tg = self._bot("answer")

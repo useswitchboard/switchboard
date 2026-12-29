@@ -718,6 +718,36 @@ class TestGroups(Base):
         self.tg.push({"update_id": 1, "message": {"message_id": 1, "chat": G, "from": EVE, "caption": "/start@otherbot", "photo": [{"file_id": "s", "file_size": 3}]}})
         p = self.start(); p.no_channel()
 
+    def test_smart_mode_forwards_a_photo_whatever_its_caption_says(self):
+        """"/" or "👍" under a photo is no command and no small talk: the photo was left out, and the agent answered about an older one."""
+        self.smart(); shot = lambda i, caption: {"update_id": i, "message": {"message_id": i, "chat": G, "from": EVE, "caption": caption,
+                                                                             "photo": [{"file_id": f"shot{i}", "file_size": 3}]}}
+        self.tg.push(shot(1, "/"), shot(2, "👍"), shot(3, "ok"), gm(4, EVE, "ok"), gm(5, EVE, "/"), gm(6, EVE, "/новости покажи"))
+        p = self.start()
+        for i, caption in (1, "/"), (2, "👍"), (3, "ok"):
+            ev = p.channel(); self.assertEqual((ev["content"], ev["meta"]["image_file_id"]), (caption, f"shot{i}"))
+        self.assertEqual(p.channel()["content"], "/новости покажи")   # Telegram's commands have Latin letters only
+        p.no_channel()
+
+    def test_smart_mode_reply_brings_what_it_replies_to(self):
+        self.smart(); photo = {"message_id": 1, "chat": G, "from": EVE, "photo": [{"file_id": "shot", "file_size": 3}]}
+        pdf = {"file_id": "pdf", "file_name": "a.pdf", "mime_type": "application/pdf", "file_size": 3}
+        self.tg.push({"update_id": 2, "message": {"message_id": 2, "chat": G, "from": EVE, "text": "what does it cost?", "reply_to_message": photo}},
+                     {"update_id": 3, "message": {"message_id": 3, "chat": G, "from": EVE, "text": "and this?",
+                                                  "reply_to_message": {"message_id": 1, "chat": G, "from": EVE, "document": pdf}}},
+                     {"update_id": 4, "message": {"message_id": 4, "chat": G, "from": EVE, "caption": "here", "document": pdf, "reply_to_message": photo}})
+        p = self.start(); a, b, c = (p.channel()["meta"] for _ in range(3))
+        self.assertEqual(a["image_file_id"], "shot"); self.assertEqual(b["file_id"], "pdf")
+        self.assertEqual(c["file_id"], "pdf"); self.assertNotIn("image_file_id", c)   # its own attachment goes first
+
+    def test_a_picture_sent_as_a_file_keeps_its_id_in_context(self):
+        logo = {"file_id": "logo", "file_name": "logo.svg", "mime_type": "image/svg+xml", "file_size": 3}
+        self.tg.push({"update_id": 1, "message": {"message_id": 1, "chat": G, "from": EVE, "document": logo}},
+                     {"update_id": 2, "message": {"message_id": 2, "chat": G, "from": EVE, "caption": "our logo", "document": logo}},
+                     gm(3, EVE, "@testbot what does it say?"))
+        p = self.start(); ctx = p.channel()["meta"]["context"]
+        self.assertEqual(ctx.count("image_file_id logo"), 2); self.assertNotIn("[non-text]", ctx); self.assertIn("our logo [photo: ", ctx)
+
     def test_rich_fallback_long_code_block_parts_fit(self):
         """The HTML fallback splits after converting: every part fits 4096 chars and keeps its code block closed."""
         self.tg.rich = False; p = self.start(poll=False)
@@ -940,6 +970,23 @@ class TestReplyQuotesAndTopics(Base):
         self.assertIn(b'"message_id": 1', body)
         self.assertFalse(os.path.exists(f"{self.dir}/quote/{GROUP}:77"))
         self.assertFalse(os.path.exists(f"{self.dir}/typing/{GROUP}:77"))
+
+    def test_a_picture_telegram_refuses_as_a_photo_goes_as_a_file(self):
+        """A very long or wide picture (a 20:1 strip, a tall screenshot) can't be a photo there."""
+        self.tg.push(gm(1, EVE, "@testbot send me the chart"))
+        self.tg.fail["sendPhoto"] = (400, "Bad Request: PHOTO_INVALID_DIMENSIONS")
+        p = self.start(); p.channel()
+        img = os.path.join(tempfile.mkdtemp(), "chart.png"); open(img, "wb").write(b"\x89PNGfake")
+        self.assertIn("sent file", p.ok("send_file", chat=GROUP, path=img, caption="the chart"))
+        body = self.tg.find("sendDocument")[0]["_multipart"]
+        for has in (b'name="document"; filename="chart.png"', b"the chart", b'"message_id": 1'): self.assertIn(has, body)
+
+    def test_a_picture_refused_for_another_reason_is_an_error(self):
+        self.tg.fail["sendPhoto"] = (400, "Bad Request: chat not found")
+        p = self.start(poll=False)
+        img = os.path.join(tempfile.mkdtemp(), "chart.png"); open(img, "wb").write(b"\x89PNGfake")
+        r = p.tool("send_file", chat=OWNER, path=img)
+        self.assertTrue(r["isError"]); self.assertEqual(self.tg.find("sendDocument"), [])
 
     def test_smart_mode_claims_per_topic(self):
         """A smart-mode message in one topic is claimed by a reply in that topic only."""

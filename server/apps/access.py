@@ -47,9 +47,10 @@ def remember_context(R, m, text):
     n = int(os.environ.get("RELAY_CONTEXT", "50"))
     if n <= 0: return
     f = m.get("from", {}); who = f.get("first_name", "") + (" [bot]" if f.get("is_bot") else "")
-    fi = None if m.get("photo") else R.messenger.file_info(m)   # a PDF, text, audio …: kept, so its file_id reaches the agent
-    tag = "[photo]" if m.get("photo") else f"[file: {fi['file_name']}]" if fi else "[non-text]"
-    has = m.get("photo") or fi; text = cut(text)
+    photo = m.get("photo") or R.messenger.image_file_id(m)       # a picture sent as a file is a photo here too
+    fi = None if photo else R.messenger.file_info(m)   # a PDF, text, audio …: kept, so its file_id reaches the agent
+    tag = "[photo]" if photo else f"[file: {fi['file_name']}]" if fi else "[non-text]"
+    has = photo or fi; text = cut(text)
     body = (text + " " + tag if text and has else text) or tag
     key = _ctx_key(m); q = R.access.CONTEXT.setdefault(key, []); q.append((f"{who}: {body}", m if has else None))
     room = int(os.environ.get("RELAY_CONTEXT_CHARS", "20000")); left_out = 0

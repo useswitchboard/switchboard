@@ -50,7 +50,10 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
         for sid in ("session_A", "cse_01abc"):
             out = self.call("router_setup", session_id=sid, take_over=True)
             self.assertTrue(out.startswith("RUNNING @")); self.assertIn("\nTITLE", out); self.assertIn("\nENVIRONMENT", out); self.assertEqual(self.sid(), sid)
-        self.gone(); self.assertIn("https://claude.ai/code/cse_01abc", self.says("stopped listening")[-1])
+        self.gone(); told = self.says("stopped listening")[-1]
+        self.assertIn("https://claude.ai/code/cse_01abc", told)
+        self.assertIn("asking for permission, allow it", told); self.assertIn("choose Auto", told)   # a prompt there stops the loop, and only the owner sees it
+        self.assertTrue(told.endswith("send: resume"), told)
 
     def test_a_word_of_its_own(self):
         """A session that can't read its id makes one up, and says where it runs."""
