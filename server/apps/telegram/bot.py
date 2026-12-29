@@ -99,20 +99,20 @@ class TelegramBot(Bot):
         threading.Thread(target=self._joins_loop, daemon=True).start()
         threading.Thread(target=self._watchdog_loop, daemon=True).start()
 
-    def _set_webhook(self, *said):
-        """Have Telegram send the bot's messages here."""
-        r = self.R.messenger.call("setWebhook", url=f"{self.public}/tg/{self.id}/{self.webhook_path}", secret_token=self.webhook_secret,
+    def _set_webhook(self, *said, mark=""):
+        """Have Telegram send the bot's messages here. mark: something after the address that nobody reads (_finish_start)."""
+        r = self.R.messenger.call("setWebhook", url=f"{self.public}/tg/{self.id}/{self.webhook_path}{mark}", secret_token=self.webhook_secret,
                                  allowed_updates="[]")
         self.log(*said, r.get("ok"), r.get("description", ""))
 
     def _finish_start(self, me, webhook=False):
         """What start() leaves for after the webhook is up: group settings, the command menus and the bot's profile. me: getMe's
-        answer. webhook: it was up before, so it's set again now: Telegram then sends at once what the server before this one
-        didn't take, instead of when it would try next."""
+        answer. webhook: it was up before, so it's set again now, as a new address: Telegram then starts over with what the server
+        before this one didn't take, instead of when it would try next. For the address it has, it only says "already set"."""
         self.before_rest()
         with _FINISHING:
             try:
-                if webhook and not self.stopped: self._set_webhook("setWebhook again:")
+                if webhook and not self.stopped: self._set_webhook("setWebhook again:", mark=f"?start={secrets.token_hex(4)}")
             except Exception as e: self.log("setWebhook again failed:", type(e).__name__)   # it's the address Telegram had
             try:
                 self._privacy_off(me)

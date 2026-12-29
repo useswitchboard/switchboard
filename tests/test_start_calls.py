@@ -34,7 +34,9 @@ class TestStartCalls(setups.WebServer, unittest.TestCase):
         me = {"id": 5001, "is_bot": True, "username": "Known_Bot", "can_read_all_group_messages": True}
         t, calls = self.bot(d, {"me": me, "webhook": True})
         self.assertEqual((t.username, t.R.handler.BOT), ("Known_Bot", "known_bot"))
-        self.assertEqual(calls, ["setWebhook"])   # nobody waited for this one: it has Telegram send what waits there at once
+        self.assertEqual(calls, ["setWebhook"])   # nobody waited for this one. The same address, but new to Telegram, which then sends what waits there
+        again = self.tg.by("5001", "setWebhook")[-1]["url"]; at, _, mark = again.partition("?")
+        self.assertTrue(mark); self.assertTrue(at.endswith(t.webhook_path))
         self.assertEqual(self.bot(d, {"me": me})[1], ["setWebhook"])   # Telegram has another address: before the bot is up
         self.assertEqual(self.bot(d, {"webhook": True})[1], ["getMe", "setWebhook"])
 
