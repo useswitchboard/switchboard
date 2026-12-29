@@ -32,10 +32,24 @@ def remember(R, key, who, text):
     try:
         with open(p, encoding="utf-8") as f: lines = f.read().splitlines()
     except FileNotFoundError: lines = []
-    lines = (lines + [json.dumps(entry, ensure_ascii=False)])[-KEEP:]
+    _write(p, (lines + [json.dumps(entry, ensure_ascii=False)])[-KEEP:])
+
+
+def _write(p, lines):
     tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f: f.write("\n".join(lines) + "\n")
+    with open(tmp, "w", encoding="utf-8") as f: f.write("".join(l + "\n" for l in lines))
     os.replace(tmp, p)
+
+
+def take_back(R, key, who, text):
+    """Undo remember: that message didn't reach the agent. The newest one that says this goes."""
+    if not R.history.KEPT: return
+    p = R.history._path(key)
+    try:
+        with open(p, encoding="utf-8") as f: lines = f.read().splitlines()
+        i = next(i for i in range(len(lines) - 1, -1, -1) if (e := json.loads(lines[i])).get("from") == str(who) and e.get("text") == str(text)[:2000])
+    except (OSError, ValueError, StopIteration): return
+    _write(p, lines[:i] + lines[i + 1:])
 
 
 def recent(R, key):

@@ -40,7 +40,8 @@ The bookkeeping is code, not prompt: the server handles system events, `/status`
 |---|---|---|
 | `server/bot.py` | the server | One bot and its own relay, `R` (each app's side: `server/apps/telegram/bot.py`, `server/apps/whatsapp/bot.py`), with its access rules, typing indicator, Thinking…, loop guards and owner commands. |
 | `server/agents/grokbot/__init__.py` | the server | GrokBot's side of a bot: adds `sink.py` to the bot's `R` (`R.add`), makes it the event sink once the routine's webhook is set, signs every POST, and offers the setup tools (below). Until then, messages wait in the inbox, and a DM gets "⏳ Grok Bot is setting me up…" (on WhatsApp, "⏳ Connecting Grok Bot to me…"). |
-| `sink.py` (`R.grok_sink`) | the server | Answers `/status` itself, and POSTs `{"bot": "@<bot>", "answer": "<ANSWER block>"}` for every message and group task. System events, `/new` and `/stop` only update the chats (`server/connector/router.py`), with no wake. A network error or a 5xx answer is tried 3 times, a 4xx once; then the server answers Telegram with an error, so Telegram sends the update again. |
+| `sink.py` (`R.grok_sink`) | the server | Answers `/status` itself, and POSTs `{"bot": "@<bot>", "answer": "<ANSWER block>"}` for every message and group task. System events, `/new` and `/stop` only update the chats (`server/connector/router.py`), with no wake. A network error or a 5xx answer is tried 3 times, a 408 or 429 once; then the server answers Telegram with an error, so Telegram sends the update again. It goes out as the same event, so it counts as one message. Any other 4xx is a refusal: `kept.py` has the message then. |
+| `kept.py` (`Grok.kept`) | the server | Keeps the messages that the routine doesn't take, tells the owner, and sends them once it does ([below](#when-the-routine-doesnt-take-messages)). |
 | The connector | the server | The reply tools (`send`, `progress`, `skip`, `claim`, `edit`, `react`, `fetch_image`, `fetch_file`, `set_group_description`) the setup tools (`prompt`, `identity`, `webhook_key`, `set_router_webhook`), `messages` for what is too long for a wake, and the account's `bots` and `add_bot`. Every bot tool takes an optional `bot`, so one connector can run several bots. A reply can only go to a chat that reached the bot. `webhook_key` returns a key once, when it issues it; no tool returns a webhook URL. |
 | **Webhook routine** | the setup Bot | Woken once per message, for every chat. Hands it over to the Bot's conversation, following [prompts/cloud_routine.md](prompts/cloud_routine.md); answers it itself while the handover isn't shown to work. |
 | **The Bot's conversation** in the app | the setup Bot | Answers every chat with `send`, and remembers them. |
@@ -62,6 +63,18 @@ sequenceDiagram
     end
     B->>S: send · progress · claim · skip, with "bot"
 ```
+
+## When the routine doesn't take messages
+
+It refuses the wake (a 4xx such as 400, but not 408 or 429), or it's from before one routine answered every chat. Then:
+
+- **The messages are kept** in `grok.json` (300 at most: past that the oldest go), and the app is told that all is well, so it doesn't send the same one for hours.
+- **The owner is told once**, in their DM, what to paste in Grok Bot. If they never opened the bot, they hear it when they do. Whoever writes meanwhile, or sends `/start`, gets the same note (at most once a minute), and someone who isn't the owner a shorter one, without the steps. In a group nothing is said.
+- **Nothing shows "typing"**, and a kept message doesn't count as open until it's sent.
+- **They go out** when the bot is set up again (`set_router_webhook`), and also with no new setup: a routine that refused for two hours has taken the same message again. So a refusing routine is tried again when a message comes, and after 1, 2, 4… minutes, 30 at most. One wake carries a chat's waiting messages, as many as fit. `/new` and `/stop` drop what waits in that chat.
+- **One message that Grok refuses while it takes others** is given up after 3 more tries, so it can't hold up the rest.
+
+The log has what Grok said about a refusal (`grokbot: wake failed after …`), shortened, and without the routine's address, its key or the message's text.
 
 ## Session model
 
@@ -113,7 +126,7 @@ Paste `https://mcp.useswitchboard.chat/setup.md` into Grok Bot. That page is [se
 4. Create the "Switchboard @<bot>" webhook routine with that key, and the prompt `prompt` returns for name `routine`. It must deliver to the Bot's chat (`deliverTo: ["app_chat"]`), or it can't hand messages over to it. An existing routine for the bot is updated in place.
 5. `set_router_webhook` with the routine's URL. From then on every Telegram event wakes that routine, and the bot says "🟢 I'm ready". A check of the handover follows ([above](#architecture)).
 
-**Bots set up before one routine per bot.** Their routine expected a routing handoff. At the first boot after the update, the server DMs the owner once: paste the setup link in that Grok Bot again, which replaces the routine's prompt in place. If Telegram refuses the DM because the owner can't get the bot's messages (chat not found, blocked, deleted account), it isn't tried again; any other refusal is tried again at the next boot. Messages wait meanwhile, and go to the routine once it's set up again. The chat Bots Switchboard created per group are no longer used; the owner can delete them in the app.
+**Bots set up before one routine per bot.** Their routine expected a routing handoff. At the first boot after the update, the server DMs the owner once: paste the setup link in that Grok Bot again, which replaces the routine's prompt in place. If Telegram refuses the DM because the owner can't get the bot's messages (chat not found, blocked, deleted account), it isn't tried again; any other refusal is tried again at the next boot. Whoever writes or sends `/start` meanwhile is told so. Messages wait ([above](#when-the-routine-doesnt-take-messages)), and go to the routine once it's set up again. The chat Bots Switchboard created per group are no longer used; the owner can delete them in the app.
 
 **Name and avatar.** The bot looks like the Bot that runs it, never a generated picture. Setup's `identity` tool sets the bot's name to the Bot's own and returns a one-time link (10 minutes); the Bot saves its own avatar on its computer and uploads it there with `curl`. The server keeps both (`name.txt`, `avatar.png` in the bot's state) and sets the picture as it is, transparent parts on white. Until then, or if the Bot can't upload it, the bot has Grok Bot's mark (`server/static/grokbot-avatar.png`). A Bot that takes over the bot runs setup, so the bot takes its name and picture.
 

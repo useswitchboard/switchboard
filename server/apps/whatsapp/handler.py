@@ -258,7 +258,7 @@ def loop(R, key, n, status, stop=None, accepted=None):
 def per_bot(R):
     """INTERCEPT: the cloud's hook for a message before it becomes an event (Switchboard Cloud sets it), or None."""
     return {"INTERCEPT": None, "AGENT": lambda: None,   # AGENT: the agent's name for /start
-            "AWAY_NOTE": lambda: None,   # what to say while nothing hands the agent its messages (Claude Duet without its waker), else None
+            "AWAY_NOTE": lambda chat=None: None,   # what to say while nothing hands the agent its messages (Claude Duet without its waker), else None
             "STILL_OPEN": lambda key, n, at: n - 1,   # how many of a chat's n open messages a reply started at `at` (None: skip) leaves open: the bot sets it
             "COMING_IN": threading.Lock(),   # held from counting a message until the agent is handed it: the bot's own update_lock there
             "NO_NEW": lambda: None}   # for an agent without /new: what to answer when someone types it

@@ -303,7 +303,7 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.wake("six"); self.wake("seven"); self.reply("six"); self.assertEqual(self.open(), 1)
 
     def test_a_wake_that_fails_hands_nothing_over(self):
-        self.set_up(); self.router.status = 400
+        self.set_up(); self.router.status = 429   # a passing fault: a refusal (400) is kept instead (test_grokbot_refused.py)
         with self.assertRaises(Exception): self.t.grok.deliver({"chat_id": str(OWNER), "from": "U", "text": "x", "message_id": 9}, {"update_id": 99})
         self.assertEqual(self.t.grok.P.HANDED, {})
 
@@ -335,7 +335,7 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.assertEqual(self.ucall(None, "messages")[0], "NO ACTIONS")
         self.assertIn("short", self.wake("short"))
         # a wake that fails: the app sends the update again, so it isn't also left in the inbox
-        self.router.status = 400
+        self.router.status = 429
         with self.assertRaises(Exception): self.t.grok.deliver({"chat_id": str(OWNER), "from": "U", "text": long, "message_id": 9}, {"update_id": 99})
         self.assertEqual(self.ucall(None, "messages")[0], "NO ACTIONS")
 

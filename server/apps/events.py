@@ -2,6 +2,7 @@
 import collections, difflib, sys
 
 from server import reports
+from server.apps import replies
 
 
 def observe(R, kind, d, u=None):
@@ -44,23 +45,37 @@ class DeliveryError(Exception):
     """The sink couldn't deliver an event: the webhook answers an error, so Telegram sends the update again."""
 
 
+UNDELIVERED_MAX = 100
+
+
 def set_emit(R, fn):
     """Route every event through fn(d, u): d is the event dict, u the raw Telegram update."""
     R.events.EMIT_SINK = fn
 
 
 def emit(R, d, u):
-    """Returns the sink's result: True when the sink answered the event itself (e.g. a platform's /status)."""
+    """Returns the sink's result: True when the sink answered the event itself (e.g. a platform's /status). An event the sink
+    couldn't deliver is remembered: when Telegram sends its update again, it goes out as it was (server/apps/telegram/handler.py handle)."""
     if R.events.EMIT_SINK is None:
         # what it was, never what it said: message text stays out of the logs
         print(f"no event sink set; dropped an event (chat {d.get('chat_id')}, fields: {', '.join(sorted(d))[:200]})",
               file=sys.stderr, flush=True); return None
     for k in ("image_file_id", "file_id"): R.events.handed_out(d.get(k))
-    R.events.observe("emitted", d, u)
-    return R.events.EMIT_SINK(d, u)
+    failed, uid = R.events.UNDELIVERED, (u or {}).get("update_id")
+    if uid is None or uid not in failed: R.events.observe("emitted", d, u)   # once, however often it's tried
+    try: out = R.events.EMIT_SINK(d, u)
+    except DeliveryError:
+        if uid is not None:
+            failed[uid] = d
+            if replies.counted(d): R.replies.not_handed(replies._key(d["chat_id"], d.get("thread_id")))   # counted again when it comes again
+        while len(failed) > UNDELIVERED_MAX: failed.pop(next(iter(failed)))
+        raise
+    failed.pop(uid, None)
+    return out
 
 
 def per_bot(R):
     """EMIT_SINK: where this bot's events go. OBSERVER: the bot's own (server/bot.py _observe), observe(kind, d) for each
-    event; it never changes delivery. FILE_IDS: the last file ids its agent was given, in memory only."""
-    return {"EMIT_SINK": None, "OBSERVER": None, "FILE_IDS": collections.deque(maxlen=200)}
+    event; it never changes delivery. FILE_IDS: the last file ids its agent was given, in memory only. UNDELIVERED: update id ->
+    the event that couldn't be delivered, until its update comes again; in memory only."""
+    return {"EMIT_SINK": None, "OBSERVER": None, "UNDELIVERED": {}, "FILE_IDS": collections.deque(maxlen=200)}
