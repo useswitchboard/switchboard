@@ -23,6 +23,7 @@ import sys, hashlib, json, mimetypes, os, random, threading, time, urllib.error,
 
 from server import reports
 from server.config import CTX, TIME_SCALE
+from server.apps.access import cut
 from server.apps.events import WrongFileId
 from server.apps.format import normalize
 from server.apps.replies import (STOPPED, _key, _pending, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401
@@ -191,11 +192,13 @@ def _drop(R, sub, agent):
 
 
 def remember_text(R, agent, wamid, text):
-    """Recent message texts by wamid, so a quoted message can be shown as reply_to."""
+    """Recent message texts by wamid, so a quoted message can be shown as reply_to: WhatsApp sends only its id. The last 200
+    messages, 400,000 characters in all, as the file is written with every message."""
     if not wamid: return
     m = R.messenger._read("msgs", agent, {})
-    m[str(wamid)] = (text or "")[:500]
-    if len(m) > 200: m = dict(list(m.items())[-200:])
+    m.pop(str(wamid), None); m[str(wamid)] = cut(text or "")
+    size = sum(map(len, m.values()))
+    while len(m) > 200 or size > 400_000: size -= len(m.pop(next(iter(m))))
     R.messenger._write("msgs", agent, m)
 
 

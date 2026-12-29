@@ -142,6 +142,8 @@ def run(status=_log):
         try:
             # allowed_updates=[] = Telegram's default set (incl. my_chat_member); it also resets any narrower stored list.
             wait = handler.flush_joins()   # a held supergroup welcome is due within `wait` seconds
+            handler.release_held(); due = [x["due"] for q in R.access.HELD.values() for x in q if x["due"]]
+            if due: wait = min(wait if wait is not None else 50, max(0, min(due) - time.time()))
             res = telegram.call("getUpdates", offset=off, timeout=50 if wait is None else max(1, int(wait) + 1),
                                 allowed_updates="[]").get("result", [])
         except Exception as e:

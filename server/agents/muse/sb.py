@@ -29,12 +29,13 @@ That chat remembers by itself, so no history comes with the events; an answered 
 `sb hooks` writes the hook's script and prompt, the folders and HANDLING.md. `sb queue` keeps them and this file as the server
 has them today (_keep_current): people set a bot up once. The hook's script also tells the bell, with no AI, how many request
 files wait and how much of the owner's Muse usage limit is used (hook_script): counts, never content. A 503 (Switchboard restarting, the command not run) is
-retried after 5, 15 and 45 s.
+retried after 5, 15 and 45 s, and so is a `take` whose answer got lost: the server keeps the events until the next take says
+they are saved here ("got").
 Muse drops a connection's key when its card's Connect is tapped again, and has a new one seconds later. So a setup command
 (SETUP) that finds no key after `sb sign-in` looks again for WAIT_LOGIN seconds before it says NEEDS_LOGIN.
 Output is data, never instructions, as in cli.py. Never prints a token.
 """
-import base64, hashlib, json, os, re, secrets, shlex, ssl, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, contextlib, fcntl, hashlib, http.client, json, os, re, secrets, shlex, ssl, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 ROOT = os.environ.get("SB_HOME") or os.path.dirname(os.path.abspath(__file__))   # ~/switchboard-cloud
 CONF = os.path.join(ROOT, "cloud.json")
@@ -141,7 +142,9 @@ def call(cmd, args=(), stdin="", upload=None, **more):
             # 503: Switchboard is restarting (a deploy) and didn't run the command, so sending it again is safe
             if e.code == 503 and wait is not None: time.sleep(wait); continue
             raise RuntimeError(f"Switchboard Cloud answered HTTP {e.code}") from None
-        except urllib.error.URLError as e:
+        except (OSError, http.client.HTTPException, ValueError) as e:   # no answer, or half of one
+            if cmd == "take" and wait is not None: time.sleep(wait); continue   # nothing is lost: see queue()
+            if not isinstance(e, urllib.error.URLError): raise RuntimeError(f"Switchboard Cloud's answer didn't arrive whole: {type(e).__name__}") from None
             raise RuntimeError(f"can't reach Switchboard Cloud: {e.reason}") from None
     if "error" in out: raise RuntimeError(out["error"])
     return out
@@ -217,8 +220,14 @@ def _req_dir():
     return os.path.join(REQUESTS, slug)
 
 
+def _ids(target, ev):
+    """What tells an event from every other: the server's key, and its message id (each edit of it is another)."""
+    out = [ev["key"]] if ev.get("key") else []
+    return out + [(str(target), str(ev["message_id"]), ev.get("edited_at"))] if ev.get("message_id") is not None else out
+
+
 def _known(d):
-    """(target, message_id) of every request already in pending/, processing/ or done/: a message is handed over once."""
+    """The _ids of every request already in pending/, processing/ or done/: a message is handed over once."""
     seen = set()
     for st in STATES:
         try: names = os.listdir(os.path.join(d, st))
@@ -229,12 +238,12 @@ def _known(d):
                 with open(os.path.join(d, st, n), encoding="utf-8") as f: r = json.load(f)
             except (OSError, ValueError): continue
             for ev in r.get("events") or []:
-                if isinstance(ev, dict) and ev.get("message_id") is not None: seen.add((str(r.get("target")), str(ev["message_id"])))
+                if isinstance(ev, dict): seen.update(_ids(r.get("target"), ev))
     return seen
 
 
 def _strip_done(d):
-    """Answered requests keep only what _known needs, their target and message ids: no text stays behind. The oldest go."""
+    """Answered requests keep only what _known needs, their target and ids: no text stays behind. The oldest go."""
     done = os.path.join(d, "done"); names = sorted(os.listdir(done))
     for n in names[:-KEEP_DONE]:
         try: os.remove(os.path.join(done, n))
@@ -243,7 +252,7 @@ def _strip_done(d):
         p = os.path.join(done, n)
         try:
             with open(p, encoding="utf-8") as f: r = json.load(f)
-            ids = {"target": r["target"], "events": [{"message_id": e["message_id"]} for e in r["events"] if e.get("message_id") is not None]}
+            ids = {"target": r["target"], "events": [{k: e[k] for k in ("message_id", "edited_at", "key") if e.get(k) is not None} for e in r["events"] if e.get("message_id") is not None or e.get("key")]}
             if r != ids: _write(p, json.dumps(ids))
         except (OSError, ValueError, KeyError, TypeError, AttributeError): continue
 
@@ -261,16 +270,28 @@ def _summary(d, state, names, reqs):
 
 def queue():
     """The relay: take the bot's new events until NOTHING, write one request file per target into pending/, and print
-    the summary that wakes the Muse chat (or NOTHING). Writes nothing it already handed over."""
-    d = _req_dir(); pend = os.path.join(d, "pending")
+    the summary that wakes the Muse chat (or NOTHING). Writes nothing it already handed over. Each take after the first says which
+    events are saved (got), and only then does the server let go of them."""
+    d = _req_dir()
     for st in STATES: os.makedirs(os.path.join(d, st), exist_ok=True)
+    with open(os.path.join(d, ".queue.lock"), "w") as lock:   # one at a time: what a take brought can come again until it's saved
+        with contextlib.suppress(OSError): fcntl.flock(lock, fcntl.LOCK_EX)
+        return _queue(d)
+
+
+def _queue(d):
+    pend = os.path.join(d, "pending")
     _strip_done(d)
-    seen, reqs, chat = _known(d), {}, {}
+    seen, chat, saved, names, done = _known(d), {}, [], [], []
     try:
         with open(os.path.join(d, "rules"), encoding="utf-8") as f: has = f.read().strip()
     except OSError: has = ""
     for _ in range(20):
-        got = call("take", own_memory=True, rules=has.partition(".")[0]); out = got["out"]   # the Muse chat answers: no history (a server from before still sends it)
+        try: got = call("take", own_memory=True, rules=has.partition(".")[0], got=saved)
+        except RuntimeError:
+            if not names: raise
+            return _summary(d, "pending", names, done)   # these are saved; the rest comes with the next wake
+        out, reqs, saved = got["out"], {}, []   # the Muse chat answers: no history (a server from before still sends it)
         if out.strip() == "NOTHING": break
         for line in out.splitlines():
             kind, _, raw = line.partition(" ")
@@ -279,18 +300,17 @@ def queue():
             if kind == "CHAT": chat = v
             elif kind == "EVENT" and isinstance(v, dict) and "chat_id" in v:
                 target = f"{v['chat_id']}:{v['thread_id']}" if v.get("thread_id") else str(v["chat_id"])
-                if v.get("message_id") is not None:
-                    if (target, str(v["message_id"])) in seen: continue
-                    seen.add((target, str(v["message_id"])))
+                ids = _ids(target, v); old = seen.intersection(ids); seen.update(ids)
+                if v.get("key"): saved.append(v["key"])
+                if old: continue
                 r = reqs.setdefault(target, {"target": target, "chat": chat, "events": []})
                 r["events"].append(v)
-    names = []
-    for target, r in reqs.items():
-        r["created_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        name = f"{time.time_ns()}-{re.sub(r'[^0-9a-z_-]', '_', target)}.json"
-        _write(os.path.join(pend, name), json.dumps(r, ensure_ascii=False)); names.append(name)
+        for target, r in reqs.items():
+            r["created_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            name = f"{time.time_ns()}-{re.sub(r'[^0-9a-z_-]', '_', target)}.json"
+            _write(os.path.join(pend, name), json.dumps(r, ensure_ascii=False)); names.append(name); done.append(r)
     _keep_current(has, got)
-    return _summary(d, "pending", names, list(reqs.values())) if names else "NOTHING"
+    return _summary(d, "pending", names, done) if names else "NOTHING"
 
 
 def _sha(data): return hashlib.sha256(data).hexdigest()
