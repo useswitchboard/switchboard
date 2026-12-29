@@ -35,6 +35,7 @@ class Kept:
         self.refused = self.waiting = False   # the routine refuses; messages are kept, so new ones go behind them
         self._lock, self._go, self._thread = threading.RLock(), threading.Event(), None
         self._next, self._tries = 0.0, 0
+        self._askers = {}   # chat -> how to tell it that its message waits (tell_after)
 
     # ------------------------------------------------------------ what is kept
     def load(self):
@@ -129,6 +130,19 @@ class Kept:
             except Exception as e: self.t.log("grokbot: the sender couldn't be told:", self.R.config.describe(e))
         self.t.keep_state()
 
+    def tell_after(self, chat, say):
+        """Someone writes while the routine refuses: it may take messages again by now, so say() waits for the try that this message
+        brings, and is called only when that fails too. False: nothing is tried now, so the caller says it."""
+        with self._lock:
+            if not self.refused or self.g.old: return False
+            self._askers[str(chat)] = say; return True
+
+    def _say(self):
+        with self._lock: asked, self._askers = self._askers, {}
+        for say in asked.values():
+            try: say()
+            except Exception as e: self.t.log("grokbot: the sender couldn't be told:", self.R.config.describe(e))
+
     # ------------------------------------------------------------ sending them
     def _soon(self): self._at(0)
     def _later(self): self._tries += 1; self._at(min(FIRST_S * 2 ** (self._tries - 1), MOST_S) * TIME_SCALE)
@@ -190,10 +204,12 @@ class Kept:
             asks = next((x["d"] for x in part if replies.counted(x["d"])), None)
             if asks: self.R.messenger.mark_typing(*self.R.state.resolve(router.key_of(asks)).split(":", 1))   # now it is being answered
             self.t.log(f"grokbot: {len(part)} kept message{'s' * (len(part) > 1)} sent to the routine")
+        if not passed and not bad: self._say()
         if not bad: return False
         if not passed:
             with self._lock: new = not self.refused; self._refuses()
             if new: self._tell()   # a new routine that refuses too
+            self._say()
             return False
         no = set().union(*(b for b in bad if len(b) == 1))   # the routine works, and refuses these. Several that went together: which one, the next try shows
         with self._lock, self.g._edit() as g:
@@ -203,6 +219,7 @@ class Kept:
         return False
 
     def _works(self):
+        self._askers = {}
         if not self.refused: return
         self.refused = False
         with self.g._edit() as g: g.pop("refused", None)

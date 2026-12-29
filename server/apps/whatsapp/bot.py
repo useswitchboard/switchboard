@@ -211,7 +211,7 @@ class WhatsAppBot(Bot):
         if self.ready():
             self._first_dm()
             note = None if text.startswith("/") else self.away_note()
-            if note and self.away_due(agent):
+            if note and not self.grok.kept.tell_after(agent, lambda: self.away_due(agent) and self.H.say(agent, note)) and self.away_due(agent):
                 if self.starting(): self.waiting.add(agent)   # told "I'm ready" once its messages reach the agent
                 self.H.say(agent, note)   # the message is still taken, for when the agent gets its messages
             return False
