@@ -1,6 +1,6 @@
 """Reports (server/reports.py): the core says what happened, and whoever started the server decides who listens. A listener
 that fails is logged and skipped: the message still reaches the agent, and the next listener still hears of it."""
-import contextlib, io, sys, types, unittest
+import contextlib, io, json, sys, types, unittest
 
 import setups
 from inside import ROOT, Clock, http, wait_for
@@ -164,6 +164,23 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
             self.assertEqual((what, user, tool, bot, error, model, said), ("tool_called", "owner", *want, {**client, "session": "s1"}))
             self.assertIn(description[:200], told[tool]); self.assertIsInstance(started, float)
         for secret in (KEY, "not-for-reports"): self.assertNotIn(secret, str(got))
+
+
+class TestABotsPicture(setups.OwnBot, unittest.TestCase):
+    """The bot's picture is an upload like the others, whoever makes it: the relay (a generated one) or the bot (an agent's own)."""
+
+    def test_both_ways_to_set_it(self):
+        t = self.set_up(); got = []
+        self.app.reports.listen(types.SimpleNamespace(outbound=lambda R, app, method, p, answer: got.append((R.bot_id, app, method, p, answer)))); self.addCleanup(self.app.reports.listen)
+        png = b"\x89PNG made-up"; photo = json.dumps({"type": "static", "photo": "attach://pic"})
+        for ways, name, size in ((lambda: t._upload_photo(png), "avatar.png", len(png)), (lambda: t._upload_photo(b"\xff\xd8\xff made-up"), "avatar.jpg", 11),
+                                 (lambda: t._set_avatar(force_generate=True), "avatar.png", None)):
+            with self.subTest(name=name, size=size):
+                got.clear(); self.tg.refuse = set(); data = ways(); self.assertTrue(data)
+                (bot, app, method, sent, answer), = [x for x in got if x[2] == "setMyProfilePhoto"]
+                self.assertEqual((bot, app, sent), (BOT, "telegram", {"photo": photo, "pic": {"name": name, "size": size or len(data)}})); self.assertTrue(answer["ok"])
+                got.clear(); self.tg.refuse = {"setMyProfilePhoto"}; self.assertIsNone(ways())   # refused: said too, and the bot goes on
+                (_, _, _, _, answer), = [x for x in got if x[2] == "setMyProfilePhoto"]; self.assertFalse(answer["ok"])
 
 
 if __name__ == "__main__":

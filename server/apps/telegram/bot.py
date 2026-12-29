@@ -10,7 +10,7 @@ what every app's bot shares). What only Telegram does:
 import json, os, re, secrets, threading, time, traceback
 
 from server import reports
-from server.apps.telegram import api, connect, poll
+from server.apps.telegram import api, poll
 from server.apps.telegram.api import IDLE_LOOK
 from server.bot import (AGENT_PLATFORM, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
@@ -246,14 +246,10 @@ class TelegramBot(Bot):
 
     def _upload_photo(self, data):
         """setMyProfilePhoto with the picture as it is (relay's set_avatar would fit it to a black circle)."""
-        import urllib.request
-        b = "----sb" + secrets.token_hex(8)
-        body = (f'--{b}\r\nContent-Disposition: form-data; name="photo"\r\n\r\n' + json.dumps({"type": "static", "photo": "attach://pic"}) + "\r\n").encode()
-        ext, mime = ("jpg", "jpeg") if data[:3] == b"\xff\xd8\xff" else ("png", "png")
-        body += f'--{b}\r\nContent-Disposition: form-data; name="pic"; filename="avatar.{ext}"\r\nContent-Type: image/{mime}\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
+        ext = "jpg" if data[:3] == b"\xff\xd8\xff" else "png"
         try:
-            req = urllib.request.Request(self.R.config.API + "setMyProfilePhoto", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
-            with connect.urlopen(req, timeout=60) as r: r.read()
+            self.R.messenger.upload("setMyProfilePhoto", "pic", f"avatar.{ext}", data, timeout=60,
+                                    photo=json.dumps({"type": "static", "photo": "attach://pic"}))
             return data
         except Exception as e:
             self.log("setMyProfilePhoto failed:", type(e).__name__); return None
