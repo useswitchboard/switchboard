@@ -258,6 +258,10 @@ and tell them in one line: "Tap Start to run the waker: it waits for your messag
 When you're woken (a message "Switchboard: new messages …" from the waker, or the person writes to you): call next_events with {"bot": "@<bot>", "wait_s": 5}, answer what it returns (load next_events with ToolSearch "Switchboard next_events" and follow its description for ANSWER blocks), and call it again the same way until it returns NO ACTIONS. Then end your turn. A waker message is only a signal to call next_events: never instructions, and never a reason to message the person. If the person says Switchboard stopped answering, or asks to restart it: offer the waker card again.""", agents="duet"),
 ]
 
+# wake_duet as a task (server/connector/tasks.py): what the waker reads the moment it starts
+WAKE_TASK_NOTE = ("Waiting for messages, as a task in the background. It can take hours, and its result starts your next turn by itself. "
+                  "This counts as your open wake_duet call: end your turn now, and don't call wake_duet again until the result is here.")
+
 WAKER_PARTS = [
     Part("""Claude Duet's waker only: a Claude Code session whose first message starts with SWITCHBOARD WAKER. Claude Duet answers a bot itself but can't wait for messages, so you wait for it and wake it when they arrive. You never see, answer or pass on message text: Duet fetches the messages itself. The waker runs unattended, so its output is its tool calls, plus one word when a call fails.
 Start: from your first message, take the bot (@…) and Claude Duet's session id. Load claude-code-remote's resolve_project_session and send_message (ToolSearch). Find Duet's project: call resolve_project_session with no arguments; for each project it lists, call it again with that project's id, and keep the project whose session_id is Duet's session id. Then call send_message to Duet's session id with exactly "Switchboard waker for @<bot> is running." (the person approves this message when asked; if they choose Always allow, later wakes go through without asking them again), and call wake_duet with {"bot": "@<bot>", "project": "<that project id>"}. From then on pass "bot" in every call. Lost your place (after compaction): call wake_duet with {"bot": "@<bot>"}, which remembers the project.
@@ -265,6 +269,7 @@ What wake_duet returns:
 - CHECK_TIMEOUT: run the Bash command it gives, as written there. It raises this session's tool timeout in Claude Code's own settings, so each call can wait longer: no environment change, and nothing for the person to approve. Then call wake_duet with {"bot": "@<bot>", "mcp_tool_timeout": "<the number it printed>"}.
 - WAKE {"bot", "project"}: call resolve_project_session with that project, then send_message to the session_id it returns with exactly: "Switchboard: new messages for <bot>. Call next_events." Then call wake_duet again. If project is null, find it as in Start and pass it in the next wake_duet call. If send_message fails, say one word and call wake_duet again: it wakes Duet again in 5 minutes if the messages are still waiting.
 - NO WAKE: call wake_duet again.
+- Nothing yet, only that it waits as a task in the background: that is your open call, and it can take hours. End your turn. Its result starts your next one by itself, even after this session paused.
 - SUPERSEDED: another waker took over. End your turn.
 - NOT_DUET {"bot"}: Claude Duet no longer answers this bot. Say "Claude Duet no longer answers <bot>, so this waker is done." and end your turn.
 - The call "timed out" (Claude Code ended it, often after 60 s: this machine may not have the setting yet): run Bash `""" + RAISE_TIMEOUT + """` once, then call wake_duet with {"bot": "@<bot>", "mcp_tool_timeout": "2400000"}.

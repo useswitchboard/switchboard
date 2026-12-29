@@ -30,7 +30,7 @@ from server.agents.claude import computer  # noqa: E402
 from server.apps.telegram.api import WrongReaction  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
 from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
-from server.connector import bot_tools, mcp_events as events, prompts, setup_page  # noqa: E402
+from server.connector import bot_tools, mcp_events as events, prompts, setup_page, tasks  # noqa: E402
 from server.apps.events import WrongFileId  # noqa: E402
 from server.connector.router import CHATGPT_SESSION, MalformedChat  # noqa: E402
 
@@ -449,6 +449,7 @@ class WebHandler(BaseHTTPRequestHandler):
         except ValueError: return self._send(400)
         if isinstance(msg, list) or msg.get("id") is None: return self._send(202)   # notifications, responses
         method, mid, p = msg.get("method"), msg.get("id"), msg.get("params") or {}
+        if platform == "claude" and (method == "server/discover" or tasks.about(p)[0] == tasks.PROTOCOL): return self.modern(caller, mid, method, p, platform)
         if platform == "chatgpt" and method not in ("tools/call", "ping"):   # what ChatGPT asks besides tools (events)
             log(f"[account] mcp {method} from ChatGPT ({(self.headers.get('User-Agent') or '')[:40]})")
         if method == "initialize":
@@ -495,7 +496,7 @@ class WebHandler(BaseHTTPRequestHandler):
         bid, said = (None, asked) if asked else accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
         if isinstance(said, str):
             log(f"[account] {name} for user {caller['user']}: {said.split(chr(10))[0][:80]}")
-            return self._json({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": said}]}})
+            return self._json({"jsonrpc": "2.0", "id": mid, "result": self._done({"content": [{"type": "text", "text": said}]})})
         answers = said or BOTS.get(bid)
         if not answers: return self._send(503, b'{"error":"bot not running"}')
         return self.tool_call(answers, mid, p, platform, (caller["user"], bid))
@@ -526,6 +527,38 @@ class WebHandler(BaseHTTPRequestHandler):
         if cmd not in ("hooks",): t.log(f"muse {cmd}" + (f": {out.get('error')}" if "error" in out else ""))
         return self._send(code, t.redact(json.dumps(out)).encode(), extra={"Cache-Control": "no-store"})
 
+    def modern(self, caller, mid, method, p, platform):
+        """MCP 2026-07-28, for tasks (server/connector/tasks.py): only an app that takes them, of someone with a Claude Duet
+        bot, is told we speak it. Everyone else's gets -32601 for server/discover, and so keeps the protocol it uses today."""
+        self.is_modern = True
+        ok = lambda r: self._json({"jsonrpc": "2.0", "id": mid, "result": {"resultType": "complete", **r}})
+        err = lambda code, why: self._json({"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": why}})
+        _, self.takes_tasks, app = tasks.about(p)
+        if method == "server/discover":
+            if not self.takes_tasks or not any(BOTS[b].duet() for b in caller["bots"] if isinstance(BOTS.get(b), Bot)):
+                return err(-32601, f"method not found: {method}")
+            log(f"[account] mcp {tasks.PROTOCOL} for user {caller['user']} ({str(app.get('version'))[:30]})")
+            reports.connected(caller["user"], (caller["bots"] or [""])[0], app.get("name"), app.get("version"), **self._client(platform, None, tasks.PROTOCOL))
+            return ok({"supportedVersions": [tasks.PROTOCOL, PROTOCOLS[-1]], "capabilities": {"tools": {}, "extensions": {tasks.EXT: {}}},
+                       "_meta": {"io.modelcontextprotocol/serverInfo": server_info()}, "instructions": instructions(platform)})
+        if method == "ping": return ok({})
+        if method == "tools/list":
+            t = _any_bot()
+            if not t: return self._send(503, b'{"error":"no bot running"}')
+            return ok({"tools": self.list_step(t.tools(platform, agent_of(platform), caller.get("app")))})
+        if method == "tools/call": return self.call(caller, mid, p, platform)
+        if method in ("tasks/get", "tasks/cancel"):
+            tid = str(p.get("taskId") or ""); bid = tid.split(".")[0]
+            if bid not in [str(b) for b in caller["bots"]]: return err(-32602, "unknown task")
+            t = BOTS.get(bid)
+            if method == "tasks/cancel": return ok(t.cancel_wake_task(tid)) if t else self._send(503, b'{"error":"bot not running"}')
+            return ok(t.wake_task_state(tid) if t else tasks.view(tid, time.time(), 3600))   # not started yet: asked again in a second
+        return err(-32601, f"method not found: {method}")
+
+    def _done(self, res):
+        """A tool's result, as the app's protocol wants it: 2026-07-28 has every result say that it's complete."""
+        return {"resultType": "complete", **res} if getattr(self, "is_modern", False) else res
+
     def tool_call(self, tenant, mid, p, platform, who=None):
         """Answer as an SSE stream: comments keep a long call alive, then one result event."""
         name, args = p.get("name"), p.get("arguments") or {}
@@ -549,9 +582,9 @@ class WebHandler(BaseHTTPRequestHandler):
             ping()
             if platform == "chatgpt" and name == "next_events" and hasattr(tenant, "chatgpt_seen"):
                 tenant.chatgpt_seen(chatgpt_kind(self.headers.get("User-Agent")))   # a loop from before Codex/Dots were told apart
-            out = tenant.call_tool(name, args, ping, platform)
-            content = out if isinstance(out, list) else [{"type": "text", "text": str(out)}]
-            res = {"content": content}
+            if name == "wake_duet" and getattr(self, "takes_tasks", False): out = tenant.wake_task(**args)
+            else: out = tenant.call_tool(name, args, ping, platform)
+            res = out if isinstance(out, dict) else {"content": out if isinstance(out, list) else [{"type": "text", "text": str(out)}]}
         except (BrokenPipeError, ConnectionResetError):
             tenant.log(f"tool {name}: client went away after {time.time() - t0:.0f}s"); report("cancelled"); return
         except Exception as e:
@@ -563,7 +596,7 @@ class WebHandler(BaseHTTPRequestHandler):
         reports.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),
                       **({"chat": str(args["chat"])} if isinstance(args, dict) and args.get("chat") is not None else {}),
                       "ok": not res.get("isError"), **({"result": _result_kind(res)} if name in ("next_events", "wake_duet") else {})})
-        line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": res})
+        line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": self._done(res)})
         try:
             with lk: self.wfile.write(b"event: message\ndata: " + tenant.redact(line).encode() + b"\n\n"); self.wfile.flush()
             tenant.log(f"tool {name} done in {time.time() - t0:.0f}s" + (f": {_result_kind(res)}" if name in ("next_events", "wake_duet") else ""))
@@ -613,6 +646,7 @@ def _any_bot():
 def _result_kind(res):
     """What next_events returned, for the log: its leading keyword (ANSWER, NO ACTIONS, ROUTER_NOT_SET_UP …) and its
     size. Never its text: ANSWER blocks carry the messages people sent, and those stay out of the logs."""
+    if res.get("resultType") == "task": return "TASK"
     c = (res.get("content") or [{}])[0]
     if c.get("type") != "text": return c.get("type") or "?"
     t = str(c.get("text", ""))

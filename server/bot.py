@@ -9,7 +9,7 @@ import base64, hashlib, json, mimetypes, os, re, secrets, threading, time, trace
 import urllib.parse, urllib.request
 
 from server import reports
-from server.connector import guides
+from server.connector import guides, tasks
 from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
 from server.agents.grokbuild import GrokBuild
@@ -93,6 +93,8 @@ LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or it
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 WAKER_LIVE_S = 300   # a waker that called wake_duet this recently is running: it wakes the Duet chat that started it
 EVENTS = None   # server/connector/mcp_events.py Events, set by app.py: ChatGPT subscribes to a bot's messages (MCP events)
+WAKE_TASK_S = int(os.environ.get("CLOUD_WAKE_TASK_S", "21600"))   # a waker's task that wakes nobody ends after this, and the waker asks for the next
+WAKE_TASK_QUIET_S = 60   # a waker's app that asks for its task again after longer than this is logged
 REWAKE_S = int(os.environ.get("CLOUD_REWAKE_S", "300"))   # messages Duet still hasn't fetched: wake it again after this
 PING = 15
 LINGER_S = int(os.environ.get("CLOUD_LINGER_S", "30"))   # a chat that events wake keeps one call open this long after a reply
@@ -150,6 +152,7 @@ class Bot:
         self.gen_lock = threading.Lock(); self.gen = 0
         self.open_call = (0.0, None)   # the open next_events call: since when, whose session (next_events)
         self.last_poll = 0.0
+        self.task_lock = threading.Lock()   # one tasks/get at a time (wake_task_state)
         self.waker_gen = 0; self.waker_poll = 0.0; self.wake_at = 0.0   # Claude Duet's waker (wake_duet), and MCP events
         self.new_listener = False   # a chat just subscribed to this bot's events: event_tick sends it what already waits
         self.old_listener = False   # the chat's subscription ended with its earlier connection: router_setup says so until it subscribes
@@ -787,13 +790,9 @@ class Bot:
         supersedes an older one."""
         st, W = self.R.state, self.W
         if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
-        self.waker_poll = time.time()   # any call of the waker's shows it's running, CHECK_TIMEOUT's too
-        if self.waiting_for_waker():   # the waker's first call: now Duet hears messages, so the bot is ready
-            with st.editing(READY_FILE) as r: r.pop("waker_pending", None)
-            with st.editing(st.ROUTER) as r: r.pop("down_alerted", None); r.pop("back_pending", None)   # "I'm ready" says it's back
-            self.log("duet: the waker started")
-            self.became_ready()
+        self._waker_called()
         with st.editing(WAKER_FILE) as w:
+            w.pop("task", None)   # a waker that holds its call open took over from one on a task
             if project: w["project"] = str(project)
             if project and mcp_tool_timeout is None: w.pop("ms", None)   # a new waker (its first call has the project): ask it, whatever the last one had
             if mcp_tool_timeout is not None:
@@ -810,27 +809,83 @@ class Bot:
             self.waker_gen += 1; me = self.waker_gen
         for p in (W.INBOX, W.DONE):
             if not os.path.exists(p): open(p, "a").close()
-        wake = lambda: "WAKE " + json.dumps({"bot": self.handle(), "project": cfg.get("project")})
         end, last_ping = time.time() + limit, time.time()
         while time.time() < end:
             now = self.waker_poll = time.time(); seen = self.rs.ARRIVALS
             if self.waker_gen != me: return "SUPERSEDED: a newer wake_duet call is open. End your turn."
             if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
-            held = self._held_answer()
-            if held:   # Duet was woken and hasn't fetched it yet: wake it again after REWAKE_S
-                if now - self.wake_at >= REWAKE_S:
-                    self.wake_at = now; batch = _batch_of(held)
-                    if self.woken[0] != batch: self.woken = (batch, now)   # held before a restart. Else its first WAKE's time stays
-                    return wake()
-            else:
-                try: text = self._take_batch(settle=False)
-                except self.R.router.NotSetUp: text = None
-                if text:   # wake_at first: the watchdog must never see this batch held with the last wake's time
-                    self.wake_at = now; self.woken = (_batch_of(text), now); self._hold(text)
-                    return wake()
+            if self._wake_due(now): return self._wake(cfg)
             if now - last_ping >= PING: ping(); last_ping = now
             self.rs.wait_new(seen, 1)
         return "NO WAKE"
+
+    def _waker_called(self):
+        """The waker is running: any call of its shows it, CHECK_TIMEOUT's too. Its first one makes the bot ready."""
+        self.waker_poll = time.time(); st = self.R.state
+        if not self.waiting_for_waker(): return
+        with st.editing(READY_FILE) as r: r.pop("waker_pending", None)
+        with st.editing(st.ROUTER) as r: r.pop("down_alerted", None); r.pop("back_pending", None)   # "I'm ready" says it's back
+        self.log("duet: the waker started")
+        self.became_ready()
+
+    def _wake(self, cfg):
+        return "WAKE " + json.dumps({"bot": self.handle(), "project": cfg.get("project")})
+
+    def _wake_due(self, now):
+        """Whether to wake Duet now: a new batch, which is then held for it, or one it still hasn't fetched after REWAKE_S."""
+        held = self._held_answer()
+        if held:
+            if now - self.wake_at < REWAKE_S: return False
+            self.wake_at = now; batch = _batch_of(held)
+            if self.woken[0] != batch: self.woken = (batch, now)   # held before a restart. Else its first WAKE's time stays
+            return True
+        try: text = self._take_batch(settle=False)
+        except self.R.router.NotSetUp: text = None
+        if not text: return False
+        self.wake_at = now; self.woken = (_batch_of(text), now)   # first: the watchdog must never see this batch held with the last wake's time
+        self._hold(text)
+        return True
+
+    def wake_task(self, project=None, **_):
+        """wake_duet as an MCP task (server/connector/tasks.py), for a waker whose app takes them: no call stays open, so none
+        is lost with the session's process. Returns the task, or the text that ends the loop. The task is kept in the bot's
+        state, so it outlives a restart of this server. A newer one supersedes it."""
+        if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
+        self._waker_called()
+        with self.gen_lock: self.waker_gen += 1   # a call held open ends: this waker took over
+        for p in (self.W.INBOX, self.W.DONE):
+            if not os.path.exists(p): open(p, "a").close()
+        with self.R.state.editing(WAKER_FILE) as w:
+            if project: w["project"] = str(project)
+            w["task"] = {"id": f"{self.id}.{secrets.token_hex(8)}", "at": time.time()}
+            task = dict(w["task"])
+        self.log(f"wake task {task['id'][-6:]} started")
+        return {**tasks.view(task["id"], task["at"], WAKE_TASK_S * 2), "resultType": "task", "_meta": {tasks.NOW: guides.WAKE_TASK_NOTE}}
+
+    def cancel_wake_task(self, task_id):
+        """tasks/cancel: its app no longer waits. Messages it was about to wake Duet for stay for the next one."""
+        with self.R.state.editing(WAKER_FILE) as w:
+            if (w.get("task") or {}).get("id") == task_id: del w["task"]
+        return {**tasks.view(task_id, time.time(), 60), "status": "cancelled"}
+
+    def wake_task_state(self, task_id):
+        """tasks/get: the waker's app asks for its task. It completes with what wake_duet would have returned, and says the
+        same when it's asked again."""
+        with self.task_lock:
+            cfg = self.R.state.read_json(WAKER_FILE, {}); task = cfg.get("task") or {}; now = time.time()
+            show = lambda text=None: tasks.view(task_id, task.get("at") or now, WAKE_TASK_S * 2, text)
+            if task.get("id") != task_id: return show("SUPERSEDED: a newer wake_duet call is open. End your turn.")
+            gap, self.waker_poll = now - self.waker_poll, now
+            if gap > WAKE_TASK_QUIET_S and self.waker_poll and gap < 1e8: self.log(f"wake task {task_id[-6:]}: asked for again after {gap:.0f} s")
+            if task.get("said"): return show(task["said"])
+            if not self.duet(): said = "NOT_DUET " + json.dumps({"bot": self.handle()})
+            elif self._wake_due(now): said = self._wake(cfg)
+            elif now - task["at"] >= WAKE_TASK_S: said = "NO WAKE"
+            else: return show()
+            with self.R.state.editing(WAKER_FILE) as w:
+                if (w.get("task") or {}).get("id") == task_id: w["task"]["said"] = said
+        self.log(f"wake task {task_id[-6:]}: {said.split()[0] if said != 'NO WAKE' else said} after {now - task['at']:.0f} s")
+        return show(said)
 
     def event_tick(self):
         """MCP events (Dots or a ChatGPT chat subscribed to this bot), on a new message and every second: a new batch is held for the chat
