@@ -46,11 +46,11 @@ Use a test bot. The user pauses its routine "Switchboard @<bot>" in the Grok Bot
 
 1. **It's told, and nothing is lost.** Send two messages in the DM. Pass: one ⚠️ note says what to paste in Grok Bot, "Thinking…" doesn't stay, and the log has one `wake failed` line per try, with the reason that Grok Bot gave.
 2. **A new setup.** Paste "Set up <link> again" in the Grok Bot. Pass: both messages are answered, each once, and no "Still working…" shows in the next 5 minutes.
-3. **No new setup.** Pause the routine, send a message, resume it, and send another. Pass: both are answered, and the bot asks for nothing more.
+3. **No new setup.** Pause the routine, send a message, and wait more than a minute after its ⚠️ note. Resume the routine, and send another message right away. Pass: both are answered, each once, and no second ⚠️ note comes.
 
 ## A bot on the old version
 
-A bot set up before the handover (its log says "memory: our history" at a start) and never set up again. To get one, set the bot up on a server version from before the handover, then upgrade the server.
+A bot set up before the handover (its log says "memory: our history" at a start) and never set up again. To get one, set the bot up on a server version from before the handover, then upgrade the server. A bot that a newer version already set up doesn't become one that way: the older version leaves `own` in its `grok.json`, so take that out first. The log at the start of the upgraded server says which kind you have.
 
 1. In the DM, send ten messages of about 800 characters, then "My city is Lisbon. Which city did I just say?". Pass: Lisbon, and no note that something is too long.
 2. The same in a group, with a short question that @mentions the bot at the end. Pass: it answers there, and neither the group nor the owner's DM gets a note.
