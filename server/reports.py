@@ -91,6 +91,12 @@ def muse_state(owner, bot_id, where, waited_s, **counts):
     waited. counts: what its computer said last: pending, pending_s, processing, processing_s, used (percent)."""
     _tell("muse_state", owner, bot_id, where, waited_s, **counts)
 
+def subscription(owner, bot_id, agent, step, seconds):
+    """A ChatGPT chat's (Dots', a Work chat's) subscription to its bot's messages. step: "ended": ChatGPT ended the bot's last one,
+    after so many seconds. "told": Dots made no new one, so its owner was told, so long after that. "back": it made one after
+    all, so long after the end. Without "told", it only replaced it."""
+    _tell("subscription", owner, bot_id, agent, step, seconds)
+
 def onboard_step(uid, what, bot=None):
     """A step of someone's onboarding, in a fixed text."""
     _tell("onboard_step", uid, what, bot)
