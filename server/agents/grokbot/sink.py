@@ -21,6 +21,7 @@ The webhook is retried 3 times and then raised, so Telegram sends the update aga
 """
 import json, sys, time, urllib.error, urllib.request
 
+from server import reports
 from server.apps import events
 from server.apps.access import cut
 from server.connector import router
@@ -95,9 +96,10 @@ def wake(R, block, d=None, u=None):
         if R.state.read_json(GROK_FILE, {}).get("check"): block = P.shorten(block)
         if d is not None and len(P.body(block)) > READ: block, d = P.without_context(block, d)
         if d is not None and len(P.body(block)) > READ: return P.too_long(d)
-        return P._post(P.WEBHOOK, P.SECRET, P.body(block).encode())
+        P._post(P.WEBHOOK, P.SECRET, P.body(block).encode()); return reports.handed(getattr(R, "bot_id", None))
     text, fits = P.hand_over(block)
     P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
+    if fits: reports.handed(getattr(R, "bot_id", None))   # else once it fetches them (the messages tool)
     if not fits and d is not None: R.tools.note_more(u); R.tools.inbox_write(d)   # only now: when the wake fails, the update comes again
     keys = _keys(block)
     for k in keys: R.history.forget(k)

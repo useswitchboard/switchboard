@@ -106,11 +106,18 @@ def muse_sb(plain):
 MUSE_SB = muse_sb("")   # what /muse/sb serves (hand_in)
 
 
-def muse_prompt():
+def muse_sb_for(setup):
+    """MUSE_SB with a setup's id written into it (/muse/sb/<id>): its sign-in address names it. sb.py's _me leaves it out, so
+    this copy still counts as today's."""
+    return MUSE_SB.replace(b'\nSETUP_FROM = ""', f'\nSETUP_FROM = "{setup}"'.encode(), 1)
+
+
+def muse_prompt(setup=None):
     """The Muse's setup steps (server/agents/muse/prompts/cloud_setup.md), for this server: the page /setup-muse.md. Its
-    hook prompt and the Muse chat's answering rules (prompts/relay.md, handling.md) come with `SB hooks`."""
+    hook prompt and the Muse chat's answering rules (prompts/relay.md, handling.md) come with `SB hooks`. setup: this
+    copy's id (setup_page.setup_id), which the address of the program carries, so the setup's steps can be timed from the first."""
     host = urllib.parse.urlsplit(PUBLIC).hostname or ""
-    return prompts.render(MUSE_SETUP, CLOUD=PUBLIC, HOST=host, PROVIDER=accounts.setup_words()["PROVIDER"])
+    return prompts.render(MUSE_SETUP, CLOUD=PUBLIC, SB=f"{PUBLIC}/muse/sb" + (f"/{setup}" if setup else ""), HOST=host, PROVIDER=accounts.setup_words()["PROVIDER"])
 
 
 def muse_provider(public, plain):
@@ -360,10 +367,10 @@ class WebHandler(BaseHTTPRequestHandler):
         self._send(200, json.dumps(obj).encode(), extra=extra)
 
     # What a report says of a request: these fields, never the headers or an address as they came (they can hold a key).
-    def _setup_fetched(self, page, query):
+    def _setup_fetched(self, page, query, setup=None):
         try: site, utm = urllib.parse.urlsplit(self.headers.get("Referer") or "").hostname, urllib.parse.parse_qs(query).get("utm_source", [None])[0]
         except ValueError: site = utm = None   # that Referer is no address
-        reports.setup_fetched(page, self.headers.get("User-Agent"), site, utm)
+        reports.setup_fetched(page, self.headers.get("User-Agent"), site, utm, setup)
 
     def _client(self, platform, session, protocol):
         return {"platform": platform, "session": session, "protocol": protocol, "version": VERSION,
@@ -391,15 +398,18 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/setup-muse.md":   # Muse's steps, linked from /setup.md's Muse line (a page of their own, so other
             # agents reading /setup.md never take Muse's script and hooks for steps of their own)
-            text = "# Switchboard setup for Muse (Meta's agent)\n\n" + muse_prompt()
-            self._setup_fetched("muse", query)
-            return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
+            setup = setup_page.setup_id() if reports.heard("setup_fetched") else None   # nobody listens: no id
+            text = "# Switchboard setup for Muse (Meta's agent)\n\n" + muse_prompt(setup)
+            self._setup_fetched("muse", query, setup)
+            return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex", **({"Cache-Control": "no-store"} if setup else {})})
         if path == "/setup-antigravity.md":   # Antigravity's steps, linked from /setup.md's Antigravity line
             text = "# Switchboard setup for Antigravity (Google's agent)\n\n" + prompts.render("antigravity/cloud_start", CLOUD=PUBLIC, DIR=antigravity.folder(PUBLIC))
             self._setup_fetched("antigravity", query)
             return self._send(200, text.encode(), "text/markdown; charset=utf-8", {"X-Robots-Tag": "noindex"})
         if path == "/muse/sb": return self._send(200, MUSE_SB, "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         parts = path.split("/")
+        if len(parts) == 4 and parts[1:3] == ["muse", "sb"] and setup_page.SETUP_ID.fullmatch(parts[3]):
+            return self._send(200, muse_sb_for(parts[3]), "text/x-python; charset=utf-8", {"Cache-Control": "no-store"})
         if len(parts) == 4 and parts[1] == "muse-bell":   # a Muse hook: wake or not (no content, no credentials)
             t = _bell_bot(parts[2])
             if not t: return self._send(404, b"silent\tunknown bell\t{}\n", "text/plain")

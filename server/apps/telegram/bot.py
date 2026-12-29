@@ -423,7 +423,7 @@ class TelegramBot(Bot):
     def take_update(self, u):
         """One update, however it got here (the webhook, poll.py). Returns the webhook's HTTP status: a 500 says it couldn't
         be delivered to the agent, so it has to come again."""
-        reports.inbound(self.id, "telegram", u)
+        self.came_at = time.time(); reports.inbound(self.id, "telegram", u)
         try: self.log(update_line(u, self.ready()))
         except Exception: pass   # a log line must never cost an update
         if not self._claimed(u): return 200

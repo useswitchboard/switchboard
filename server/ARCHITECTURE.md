@@ -198,7 +198,7 @@ A start sets `CLOUD_PUBLIC_URL` before it imports `server/app.py`: `connector/gu
 |---|---|---|
 | 1 | A POST's body: 400 or 413 when its length is wrong | Web server |
 | 2 | `/_handover` (POST), then 503 to every GET but `/healthz` and every POST once handed over, then the demo's: `/review`, `/review/authorize`, `/review/logout`, `/test-setup.md`, and `/authorize` for its reviewer | Hosted, `look_first` |
-| 3 | `/setup`, `/setup.md`, `/setup-muse.md`, `/muse/sb`, `/muse/<command>`, `/muse-bell/<bell>/<lane>`, `/grok-avatar/…`, `/dot-avatar/…`, `/tg/<bot>/<secret>`, `/icon.png`, `/favicon.ico`, `/healthz`, `/mcp` | Web server |
+| 3 | `/setup`, `/setup.md`, `/setup-muse.md`, `/muse/sb`, `/muse/sb/<id>`, `/muse/<command>`, `/muse-bell/<bell>/<lane>`, `/grok-avatar/…`, `/dot-avatar/…`, `/tg/<bot>/<secret>`, `/icon.png`, `/favicon.ico`, `/healthz`, `/mcp` | Web server |
 | 4 | `/claude`, `/duet`, `/assets/…`, `/.well-known/oauth-…`, `/authorize`, `/authorize/poll`, `/authorize/event`, `/register`, `/token`, `/add`, `/add/poll`, `/add/code`, `/whatsapp`, `/whatsapp/poll`, `/whatsapp/key`, `/tg-manager/<secret>`, then the plugins' | Hosted, `other_address` |
 | 5 | 404: a page in a browser (hosted), else empty | Both |
 

@@ -40,6 +40,12 @@ class TestSetupPages(setups.WebServer, unittest.TestCase):
         self.assertIn("From here on, SB means  ~/switchboard-cloud/sb BOT", prompt); self.assertNotIn("~/switchboard/cloud/muse/sb", prompt)
         self.assertNotIn("POLLER DOWN", prompt); self.assertNotIn("switchboard-telegram-requests", prompt)
         self.assertEqual(urllib.request.urlopen(f"{self.base}/muse/sb").read(), open(CLI, "rb").read())
+        id = "6b3400000a1b2c3d"; mine = urllib.request.urlopen(f"{self.base}/muse/sb/{id}").read().decode()   # a setup's own copy: its id, and nothing else
+        self.assertEqual([(a, b[:31]) for a, b in zip(open(CLI, encoding="utf-8").read().split("\n"), mine.split("\n")) if a != b],
+                         [(next(ln for ln in open(CLI, encoding="utf-8").read().split("\n") if ln.startswith("SETUP_FROM")), f'SETUP_FROM = "{id}"')])
+        for bad in ("6b34", "6B3400000A1B2C3D", 'x" + "0123456789a', "..%2f"):
+            with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{self.base}/muse/sb/{urllib.parse.quote(bad)}")
+        self.assertNotIn("/muse/sb/", setup)   # nobody listens to the reports here: the page has no id
         # the hosted server serves the script with its own address in it (muse_sb): one line changes
         served, disk = self.app.muse_sb(HOSTED).decode().split("\n"), open(CLI, encoding="utf-8").read().split("\n")
         self.assertEqual(len(served), len(disk))

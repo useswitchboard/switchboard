@@ -1,6 +1,6 @@
 """A Muse that goes quiet while someone waits, or nears its usage limit (server/agents/muse/quiet.py), what its computer tells the
 bell, and how a bot's files on it are kept as the server has them (server/agents/muse/sb.py)."""
-import hashlib, json, os, subprocess, sys, tempfile, time, unittest, urllib.request
+import hashlib, json, os, subprocess, sys, tempfile, time, unittest, unittest.mock, urllib.request
 
 import setups
 from server.agents.muse import cli, quiet
@@ -143,6 +143,15 @@ class TestFilesOnTheMuse(setups.OnTheMuse, Quiet, unittest.TestCase):
         out = self.event(); self.assertIn("TELEGRAM REQUESTS WAITING", out)
         self.assertEqual(open(self.sb, "rb").read(), open(setups.SB, "rb").read()); self.assertTrue(os.access(self.sb, os.X_OK)); self.assertTrue(os.path.exists(script))
         self.assertTrue(self.read("rules").strip().endswith(hashlib.sha256(open(setups.SB, "rb").read()).hexdigest())); self.assertTrue(self.m.ready())
+
+    def test_a_copy_with_its_setups_id_is_todays(self):
+        mine = self.app.muse_sb_for("6b3400000a1b2c3d").decode(); self.assertIn('\nSETUP_FROM = "6b34', mine); open(self.sb, "w").write(mine)
+        self.assertIn("TELEGRAM REQUESTS WAITING", self.event()); self.assertEqual(open(self.sb).read(), mine)   # not downloaded again
+        self.assertRegex(self.run_sb("sign-in"), r"/authorize\?setup=[\w-]{24}&from=6b3400000a1b2c3d$")
+        sent, real = [], self.app.accounts.which_bot
+        with unittest.mock.patch.object(self.app.accounts, "which_bot", lambda caller, cmd, req: sent.append((cmd, req.get("setup"))) or real(caller, cmd, req)):
+            self.run_sb("@bot3001", "status"); self.run_sb("@bot3001", "take")
+        self.assertEqual(sent, [("status", "6b3400000a1b2c3d"), ("take", None)])   # setup's commands name it, the others don't
 
     def test_with_bots_on_two_servers_the_program_stays(self):
         with open(self.sb, "a") as f: f.write("\n# older\n")
