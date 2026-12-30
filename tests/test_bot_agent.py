@@ -67,7 +67,8 @@ class TestBeforeSetup(setups.WebServer, unittest.TestCase):
     def test_without_a_manager_bot_there_is_no_support_line(self):
         self.t.support_fn = lambda: None; self.writes(); self.later(); self.assertNotIn("support", self.writes()[1])
 
-    def test_anyone_else_is_told_once(self):
+    def test_someone_the_owner_let_in_is_told_once(self):
+        self.writes(); a = self.t.R.access.load(); a["allowFrom"].append("99"); self.t.R.access.save(a)   # anyone else: test_setup_strangers.py
         self.writes(99); self.later(99); self.assertEqual(len(self.writes(99)), 1)
 
 
@@ -111,6 +112,7 @@ class TestItsStart(setups.WebServer, unittest.TestCase):
         t.take_update({"update_id": 1, "message": {"message_id": 1, "date": 1, "chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER, "first_name": "Ann"}, "text": "hi"}})
         t.setting_up_note(); self.assertEqual(len(says()), n)
         def bob(text): t.take_update({"update_id": 1, "message": {"message_id": 1, "date": 1, "chat": {"id": 60, "type": "private"}, "from": {"id": 60, "first_name": "Bob"}, "text": text}})
+        a = t.R.access.load(); a["allowFrom"].append("60"); t.R.access.save(a)   # let in by its owner
         bob("hi"); bob("hello?"); self.assertEqual([p["chat_id"] for p in self.tg.by(BOT, "sendMessage")[n:]], ["60"]); n += 1   # told once, and that it's ready too
         for _ in range(2): t.call_tool("router_setup", {"session_id": "session_A"}, None, "claude")
         self.assertEqual({p["chat_id"]: p["text"][:1] for p in self.tg.by(BOT, "sendMessage")[n:]}, {str(OWNER): "🟢", "60": "🟢"}); self.assertEqual(len(says()), n + 2)
