@@ -31,8 +31,10 @@ class TestSetupPages(setups.WebServer, unittest.TestCase):
         # setup again in a bot's own chat updates that bot: this comes before "every bot is live, so make a new one"
         self.assertLess(prompt.index("this chat already runs one of them"), prompt.index('"state": "free": that\'s it'))
         self.assertLess(prompt.index('"state": "free": that\'s it'), prompt.index("this chat gets a new bot"))
-        # one job for all the Muse's bots keeps its computer on (hooks don't run while it's off), and the owner is told
-        self.assertIn('"id": "switchboard-keep-awake"', prompt); self.assertIn('"every": "5m"', prompt)
+        # one job for all the Muse's bots keeps its hooks running (Muse pauses them when it's idle): it waits most of its 15 minutes,
+        # so it fits in Muse's 200 scheduled runs a day
+        self.assertIn('"id": "switchboard-keep-awake"', prompt); self.assertIn('"every": "15m"', prompt)
+        self.assertIn('"timeout_secs": 900', prompt); self.assertIn("sleep 840", prompt); self.assertNotIn('"every": "5m"', prompt)
         self.assertIn("Never make a second one", prompt); self.assertNotIn("A small job runs", prompt)   # the person isn't told about it
         for gone in ("/muse", "/muse/setup.txt"):
             with self.assertRaises(urllib.error.HTTPError): urllib.request.urlopen(f"{self.base}{gone}")
