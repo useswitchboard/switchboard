@@ -137,6 +137,8 @@ Why 5 minutes (measured 2026-12-22 and 23): the computer goes off about 100 s af
 
 Muse's scheduler has no kind that runs only a command, so each run starts a small agent and uses some of the owner's weekly limit. Every minute cost about 3-4% of a free limit a day; every 5 minutes is a fifth of the runs. Setup tells the owner about the job. Pausing it is safe: the bot then answers only while the computer is on for something else.
 
+The server can't see the job, only that the hook asks the bell. When it didn't for 10 minutes, two runs of the job didn't come: the server logs that the computer is off and reports it (`reports.muse_computer`), also when nobody waits, and again when it's back. The job may never have been added (setups before 23 December 2026 have none), may have been paused, or the Muse has no usage left to run it. Nobody is told in the chat.
+
 ## After the computer is replaced
 
 Muse replaces its computer from time to time (often hourly). The home folder (`~/switchboard-cloud`, `~/hooks`) survives, but processes don't. Nothing needs restarting: the server keeps receiving, and hooks are part of Muse itself, so they keep asking the bell. Messages that arrive meanwhile wait in the spool.

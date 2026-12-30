@@ -90,6 +90,23 @@ class TestSilence(Quiet, unittest.TestCase):
         self.dm(OWNER, "hello"); self.t.watch["since"] = time.time(); self.assertEqual(self.after(1801), [])
         self.t.watch["since"] = 0; self.assertEqual(self.look(), ["not_collected"])
 
+    def test_a_computer_that_stays_off_is_reported(self):
+        """Its job turns it on every 5 minutes: off for 10, and two runs didn't come. Told once, and once when it's back, also after a restart."""
+        said = []; listener = type("L", (), {"muse_computer": staticmethod(lambda owner, bot, step, s, waiting, age, used: said.append((str(owner), bot, step, s, waiting, age // 60, used)))})
+        reports = sys.modules[type(self.m.quiet).__module__].reports; was = reports._listeners; reports.listen(listener); self.addCleanup(reports.listen, *was)
+        def off(s): self.m.quiet.bell_at = time.time() - s; self.look()
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m["hooks_at"] -= 3600
+        self.bell(pending=0, processing=0, used=40); self.look(); off(590); self.assertEqual(said, [])   # a job that came late, or a replaced computer
+        off(601); off(700); (one,) = said; self.assertEqual(one, (str(OWNER), self.t.id, "off", 601, 0, 60, 40))
+        self.m.quiet = type(self.m.quiet)(self.m); self.look(); self.assertEqual(len(said), 1)   # a restart: it was told
+        self.dm(OWNER, "hello"); self.bell(); self.look(); self.look()
+        self.assertEqual([(s[2], s[4], s[6]) for s in said[1:]], [("back", 1, None)]); self.assertAlmostEqual(said[1][3], 601, delta=5)
+        self.assertNotIn("off_at", self.m._state()); off(601); self.assertEqual([s[2] for s in said], ["off", "back", "off"])
+
+    def test_a_server_that_just_started_doesnt_call_a_computer_off(self):
+        self.t.watch["since"] = time.time() - 590; self.look(); self.assertNotIn("off_at", self.m._state())
+        self.t.watch["since"] = time.time() - 601; self.look(); self.assertAlmostEqual(self.m._state()["off_at"], time.time() - 601, delta=3)
+
     def test_nothing_happens_where_nobody_listens(self):
         self.t.on_silent = self.t.on_usage = None; self.dm(OWNER, "hello"); self.take(); self.assertEqual(self.after(9999, pending=1, processing=0, used=99), [])
         self.assertNotIn("silent", self.m._state())
