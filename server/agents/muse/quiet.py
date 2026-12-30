@@ -125,7 +125,7 @@ class Quiet:
         else:
             last = max(self.bell_at, t.watch["since"])
             if self.off_at or now - last < GONE_S: return
-            step, s, off_at = "off", now - last, int(last)
+            step, s, off_at = "off", now - last, last   # exact: rounded, the last sign of life looks like a new one
         self.off_at = off_at; self._change(lambda m: m.update(off_at=off_at) if off_at else m.pop("off_at", None))
         t.keep_state(); t.log(f"muse: its computer is off for {int(s) // 60} min" if off_at else f"muse: its computer is on again after {int(s) // 60} min")
         st = self.m._state()

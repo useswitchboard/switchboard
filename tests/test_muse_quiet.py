@@ -103,6 +103,20 @@ class TestSilence(Quiet, unittest.TestCase):
         self.assertEqual([(s[2], s[4], s[6]) for s in said[1:]], [("back", 1, None)]); self.assertAlmostEqual(said[1][3], 601, delta=5)
         self.assertNotIn("off_at", self.m._state()); off(601); self.assertEqual([s[2] for s in said], ["off", "back", "off"])
 
+    def test_a_computer_that_stays_off_is_reported_once_however_often_we_look(self):
+        """Its last sign of life came at a fraction of a second, as it always does. Looked at every 30 s, also after a restart, and with
+        the whole second that an older version saved."""
+        said = []; listener = type("L", (), {"muse_computer": staticmethod(lambda owner, bot, step, s, *more: said.append((step, s)))})
+        reports = sys.modules[type(self.m.quiet).__module__].reports; was = reports._listeners; reports.listen(listener); self.addCleanup(reports.listen, *was)
+        def look(): [self.m.quiet.tick() for _ in range(5)]; return [step for step, _ in said]
+        def restart(): self.m.quiet = type(self.m.quiet)(self.m)
+        last = self.m.quiet.bell_at = int(time.time()) - 700 + .6
+        self.assertEqual(look(), ["off"]); self.assertEqual(self.m._state()["off_at"], last)
+        restart(); self.assertEqual(self.m.quiet.off_at, last); self.assertEqual(look(), ["off"])
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m["off_at"] = int(last)
+        restart(); self.assertEqual(look(), ["off"])
+        self.bell(); self.assertEqual(look(), ["off", "back"]); self.assertAlmostEqual(said[1][1], 700, delta=5)
+
     def test_a_server_that_just_started_doesnt_call_a_computer_off(self):
         self.t.watch["since"] = time.time() - 590; self.look(); self.assertNotIn("off_at", self.m._state())
         self.t.watch["since"] = time.time() - 601; self.look(); self.assertAlmostEqual(self.m._state()["off_at"], time.time() - 601, delta=3)
