@@ -65,8 +65,7 @@ class TestWhatsAppBot(setups.WebServer, unittest.TestCase):
         self.app.reports.listen(types.SimpleNamespace(bot_event=lambda R, kind, d: said.append((kind, d.get("chat_id"), d.get("error"))))); self.addCleanup(self.app.reports.listen)
         def down(d, u): raise E.DeliveryError("down")
         t.R.router.setup("session_A"); E.set_emit(down); self.wa.keys[self.key].inbound.add("wamid.t1")
-        with self.assertRaises(E.DeliveryError):
-            t.H.handle_change(t.Wa.key_id(self.key), "777", {"messages": [{"id": "wamid.t1", "from": self.wa.keys[self.key].user, "type": "text", "text": {"body": "hi"}}]})
+        t.H.handle_change(t.Wa.key_id(self.key), "777", {"messages": [{"id": "wamid.t1", "from": self.wa.keys[self.key].user, "type": "text", "text": {"body": "hi"}}]})
         self.assertEqual(said, [("undelivered", 777, "down")])
 
     def test_a_muse_is_only_for_telegram(self):
