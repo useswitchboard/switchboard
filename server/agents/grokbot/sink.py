@@ -20,7 +20,7 @@ what a run still sends after /stop).
 A network error or a 5xx is tried 3 times and then raised, so Telegram sends the update again. A refusal (Refused) isn't: kept.py
 keeps the message until the routine takes it.
 """
-import json, sys, time, urllib.error, urllib.parse, urllib.request
+import json, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 from server import reports
 from server.apps import events
@@ -33,6 +33,7 @@ STATUS = ("**Status**\n\nOne Grok Bot answers every chat with this bot: the Bot 
 GROK_FILE = "grok.json"   # in the bot's state dir: see __init__.py
 MAX_BODY = 3500   # characters: Grok Bot hands a run only about the first 4,000 of a webhook's body (measured, not documented)
 READ = 3900   # so a longer body loses its end, and that's where the new message is when the run answers (not OWN)
+READ_S = 20 * TIME_SCALE   # a message handed over later than this before a reply was started isn't answered by it (still_open)
 WORK = ("EVENT ", "GROUP PHOTO TASK ", "GROUP DESCRIPTION TASK ")   # lines a routine run is woken for
 
 
@@ -128,11 +129,33 @@ def wake(R, block, d=None, u=None):
     text, fits = P.hand_over(block)
     P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
     if fits: reports.handed(getattr(R, "bot_id", None))   # else once it fetches them (the messages tool)
+    if d is not None and not d.get("maybe_for_you"): P.handed(router.key_of(d))
     if not fits and d is not None: R.tools.note_more(u); R.tools.inbox_write(d)   # only now: when the wake fails, the update comes again
     keys = _keys(block)
     for k in keys: R.history.forget(k)
     if set(keys) & set(R.state.read_json(GROK_FILE, {}).get("new", [])):
         with R.state.editing(GROK_FILE) as g: g["new"] = [k for k in g.get("new", []) if k not in keys]
+
+
+def handed(R, key):
+    """The Bot's own conversation gets a message of this chat or topic now."""
+    P = R.grok_sink
+    with P.HANDED_LOCK: P.HANDED[key] = P.HANDED.get(key, [])[-49:] + [time.time()]
+
+
+def still_open(R, key, n, at, coming_in):
+    """How many of a chat's n open messages stay open after a reply of the Bot's own conversation, started at `at`. We can't see
+    what the conversation has read. Its replies answer all it has: so what it got READ_S or more before the reply is answered. What
+    came later isn't, as handing over and writing take that long; it stays open until the next reply. When all of them came
+    later, the reply answers the oldest. coming_in: a message is being handed over right now; it's counted in n, not in HANDED."""
+    P = R.grok_sink
+    with P.HANDED_LOCK:
+        ours = P.HANDED.pop(key, [])[-n:]   # more than n: from before a skip, /stop or a long silence
+        late = [t for t in ours if t > at - READ_S]
+        more = n > len(ours)   # one that is coming in, or a smart-mode message it claimed (never in HANDED)
+        if len(late) == len(ours) and (coming_in or not more): late = late[1:]
+        if late: P.HANDED[key] = late
+    return len(late) + (1 if more and coming_in else 0)
 
 
 def shorten(R, block):
@@ -205,4 +228,5 @@ def _earlier(key, rows): return f"EARLIER {key}, already answered (\"you\" is yo
 
 def per_bot(R):
     """The routine's URL and key, for this bot, and whether the Bot's own conversation answers: set by server/agents/grokbot/__init__.py."""
-    return {"WEBHOOK": None, "SECRET": None, "OWN": False}
+    return {"WEBHOOK": None, "SECRET": None, "OWN": False,
+            "HANDED": {}, "HANDED_LOCK": threading.Lock()}   # chat key -> when its own conversation got each message that no reply answered yet

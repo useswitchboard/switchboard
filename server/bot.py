@@ -387,7 +387,7 @@ class Bot:
         """Whether the agent was handed every message of this chat or topic. Its guide has it answer them in one reply and
         handle a batch before it asks for the next, so after a reply nothing is open and typing stops. False when that
         can't be told: a message is coming in right now, a held batch was read back after a restart, or the agent gets its
-        messages another way (Grok Bot: a run for each one; Muse: server/agents/muse/cli.py replied)."""
+        messages another way (Grok Bot: still_open, or a run for each one; Muse: server/agents/muse/cli.py replied)."""
         if self.agent in ("Grok Bot", "Muse") or self.update_lock.locked(): return False
         W = self.W
         try:
@@ -396,6 +396,12 @@ class Bot:
                 new = W.items_for(W._lines()[W._int_file(W.DONE):])
         except OSError: return False
         return not any("chat_id" in d and not d.get("maybe_for_you") and self.R.router.key_of(d) == key for _, d in new)
+
+    def still_open(self, key, n, at=None):
+        """How many of the n open messages of this chat or topic a reply leaves open. at: when the reply was started; None: it
+        was skip."""
+        if self.agent == "Grok Bot" and self.grok.P.OWN and at: return self.grok.P.still_open(key, n, at, self.update_lock.locked())
+        return 0 if self.all_handed(key) else n - 1
 
     def owner_chats(self):
         """[(session key, title)] of the owner's own chats with the bot."""
