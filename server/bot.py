@@ -178,6 +178,7 @@ class Bot:
         self.old_listener = False   # the chat's subscription ended with its earlier connection: router_setup says so until it subscribes
         self.woken = (None, 0.0)   # the batch Claude Duet or a ChatGPT chat was last woken for (its id), and when it first was
         self.duet_call = 0.0   # when the agent last called any tool. Duet's waker's calls don't count
+        self.replaced = False   # end_waits
         self.in_hand = None   # whether the agent took messages and hasn't asked for more and got none (NO ACTIONS) since. None: this server just started and doesn't know
         self.dot_upload = None   # (token, expires): the link router_setup gave Dots for its own picture
         self.inbox_lock = threading.Lock()   # next_events and wake_duet both read the inbox: one batch at a time
@@ -716,7 +717,7 @@ class Bot:
         t_start = time.time()
         end = t_start + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
         last_ping = time.time()
-        while time.time() < end:
+        while time.time() < end and not self.replaced:
             self.last_poll = time.time(); seen = self.rs.ARRIVALS
             if self.gen != me:
                 at, where = getattr(self, "moved", (0, None))
@@ -912,6 +913,12 @@ class Bot:
             with open(self._held_path()) as f: return f.read()
         except FileNotFoundError: return ""
 
+    def end_waits(self):
+        """Another server runs this bot from now on. The open next_events and wake_duet calls end within a second, as if their
+        time was up, so their agents call again and reach that server. An agent isn't told that its call was cut: it gave
+        up on it 5 minutes after it made it, and heard no message until then."""
+        self.replaced = True
+
     # ------------------------------------------------------------ Claude Duet's waker
     def wake_duet(self, ping, project=None, mcp_tool_timeout=None):
         """Claude Duet can't wait for messages, so a Claude Code session (its waker) waits here and wakes Duet with a
@@ -946,7 +953,7 @@ class Bot:
             if not os.path.exists(p): open(p, "a").close()
         wake = lambda: "WAKE " + json.dumps({"bot": self.handle(), "project": cfg.get("project")})
         end, last_ping = time.time() + limit, time.time()
-        while time.time() < end:
+        while time.time() < end and not self.replaced:
             now = self.waker_poll = time.time(); seen = self.rs.ARRIVALS
             if self.waker_gen != me: return "SUPERSEDED: a newer wake_duet call is open. End your turn."
             if not self.duet(): return "NOT_DUET " + json.dumps({"bot": self.handle()})
