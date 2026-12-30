@@ -14,7 +14,12 @@ nobody is told. Told once per silence, at most once in TOLD_EVERY, and once per 
 Every change of where the messages are is reported too, while someone waits (reports.muse_state): that's how we learn where they get
 stuck, also when nobody asks for help.
 
-State in muse.json: "waits" {chat: since}, "silent" (told, and it did nothing since), "silent_at", "silent_where", "usage_told" (which period)."""
+So is a computer that went off and stayed off, whether or not someone waits (reports.muse_computer). Setup adds a job that runs every 5
+minutes and turns the computer on (ARCHITECTURE.md, "Keeping the computer on"). Nothing here can see that job, but with it running the computer is never off for
+long: off for GONE_S means that two runs in a row didn't come. Why not (never added, stopped, or no usage left to run it) isn't known here.
+
+State in muse.json: "waits" {chat: since}, "silent" (told, and it did nothing since), "silent_at", "silent_where", "usage_told" (which period), "off_at"
+(since when its computer is off, once that was reported)."""
 import re, threading, time
 
 from server import reports
@@ -22,6 +27,7 @@ from server import reports
 SILENT_S = 30 * 60          # of 681 answers seen from 20 to 28 Dec 2026, half came within a minute, and 36 took longer than this
 TOLD_EVERY = 24 * 3600
 OFF_S = 120                 # its hook asks the bell every 5 s: this long without it, and the computer is off
+GONE_S = 2 * 300            # its job turns the computer on every 5 minutes: two runs in a row didn't come
 USAGE_WARN = 90             # percent
 ACTS = ("skip", "send", "send-file", "progress", "claim", "react", "edit", "group-photo", "group-desc")
 ANSWERS = ("skip", "send", "send-file", "react", "group-photo", "group-desc")
@@ -43,6 +49,7 @@ class Quiet:
         self.m, self.lock = muse, threading.Lock()
         self.bell_at, self.said, self.said_at = 0, {}, 0   # the last bell request, and the last that came with counts
         self.took_at, self.shown, self.since, self.ended = 0, None, 0, "answered"   # the last take; what was reported last, the wait it was of, and how that ended
+        self.off_at = muse._state().get("off_at")   # read every 30 s: kept here
 
     def _chat(self, target): return str(self.m.R.state.resolve(str(target))).split(":", 1)[0]
 
@@ -88,7 +95,7 @@ class Quiet:
     def tick(self):
         t, now = self.m.t, time.time()
         if not self.m.ready() or now - t.watch["since"] < OFF_S: return   # just started: its computer had no time to ask the bell
-        self._report()
+        self._report(); self._computer(t, now)
         if t.on_usage: self._usage(t)
         st = self.m._state(); waits = st.get("waits") or {}
         if not t.on_silent or not waits or now - min(waits.values()) < SILENT_S: return
@@ -110,6 +117,19 @@ class Quiet:
             reports.muse_state(self.m.t.owner(), self.m.t.id, where, waited, **{k: v for k, v in self.said.items() if k != "resets" and v is not None})
         self.shown = now if waits else (None, now[1])
         if not waits: self.since = 0
+
+    def _computer(self, t, now):
+        """Its computer has been off for GONE_S, or is on again after that: reported once each. After a restart it counts from then,
+        unless it was reported before."""
+        if self.off_at and self.bell_at > self.off_at: step, s, off_at = "back", self.bell_at - self.off_at, None
+        else:
+            last = max(self.bell_at, t.watch["since"])
+            if self.off_at or now - last < GONE_S: return
+            step, s, off_at = "off", now - last, int(last)
+        self.off_at = off_at; self._change(lambda m: m.update(off_at=off_at) if off_at else m.pop("off_at", None))
+        t.keep_state(); t.log(f"muse: its computer is off for {int(s) // 60} min" if off_at else f"muse: its computer is on again after {int(s) // 60} min")
+        st = self.m._state()
+        reports.muse_computer(t.owner(), t.id, step, int(s), len(st.get("waits") or {}), int(now - st["hooks_at"]), self.said.get("used"))
 
     def _usage(self, t):
         used, period = self.said.get("used"), self.said.get("resets") or f"week {int(time.time() // (7 * 86400))}"
