@@ -8,7 +8,7 @@ the relay's functions take first. self.R.access.load() is server/apps/access.py'
 import base64, hashlib, json, mimetypes, os, re, secrets, threading, time, traceback
 import urllib.parse, urllib.request
 
-from server import reports
+from server import bigfiles, reports
 from server.connector import guides
 from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
@@ -1044,22 +1044,21 @@ class Bot:
     # ------------------------------------------------------------ tools
     def t_fetch_image(self, file_id):
         path = self.R.messenger.fetch_by_id(file_id)
-        data = open(path, "rb").read()
         mime = mimetypes.guess_type(path)[0] or "image/jpeg"
-        return [{"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime}]
+        return [{"type": "image", "data": bigfiles.InBase64(path), "mimeType": mime}]
 
     def t_fetch_file(self, file_id):
         path = self.R.messenger.fetch_by_id(file_id, "file", ".bin")
-        data = open(path, "rb").read()
-        name = os.path.basename(path)
-        try:
-            text = data.decode("utf-8")
-            if len(text) <= 400_000: return [{"type": "text", "text": f"{name}:\n{text}"}]
-        except UnicodeDecodeError:
-            pass
-        if len(data) > 8_000_000: return f"{name}: {len(data)} bytes, too large to pass through the connector"
+        name, size = os.path.basename(path), os.path.getsize(path)
+        if size <= 4 * 400_000:   # a character takes 4 bytes at most
+            try:
+                with open(path, encoding="utf-8", newline="") as f: text = f.read()
+                if len(text) <= 400_000: return [{"type": "text", "text": f"{name}:\n{text}"}]
+            except UnicodeDecodeError:
+                pass
+        if size > 8_000_000: return f"{name}: {size} bytes, too large to pass through the connector"
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        return [{"type": "resource", "resource": {"uri": f"file:///{name}", "mimeType": mime, "blob": base64.b64encode(data).decode()}}]
+        return [{"type": "resource", "resource": {"uri": f"file:///{name}", "mimeType": mime, "blob": bigfiles.InBase64(path)}}]
 
     def chatgpt_kind(self):
         """"codex" or "dot": which ChatGPT chat runs this bot (set at router_setup), else None."""

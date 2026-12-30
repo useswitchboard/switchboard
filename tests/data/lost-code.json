@@ -6,11 +6,17 @@
   "WebHandler._bell: self.close_connection = True": "harmless: the Connection header does it",
   "WebHandler._body: self.close_connection = True #4": "harmless: the client closed its side already",
   "WebHandler.call: args.pop(\"name\", None)": "harmless: only Dots' setup reads a name",
+  "WebHandler._send: self.close_connection = True": "harmless: the client left, so the next read ends it",
   "WebHandler.muse_call: t.agent_seen = time.time()": "harmless: nothing reads it",
   "WebHandler.tool_call: self.close_connection = True": "harmless: the Connection header does it",
   "WebHandler.tool_call.ping: self.wfile.flush()": "harmless: what's written isn't held back",
   "WebHandler.tool_call: self.wfile.flush()": "harmless: what's written isn't held back",
   "run: os.makedirs(CLOUD_DIR, exist_ok=True)": "harmless: restoring the saved state makes the folder"
+ },
+ "server/bigfiles.py": {
+  "FromRequest._data: self._out.close()": "harmless: Python closes a file that nothing holds",
+  "FromRequest.close: self._out.close()": "harmless: Python closes a file that nothing holds; Windows needs it before the folder can go",
+  "FromRequest.close: self._out = None": "harmless: the request is over, or it's set again right after"
  },
  "server/bot.py": {
   "Bot.__init__: os.makedirs(state_dir, exist_ok=True)": "harmless: restoring the bot's state made the folder",

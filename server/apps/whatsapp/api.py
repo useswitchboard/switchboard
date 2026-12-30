@@ -21,7 +21,7 @@ The keys themselves are never written anywhere: only their hashes.
 """
 import sys, hashlib, json, mimetypes, os, random, threading, time, urllib.error, urllib.parse, urllib.request
 
-from server import reports
+from server import bigfiles, reports
 from server.config import CTX, TIME_SCALE
 from server.apps.access import cut
 from server.apps.events import WrongFileId
@@ -90,8 +90,8 @@ def _multipart(fields, name, filename, data, mime):
     return body, f"multipart/form-data; boundary={b}"
 
 
-def request(R, key, method, path, query=None, body=None, multipart=None, timeout=60, url=None):
-    """One API call. Returns (status, parsed JSON or None; raw bytes for a download by url).
+def request(R, key, method, path, query=None, body=None, multipart=None, timeout=60, url=None, to=None):
+    """One API call. Returns (status, parsed JSON or None; for a download by url: `to`, the path it was saved at).
     Raises WAError for 4xx/5xx answers; network errors (URLError, timeouts) propagate."""
     if not key: raise RuntimeError("WHATSAPP_AGENT_KEYS is not set")
     u = url or (R.config.WA_BASE + path + ("?" + urllib.parse.urlencode(query) if query else ""))
@@ -107,9 +107,8 @@ def request(R, key, method, path, query=None, body=None, multipart=None, timeout
             **({"body": body} if body is not None else {}), **({"file": True} if multipart is not None else {})}
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=CTX) as r:
-            raw = r.read()
-            if url: out = r.status, raw
-            else: out = r.status, (json.loads(raw) if raw.strip() else None)
+            if url: out = r.status, bigfiles.save(r, to)
+            else: raw = r.read(); out = r.status, (json.loads(raw) if raw.strip() else None)
     except urllib.error.HTTPError as e:
         try: err = (json.loads(e.read() or b"{}") or {}).get("error") or {}
         except Exception: err = {}
@@ -118,7 +117,7 @@ def request(R, key, method, path, query=None, body=None, multipart=None, timeout
                       str((err.get("error_data") or {}).get("details") or ""), key=key) from None
     except Exception as e:
         reports.outbound(R, "whatsapp", method, sent, {"error": f"{type(e).__name__}: {e}"[:300]}); raise
-    reports.outbound(R, "whatsapp", method, sent, {"status": out[0], "bytes": len(out[1])} if url else {"status": out[0], "result": out[1]})
+    reports.outbound(R, "whatsapp", method, sent, {"status": out[0], "bytes": os.path.getsize(to)} if url else {"status": out[0], "result": out[1]})
     return out
 
 
@@ -533,14 +532,13 @@ def fetch_by_id(R, fid, prefix="img", default_ext=".jpg"):
             last = e
             if e.status in (400, 404): continue
             raise
-        _, data = R.messenger.request(key, "GET", "", url=meta["url"], timeout=120)
-        if meta.get("sha256") and hashlib.sha256(data).hexdigest() != str(meta["sha256"]).lower():
-            raise RuntimeError("the downloaded media doesn't match its SHA-256")
         ext = mimetypes.guess_extension((meta.get("mime_type") or "").split(";")[0].strip()) or default_ext
         if ext == ".oga": ext = ".ogg"
         os.makedirs(f"{R.config.STATE}/media", exist_ok=True)
         out = f"{R.config.STATE}/media/{prefix}-" + hashlib.sha256(fid.encode()).hexdigest()[:16] + ext
-        with open(out, "wb") as f: f.write(data)
+        R.messenger.request(key, "GET", "", url=meta["url"], timeout=120, to=out)
+        if meta.get("sha256") and bigfiles.sha256(out) != str(meta["sha256"]).lower():
+            os.remove(out); raise RuntimeError("the downloaded media doesn't match its SHA-256")
         return out
     raise (WrongFileId if last and R.events.miscopied(fid) else RuntimeError)(f"no agent here has that media (it may have expired after 30 days){': ' + str(last) if last else ''}")
 

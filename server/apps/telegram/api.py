@@ -2,7 +2,7 @@
 images, forum topics, and the typing indicator / Thinking… placeholder."""
 import html, http.client, io, json, os, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
-from server import reports
+from server import bigfiles, reports
 from server.config import EFFECTS, REACTIONS, TIME_SCALE, no_network
 from server.apps.events import WrongFileId
 from server.apps.telegram import connect, reach
@@ -95,14 +95,11 @@ def call(R, method, **p):
     return out
 
 def upload(R, method, field, name, data, timeout=None, **p):
-    """multipart/form-data upload (sendDocument / sendPhoto / setMyProfilePhoto)."""
+    """multipart/form-data upload (sendDocument / sendPhoto / setMyProfilePhoto). data: the file's bytes, or the open file."""
     if not R.config.TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
-    b = "----relay" + str(random.randint(10**9, 10**10)); body = b""
-    for k, v in p.items():
-        body += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
-    body += f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + data + f"\r\n--{b}--\r\n".encode()
-    req = urllib.request.Request(R.config.API + method, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
-    sent = dict(p, **{field: {"name": name, "size": len(data)}})   # the file's name and size, never its bytes
+    form = bigfiles.Form(p, field, name, data)
+    req = urllib.request.Request(R.config.API + method, form, {"Content-Type": form.type})
+    sent = dict(p, **{field: {"name": name, "size": bigfiles.size(data)}})   # the file's name and size, never its bytes
     try:
         with connect.upload(req, timeout=timeout or UPLOAD_TIMEOUT, stall=UPLOAD_STALL) as r: out = json.load(r)
     except urllib.error.HTTPError as e:
@@ -428,12 +425,12 @@ def send_file(R, chat, path, caption=None, thread_id=None):
     if th: p["message_thread_id"] = th
     quote = R.replies.take_quote(key)   # like send: the file answers the oldest request waiting in its chat or topic
     if quote: p["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
-    name = os.path.basename(path).replace('"', "_"); data = open(path, "rb").read()
-    unsure = []
-    try: mid = _once(R, lambda: R.messenger.upload(method, field, name, data, **p), unsure)
-    except urllib.error.HTTPError as e:
-        if not photo or not _NOT_A_PHOTO.search(getattr(e, "description", "")): raise
-        mid = _once(R, lambda: R.messenger.upload("sendDocument", "document", name, data, **p), unsure)   # as it is, in a file
+    name = os.path.basename(path).replace('"', "_"); unsure = []
+    with open(path, "rb") as data:
+        try: mid = _once(R, lambda: R.messenger.upload(method, field, name, data, **p), unsure)
+        except urllib.error.HTTPError as e:
+            if not photo or not _NOT_A_PHOTO.search(getattr(e, "description", "")): raise
+            mid = _once(R, lambda: R.messenger.upload("sendDocument", "document", name, data, **p), unsure)   # as it is, in a file
     try:
         for part in after: _once(R, lambda: R.messenger.call("sendMessage", chat_id=chat, text=part, **({"message_thread_id": th} if th else {})), unsure)
     except Exception as e: R.messenger.answered(key, at); raise TextNotSent(R.config.describe(e)) from None
@@ -623,8 +620,7 @@ def _download(R, fid, stem, default_ext=".jpg"):
     os.makedirs(f"{R.config.STATE}/media", exist_ok=True)
     out = f"{R.config.STATE}/media/{stem}{os.path.splitext(fp)[1] or default_ext}"
     with connect.urlopen(f"{R.config.BASE}/file/bot{R.config.TOKEN}/{fp}", timeout=60) as r:
-        open(out, "wb").write(r.read())
-    return out
+        return bigfiles.save(r, out)
 
 def fetch_image(R, m):
     """Download a photo (or image document) at a size small enough to base64 into a session message (~45KB)."""

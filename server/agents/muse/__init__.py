@@ -25,8 +25,9 @@ When a Muse goes quiet while someone waits, or nears its usage limit, quiet.py n
 State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell", "on", "hooks_at", "own_memory", and quiet.py's};
 the spool under muse/.
 """
-import base64, hashlib, json, os, re, secrets, shutil, tempfile, threading, time
+import hashlib, json, os, re, secrets, shutil, tempfile, threading, time
 
+from server import bigfiles
 from server.connector import guides, prompts
 from server.agents.muse import cli, quiet, sink, spool
 
@@ -141,22 +142,21 @@ class Muse:
 
     # ------------------------------------------------------------ SB commands
     def _upload(self, f):
-        """A file the Muse sent, written outside the state dir (the relay refuses its own state files)."""
-        if not isinstance(f, dict) or not f.get("data"): raise WrongCommand("no file in the request")
-        data = base64.b64decode(f["data"])
-        if len(data) > MAX_UPLOAD: raise ValueError("file larger than 20MB")
-        name = re.sub(r"[^\w.\-]", "_", os.path.basename(str(f.get("name") or "file")))[:100] or "file"
-        d = tempfile.mkdtemp(prefix="sb-muse-")
-        path = os.path.join(d, name)
-        with open(path, "wb") as out: out.write(data)
-        return path
+        """A file the Muse sent, now under its own name. It stays outside the state dir (the relay refuses its own state files), in the
+        folder that's deleted when the request is over (server/app.py do_POST)."""
+        if not f or not os.path.getsize(f["path"]): raise WrongCommand("no file in the request")
+        if os.path.getsize(f["path"]) > MAX_UPLOAD: raise ValueError("file larger than 20MB")
+        name = re.sub(r"[^\w.\-]", "_", os.path.basename(str(f["name"] or "file")))[:100]
+        d = tempfile.mkdtemp(dir=os.path.dirname(f["path"]))
+        return shutil.move(f["path"], os.path.join(d, name if name.strip(".") else "file"))
 
     @staticmethod
     def _download(path):
-        return {"file": {"name": os.path.basename(path), "data": base64.b64encode(open(path, "rb").read()).decode()}}
+        return {"file": {"name": os.path.basename(path), "data": bigfiles.InBase64(path)}}
 
     def command(self, cmd, args, stdin="", upload=None, own_memory=False, rules=None, got=None):
         """One SB command, run here. Returns {"out": text}, or {"file": {...}} for fetch-*, or {"bell", "lanes"}.
+        upload: a file that came with it, {"name", "path"} (server/bigfiles.py FromRequest).
         got: with a take, what the last one brought and is saved (cli.py take).
         rules: the id of the texts this Muse has (files), with a take. None: its SB is from before they were kept up to date."""
         if cmd == "status" and len(args or []) == 2 and args[0] == "skip": cmd, args = "skip", args[1:]   # an SB from before "skip" passes this on (cli.py UPDATES_NOTE)
@@ -216,21 +216,16 @@ class Muse:
         if cmd == "fetch-file" and n == 1: return self._download(R.messenger.fetch_by_id(args[0], "file", ".bin"))
         if cmd in ("send-file", "group-photo"):
             path = self._upload(upload)
-            try:
-                if cmd == "group-photo" and n == 1: return {"out": s.t_set_group_photo(args[0], path)}
-                if cmd == "send-file" and n in (1, 2):
-                    caption = args[1] if n == 2 else None
-                    r = s.t_send_file(args[0], path, caption)
-                    if r.startswith("sent") and not self.own_memory: C._remember_reply(args[0], f"[file {os.path.basename(path)}] {caption or ''}".strip())
-                    return {"out": r}
-            finally:
-                shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+            if cmd == "group-photo" and n == 1: return {"out": s.t_set_group_photo(args[0], path)}
+            if cmd == "send-file" and n in (1, 2):
+                caption = args[1] if n == 2 else None
+                r = s.t_send_file(args[0], path, caption)
+                if r.startswith("sent") and not self.own_memory: C._remember_reply(args[0], f"[file {os.path.basename(path)}] {caption or ''}".strip())
+                return {"out": r}
         if cmd == "identity":   # the Muse's own name and picture, for the bot
-            f = upload or {}
-            if f.get("data"):
-                data = base64.b64decode(f["data"])
-                if len(data) > MAX_UPLOAD: raise ValueError("picture larger than 20MB")
-                with open(os.path.join(self.t.dir, "avatar.png"), "wb") as out: out.write(data)
+            if upload and os.path.getsize(upload["path"]):
+                if os.path.getsize(upload["path"]) > MAX_UPLOAD: raise ValueError("picture larger than 20MB")
+                shutil.copyfile(upload["path"], os.path.join(self.t.dir, "avatar.png"))
             name = stdin.strip().splitlines()[0][:64] if stdin.strip() else ""
             if name:
                 with open(os.path.join(self.t.dir, "name.txt"), "w", encoding="utf-8") as out: out.write(name + "\n")
