@@ -70,7 +70,8 @@ def deliver(R, d, u):
     if "chat_id" not in d: return
     if isinstance(u, dict) and "edited_message" in u and "message" not in u:
         m = u["edited_message"]
-        if m.get("location") or R.muse_sink.TEXTS.get((d["chat_id"], d.get("message_id"))) == hash(d.get("text")): return True
+        if m.get("location"): return "location_update"   # nothing in it for the Muse, and why (server/events.emit says so)
+        if R.muse_sink.TEXTS.get((d["chat_id"], d.get("message_id"))) == hash(d.get("text")): return "unchanged_edit"
         d.update(edited=True, edited_at=m.get("edit_date") or m.get("date"))
     if d.get("command") == "stop": d = dict(d, note=STOP_NOTE)
     try: R.spool.put(spool.lane_of(d["chat_id"]), {"event": d})
