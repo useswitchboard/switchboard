@@ -4,7 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
-- **Grok Bot tells you to keep its chat open during the setup.** Its app may ask you to approve a step, only there, and the setup waits until you answer. It now also says what its routine is for before it makes it. If you decline a step, it stops, says which one, and gives you the line that goes on with the setup.
+- **Grok Bot tells you to keep its chat open during the setup.** Its app may ask you to approve a step. It asks only there, and the setup waits until you answer.
 - **When Claude Duet's waker stops, you hear it after 15 minutes instead of 75.** The waker is the Claude Code session that wakes Duet when a message arrives. The alert says how to start it again, as before. Duet reading its messages because you wrote to it no longer puts the alert off.
 - **A new bot is named "Grok Bot" or "Dots", as the products are called.** It was "GrokBot" or "Dot". A bot that already has the old name keeps it.
 - **On Telegram, a button tapped twice counts once.** A quick double tap reached the agent as two answers, and so did a second tap when Telegram was slow to remove the buttons. An agent could do what you approved twice. Now the first tap counts, also when the second one is another option, and the message shows which it was. When the agent puts new buttons on the same message, that's a new question.

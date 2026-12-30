@@ -121,9 +121,10 @@ sequenceDiagram
 
 Paste `https://mcp.useswitchboard.chat/setup.md` into Grok Bot. That page is [server/connector/SETUP.md](../../connector/SETUP.md). Grok Bot adds the Switchboard connector (a remote HTTPS MCP server; it registers itself), and the user taps **Connect** and picks Telegram (the manager bot creates their new bot) or WhatsApp (they paste their agent's key on the sign-in page). Then Grok Bot calls the connector's `prompt` tool with name `setup` and follows [prompts/cloud_setup.md](prompts/cloud_setup.md).
 
-The app may ask the person to approve a step, also one of Switchboard's own tools (Settings > Bots > Approvals). It asks only in the app, and the server sees nothing of it: no request comes until they answer. So the setup's text has the Bot ask them beforehand to keep the chat open until the bot is running, say what the routine is for before it makes it, and when a step is declined, stop, say which one, and give the line that goes on with the same bot.
+The app may ask the person to approve a step, also one of Switchboard's own tools (Settings > Bots > Approvals). It asks only in the app, and the server sees nothing of it: no request comes until they answer. So the Bot first asks them to keep the chat open until the bot is running.
 
 The steps:
+
 
 1. Pick the bot: `bots`, or `add_bot` for a new one. A bot another Bot's routine answers shows as `live`, and setup gets a new bot instead of taking it over. A sign-in where the person picked an existing bot in the manager bot marks that bot as reconnecting: `bots` shows it `free` until the new routine's `set_router_webhook`, so the new Bot sets it up. Grok Bot can't tell the server when a routine is deleted, so that pick is the person's say. When the person asks to set up "again" and the Bot has no such routine, it takes the bot whose routine refuses messages and asks which one when that isn't clear. `bots` says so after the agent's name, with what to do: a Bot often follows the setup text already in its conversation, and calls only `bots` anew. The state stays `live`: the routine may only be paused, and another agent mustn't take the bot without asking.
 2. `identity`: the bot takes the Bot's name and picture (a one-time upload link).
