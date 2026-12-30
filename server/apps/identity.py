@@ -9,7 +9,8 @@ def call(R, method, **p):
     and its callers log it like any failed call."""
     return R.messenger.call(method, **p)
 
-PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "GrokBot", "grokbuild": "Grok Build", "antigravity": "Antigravity", "muse": "Muse", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dot"}
+PLATFORM_NAMES = {"claude": "Claude", "duet": "Claude Duet", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "antigravity": "Antigravity", "muse": "Muse", "chatgpt": "ChatGPT", "codex": "Codex", "dot": "Dots"}
+OLD_NAMES = {"grokbot": "GrokBot", "dot": "Dot"}   # what we called them until December 2026. A bot that has such a name keeps it (setup_identity)
 
 def platform(R):
     """The agent this relay answers for, from RELAY_PLATFORM (grok counts as grokbot), or None: no agent is the default
@@ -24,7 +25,7 @@ def own_avatar(R):
 
 def own_name(R):
     """The bot's name: RELAY_BOT_NAME, else name.txt in the relay's state dir (an agent's own name, such as the one its
-    owner gave a Muse), else the platform's name ("Claude", "ChatGPT", "GrokBot", "Muse")."""
+    owner gave a Muse), else the platform's name ("Claude", "ChatGPT", "Grok Bot", "Muse")."""
     name = os.environ.get("RELAY_BOT_NAME", "").strip()
     if not name:
         try:
@@ -55,7 +56,7 @@ def generates_avatars(R):
     # platforms that supply their own image don't regenerate, nor do platforms without a generator
     return not R.identity.own_avatar() and avatar.has_avatar(R.identity.platform())
 
-DEFAULT_NAMES = set(PLATFORM_NAMES.values()) | {"Switchboard", ""}   # names we gave, never the owner
+DEFAULT_NAMES = {*PLATFORM_NAMES.values(), *OLD_NAMES.values(), "Switchboard", ""}   # names we gave, never the owner
 
 def _named_by_owner(R, ours=""):
     """True when the bot's current name is one its owner chose (in Telegram's Create Bot dialog, or @BotFather): not one
@@ -71,7 +72,8 @@ def setup_identity(R, a, force=False):
     given, else generated). The name follows the agent (its default, or its own, like a Muse its owner named) while the
     bot's name is one of ours: a name the owner chose always stays."""
     if a.get("identity_set") and not force: return
-    name = R.identity.own_name()
+    name, plat = R.identity.own_name(), R.identity.platform()
+    if plat in OLD_NAMES and name == PLATFORM_NAMES[plat] and a.get("name_set") == OLD_NAMES[plat]: name = OLD_NAMES[plat]   # e.g. only its picture changes
     try:
         if R.identity._named_by_owner(a.get("name_set", "")): print("keeping the name its owner gave the bot", file=sys.stderr, flush=True)
         else: R.identity._set_name(a, name)
