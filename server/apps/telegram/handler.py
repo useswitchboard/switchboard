@@ -415,7 +415,8 @@ def on_membership(R, mcm, u):
         R.handler.PENDING_JOINS.pop(str(ch["id"]), None)
         a.get("groups", {}).pop(str(ch["id"]), None); R.access.save(a)
         with R.handler.COMMANDS_LOCK: _forget_menus(R, lambda k: k.startswith(f"chat_member:{ch['id']}:"))
-        if owner and uid not in a.get("allowFrom", []) + [str(R.messenger._ME.get("id"))]:
+        me = str(mcm["new_chat_member"].get("user", {}).get("id"))   # the bot itself: it left (above), and the owner knows already
+        if owner and uid not in a.get("allowFrom", []) + [me]:
             try: R.messenger.call("sendMessage", chat_id=owner, text=f"ℹ️ I was removed from “{title}” by {wname}.")
             except Exception: pass
         # forget this group's buffered context and per-chat state
