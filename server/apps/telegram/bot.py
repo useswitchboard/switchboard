@@ -396,11 +396,12 @@ class TelegramBot(Bot):
             with self.update_lock: self.R.handler.answer_stranger(m)
             return
         theirs = chat == str(self.owner() or self.creator_fn() or "")
+        where = self.in_its_app(m.get("text") or "") if theirs else None
         with self.gen_lock:   # webhooks run in parallel: check and note in one step
             told = self.noted.get(chat)
-            if told and (not theirs or time.time() - told < SETUP_EVERY): return   # someone the owner let in is told once
+            if told and not where and (not theirs or time.time() - told < SETUP_EVERY): return   # someone the owner let in is told once
             self.noted[chat] = time.time()
-        text = self.still_setting_up() if told else self._not_ready_text(theirs)
+        text = where or (self.still_setting_up() if told else self._not_ready_text(theirs))
         self.waiting.add(m["chat"]["id"])
         r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text)
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
@@ -419,6 +420,18 @@ class TelegramBot(Bot):
         if not text or said: return
         self.away_due(self.owner())   # counts as this chat's note
         if self.tell_owner(text): self.log("the owner opened the bot: told what they couldn't be told before")
+
+    def _app_reply(self, u):
+        """The owner sent the bot the words that a note gave them for their agent: say where to send them, every time.
+        Returns the chat, None for any other message."""
+        m = self._private_dm(u); chat = str(m["chat"]["id"]) if m else None
+        if not m or chat != str(self.owner()): return None
+        text = self.in_its_app(m.get("text") or "")
+        if not text: return None
+        self.away_told[chat] = time.time()   # counts as this chat's note
+        if self.starting() or self.reconnecting(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once it is
+        if not self.tell_owner(text): return None
+        self.log("the owner wrote the agent's words to the bot: told where to send them"); return chat
 
     def _away_reply(self, u):
         """A DM while the agent isn't getting its messages (away_note): say so instead of "typing"."""
@@ -451,10 +464,13 @@ class TelegramBot(Bot):
             return 200
         try: self._held_reply(u)
         except Exception: self.log("held alert failed:", traceback.format_exc(limit=2))
-        if not ((u.get("message") or {}).get("text") or "").startswith("/"):
+        pointed = None
+        try: pointed = self._app_reply(u)   # the message is still taken, as below
+        except Exception: self.log("where-to-say note failed:", traceback.format_exc(limit=2))
+        if not pointed and not ((u.get("message") or {}).get("text") or "").startswith("/"):
             try: self._away_reply(u)   # the message is still taken, for when the agent gets its messages
             except Exception: self.log("waker note failed:", traceback.format_exc(limit=2))
-        if self.reconnecting():
+        if self.reconnecting() and not pointed:
             try: self._reconnecting_note(u)
             except Exception: self.log("reconnecting note failed:", traceback.format_exc(limit=2))
         self.rs.note_more(u)   # an album's next photo, while the one before it may still be downloading
@@ -462,6 +478,7 @@ class TelegramBot(Bot):
             with self.update_lock:
                 self.R.handler.migrations_first([u])
                 self.R.handler.handle(u)
+            if pointed: self.R.messenger.clear_activity(pointed)   # nobody is on it, so nothing shows "typing"
         except self.R.events.DeliveryError as e:
             self.log("event delivery failed, Telegram will retry:", e); return 500
         except Exception:

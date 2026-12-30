@@ -211,16 +211,19 @@ class WhatsAppBot(Bot):
             self.H.say(agent, self.on_unlink(msg["from"]) or "This number isn't linked to another Switchboard account."); return True
         if self.ready():
             self._first_dm()
-            note = None if text.startswith("/") else self.away_note()
-            if note and self.away_due(agent):
+            where = self.in_its_app(text)   # the words a note gave them for their agent
+            note = where or (None if text.startswith("/") else self.away_note())
+            if where: self.away_told[agent] = time.time()   # said every time, and it counts as this chat's note
+            if note and (where or self.away_due(agent)):
                 if self.starting(): self.waiting.add(agent)   # told "I'm ready" once its messages reach the agent
                 self.H.say(agent, note)   # the message is still taken, for when the agent gets its messages
             return False
         self.waiting.add(agent)
         told = self.noted.get(agent, 0)
-        if time.time() - told >= SETUP_EVERY:
+        where = self.in_its_app(text)
+        if where or time.time() - told >= SETUP_EVERY:
             self.noted[agent] = time.time()
-            self.H.say(agent, self.still_setting_up() if told else self._not_ready_text())
+            self.H.say(agent, where or self.still_setting_up() if told else self._not_ready_text())
         return True
 
     def _first_dm(self):
