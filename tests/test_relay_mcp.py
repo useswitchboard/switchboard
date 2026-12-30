@@ -868,13 +868,31 @@ class TestGroups(Base):
         self.tg.push(gm(10, ANN, "", left_chat_member=OBOT), gm(11, EVE, "/help")); self.tg.wait_for("reply", n + 3)
         self.assertIn("**Commands**", self.sent()[-1]); self.assertEqual(self.acc()["groups"][str(GROUP)]["bots"], [])
 
-    def test_member_owner_command_addressed_to_us_gets_a_short_no(self):
-        self.tg.push(gm(1, EVE, "/mode@testbot smart"), gm(2, EVE, "/mode smart"), gm(3, EVE, "@testbot hi"))
-        p = self.start(); ev = p.channel()
-        self.assertEqual(ev["content"], "@testbot hi")
-        self.assertIn("/mode smart", ev["meta"]["context"])   # the plain one may be for another bot: context only
-        self.assertEqual(self.sent(), ["🔒 Only my owner can use /mode."])
+    def test_member_owner_command_gets_a_short_no(self):
+        """Also a plain one, where no other bot could be meant: it was met with silence, and people tried again and again."""
+        cmds = ("/new", "/stop", "/status", "/settings", "/mode smart", "/groupphoto", "/groupdesc", "/refreshgroup", "/newavatar", "/new@testbot")
+        self.tg.push(*(gm(n, EVE, c) for n, c in enumerate(cmds, 1)), gm(20, EVE, "@testbot hi"))
+        p = self.start(); self.assertEqual(p.channel()["content"], "@testbot hi")   # and the agent never hears of them
+        self.assertEqual(self.sent(), [f"🔒 Only my owner can use {c.split()[0].split('@')[0]}." for c in cmds])
         self.assertNotIn("mode", self.acc().get("groups", {}).get(str(GROUP), {}))
+
+    def test_member_owner_command_in_a_topic(self):
+        self.tg.push(gm(1, EVE, "/new", is_topic_message=True, message_thread_id=77)); self.start(); self.tg.wait_for("reply")
+        self.assertEqual((self.sent(), str(self.tg.find("reply")[0].get("message_thread_id"))), (["🔒 Only my owner can use /new."], "77"))
+
+    def test_member_owner_command_that_may_be_for_another_bot(self):
+        self.tg.push(gm(1, OBOT, "hello"), gm(2, EVE, "/mode smart"), gm(3, EVE, "/new", reply_to_message={"message_id": 1, "from": OBOT}), gm(4, EVE, "/new@otherbot"),
+                     gm(5, EVE, "/mode@testbot smart"), gm(6, EVE, "@testbot hi"))
+        p = self.start(); ev = p.channel(); self.assertEqual(ev["content"], "@testbot hi")
+        self.assertIn("/mode smart", ev["meta"]["context"])   # context only
+        self.assertEqual(self.sent(), ["🔒 Only my owner can use /mode."])   # the one addressed to us
+        # the other bot leaves: a plain one is for us
+        self.tg.push(gm(7, ANN, "", left_chat_member=OBOT), gm(8, EVE, "/new")); self.tg.wait_for("reply", 2); self.assertEqual(self.sent()[-1], "🔒 Only my owner can use /new.")
+
+    def test_member_owner_commands_count_toward_their_limit(self):
+        """So nobody can fill the group with the answer."""
+        self.tg.push(*(gm(n, EVE, "/new") for n in range(1, 7)), gm(9, ANN, "@testbot done")); p = self.start(RELAY_MEMBER_RATE="3"); p.channel()
+        said = self.sent(); self.assertEqual(said[:3], ["🔒 Only my owner can use /new."] * 3); self.assertEqual([x[:24] for x in said[3:]], ["⏳ You've hit the limit ("])
 
     def test_unaddressed_bot_messages_dont_count_toward_the_cap(self):
         # RELAY_BOT_MAX=2: chatter between bots doesn't use up the exchange, it goes to the context buffer
@@ -1317,8 +1335,8 @@ print(json.dumps(out))
         self.assertIn(b"New profile picture", self.tg.find("sendPhoto")[0]["_multipart"])
         self.assertTrue(self.tg.find("setMyProfilePhoto"))
         # non-owners can't run them
-        self.tg.push(gm(8, EVE, "/new @testbot"))
-        ev = p.channel(); self.assertEqual(ev["meta"]["kind"], "message")
+        n = len(self.sent()); self.tg.push(gm(8, EVE, "/new @testbot")); self.tg.wait_for("reply", n + 1)
+        self.assertEqual(self.sent()[-1], "🔒 Only my owner can use /new."); p.no_channel(1)
 
 
 class TestStop(Base):
