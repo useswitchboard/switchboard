@@ -26,7 +26,7 @@ from server.config import CTX, TIME_SCALE
 from server.apps.access import cut
 from server.apps.events import WrongFileId
 from server.apps.format import normalize
-from server.apps.replies import (STOPPED, _key, _pending, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401
+from server.apps.replies import (STOPPED, TextNotSent, _key, _pending, _touch, _ttl, clear_quotes, clear_stopped,  # noqa: F401
                                       extract_files, late, mark_stopped, queue_quote, square_image,
                                       stopped_at, take_quote, _quotes)
 from server.apps.whatsapp.format import numbered, split, to_whatsapp
@@ -286,11 +286,17 @@ def upload(R, agent, name, data, mime=None):
 
 
 def send_media(R, agent, name, data, caption=None, quote=None, mime=None):
+    """Send a file. A caption that WhatsApp can't show with it (too long, or a sound file's) comes after it, as messages."""
     mid, kind, _ = R.messenger.upload(agent, name, data, mime)
     obj = {"id": mid}
-    if caption and kind in ("image", "video", "document"): obj["caption"] = caption[:1024]
+    fits = kind in ("image", "video", "document") and len(caption or "") <= 1024
+    if caption and fits: obj["caption"] = caption
     if kind == "document": obj["filename"] = os.path.basename(name) or "file"
-    return R.messenger._post_message(agent, {"type": kind, kind: obj}, quote)
+    wid = R.messenger._post_message(agent, {"type": kind, kind: obj}, quote)
+    try:
+        for part in split(caption) if caption and not fits else (): R.messenger.remember_text(agent, R.messenger.send_text(agent, part), part)
+    except Exception as e: raise TextNotSent(R.config.describe(e)) from None
+    return wid
 
 
 def _quote_for(R, key, reply_to, claim_pending):
@@ -347,7 +353,8 @@ def send_file(R, chat, path, caption=None, thread_id=None):
     at = time.time(); key = str(chat).split(":", 1)[0]
     if R.replies.late(key): return STOPPED
     quote = R.messenger._quote_for(key, None, True)
-    wid = R.messenger.send_media(key, os.path.basename(path), open(path, "rb").read(), caption, quote)
+    try: wid = R.messenger.send_media(key, os.path.basename(path), open(path, "rb").read(), caption, quote)
+    except TextNotSent: R.messenger.answered(key, at); raise
     R.messenger.answered(key, at)
     return f"sent file, message_id={wid}"
 

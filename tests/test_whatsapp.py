@@ -229,6 +229,17 @@ class TestRelay(Base):
         r = p.tool("send_file", chat=str(AGENT), path=big)
         self.assertTrue(r.get("isError") and "16 MB" in r["content"][0]["text"], r)
 
+    def test_a_files_text_that_whatsapp_cant_show_with_it_comes_after_it(self):
+        """SWI-112: a caption was cut at 1,024 characters, and one for a sound file was left out."""
+        p = self.started(); self.message(p, "files"); d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        long = " ".join(f"word{i:04}" for i in range(600))   # 5,399 characters: two messages
+        for name, data, caption in ("pic.png", PNG, long), ("song.mp3", b"ID3", "listen to this"):
+            with self.subTest(name):
+                before = len(self.wa.sent(self.key)); open(os.path.join(d, name), "wb").write(data)
+                self.assertTrue(p.ok("send_file", chat=str(AGENT), path=os.path.join(d, name), caption=caption).startswith("sent file"))
+                file, *rest = self.wa.sent(self.key)[before:]; self.assertNotIn("caption", file[file["type"]])
+                self.assertEqual(" ".join(m["text"]["body"] for m in rest).split(), caption.split())
+
     def test_commands_and_stop_drops_late_replies(self):
         p = self.started()
         self.message(p, "work")

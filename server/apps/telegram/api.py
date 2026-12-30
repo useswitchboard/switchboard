@@ -1,6 +1,6 @@
 """The Telegram Bot API: calls, uploads, replies (Markdown, buttons, files, effects), edits, reactions,
 images, forum topics, and the typing indicator / Thinking… placeholder."""
-import http.client, io, json, os, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import html, http.client, io, json, os, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 from server import reports
 from server.config import EFFECTS, REACTIONS, TIME_SCALE, no_network
@@ -8,7 +8,7 @@ from server.apps.events import WrongFileId
 from server.apps.telegram import connect, reach
 from server.apps.format import code_blocks, has_markdown, hard_breaks, md_to_plain, normalize, prices, split
 from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl,  # noqa: F401 (shared by every app)
-                                      Queued, Unconfirmed, clear_quotes, clear_stopped, extract_files, late, mark_stopped,
+                                      Queued, TextNotSent, TooLong, Unconfirmed, clear_quotes, clear_stopped, extract_files, late, mark_stopped,
                                       queue_quote, square_image, stopped_at, take_quote)
 
 # One Telegram call's limit once it's connected, for each step (sending, each read). The Bot API answers in about a second,
@@ -413,7 +413,8 @@ def flush_outbox(R):
 _NOT_A_PHOTO = re.compile(r"PHOTO_INVALID_DIMENSIONS|IMAGE_PROCESS_FAILED")   # too long or wide, or not one Telegram can read
 
 def send_file(R, chat, path, caption=None, thread_id=None):
-    """The send_file tool: images up to 10 MB as photos, anything else as a document. Returns a status line."""
+    """The send_file tool: images up to 10 MB as photos, anything else as a document. A caption that is too long for one
+    comes after the file, as messages. Returns a status line."""
     at = time.time(); chat = str(chat); th = str(thread_id) if thread_id else None
     if ":" in chat: chat, th = chat.split(":", 1)
     if not th: th = R.messenger.reply_thread(chat) or None
@@ -422,7 +423,8 @@ def send_file(R, chat, path, caption=None, thread_id=None):
     photo = os.path.splitext(path)[1].lower() in (".jpg", ".jpeg", ".png", ".webp") and os.path.getsize(path) <= 10 * 1024 * 1024
     method, field = ("sendPhoto", "photo") if photo else ("sendDocument", "document")
     p = {"chat_id": chat}
-    if caption: p["caption"] = caption[:1024]
+    after = split(caption, 4096) if caption and len(caption) > CAPTION_MAX else []
+    if caption and not after: p["caption"] = caption
     if th: p["message_thread_id"] = th
     quote = R.replies.take_quote(key)   # like send: the file answers the oldest request waiting in its chat or topic
     if quote: p["reply_parameters"] = json.dumps({"message_id": int(quote), "allow_sending_without_reply": True})
@@ -432,20 +434,33 @@ def send_file(R, chat, path, caption=None, thread_id=None):
     except urllib.error.HTTPError as e:
         if not photo or not _NOT_A_PHOTO.search(getattr(e, "description", "")): raise
         mid = _once(R, lambda: R.messenger.upload("sendDocument", "document", name, data, **p), unsure)   # as it is, in a file
+    try:
+        for part in after: _once(R, lambda: R.messenger.call("sendMessage", chat_id=chat, text=part, **({"message_thread_id": th} if th else {})), unsure)
+    except Exception as e: R.messenger.answered(key, at); raise TextNotSent(R.config.describe(e)) from None
     R.messenger.answered(key, at)
     if unsure: raise Unconfirmed()
     return f"sent file, message_id={mid}"
 
 def edit_message(R, chat, message_id, text, buttons=None, approval=False, parse_mode="HTML"):
-    """Edit a message the bot sent (classic HTML with plain-text fallback); buttons replace the keyboard."""
+    """Edit a message the bot sent (classic HTML with plain-text fallback); buttons replace the keyboard. A text that
+    doesn't fit in one message changes nothing (TooLong): the rest can't go in a new one, as an agent may edit the same
+    message again and again while its text grows."""
     extra = {"reply_markup": keyboard(buttons, approval)} if buttons else {}
     pm = None if (parse_mode or "").lower() in ("", "none", "plain") else parse_mode
-    p = dict(chat_id=chat, message_id=message_id, text=(text or " ")[:4096], **extra)
+    p = dict(chat_id=chat, message_id=message_id, text=text or " ", **extra)
+    def edit(pm=None):
+        seen = {"": p["text"], "html": html.unescape(re.sub(r"<[^<>]*>", "", p["text"]))}.get((pm or "").lower(), "")   # what the limit counts
+        long = TooLong("This text is too long for one message: Telegram takes 4,096 characters. The message stays as it was.")
+        if len(seen) > 4096: raise long
+        try: return R.messenger.call("editMessageText", **({"parse_mode": pm} if pm else {}), **p)
+        except urllib.error.HTTPError as e:
+            if re.search(r"too[ _]long", getattr(e, "description", "") or "", re.I): raise long from None
+            raise
     if pm:
-        try: return R.messenger.call("editMessageText", parse_mode=pm, **p)
+        try: return edit(pm)
         except Exception as e:
             if not refused(e): raise   # not the markup: plain text would show its tags
-    return R.messenger.call("editMessageText", **p)
+    return edit()
 
 
 class WrongReaction(ValueError):
