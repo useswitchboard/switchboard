@@ -112,7 +112,6 @@ def hand_over(R, agent, d, msg):
     if not q:
         try: R.events.emit(d, msg); return
         except DeliveryError as e: R.handler._log("event delivery failed, will retry:", e)
-    else: R.events.observe("emitted", d, msg)
     R.messenger._write("unsent", agent, q + [{"d": d, "msg": msg, "at": time.time()}])
 
 
@@ -125,8 +124,7 @@ def send_unsent(R, agent):
         try:
             if time.time() - x["at"] > GIVE_UP_S: R.handler._log("a message couldn't be delivered for a day: given up")
             else:
-                for k in ("image_file_id", "file_id"): R.events.handed_out(x["d"].get(k))
-                with R.handler.COMING_IN: R.events.EMIT_SINK(x["d"], x["msg"])   # not emit: it was reported the first time
+                with R.handler.COMING_IN: R.events.emit(x["d"], x["msg"])
         except DeliveryError: return True
         except Exception: R.handler._log("a waiting message failed:", traceback.format_exc(limit=3))
         if q[1:]: R.messenger._write("unsent", agent, q[1:])

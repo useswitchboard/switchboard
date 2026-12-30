@@ -40,6 +40,11 @@ class TestDelivery(setups.WebServer, unittest.TestCase):
     def test_later_messages_wait_behind_it(self):
         self.grok(); self.fault(); self.says("one", "two"); _until(lambda: self.tried()); self.says("three"); self.works_again("one", "two", "three")
 
+    def test_each_is_reported_delivered_once_and_only_then(self):
+        said = []; self.t.R.events.OBSERVER = lambda kind, d: said.append((kind, d["text"]))
+        self.grok(); self.fault(); self.says("one", "two"); _until(lambda: len(said) >= 2); self.assertEqual(set(said), {("undelivered", "one")})
+        self.works_again("one", "two"); self.assertEqual([x for x in said if x[0] == "emitted"], [("emitted", "one"), ("emitted", "two")])
+
     def test_an_approval_given_meanwhile_arrives_as_one(self):
         """Its question is used up by the first try."""
         self.grok(); self.t.Wa.set_choices("777", ["✅ Approve", "❌ Deny"], True); self.fault(); self.says("yes"); self.works_again("[approval] ✅ Approve")
