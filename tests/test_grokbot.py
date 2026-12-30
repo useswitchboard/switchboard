@@ -312,20 +312,23 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.wake("six"); self.wake("seven"); self.reply("six"); self.assertEqual(self.open(), 1)
 
     def test_a_wake_that_fails_hands_nothing_over(self):
-        self.set_up(); self.router.status = 400
+        self.set_up(); self.router.status = 429   # a passing fault: a refusal (400) is kept instead (test_grokbot_refused.py)
         with self.assertRaises(Exception): self.t.grok.deliver({"chat_id": str(OWNER), "from": "U", "text": "x", "message_id": 9}, {"update_id": 99})
         self.assertEqual(self.t.grok.P.HANDED, {})
 
     def test_a_wake_that_fails_is_said_as_undelivered(self):
-        """Grok refuses the wake with 400, and takes the same message later: only then is it "emitted"."""
+        """Grok refuses the wake with 400, and takes the same message later: only then is it "emitted", once."""
         self.set_up(); said = []; E = self.t.R.events
         self.app.reports.listen(types.SimpleNamespace(bot_event=lambda R, kind, d: said.append((kind, d.get("message_id"), d.get("error"))))); self.addCleanup(self.app.reports.listen)
         d, u = {"chat_id": str(OWNER), "from": "U", "text": "x", "message_id": 9}, {"update_id": 99}
         self.router.status = 400
-        for _ in range(2):
-            with self.assertRaises(E.DeliveryError): E.emit(dict(d), u)
-        self.router.status = 200; E.emit(dict(d), u)
-        self.assertEqual(said, [("undelivered", 9, "HTTP Error 400: Bad Request")] * 2 + [("emitted", 9, None)])
+        self.assertIsNone(E.emit(dict(d), u)); self.assertEqual([(k, m) for k, m, _ in said], [("undelivered", 9)]); self.assertIn("HTTP Error 400: Bad Request", said[0][2])
+        self.router.status = 200
+        with self.t.grok.kept._lock: self.t.grok.kept._soon()
+        wait_for(lambda: not self.t.grok.kept.waiting, "it's sent"); self.assertEqual(said[1:], [("emitted", 9, None)])
+        self.router.status = 503
+        with self.assertRaises(E.DeliveryError): E.emit(dict(d, message_id=10), {"update_id": 100})   # a passing fault: Telegram sends it again
+        self.assertEqual(said[2][:2], ("undelivered", 10))
 
     def test_status_is_answered_here_and_said_as_handled(self):
         """Grok isn't woken for /status: nothing says that it reached Grok."""
@@ -362,7 +365,7 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.assertEqual(self.ucall(None, "messages")[0], "NO ACTIONS")
         self.assertIn("short", self.wake("short"))
         # a wake that fails: the app sends the update again, so it isn't also left in the inbox
-        self.router.status = 400
+        self.router.status = 429
         with self.assertRaises(Exception): self.t.grok.deliver({"chat_id": str(OWNER), "from": "U", "text": long, "message_id": 9}, {"update_id": 99})
         self.assertEqual(self.ucall(None, "messages")[0], "NO ACTIONS")
 

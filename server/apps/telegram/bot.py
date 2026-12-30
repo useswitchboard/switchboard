@@ -437,12 +437,17 @@ class TelegramBot(Bot):
 
     def _away_reply(self, u):
         """A DM while the agent isn't getting its messages (away_note): say so instead of "typing"."""
-        m = self._private_dm(u); note = self.away_note() if m else None
+        m = self._private_dm(u); chat = str(m["chat"]["id"]) if m else None; note = self.away_note(chat) if m else None
         if not note: return
-        chat = str(m["chat"]["id"])
+        if self.grok.away_note() and self.reconnecting(): return   # its setup is under way: _reconnecting_note says so
         if not self._answers(chat): return
-        if not self.away_due(chat): return
-        if self.starting(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once its messages reach the agent
+        if self.grok.kept.tell_after(chat, lambda: self._say_away(chat)): return   # its routine may take this very message
+        self._say_away(chat, note)
+
+    def _say_away(self, chat, note=None):
+        note = note or self.away_note(chat)
+        if not note or not self.away_due(chat): return
+        if self.starting(): self.waiting.add(int(chat))   # told "I'm ready" once its messages reach the agent
         self.R.messenger.call("sendMessage", chat_id=chat, **api.with_code(note)); self.log("the agent isn't getting messages: said so in a DM")
 
     def webhook(self, headers, body):

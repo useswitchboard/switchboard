@@ -32,6 +32,14 @@ Remove Switchboard connectors for the test server from Grok Bot's connectors, an
 3. In a group, ask what you told the bot in the DM. Pass: it doesn't say.
 4. Send `/new`, then ask for the color. Pass: it doesn't know.
 
+## A routine that takes no messages
+
+Use a test bot. The user pauses its routine "Switchboard @<bot>" in the Grok Bot app, or tells Grok Bot to. If Grok Bot still accepts the wakes (no `wake failed` in the server's log), delete the routine instead, and record which of the two refused.
+
+1. **It's told, and nothing is lost.** Send two messages in the DM. Pass: one ⚠️ note says what to paste in Grok Bot, "Thinking…" doesn't stay, and the log has one `wake failed` line per try, with the reason that Grok Bot gave.
+2. **A new setup.** Delete the routine, send two messages, and paste "Set up <link> again" in the Grok Bot. Pass: it makes the routine again for the same bot and doesn't offer a new bot, both messages are answered, each once, and no "Still working…" shows in the next 5 minutes.
+3. **No new setup.** Pause the routine, send a message, and wait more than a minute after its ⚠️ note. Resume the routine, and send another message right away. Pass: both are answered, each once, and no second ⚠️ note comes.
+
 ## Several messages, one reply
 
 The Bot's own conversation can answer several messages in one reply. In the DM:

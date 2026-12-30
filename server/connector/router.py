@@ -150,6 +150,17 @@ def answer(R, items, send_text=None):
     return R.router.render(R.router.gather(items, send_text))
 
 
+def _said(ev):
+    """An event in its chat's history: who, and what."""
+    return ev.get("from") or "?", ev.get("text") or ev.get("caption") or "[" + (ev.get("file_name") or "attachment") + "]"
+
+
+def not_delivered(R, evs):
+    """These events didn't reach the agent and come again: until then they aren't part of their chats' history."""
+    for ev in evs:
+        if "chat_id" in ev and not ev.get("command") and not ev.get("maybe_for_you"): R.history.take_back(key_of(ev), *_said(ev))
+
+
 def gather(R, items, send_text=None, chats=None):
     """The events per chat: key -> {"title", "history", "lines"}, in order of first event. chats: an earlier batch the
     agent hasn't seen yet; these events join it (its /new and its history count as if it were one batch)."""
@@ -200,7 +211,7 @@ def gather(R, items, send_text=None, chats=None):
         c = chat(key, title_of(ev, key))
         c["lines"].append("EVENT " + raw)
         if not ev.get("maybe_for_you"):
-            R.history.remember(key, ev.get("from") or "?", ev.get("text") or ev.get("caption") or "[" + (ev.get("file_name") or "attachment") + "]")
+            R.history.remember(key, *_said(ev))
     return {k: c for k, c in chats.items() if c["lines"]}
 
 
