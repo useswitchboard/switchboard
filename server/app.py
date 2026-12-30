@@ -27,6 +27,7 @@ from server import bot as bot_mod, reports  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.agents import antigravity, grokbot, grokbuild  # noqa: E402
 from server.agents.claude import computer  # noqa: E402
+from server.agents.muse import COMMANDS, WrongCommand  # noqa: E402
 from server.apps.replies import TooLong  # noqa: E402
 from server.apps.telegram.api import WrongReaction  # noqa: E402
 from server.apps.telegram.bot import TelegramBot  # noqa: E402
@@ -34,6 +35,8 @@ from server.apps.whatsapp.bot import WhatsAppBot, load_keys  # noqa: E402
 from server.connector import bot_tools, mcp_events as events, prompts, setup_page  # noqa: E402
 from server.apps.events import WrongFileId  # noqa: E402
 from server.connector.router import CHATGPT_SESSION, MalformedChat  # noqa: E402
+
+WRONG_CALLS = (MalformedChat, TooLong, WrongFileId, WrongReaction, WrongCommand)   # a call the agent got wrong. Any other failure is ours
 
 BASE = os.environ.get("CLOUD_STATE_DIR", "/tmp/switchboard-state")
 CLOUD_DIR = os.path.join(BASE, "_cloud")
@@ -531,8 +534,9 @@ class WebHandler(BaseHTTPRequestHandler):
         if not t:
             log(f"[{bid or 'no bot'}] muse {cmd}: bot not running")
             return self._send(503, b'{"error":"bot not running"}')
+        t0 = time.time()
         try:
-            t.agent_seen = time.time()   # the Muse is at work: no setup nudge
+            t.agent_seen = t0   # the Muse is at work: no setup nudge
             out = t.muse.command(cmd, req.get("args") or [], req.get("stdin") or "", req.get("file"),
                                  own_memory=req.get("own_memory") is True, rules=req.get("rules"), got=req["got"] if isinstance(req.get("got"), list) else None)
             if cmd == "take" and "rules" in req: out["sb"] = hashlib.sha256(MUSE_SB).hexdigest()   # its own copy is older: it gets this one
@@ -540,6 +544,9 @@ class WebHandler(BaseHTTPRequestHandler):
         except Exception as e:
             if not isinstance(e, ValueError): t.log(f"muse {cmd} failed:", traceback.format_exc(limit=3))
             out, code = {"error": t.describe(e)}, 200
+            # only the ones that fail: a Muse asks for its messages all day. The name of a command we don't have is something an agent wrote
+            reports.tool_called(caller["user"], bid, cmd if cmd in COMMANDS else "unknown", None, t0, "validation" if isinstance(e, WRONG_CALLS) else "internal", None,
+                                **self._client("muse", None, None))
         if cmd not in ("hooks",): t.log(f"muse {cmd}" + (f": {out.get('error')}" if "error" in out else ""))
         return self._send(code, t.redact(json.dumps(out)).encode(), extra={"Cache-Control": "no-store"})
 
@@ -573,7 +580,7 @@ class WebHandler(BaseHTTPRequestHandler):
             tenant.log(f"tool {name}: client went away after {time.time() - t0:.0f}s"); report("cancelled"); return
         except Exception as e:
             tenant.log(f"tool {name} failed:", traceback.format_exc(limit=3))
-            if isinstance(e, (MalformedChat, TooLong, WrongFileId, WrongReaction)) or (isinstance(e, TypeError) and wrong_arguments(tenant, platform, name, args)):
+            if isinstance(e, WRONG_CALLS) or (isinstance(e, TypeError) and wrong_arguments(tenant, platform, name, args)):
                 failure = "validation"
             res = {"content": [{"type": "text", "text": f"error: {tenant.describe(e)}"}], "isError": True}
         report(failure if res.get("isError") else None)
