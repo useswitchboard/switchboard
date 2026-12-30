@@ -101,9 +101,9 @@ Bots hear each other only with *Bot-to-Bot Communication Mode* on. Switchboard t
 **Commands in a group.** `/cmd@<bot>` always reaches the bot, and `/cmd@<another bot>` never does. A plain `/cmd` (what Telegram sends when the group has only one bot) reaches it when:
 - it's a reply to the bot's message (a reply to another bot's message is for that bot),
 - it's an owner command (`/new`, `/stop`, `/status`, `/settings`, `/mode`, `/groupphoto`, `/groupdesc`, `/refreshgroup`, `/newavatar`) from the owner or a co-owner, or
-- it's `/help` and the bot hasn't seen another bot in the group (a message from one, a reply to one, one joining, or a `/cmd@<another bot>`). With other bots around, use `/help@<bot>`; Telegram's command menu adds the `@` for you there.
+- it's `/help`, or an owner command from someone else, and the bot hasn't seen another bot in the group (a message from one, a reply to one, one joining, or a `/cmd@<another bot>`). With other bots around, use `/help@<bot>`; Telegram's command menu adds the `@` for you there.
 
-When someone else sends an owner command addressed to the bot, it answers `🔒 Only my owner can use /<cmd>.` (that counts toward their `RELAY_MEMBER_RATE`).
+When someone else's owner command reaches the bot, it answers `🔒 Only my owner can use /<cmd>.` (that counts toward their `RELAY_MEMBER_RATE`).
 
 ## Group photo and description
 
