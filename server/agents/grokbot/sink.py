@@ -81,7 +81,7 @@ def deliver(R, d, u):
     if R.grok_sink.OWN and d.get("command") == "new" and "chat_id" in d:   # no wake: the chat's next one says it
         with R.state.editing(GROK_FILE) as g: g["new"] = sorted({*g.get("new", []), router.key_of(d)})
     block = R.router.answer([(json.dumps(d, ensure_ascii=False), d)])
-    if block and any(ln.startswith(WORK) for ln in block.splitlines()): R.grok_sink.wake(block, d, u)
+    if block and any(ln.startswith(WORK) for ln in block.split("\n")): R.grok_sink.wake(block, d, u)
     return None
 
 
@@ -152,7 +152,7 @@ def without_context(R, block, d):
     return block, new
 
 
-def _keys(block): return [ln.split(" ", 2)[1] for ln in block.splitlines() if ln.startswith("CHAT ")]
+def _keys(block): return [ln.split(" ", 2)[1] for ln in block.split("\n") if ln.startswith("CHAT ")]
 
 
 HAND_OVER = ("HAND OVER: this run answers nothing itself, because it doesn't know these chats. This Bot's main conversation does. As your first "
@@ -173,7 +173,7 @@ def hand_over(R, block):
     are fetched by the conversation (the messages tool)."""
     P, bot = R.grok_sink, R.grok_sink.bot()
     new, lines, notes = R.state.read_json(GROK_FILE, {}).get("new", []), [], []
-    for ln in block.splitlines()[1:]:
+    for ln in block.split("\n")[1:]:
         lines.append(ln)
         if ln.startswith("CHAT ") and (k := ln.split(" ", 2)[1]) in new:
             lines.append(f"NEW {k}: the person started this chat over. Forget what was said in it before this line."); notes.append(lines[-1])

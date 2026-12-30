@@ -19,6 +19,8 @@ Nothing here talks to Telegram.
 """
 import json, os, re, shutil, time
 
+from server.storage import state
+
 LANE = "switchboard-1"   # the bot's one lane (its hook's bell asks about it). Setups before one lane per bot had
 LANES = [LANE]           # switchboard-2 and -3 too: their hooks now hear "no such lane", and old events move here
 KEEP_HISTORY = 40          # entries kept per chat (older setups)
@@ -163,11 +165,7 @@ def remember(R, chat, who, text, **extra):
     """Add a message to a chat's recent conversation (who: the sender's name, or "you" for the bot)."""
     p = R.spool._history_path(chat); os.makedirs(os.path.dirname(p), exist_ok=True)
     entry = dict({"t": int(time.time()), "from": who, "text": str(text)[:2000]}, **{k: v for k, v in extra.items() if v})
-    lines = []
-    try:
-        with open(p, encoding="utf-8") as f: lines = f.read().splitlines()
-    except FileNotFoundError: pass
-    lines = (lines + [json.dumps(entry, ensure_ascii=False)])[-KEEP_HISTORY:]
+    lines = (state.saved_lines(p) + [json.dumps(entry, ensure_ascii=False)])[-KEEP_HISTORY:]
     tmp = p + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f: f.write("\n".join(lines) + "\n")
     os.replace(tmp, p)
@@ -175,8 +173,7 @@ def remember(R, chat, who, text, **extra):
 
 def history(R, chat):
     """The chat's recent conversation, oldest first: at most SHOW_HISTORY entries and SHOW_CHARS of text."""
-    try:
-        with open(R.spool._history_path(chat), encoding="utf-8") as f: rows = [json.loads(l) for l in f if l.strip()]
+    try: rows = state.saved_rows(R.spool._history_path(chat))
     except (OSError, ValueError): return []
     out, size = [], 0
     for e in reversed(rows[-SHOW_HISTORY:]):

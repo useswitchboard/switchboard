@@ -210,7 +210,7 @@ class Grok:
         """The messages that waited for this setup (see start), in one ANSWER block for the new routine."""
         try: text = self.t._take_batch()
         except Exception as e: self.t.log("grokbot: held messages not sent:", type(e).__name__); return
-        if not text or not any(ln.startswith(self.P.WORK) for ln in text.splitlines()): return
+        if not text or not any(ln.startswith(self.P.WORK) for ln in text.split("\n")): return
         try: self.P.wake(text)
         except Exception: return   # logged by _logged_post; they stay answered as read, like any failed wake
         self.t.log("grokbot: held messages sent to the routine")

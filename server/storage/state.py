@@ -70,6 +70,23 @@ def editing(R, name):
         R.state.write_json(name, data)
 
 
+def saved_lines(p):
+    """The lines of a file that has one JSON value in each. Not splitlines(): a message can hold a U+2028, U+2029 or U+0085, which it
+    takes for a line's end too."""
+    try:
+        with open(p, encoding="utf-8") as f: return [line for line in f.read().split("\n") if line.strip()]
+    except FileNotFoundError: return []
+
+
+def saved_rows(p):
+    """Their values, without the lines that can't be read: older versions broke a message with such a character in two."""
+    rows = []
+    for line in saved_lines(p):
+        try: rows.append(json.loads(line))
+        except ValueError: pass
+    return rows
+
+
 def valid_key(key):
     return bool(KEY.fullmatch(str(key)))
 
