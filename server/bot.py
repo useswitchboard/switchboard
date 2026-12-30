@@ -101,6 +101,8 @@ DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this b
 DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subscription to them was ended in ChatGPT.\n\n"
                   "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                   "Your messages here are kept until then. I'll message you here when I'm ready.")
+# The words our notes give the owner to send to their agent, in its own app. Some send them to the bot, where they do nothing (in_its_app)
+AGENT_WORDS = re.compile(r"(?<![a-z])(done|(re)?start|continue|resume|switchboard|set[ -]?up|reconnect)(?![a-z])", re.I)
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
@@ -369,6 +371,32 @@ class Bot:
         return (f"⏳ Setup is still in progress, so I didn't get your message. {check}\n\n"
                 "Send it again once I say I'm ready."
                 + (f" If something is wrong, write to @{support} on Telegram for support." if support else ""))
+
+    def in_its_app(self, text):
+        """What to answer the owner when they write the bot the words that a note gave them for their agent (AGENT_WORDS anywhere in
+        the message): where to send them. None for any other message, and while the agent listens."""
+        if text.startswith("/") or not AGENT_WORDS.search(text): return None
+        to = self._where_to_say()
+        return f"👉 I can't do that from here. Open {to[0]} and send: {to[1]}" if to else None
+
+    def _where_to_say(self):
+        """(where the owner writes to their agent, what gets it going) while it isn't set up, or stopped and they were told so.
+        None when it listens, or when words aren't what it takes."""
+        claude, duet, work = "Claude, go to the chat where you started the setup,", "the Claude app, go to your Claude Duet chat,", "ChatGPT, go to a Work chat (or Dots),"
+        if not self.ready() or self.reconnecting():
+            if self.connect_note: return None   # its last step is in a terminal
+            return (work, "Start Switchboard") if self.agent in CHATGPT_AGENTS else (claude, "done") if self.agent in ("Claude", "Claude Duet") else None
+        if self.waiting_for_events(): return None   # it takes the whole line that the note has
+        if self.no_waker(): return duet, "restart Switchboard"
+        missed, r = self.wake_missed(), self.R.router.config_(); sid = str(r.get("session_id"))
+        if not missed:
+            told = r.get("down_alerted") == r.get("session_id") or r.get("computer_told")
+            if not told or self.seen() and time.time() - self.seen() <= self.watch_after(): return None
+        if self.duet(): return duet, "check Switchboard" if missed else "restart Switchboard"
+        if sid.startswith(CHATGPT_SESSION): return f"{self.chatgpt_where()} in ChatGPT", "continue"
+        if sid.startswith(grokbuild.SESSION): return grokbuild.chat_link(sid) or "its chat in Grok Build", "continue"
+        if sid.startswith(antigravity.SESSION): return "its chat in Antigravity", "continue"
+        return "its session in Claude Code" if computer.session(sid) else f"https://claude.ai/code/{sid}", "resume"
 
     def away_due(self, chat):
         """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent. Not while Dots may only be replacing its
