@@ -9,6 +9,7 @@ the format exactly right.
 Code (fenced blocks and `inline code`), table rows, and the BUTTONS: line are never changed.
 
 code_blocks() is for notices of our own that hold something to copy. md_to_plain() is the text without its Markdown.
+split() cuts a text that is too long for one message.
 
 hard_breaks() and prices() are separate, for the Rich Markdown send only: the first keeps single newlines as line breaks
 there, the second keeps prices from becoming a formula.
@@ -190,3 +191,51 @@ def normalize(text, markdown=True):
         return text
     text = _literal_newlines(text)
     return _lists(text) if markdown else text
+
+
+_TAG = re.compile(r"<(/?)([A-Za-z][\w-]*)[^<>]*>")
+_WHOLE = {"html": re.compile(_TAG.pattern + r"|&#?\w{1,31};"),       # what a cut must not fall in: a tag, a character code
+          "markdown": re.compile(r"\[[^\]\n]*\]\([^)\s]*\)")}         # or a link
+
+
+def _open_at(head, markup):
+    """What is still open at the end of head, as (what closes it, what opens it again in the next part)."""
+    if markup == "html":
+        tags = []
+        for m in _TAG.finditer(head):
+            if not m.group(1): tags.append(m)
+            elif tags and tags[-1].group(2).lower() == m.group(2).lower(): tags.pop()
+        return "".join(f"</{t.group(2)}>" for t in reversed(tags)), "".join(t.group(0) for t in tags)
+    fence = None   # (its mark, its first line)
+    for line in head.split("\n") if markup else ():
+        m = _FENCE.match(line)
+        if m and not fence: fence = m.group(1), line.strip()
+        elif m and m.group(1) == fence[0]: fence = None
+    return ("\n" + fence[0], fence[1] + "\n") if fence else ("", "")
+
+
+def split(text, n, markup=None):
+    """Parts of at most n characters, cut at the end of a paragraph, else of a line, else of a word, as long as that
+    leaves a part at least half full. markup: "html" or "markdown" (None: plain text). Then a tag or a link is never cut
+    in two, and an HTML tag or a code block that is open at the cut is closed there and opened again in the next part."""
+    parts, again = [], ""   # again: what this part starts with to go on where the last one ended
+    while len(text) > n:
+        seen = _WHOLE[markup].sub(lambda m: "\0" * len(m.group(0)), text) if markup else text   # no space or line end inside those
+        room = n
+        while True:
+            for sep in "\n\n", "\n", " ":
+                cut = seen.rfind(sep, 0, room + len(sep))
+                if cut >= n // 2: break
+            else:
+                cut, sep = room, ""
+                m = next((m for m in _WHOLE[markup].finditer(text) if m.end() > cut), None) if markup else None
+                if m and m.start() < cut: cut = m.start()
+            close, reopen = _open_at(text[:cut], markup)
+            if cut + len(close) <= n: break
+            room = min(room - 1, n - len(close))
+        if cut <= len(again) or len(reopen) >= n // 2: cut, sep, close, reopen = n, "", "", ""   # one tag as long as a part: it can't stay whole
+        head, rest = text[:cut], text[cut:].lstrip(sep[:1])
+        if markup == "markdown" and reopen and rest.split("\n", 1)[0].strip() == close.strip():   # the block ends right here
+            rest, reopen = rest.partition("\n")[2].lstrip("\n"), ""
+        parts.append(head + close); again = reopen; text = again + rest
+    return parts + [text] if text.strip() or not parts else parts
