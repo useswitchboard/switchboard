@@ -1,6 +1,6 @@
 """Grok Bot as a bot's agent: its tools and prompts, the bot's name and picture, the server-issued routine keys, and signed
 wakes to fake routine webhooks."""
-import hashlib, hmac, json, os, re, time, unittest, urllib.error, urllib.parse
+import hashlib, hmac, json, os, re, time, types, unittest, urllib.error, urllib.parse
 
 import setups
 from fake_telegram import reply_text
@@ -315,6 +315,17 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.set_up(); self.router.status = 400
         with self.assertRaises(Exception): self.t.grok.deliver({"chat_id": str(OWNER), "from": "U", "text": "x", "message_id": 9}, {"update_id": 99})
         self.assertEqual(self.t.grok.P.HANDED, {})
+
+    def test_a_wake_that_fails_is_said_as_undelivered(self):
+        """Grok refuses the wake with 400, and takes the same message later: only then is it "emitted"."""
+        self.set_up(); said = []; E = self.t.R.events
+        self.app.reports.listen(types.SimpleNamespace(bot_event=lambda R, kind, d: said.append((kind, d.get("message_id"), d.get("error"))))); self.addCleanup(self.app.reports.listen)
+        d, u = {"chat_id": str(OWNER), "from": "U", "text": "x", "message_id": 9}, {"update_id": 99}
+        self.router.status = 400
+        for _ in range(2):
+            with self.assertRaises(E.DeliveryError): E.emit(dict(d), u)
+        self.router.status = 200; E.emit(dict(d), u)
+        self.assertEqual(said, [("undelivered", 9, "HTTP Error 400: Bad Request")] * 2 + [("emitted", 9, None)])
 
     def test_in_a_group_the_next_reply_quotes_its_own_message(self):
         self.set_up(); g = -57; chat = {"id": g, "type": "group", "title": "Fam"}

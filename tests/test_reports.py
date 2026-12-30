@@ -167,6 +167,68 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
         for secret in (KEY, "not-for-reports"): self.assertNotIn(secret, str(got))
 
 
+class TestWhatBecameOfAMessage(setups.OwnBot, unittest.TestCase):
+    """"emitted" says that the agent's side took a message. While it doesn't, each try is "undelivered", with the reason, and
+    nothing says that the message reached the agent."""
+
+    def loaded(self):
+        sys.modules["server.apps.telegram.poll"].AGAIN_S = 0.2   # an update that couldn't be delivered comes again that soon
+
+    def hear(self):
+        """(the bot, what was said of each message: [(kind, what it holds)], which messages were counted: [delivered or not])."""
+        t = self.set_up(); hears = Hears(); self.app.reports.listen(hears); self.addCleanup(self.app.reports.listen)
+        return t, lambda: [a[1:] for what, a, _ in hears.got if what == "bot_event"], lambda: [a[6] for what, a, _ in hears.got if what == "message"]
+
+    def test_one_the_agent_took_on_the_third_try(self):
+        t, said, counted = self.hear(); sink, left = t.R.events.EMIT_SINK, [2]
+        def down(d, u):
+            if left[0]: left[0] -= 1; raise t.R.events.DeliveryError("HTTP Error 400: Bad Request")
+            return sink(d, u)
+        t.R.events.set_emit(down); self.dm(OWNER, SAID)   # done with it once the agent has it
+        self.assertEqual([(kind, str(d["chat_id"]), d["message_id"], d.get("error")) for kind, d in said()],
+                         [("undelivered", str(OWNER), self.n, "HTTP Error 400: Bad Request")] * 2 + [("emitted", str(OWNER), self.n, None)])
+        self.assertEqual(counted(), [True])   # one message reached the agent, once
+
+    def test_one_the_agent_took_at_once_is_said_as_it_was(self):
+        t, said, counted = self.hear(); self.dm(OWNER, SAID)
+        (kind, d), = said(); self.assertEqual((kind, d["message_id"], d["text"], "error" in d), ("emitted", self.n, SAID, False)); self.assertEqual(counted(), [True])
+        t.R.events.set_emit(lambda d, u: True); self.dm(OWNER, SAID)   # and one that the sink answered itself, as it does /status
+        self.assertEqual([kind for kind, d in said()], ["emitted", "emitted"]); self.assertEqual(counted(), [True, True])
+
+    def test_whatever_was_on_its_way(self):
+        """A topic's message, an edit, and what has no message: each says where it was going, and why it didn't get there."""
+        t, said, counted = self.hear(); E = t.R.events
+        def down(d, u): raise E.DeliveryError(f"down, with the token {BOT}:token-of-{BOT}")
+        E.set_emit(down)
+        for d, u in (({"chat_id": -5, "thread_id": 6, "user_id": 9, "text": SAID}, {"message": {"message_id": 7}}),
+                     ({"chat_id": -5, "user_id": 9, "text": SAID, "edited": True}, {"edited_message": {"message_id": 8}}),
+                     ({"command": "stop", "chat_id": OWNER, "from": "Stop button"}, {})):
+            with self.assertRaises(E.DeliveryError): E.emit(d, u)
+            self.assertNotIn("error", d)   # the event itself is as it was, for the next try
+        self.assertEqual([(kind, d.get("chat_id"), d.get("thread_id"), d.get("message_id")) for kind, d in said()],
+                         [("undelivered", -5, 6, 7), ("undelivered", -5, None, 8), ("undelivered", OWNER, None, None)])
+        self.assertEqual({d["error"] for kind, d in said()}, {"down, with the token ***"}); self.assertEqual(counted(), [])
+
+    def test_a_sink_that_breaks(self):
+        """Its error can quote the message, so only its kind is said."""
+        t, said, counted = self.hear()
+        def broken(d, u): raise ValueError(f"can't take {d['text']}")
+        t.R.events.set_emit(broken)
+        with contextlib.redirect_stderr(io.StringIO()): self.dm(OWNER, SAID)
+        self.assertEqual([(kind, d["message_id"], d["error"]) for kind, d in said()], [("undelivered", self.n, "ValueError")]); self.assertEqual(counted(), [])
+
+
+class TestAMuseThatCantBeWrittenTo(setups.MuseBot, unittest.TestCase):
+    def test_its_message_is_undelivered(self):
+        said = []; self.app.reports.listen(types.SimpleNamespace(bot_event=lambda R, kind, d: said.append((kind, d.get("message_id"), d.get("error"))))); self.addCleanup(self.app.reports.listen)
+        E, put = self.t.R.events, self.t.R.spool.put
+        def full(*a, **k): raise OSError(28, "No space left on device")
+        self.t.R.spool.put = full
+        with self.assertRaises(E.DeliveryError): E.emit({"chat_id": OWNER, "from": "U", "text": SAID, "message_id": 9}, {"update_id": 9})
+        self.t.R.spool.put = put; E.emit({"chat_id": OWNER, "from": "U", "text": SAID, "message_id": 9}, {"update_id": 9})
+        self.assertEqual(said, [("undelivered", 9, "spool write failed: [Errno 28] No space left on device"), ("emitted", 9, None)])
+
+
 class TestABotsPicture(setups.OwnBot, unittest.TestCase):
     """The bot's picture is an upload like the others, whoever makes it: the relay (a generated one) or the bot (an agent's own)."""
 

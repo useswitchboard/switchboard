@@ -1,6 +1,6 @@
 """A WhatsApp bot on the web server (server/app.py) and what the start hands in. test_selfhosted_whatsapp.py has a whole server on
 WhatsApp, test_whatsapp.py what the bot does with messages."""
-import itertools, unittest
+import itertools, types, unittest
 
 import setups
 from fake_whatsapp import FakeWhatsApp
@@ -48,6 +48,16 @@ class TestWhatsAppBot(setups.WebServer, unittest.TestCase):
         t.agent = "Grok Bot"; P = t.grok.P; P.OWN, P.WEBHOOK, P.SECRET = True, router.url, "k"; t.R.events.set_emit(P.deliver)
         says("eight", "nine"); earlier(); self.assertEqual(left("both"), 0)
         says("ten", "eleven"); earlier(); says("twelve"); self.assertEqual(left("ten and eleven"), 1); self.assertEqual(left("twelve"), 0)
+
+    def test_a_message_the_agent_did_not_take_is_said_as_undelivered(self):
+        """As on Telegram: nothing says that it reached the agent."""
+        t = self.app.start_whatsapp_bot("wa777", keys=[self.key]); said = []; E = t.R.events
+        self.app.reports.listen(types.SimpleNamespace(bot_event=lambda R, kind, d: said.append((kind, d.get("chat_id"), d.get("error"))))); self.addCleanup(self.app.reports.listen)
+        def down(d, u): raise E.DeliveryError("down")
+        t.R.router.setup("session_A"); E.set_emit(down); self.wa.keys[self.key].inbound.add("wamid.t1")
+        with self.assertRaises(E.DeliveryError):
+            t.H.handle_change(t.Wa.key_id(self.key), "777", {"messages": [{"id": "wamid.t1", "from": self.wa.keys[self.key].user, "type": "text", "text": {"body": "hi"}}]})
+        self.assertEqual(said, [("undelivered", 777, "down")])
 
     def test_a_muse_is_only_for_telegram(self):
         """WhatsApp has a Muse of its own built in, so its messages don't offer one."""
