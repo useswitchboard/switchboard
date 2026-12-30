@@ -32,6 +32,14 @@ Remove Switchboard connectors for the test server from Grok Bot's connectors, an
 3. In a group, ask what you told the bot in the DM. Pass: it doesn't say.
 4. Send `/new`, then ask for the color. Pass: it doesn't know.
 
+## Several messages, one reply
+
+The Bot's own conversation can answer several messages in one reply. In the DM:
+
+1. Send a question that takes Grok Bot about a minute, and 5 seconds later a second one. If one reply answers both, and it came more than 20 seconds after the second message: pass if "Thinking…" and typing stop with that reply, and no "Still working…" shows in the next 5 minutes. If it sent two replies, record that and try again.
+2. Send a question that takes over 30 seconds, and another just before its reply comes. Pass: "Thinking…" comes back under the first reply, and stops after the second.
+3. In a group, @mention the bot twice in a row and wait for the reply to both, then @mention it again. Pass: typing stops after the first reply, and the next reply quotes the third message.
+
 ## A bot on the old version
 
 A bot set up before the handover (its log says "memory: our history" at a start) and never set up again. To get one, set the bot up on a server version from before the handover, then upgrade the server. A bot that a newer version already set up doesn't become one that way: the older version leaves `own` in its `grok.json`, so take that out first. The log at the start of the upgraded server says which kind you have.

@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **Grok Bot no longer looks busy after it answered.** When it answered several messages in one reply, "typing" and "⏳ Still working…" went on for up to 15 minutes. Now they stop with the reply. Only a message that came in the last 20 seconds before the reply stays open, as Grok Bot can't have read it yet. On WhatsApp, "typing" stops with the reply too, for every agent that answers its messages together.
 - **A Grok Bot set up before 26 December answers in long chats again.** Once a chat got long, it refused every message with "this chat is too long for my current version". Now the oldest part of the conversation is left out until your message fits. Only a message that is too long by itself still gets that note. Setting the bot up again ("Set up <link> again" in Grok Bot) is still better: it then remembers the whole chat.
 - **Antigravity** (Google's agent) is a new agent on the hosted service: a chat on your computer listens for the bot and answers it, while the computer is on and awake with Antigravity open (#138).
 - **When Claude stops listening, the warning says to look for a permission prompt.** Claude Code in the cloud waits at one until you allow it, and the bot answered nobody meanwhile. The warning said only to send "resume". Now it also says to allow what Claude asks for, and how to be asked less often.
