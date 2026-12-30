@@ -47,7 +47,7 @@ def auth_header(secret, body):
 
 
 def too_long(d):
-    """A message that a routine from before the handover would get cut off: server/agents/grokbot/__init__.py sets it (it asks to update)."""
+    """A message that a routine from before the handover would get cut off, even without the chat's history: server/agents/grokbot/__init__.py sets it (it asks to update)."""
     raise NotImplementedError("set by server/agents/grokbot/__init__.py")
 
 
@@ -93,8 +93,7 @@ def wake(R, block, d=None, u=None):
     """Wake the routine for an ANSWER block. d, u: the one event in it, which waits in the inbox when it's too long to send."""
     P = R.grok_sink
     if not P.OWN:
-        # set up with today's text, and its handover isn't shown to work yet: only as much history as fits
-        if R.state.read_json(GROK_FILE, {}).get("check"): block = P.shorten(block)
+        block = P.shorten(block)   # only as much history as fits: the new message comes last, and a longer body loses its end
         if d is not None and len(P.body(block)) > READ: block, d = P.without_context(block, d)
         if d is not None and len(P.body(block)) > READ: return P.too_long(d)
         P._post(P.WEBHOOK, P.SECRET, P.body(block).encode()); return reports.handed(getattr(R, "bot_id", None))
@@ -132,7 +131,7 @@ def still_open(R, key, n, at, coming_in):
 
 def shorten(R, block):
     """The block without the oldest of its history, until it fits in a wake."""
-    lines = block.splitlines()
+    lines = block.split("\n")   # not splitlines: a message can hold a U+2028
     while len(R.grok_sink.body("\n".join(lines))) > READ:
         i = max((i for i, ln in enumerate(lines) if ln.startswith("HISTORY ")), key=lambda i: len(lines[i]), default=None)
         if i is None: break
