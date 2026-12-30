@@ -4,8 +4,10 @@ import hashlib, html, json, os, random, re, string, sys, threading, time, urllib
 
 from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
-from server.apps.telegram.api import file_info, image_file_id, msg_text, square_image, with_code
+from server.apps.telegram.api import file_info, image_file_id, msg_text, refused, square_image, with_code
 from server.apps import replies, share
+from server.apps.format import md_to_plain
+from server.apps.replies import Told
 from server.connector.tools import LONG_TEXT
 from server.storage import state
 
@@ -310,6 +312,19 @@ def privacy_on(R):
     return None if v is None else not v
 
 
+def tell_owner(R, owner, text, other=None, markdown=False, **extra):
+    """Every notice to the owner on Telegram, and the one place that decides its way: their chat with the bot, or, when they
+    never opened it, TELL_THROUGH (the manager bot, on the hosted server). Someone who blocked the bot is left alone.
+    markdown: the text is Markdown, not a plain notice. extra: more for sendMessage, such as buttons. Only the bot gets the
+    taps on those, so other is what to say another way instead of a text that asks for one. Never raises. Returns a Told."""
+    try:
+        if markdown: return Told("bot", (R.handler.send(owner, text) or [None])[0])
+        return Told("bot", R.messenger.call("sendMessage", chat_id=owner, **with_code(text), link_preview_options=json.dumps({"is_disabled": True}), **extra)["result"]["message_id"])
+    except Exception as e:
+        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(md_to_plain(other or text) if markdown else with_code(other or text)["text"])
+        return Told("other" if went else None, error=e)
+
+
 def privacy_notice_owner(R, title):
     return (f"⚠️ My privacy mode is on, so I can't see @mentions in “{title}”, only /send@{R.handler.BOT} and replies to me.\n"
             f"To fix it: open @BotFather → /setprivacy → @{R.handler.BOT} → Disable, then remove me from the group and add me back.")
@@ -346,21 +361,18 @@ def _welcome(R, chat, title, wname, owner, u, admin=False):
           f"👋 Hi! I answer when you tag me or reply to me.\n\nTry it: @{R.handler.BOT} hi")
     try: sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=html.escape(hi, quote=False) + share.welcome_line(), parse_mode="HTML",
                                  link_preview_options=json.dumps({"is_disabled": True}))["result"]["message_id"]))
-    except Exception:
-        try: sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=hi)["result"]["message_id"]))
+    except Exception as e:
+        try:
+            if refused(e): sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=hi)["result"]["message_id"]))
         except Exception: pass
     if owner:
         away = R.handler.AWAY_NOTE()
         offer = not hidden and _offers_mode(R, chat)   # with privacy mode on, smart mode wouldn't get the messages either
-        ready = "\n\n" + away + ("\n\n" + MODE_OFFER if offer else "") if away else " " + (MODE_OFFER if offer else "I'm ready there.")
-        extra = {"reply_markup": MODE_BUTTONS} if offer else {}
-        try:
-            sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, **with_code(f"✅ You added me to “{title}”.{ready}"), **extra)["result"]["message_id"]))
-            if offer: a = R.access.load(); a["mode_offered"] = True; R.access.save(a)
-        except Exception: pass
-        if hidden:
-            try: sent.append((owner, R.messenger.call("sendMessage", chat_id=owner, text=R.handler.privacy_notice_owner(title))["result"]["message_id"]))
-            except Exception: pass
+        added = f"✅ You added me to “{title}”." + ("\n\n" + away if away else ""); plain = added + ("" if away else " I'm ready there.")
+        if offer: told = R.handler.tell_owner(owner, added + ("\n\n" if away else " ") + MODE_OFFER, other=plain, reply_markup=MODE_BUTTONS)
+        else: told = R.handler.tell_owner(owner, plain)
+        if told.way == "bot" and offer: a = R.access.load(); a["mode_offered"] = True; R.access.save(a)
+        sent += [(owner, m) for m in (told.id, hidden and R.handler.tell_owner(owner, R.handler.privacy_notice_owner(title)).id) if m]
     R.handler.WELCOMED[str(chat)] = sent
     R.events.emit({"group_added": chat, "group": title, "added_by": wname}, u)
 
@@ -394,9 +406,7 @@ def on_membership(R, mcm, u):
             a.setdefault("groups", {})[str(ch["id"])] = {"title": title, "added_by": uid, **({"channel": True} if ch["type"] == "channel" else {})}
             R.access.save(a); R.handler.set_commands()
             if ch["type"] == "channel":   # posts there never reach the agent (handle): tell the owner, and post nothing to its subscribers
-                if owner:
-                    try: R.messenger.call("sendMessage", chat_id=owner, text=channel_notice_owner(title))
-                    except Exception: pass
+                if owner: R.handler.tell_owner(owner, channel_notice_owner(title))
                 R.events.emit({"group_added": ch["id"], "group": title, "added_by": wname}, u); return
             admin = new == "administrator"
             if ch["type"] == "supergroup":   # maybe a migration: welcome once JOIN_WAIT passes with none (flush_joins)
@@ -406,9 +416,7 @@ def on_membership(R, mcm, u):
         else:
             try: R.messenger.call("leaveChat", chat_id=ch["id"])
             except Exception: pass
-            if owner:
-                try: R.messenger.call("sendMessage", chat_id=owner, text=f"🚫 {wname} (id {uid}) tried to add me to “{title}”. I left, since only you can add me to groups.")
-                except Exception: pass
+            if owner: R.handler.tell_owner(owner, f"🚫 {wname} (id {uid}) tried to add me to “{title}”. I left, since only you can add me to groups.")
     elif new in ("left", "kicked"):
         if R.state.migrated_to(ch["id"]): return   # the old basic group after its migration: everything moved already
         R.state.drop_migrations(ch["id"])          # a later re-add is a new group
@@ -417,8 +425,7 @@ def on_membership(R, mcm, u):
         with R.handler.COMMANDS_LOCK: _forget_menus(R, lambda k: k.startswith(f"chat_member:{ch['id']}:"))
         me = str(mcm["new_chat_member"].get("user", {}).get("id"))   # the bot itself: it left (above), and the owner knows already
         if owner and uid not in a.get("allowFrom", []) + [me]:
-            try: R.messenger.call("sendMessage", chat_id=owner, text=f"ℹ️ I was removed from “{title}” by {wname}.")
-            except Exception: pass
+            R.handler.tell_owner(owner, f"ℹ️ I was removed from “{title}” by {wname}.")
         # forget this group's buffered context and per-chat state
         for k in [k for k in R.access.CONTEXT if k == str(ch["id"]) or k.startswith(str(ch["id"]) + ":")]: R.access.CONTEXT.pop(k, None)
         R.access._save_context(); R.access.HELD.pop(str(ch["id"]), None); R.access._save_held()
@@ -613,8 +620,9 @@ def handle(R, u, released=False):
                     note = f"⏳ You've hit the limit ({os.environ.get('RELAY_MEMBER_RATE','20')}/hour). Try again in ~{mins} min."
                     th = {"message_thread_id": m["message_thread_id"]} if m.get("is_topic_message") else {}
                     try: R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=note, ephemeral_message_parameters=json.dumps({"receiver_user_id": m["from"]["id"]}), **th)   # only they see it
-                    except Exception:
-                        try: R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=f"{m['from'].get('first_name','')}: " + note, reply_parameters=json.dumps({"message_id": m["message_id"], "allow_sending_without_reply": True}), **th)
+                    except Exception as e:
+                        try:
+                            if refused(e): R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=f"{m['from'].get('first_name','')}: " + note, reply_parameters=json.dumps({"message_id": m["message_id"], "allow_sending_without_reply": True}), **th)
                         except Exception: pass
                 R.access.remember_context(m, t); return   # the agent learns of it with the next message
         if for_me and human_ok and cmd == "/help":
@@ -819,6 +827,7 @@ def per_bot(R):
         "CLAIMER": lambda: None,
         "AGENT": lambda: None,   # the agent's name for /start ("Codex", "Claude Duet"…): Switchboard Cloud sets it   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
         "AWAY_NOTE": lambda chat=None: None,   # what to say (to the owner, or in this chat) while nothing hands the agent its messages (Claude Duet without its waker), else None
+        "TELL_THROUGH": lambda text: False,   # tell the owner another way, when they never opened the bot's chat (tell_owner): the bot sets it
         "STILL_OPEN": lambda key, n, at: n - 1,   # how many of a chat's n open messages a reply started at `at` (None: skip) leaves open: the bot sets it
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
         "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration

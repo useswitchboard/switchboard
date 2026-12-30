@@ -10,7 +10,7 @@ can also be one message that Grok refuses, and not the routine: the others go pa
 so only then the refusal counts, and it's given up after GIVE_UP of them, at least FIRST_S apart. While nothing gets through, all is
 kept: after GIVE_UP tries that's an outage, which the owner hears of. A message that is too long until the new setup's check is answered waits for that (sink.NotYet), with the rest of its chat.
 
-In grok.json: "kept": [{"id", "d": the event, "alone": it was refused, so it goes in a wake of its own,
+In grok.json: "kept": [{"id", "d": the event, "m": its message's id, for the reports, "alone": it was refused, so it goes in a wake of its own,
 "no": how often it was refused though a later one got through (0: refused when others had), "at": when that was last counted}], "refused": since when.
 """
 import json, os, secrets, threading, time, traceback
@@ -76,29 +76,30 @@ class Kept:
         with self._lock:
             waits = self.waiting or self.g.old
             if waits:
-                self._keep([d])
+                self._keep([d], u=u)
                 if not self.g.old: self._soon()   # and the thread saves it
         if waits:
             if self.g.old: self._save()
-            return None
+            return events.Waits("it waits with the ones before it")
         hook = self._hook()
         try: return self.g.P.deliver(d, u)
-        except sink.NotYet:
-            with self._lock: self._keep([d]); self._later()
-            return None
-        except sink.Refused:
+        except sink.NotYet as e:
+            with self._lock: self._keep([d], u=u); self._later()
+            return events.Waits(str(e))
+        except sink.Refused as e:
             with self._lock:
-                self._keep([d], alone=True); told = self.refused or hook != self._hook()   # set up again meanwhile: the new routine gets it
+                self._keep([d], alone=True, u=u); told = self.refused or hook != self._hook()   # set up again meanwhile: the new routine gets it
                 if hook == self._hook(): self._refuses()
                 self._later() if hook == self._hook() else self._soon()
             if not told: self._tell(d)
-            return None
+            return events.Waits(str(e))
 
     def _hook(self): return self.g.P.WEBHOOK, self.g.P.SECRET
 
-    def _keep(self, ds, first=False, alone=False):
+    def _keep(self, ds, first=False, alone=False, u=None):
+        mid = ((u or {}).get("message") or {}).get("message_id")
         with self._lock:
-            new = [{"id": secrets.token_hex(4), "d": d, **({"alone": True} if alone else {})} for d in ds]
+            new = [{"id": secrets.token_hex(4), "d": d, **({"alone": True} if alone else {}), **({"m": mid} if mid is not None else {})} for d in ds]
             with self.g._edit() as g:
                 kept = new + g.get("kept", []) if first else g.get("kept", []) + new
                 over = {x["id"] for x in sorted(kept, key=lambda x: not x["d"].get("maybe_for_you"))[:max(len(kept) - MOST, 0)]}   # a group's chatter goes first
@@ -165,10 +166,12 @@ class Kept:
         self.t.away_told[owner] = time.time()   # it's that chat's note too (away_due)
         self.t.log("grokbot: the routine refuses messages: they wait.", self.t._alert(self.g.away_note()))
         key = router.key_of(d) if d else owner
-        if d and not d.get("group") and key != owner and self.t.away_due(key):
-            try: self.R.messenger.send(key, self.g.away_note(key), claim_pending=False)
-            except Exception as e: self.t.log("grokbot: the sender couldn't be told:", self.R.config.describe(e))
+        if d and not d.get("group") and key != owner and self.t.away_due(key): self._tell_sender(key)
         self.t.keep_state()
+
+    def _tell_sender(self, key):
+        try: self.R.messenger.send(key, self.g.away_note(key), claim_pending=False)
+        except Exception as e: self.t.log("grokbot: the sender couldn't be told:", self.R.config.describe(e))
 
     def tell_after(self, chat, say):
         """Someone writes while the routine refuses: it may take messages again by now, so say() waits for the try that this message
@@ -250,6 +253,7 @@ class Kept:
                     still = [x["d"] for x in g.get("kept", []) if x["id"] in ids]   # not after a /stop meanwhile
                     g["kept"] = [x for x in g.get("kept", []) if x["id"] not in ids]
                 self._unsaved = True
+            for x in part: self.R.events.observe("emitted", x["d"], {"message": {"message_id": x.get("m")}})
             if told: continue
             asks = next((self.R.state.resolve(router.key_of(d)) for d in still if replies.counted(d)), None)
             if asks and (self.R.replies.stopped_at(asks) or 0) < t0: self.R.messenger.mark_typing(*asks.split(":", 1))   # now it is being answered

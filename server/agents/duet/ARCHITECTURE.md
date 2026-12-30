@@ -32,7 +32,7 @@ flowchart TB
 
 **Without a waker** (`no_waker` in server/bot.py: it never started, or hasn't called for 5 minutes, counted from a deploy too), nothing hands Duet its messages: it reads them only when the person writes to it. The bot says so, and never looks as if someone is working on them:
 
-- No typing, Thinking… or "Still working…". A DM is answered with what to do instead: tap Start on the waker card, or tell Claude Duet to restart Switchboard (`away_note`; at most once a minute per chat). `/start`, `/mybots` and joining a group (in the owner's "You added me to…" DM, never in the group) say it too.
+- No typing, Thinking… or "Still working…". A DM is answered with what to do instead: tap Start on the waker card, or tell Claude Duet to restart Switchboard (`away_note`; at most once a minute per chat). When the owner sends the bot those words themselves, it says where they belong, each time (`in_its_app`). `/start`, `/mybots` and joining a group (in the owner's "You added me to…" DM, never in the group) say it too.
 - When Duet does read its messages, `next_events` ends with `NO ACTIONS` and a `NO_WAKER` line, which asks Duet to offer the waker's Start card again, unless the person declined it.
 - A waker that starts puts all of this right by itself, and hands over the messages that waited.
 

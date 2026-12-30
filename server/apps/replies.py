@@ -120,6 +120,13 @@ class Queued(Exception):
     """An agent reply that couldn't reach the messaging app waits in the bot's outbox and goes out on its own when the
     app is reachable again (server/apps/telegram/api.py send). Its text is what the agent is told."""
 
+
+class Unconfirmed(Exception):
+    """An agent's message went out and the messaging app didn't confirm it, so it may be in the chat. It counts as sent: a
+    second one could be a copy. Its text is what the agent is told."""
+    def __init__(self):
+        super().__init__("Telegram didn't confirm this message, so it may have arrived or not. Don't send it again: the person could get it twice.")
+
 def _stop_ttl():
     try: return float(os.environ.get("RELAY_STOP_TTL", "1800"))
     except ValueError: return 1800.0
@@ -165,3 +172,10 @@ def square_image(path):
 def per_bot(R):
     """QUOTE: this bot's quote queue folder, and the lock its changes take."""
     return {"QUOTE": f"{R.config.STATE}/quote", "_QLOCK": threading.Lock()}
+
+
+class Told:
+    """What became of a notice to a bot's owner (tell_owner). True when it went. way: "bot" (in its own chat, as message id),
+    "other" (tell_through: the manager bot, on the hosted server) or None. error: why the bot itself couldn't say it."""
+    def __init__(self, way=None, id=None, error=None): self.way, self.id, self.error = way, id, error
+    def __bool__(self): return self.way is not None
