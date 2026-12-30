@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **Only you hear how your Telegram bot's setup goes.** Someone else who wrote to it before it was ready, or while it reconnected, was told to finish the setup, and later "I'm ready: say hi!", though the bot doesn't answer them. Now they get what they get after the setup: a short note that the bot is private.
 - **Grok Bot no longer looks busy after it answered.** When it answered several messages in one reply, "typing" and "⏳ Still working…" went on for up to 15 minutes. Now they stop with the reply. Only a message that came in the last 20 seconds before the reply stays open, as Grok Bot can't have read it yet. On WhatsApp, "typing" stops with the reply too, for every agent that answers its messages together.
 - **A Grok Bot set up before 26 December answers in long chats again.** Once a chat got long, it refused every message with "this chat is too long for my current version". Now the oldest part of the conversation is left out until your message fits. Only a message that is too long by itself still gets that note. Setting the bot up again ("Set up <link> again" in Grok Bot) is still better: it then remembers the whole chat.
 - **Antigravity** (Google's agent) is a new agent on the hosted service: a chat on your computer listens for the bot and answers it, while the computer is on and awake with Antigravity open (#138).
