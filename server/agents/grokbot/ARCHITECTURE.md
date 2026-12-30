@@ -121,7 +121,7 @@ sequenceDiagram
 
 Paste `https://mcp.useswitchboard.chat/setup.md` into Grok Bot. That page is [server/connector/SETUP.md](../../connector/SETUP.md). Grok Bot adds the Switchboard connector (a remote HTTPS MCP server; it registers itself), and the user taps **Connect** and picks Telegram (the manager bot creates their new bot) or WhatsApp (they paste their agent's key on the sign-in page). Then Grok Bot calls the connector's `prompt` tool with name `setup` and follows [prompts/cloud_setup.md](prompts/cloud_setup.md).
 
-The app may ask the person to approve a step, also one of Switchboard's own tools (Settings > Bots > Approvals). It asks only in the app, and the server sees nothing of it: no request comes until they answer. So the setup's text has the Bot say beforehand that a question may come and what the routine is for, and when a step is declined, stop, say which one, and give the line that goes on with the same bot.
+The app may ask the person to approve a step, also one of Switchboard's own tools (Settings > Bots > Approvals). It asks only in the app, and the server sees nothing of it: no request comes until they answer. So the setup's text has the Bot ask them beforehand to keep the chat open until the bot is running, say what the routine is for before it makes it, and when a step is declined, stop, say which one, and give the line that goes on with the same bot.
 
 The steps:
 
