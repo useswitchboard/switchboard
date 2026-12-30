@@ -1,7 +1,7 @@
 """Telegram messages by polling (server/apps/telegram/poll.py), for a server with no public address, against the fake
 Telegram: one person's bot, set up as with the webhook, whose messages the server asks for. The fake keeps an update until
 the bot asks for a later one, and answers 409 to a call that another one ends, as Telegram does."""
-import contextlib, io, json, os, subprocess, sys, tempfile, threading, time, traceback, types, unittest
+import contextlib, io, json, os, socket, struct, subprocess, sys, tempfile, threading, time, traceback, types, unittest
 
 import inside
 import setups
@@ -82,11 +82,50 @@ class TestTelegramPolling(setups.OwnBot, unittest.TestCase):
         """The bot again, new, on a server that Telegram can reach."""
         fit_out = self.app.accounts.fit_out
         def and_no_poller(t): t.poller = types.SimpleNamespace(claim=lambda: None); fit_out(t); t.poller = None
-        self.app.TELEGRAM, self.app.accounts.fit_out = "webhook", and_no_poller; t = self.anew()
+        self.app.TELEGRAM, self.app.accounts.fit_out = "webhook", and_no_poller; self.anew()
         def dm(uid, text):
-            code = _post(f"{self.base}/tg/{BOT}/{t.webhook_path}", json.dumps(self.update(text, uid)).encode(), {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"})[0]
-            self.assertEqual(code, 200)
+            self.assertEqual(self.post(self.update(text, uid)), 200)
         self.dm = dm
+
+    def post(self, u, cut=None):
+        """Telegram calls the webhook with this update. Returns the HTTP status. cut: this event ends the call before the answer."""
+        t = self.app.BOTS[BOT]; body = json.dumps(u).encode(); secret = {"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret, "Content-Type": "application/json"}
+        if not cut: return _post(f"{self.base}/tg/{BOT}/{t.webhook_path}", body, secret)[0]
+        s = socket.create_connection(self.srv.server_address)
+        s.sendall("\r\n".join([f"POST /tg/{BOT}/{t.webhook_path} HTTP/1.1", "Host: x", f"Content-Length: {len(body)}", *(f"{k}: {v}" for k, v in secret.items()), "", ""]).encode() + body)
+        self.assertTrue(cut.wait(40)); s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); s.close()
+
+    def held(self, t):
+        """From now on the bot holds an update until `go`; `begun` says that it has one."""
+        begun, go, handle = threading.Event(), threading.Event(), t.R.handler.handle
+        def slow(u): begun.set(); go.wait(40); handle(u)
+        t.R.handler.handle = slow; return begun, go
+
+    def test_a_webhook_call_that_ended_before_the_answer_repeats_nothing(self):
+        """Telegram didn't hear that the update was handled, so it sends it again: to this server, or to the next one."""
+        self.by_webhook(); t = self.set_up(); begun, go = self.held(t); one = self.update("one")
+        self.post(one, cut=begun); go.set(); self.gets(t, "one"); wait_for(lambda: self.told("client went away before the answer"), "the cut")
+        self.assertEqual(self.post(one), 200); self.assertEqual(self.got(t), ["one"])
+        t = self.restart(); self.assertEqual(self.post(one), 200); self.dm(OWNER, "two"); self.assertEqual(self.got(t), ["one", "two"])
+        self.assertEqual(len(self.told("came again")), 2, self.lines)
+        # after a quiet week Telegram numbers the updates anew, and may use an old number again
+        t._handled = [[n, at - 8 * 86400] for n, at in t._handled]; again = {**self.update("much later"), "update_id": one["update_id"]}
+        self.assertEqual(self.post(again), 200); self.assertEqual(self.got(t), ["one", "two", "much later"])
+
+    def test_a_webhook_update_that_comes_again_while_it_is_handled(self):
+        """The others wait for how the first one ends. When that couldn't deliver it, the next one does."""
+        self.by_webhook(); t = self.set_up(); sink, left = t.R.events.EMIT_SINK, [0]
+        def down(d, u):
+            if left[0]: left[0] -= 1; raise t.R.events.DeliveryError("down")
+            return sink(d, u)
+        t.R.events.set_emit(down)
+        for text, fails, codes in (("one", 0, [200, 200, 200]), ("two", 1, [200, 200, 500])):
+            begun, go = self.held(t); u, got = self.update(text), []; left[0] = fails
+            calls = [threading.Thread(target=lambda: got.append(self.post(u))) for _ in range(3)]
+            calls[0].start(); self.assertTrue(begun.wait(40)); calls[1].start(); calls[2].start(); calls[1].join(0.5); go.set()
+            for c in calls: c.join(40)
+            self.assertEqual(sorted(got), codes)
+        self.assertEqual(self.got(t), ["one", "two"])
 
     def test_a_restart_repeats_nothing_and_loses_nothing(self):
         t = self.set_up(); self.dm(OWNER, "one"); self.dm(OWNER, "two"); self.gets(t, "one", "two")

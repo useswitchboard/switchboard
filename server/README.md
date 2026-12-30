@@ -67,6 +67,7 @@ Settings: none are needed. All of them are [below](#environment-variables).
 Telegram calls the hosted server for each message (a webhook), and that is the default. A server that Telegram can't call asks for its messages instead: `TelegramBot(…, arrive="poll")`, which `app.py` passes on from its `TELEGRAM` setting. Everything after a message arrives is the same code, `TelegramBot.take_update`.
 
 - The bot's webhook is removed first, because Telegram refuses `getUpdates` while one is set. The bot never sets one, also not after a new token: polling goes on with the new token from the same place.
+- By webhook, Telegram sends an update again when its call ended before the answer. `handled.json` in the bot's state folder holds the last 200 updates that are done with, for a day, so the agent doesn't get one twice. One that couldn't be delivered isn't in it.
 - `poll.json` in the bot's state folder holds the place: the first update not handled yet, written after each one. A restart goes on from there. A process killed in the moment between handling an update and writing that gets this one update again. A place older than 3 days isn't used: Telegram keeps an update for a day, and after a week without any it numbers a bot's updates anew.
 - An update that can't be delivered to the agent is tried again after 5 s, and the ones after it wait, so nothing is lost or out of order.
 - An exclusive `flock` on `poll.lock` in the state folder lets one server on the computer poll the bot. A second one's `start()` raises `poll.Taken` before it does anything to the bot.

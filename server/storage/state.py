@@ -9,11 +9,13 @@ routes.json   {"<key>": {"id": "<session id, or "webhook" for Grok Bot's routine
 migrated.json {"<old chat_id>": {"to": "<new chat_id>", "announced": bool, "replaced": [ids]}}
               Basic groups that Telegram turned into supergroups (a new chat id). Their routes moved to the new
               id, and a reply to the old id goes to the new one (resolve()).
+handled.json  [[<update id>, <when>], …]
+              The last updates Telegram's webhook brought that are done with (server/apps/telegram/bot.py _take_once).
 """
 import contextlib, fcntl, json, os, re
 
 
-ROUTES, ROUTER, MIGRATED = "routes.json", "router.json", "migrated.json"
+ROUTES, ROUTER, MIGRATED, HANDLED = "routes.json", "router.json", "migrated.json", "handled.json"
 KEY = re.compile(r"-?\d+(:\d+)?")
 CHAT = re.compile(r"-?\d+")
 

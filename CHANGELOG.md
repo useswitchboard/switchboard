@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **A Telegram message no longer reaches the agent twice when the server restarts at the wrong moment.** Telegram sends a message again when it didn't hear that the server had taken it. The server handed it to the agent again, which could do the work or answer twice. Now it remembers what it handled, also after a restart.
 - **A long text sent with a file, or put in an edited message, no longer loses its end.** Muse's text for a file was cut at 1,024 characters. Now the whole text comes right after the file. On WhatsApp the same goes for a sound file, whose text didn't arrive at all. An edit on Telegram was cut at 4,096 characters: now the message stays as it was, and the agent hears that the text is too long.
 - **On WhatsApp, a message no longer gets lost when Grok Bot can't be reached for a moment.** It was tried once and then skipped, and nobody was told. Now it waits and is tried again for up to a day, as on Telegram. Later messages wait behind it, so they arrive in order. Also, for every agent: when one message fails, the ones sent right after it still arrive.
 - **A long answer on Telegram is no longer cut in the middle of a word or a link.** An answer that agents send as plain text or HTML was cut at exactly 4,000 characters. Now it's cut where a paragraph ends, else a line or a word. Formatting and code blocks go on in the next message.
