@@ -253,7 +253,7 @@ class Kept:
                     still = [x["d"] for x in g.get("kept", []) if x["id"] in ids]   # not after a /stop meanwhile
                     g["kept"] = [x for x in g.get("kept", []) if x["id"] not in ids]
                 self._unsaved = True
-            for x in part: self.R.events.observe("emitted", x["d"], {"message": {"message_id": x.get("m")}})
+            for x in part: self.R.events.observe("handled" if told else "emitted", x["d"], {"message": {"message_id": x.get("m")}})
             if told: continue
             asks = next((self.R.state.resolve(router.key_of(d)) for d in still if replies.counted(d)), None)
             if asks and (self.R.replies.stopped_at(asks) or 0) < t0: self.R.messenger.mark_typing(*asks.split(":", 1))   # now it is being answered

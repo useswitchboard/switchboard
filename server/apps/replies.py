@@ -127,6 +127,13 @@ class Unconfirmed(Exception):
     def __init__(self):
         super().__init__("Telegram didn't confirm this message, so it may have arrived or not. Don't send it again: the person could get it twice.")
 
+class TextNotSent(Exception):
+    """A file went out, and the text for it, which was too long for a caption, didn't (all) follow."""
+    def __init__(self, why): super().__init__(f"The file was sent, but not all of its text: {why}")
+
+class TooLong(ValueError):
+    """The agent's edit doesn't fit in one message: its own mistake (server/app.py tool_call)."""
+
 def _stop_ttl():
     try: return float(os.environ.get("RELAY_STOP_TTL", "1800"))
     except ValueError: return 1800.0

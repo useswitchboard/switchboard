@@ -1,6 +1,6 @@
-"""Where a long answer on Telegram is cut in two (server/apps/format.py split): at a paragraph, line or word end, never inside
+"""No text gets lost for being too long. Where a long answer on Telegram is cut in two (server/apps/format.py split): at a paragraph, line or word end, never inside
 a word, a tag or a link, and what is open at the cut (an HTML tag, a code block) goes on in the next part."""
-import json, os, re, sys, tempfile, unittest
+import html, io, json, os, re, sys, tempfile, unittest, urllib.error
 from html.parser import HTMLParser
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -77,6 +77,53 @@ class TestSplit(unittest.TestCase):
 
     def test_a_short_answer_is_left_as_it_is(self):
         for mode in "none", "HTML", None: self.assertEqual(self.sent("a  b\n\n c", mode), ["a  b\n\n c"])
+
+
+class TestCaptionAndEdit(unittest.TestCase):
+    """SWI-112, SWI-113: a file's caption and an edited message were cut at Telegram's limit, and the agent heard that all was fine."""
+    def bot(self, broken=()):
+        """broken: the methods Telegram fails. It refuses what is too long, by what the person would see, and a tag that isn't closed."""
+        R = Relay(tempfile.mkdtemp(), "telegram", "8123:fake"); self.calls = []; self.path = f"{R.config.STATE}/media/chart.png"; os.makedirs(os.path.dirname(self.path))
+        with open(self.path, "wb") as f: f.write(b"png")
+        def refuse(said):
+            e = urllib.error.HTTPError("http://t", 400, "Bad Request", {}, io.BytesIO(b"{}")); e.description = f"Bad Request: {said}"; raise e
+        def call(method, *file, **p):
+            text = p.get("text") or p.get("caption") or ""; seen = html.unescape(re.sub(r"<[^>]*>", "", text)) if p.get("parse_mode") == "HTML" else text
+            if method in broken: refuse("chat not found")
+            if p.get("parse_mode") == "HTML" and not balanced(text): refuse("can't parse entities")
+            if len(seen) > (4096 if "text" in p else 1024): refuse("MESSAGE_TOO_LONG" if method == "editMessageText" else "message caption is too long")
+            self.calls.append((method, p)); return {"ok": True, "result": {"message_id": len(self.calls)}}
+        R.messenger.call = R.messenger.upload = call
+        return R
+
+    def test_a_long_caption_goes_out_whole_after_the_file(self):
+        for text in WORDS[:1500], WORDS[:6000]:
+            with self.subTest(len(text)):
+                R = self.bot(); self.assertTrue(R.tools.t_send_file(f"{GROUP}:9", self.path, text).startswith("sent file, message_id=1"))
+                (method, file), *rest = self.calls; self.assertEqual((method, "caption" in file), ("sendPhoto", False)); self.assertEqual({m for m, p in rest}, {"sendMessage"})
+                self.assertEqual(" ".join(p["text"] for m, p in rest).split(), text.split()); self.assertEqual({p["message_thread_id"] for m, p in self.calls}, {"9"})
+
+    def test_a_caption_that_fits_stays_with_the_file(self):
+        R = self.bot(); R.tools.t_send_file(GROUP, self.path, "x" * 1024); self.assertEqual([p["caption"] for m, p in self.calls], ["x" * 1024])
+
+    def test_the_agent_hears_when_only_the_file_arrived(self):
+        R = self.bot(broken=["sendMessage"])
+        with self.assertRaisesRegex(Exception, "The file was sent, but not all of its text"): R.tools.t_send_file(GROUP, self.path, WORDS[:1500])
+        self.assertEqual([m for m, p in self.calls], ["sendPhoto"])
+
+    def test_an_edit_that_is_too_long_changes_nothing_and_says_so(self):
+        for mode in "none", "HTML", "MarkdownV2":
+            with self.subTest(mode):
+                R = self.bot()
+                with self.assertRaisesRegex(ValueError, "too long.*message stays as it was"): R.tools.t_edit(GROUP, 7, WORDS, parse_mode=mode)
+                self.assertEqual(self.calls, [])
+
+    def test_an_edit_is_measured_by_what_the_person_sees(self):
+        text = " ".join(f'<a href="https://example.com/a/long/address/of/a/page/{i}">link {i}</a>' for i in range(80)); self.assertGreater(len(text), 4096)
+        R = self.bot(); self.assertEqual(R.tools.t_edit(GROUP, 7, text), "edited"); self.assertEqual([(p["text"], p["parse_mode"]) for m, p in self.calls], [(text, "HTML")])
+
+    def test_an_edit_with_a_broken_tag_still_goes_out_as_plain_text(self):
+        R = self.bot(); self.assertEqual(R.tools.t_edit(GROUP, 7, "<b>hi"), "edited"); self.assertEqual([p["text"] for m, p in self.calls], ["<b>hi"])
 
 
 if __name__ == "__main__": unittest.main()

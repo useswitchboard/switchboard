@@ -6,7 +6,7 @@ from server.apps import replies
 
 
 def observe(R, kind, d, u=None):
-    """Tell the observer what happened (kind: "emitted", "skipped" or "undelivered"), and report it. Never raises. u: the Telegram
+    """Tell the observer what happened (kind: "emitted", "handled", "skipped" or "undelivered"), and report it. Never raises. u: the Telegram
     update, so the report has the message's id (which message reached the agent); the agent's event stays as it is."""
     pd = d
     if u and "message_id" not in d and reports.heard("bot_event"):
@@ -60,9 +60,11 @@ def set_emit(R, fn):
 
 
 def emit(R, d, u):
-    """Returns the sink's result: True when the sink answered the event itself (e.g. a platform's /status). What became of the
-    event is said once the sink is done with it: "emitted" when it took it, "undelivered" and why each time it didn't. An event
-    the sink couldn't deliver is remembered: when Telegram sends its update again, it goes out as it was (server/apps/telegram/handler.py handle)."""
+    """Returns True when the sink dealt with the event itself (e.g. a platform's /status), so the agent isn't given it. What became
+    of the event is said once the sink is done with it: "emitted" when it took it for the agent, "handled" when it dealt with it
+    itself, "undelivered" and why each time it couldn't take it. A sink that leaves an event out answers with the reason, in a word
+    ("unchanged_edit"), or with True. An event the sink couldn't deliver is remembered: when Telegram sends its update again, it
+    goes out as it was (server/apps/telegram/handler.py handle)."""
     if R.events.EMIT_SINK is None:
         # what it was, never what it said: message text stays out of the logs
         print(f"no event sink set; dropped an event (chat {d.get('chat_id')}, fields: {', '.join(sorted(d))[:200]})",
@@ -82,6 +84,8 @@ def emit(R, d, u):
         raise
     failed.pop(uid, None)
     if isinstance(out, Waits): R.events.observe("undelivered", dict(d, error=R.config.redact(out.why)[:300]), u); return None
+    if out is True or isinstance(out, str):
+        R.events.observe("handled", dict(d, reason=out) if isinstance(out, str) else d, u); return True
     R.events.observe("emitted", d, u)
     return out
 

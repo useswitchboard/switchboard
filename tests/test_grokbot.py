@@ -330,6 +330,13 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         with self.assertRaises(E.DeliveryError): E.emit(dict(d, message_id=10), {"update_id": 100})   # a passing fault: Telegram sends it again
         self.assertEqual(said[2][:2], ("undelivered", 10))
 
+    def test_status_is_answered_here_and_said_as_handled(self):
+        """Grok isn't woken for /status: nothing says that it reached Grok."""
+        self.set_up(); said = []; woken = len(self.router.posts)
+        self.app.reports.listen(types.SimpleNamespace(bot_event=lambda R, kind, d: said.append((kind, d.get("command"))))); self.addCleanup(self.app.reports.listen)
+        self.dm(OWNER, "/status")
+        self.assertEqual((said, len(self.router.posts)), ([("handled", "status")], woken))
+
     def test_in_a_group_the_next_reply_quotes_its_own_message(self):
         self.set_up(); g = -57; chat = {"id": g, "type": "group", "title": "Fam"}
         def says(text, **more):
