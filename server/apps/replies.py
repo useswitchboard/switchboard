@@ -98,6 +98,13 @@ class Queued(Exception):
     """An agent reply that couldn't reach the messaging app waits in the bot's outbox and goes out on its own when the
     app is reachable again (server/apps/telegram/api.py send). Its text is what the agent is told."""
 
+
+class Unconfirmed(Exception):
+    """An agent's message went out and the messaging app didn't confirm it, so it may be in the chat. It counts as sent: a
+    second one could be a copy. Its text is what the agent is told."""
+    def __init__(self):
+        super().__init__("Telegram didn't confirm this message, so it may have arrived or not. Don't send it again: the person could get it twice.")
+
 def _stop_ttl():
     try: return float(os.environ.get("RELAY_STOP_TTL", "1800"))
     except ValueError: return 1800.0
