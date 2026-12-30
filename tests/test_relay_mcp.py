@@ -729,6 +729,12 @@ class TestGroups(Base):
         self.assertEqual(p.channel()["content"], "/новости покажи")   # Telegram's commands have Latin letters only
         p.no_channel()
 
+    def test_smart_mode_leaves_out_commands_and_not_a_stray_slash(self):
+        """"/team" is for another bot. "/ " and text is no command: someone typed a slash too many."""
+        self.smart(); self.tg.push(gm(1, EVE, "/team"), gm(2, EVE, "/team when do we meet"), gm(3, EVE, "/ping@otherbot"), gm(4, EVE, "/ when do we meet"))
+        p = self.start(); ev = p.channel()
+        self.assertEqual((ev["content"], ev["meta"]["maybe_for_you"]), ("/ when do we meet", "true")); p.no_channel()
+
     def test_smart_mode_reply_brings_what_it_replies_to(self):
         self.smart(); photo = {"message_id": 1, "chat": G, "from": EVE, "photo": [{"file_id": "shot", "file_size": 3}]}
         pdf = {"file_id": "pdf", "file_name": "a.pdf", "mime_type": "application/pdf", "file_size": 3}
