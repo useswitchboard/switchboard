@@ -6,7 +6,7 @@ from server import reports
 from server.config import EFFECTS, REACTIONS, TIME_SCALE, no_network
 from server.apps.events import WrongFileId
 from server.apps.telegram import connect, reach
-from server.apps.format import code_blocks, has_markdown, hard_breaks, md_to_plain, normalize, prices
+from server.apps.format import code_blocks, has_markdown, hard_breaks, md_to_plain, normalize, prices, split
 from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl,  # noqa: F401 (shared by every app)
                                       Queued, Unconfirmed, clear_quotes, clear_stopped, extract_files, late, mark_stopped,
                                       queue_quote, square_image, stopped_at, take_quote)
@@ -177,15 +177,6 @@ def keyboard(opts, approval=False):
     if approval: opts = ["!" + o for o in opts]
     return json.dumps({"inline_keyboard": [[{"text": o.lstrip("!")[:60], "callback_data": o.encode()[:64].decode("utf-8","ignore")}] for o in opts]})
 
-def split_text(text, n=4096):
-    """Split at <= n chars, preferring paragraph / line / word boundaries."""
-    out = []
-    while len(text) > n:
-        cut = max(text.rfind("\n\n", 0, n), text.rfind("\n", 0, n), text.rfind(" ", 0, n))
-        if cut < n // 2: cut = n
-        out.append(text[:cut]); text = text[cut:].lstrip("\n")
-    return out + [text]
-
 def _mid(r):
     return (r.get("result") or {}).get("message_id") if isinstance(r, dict) and isinstance(r.get("result"), dict) else None
 
@@ -262,11 +253,10 @@ def md_parts(text, n=4096):
 def send_classic(R, chat, text, extra, parse_mode="HTML", markdown=False, once=lambda go: _mid(go())):
     """sendMessage with parse_mode, falling back to plain text if the markup is rejected.
     markdown: text is Markdown (the Rich fallback), converted to HTML, or stripped for plain text.
-    Text over Telegram's 4096-char limit is split (reply/effect on the first part, buttons on the last);
-    Markdown is split so each converted part fits and code blocks stay closed.
+    Markdown over Telegram's 4096-char limit once converted is split so each part fits and code blocks stay closed
+    (reply/effect on the first part, buttons on the last). Other text comes here split already, see send.
     once: what sends each part, see _once."""
-    if markdown and parse_mode: parts = md_parts(text)
-    else: parts = split_text(text) if len(text) > 4096 else [text]
+    parts = md_parts(text) if markdown and parse_mode else [text]
     ids = []
     for i, c in enumerate(parts):
         ex = {k: v for k, v in extra.items()
@@ -356,8 +346,8 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True, agai
         for name, data in files:
             ids.append(once(lambda: R.messenger.upload("sendDocument", "document", name, data, chat_id=chat, **base)))
         if text.strip() or not ids:
-            size = 30000 if not parse_mode else 4000   # rich, or plain (send_classic splits it at line and word ends)
-            chunks = [text[i:i+size] for i in range(0, max(len(text),1), size)]
+            markup = None if not pm else "html" if pm.lower() == "html" and not rich else "markdown"
+            chunks = split(text, 30000 if rich else 4000 if parse_mode else 4096, markup)
             if claim_pending: R.messenger.stream_draft(chat, chunks[0], markdown=not parse_mode)
             for n, c in enumerate(chunks):
                 extra = dict(base)
