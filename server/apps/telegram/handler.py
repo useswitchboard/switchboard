@@ -4,7 +4,7 @@ import hashlib, html, json, os, random, re, string, sys, threading, time, urllib
 
 from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
-from server.apps.telegram.api import file_info, image_file_id, msg_text, square_image, with_code
+from server.apps.telegram.api import file_info, image_file_id, msg_text, refused, square_image, with_code
 from server.apps import share
 from server.apps.format import md_to_plain
 from server.apps.replies import Told
@@ -361,8 +361,9 @@ def _welcome(R, chat, title, wname, owner, u, admin=False):
           f"👋 Hi! I answer when you tag me or reply to me.\n\nTry it: @{R.handler.BOT} hi")
     try: sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=html.escape(hi, quote=False) + share.welcome_line(), parse_mode="HTML",
                                  link_preview_options=json.dumps({"is_disabled": True}))["result"]["message_id"]))
-    except Exception:
-        try: sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=hi)["result"]["message_id"]))
+    except Exception as e:
+        try:
+            if refused(e): sent.append((chat, R.messenger.call("sendMessage", chat_id=chat, text=hi)["result"]["message_id"]))
         except Exception: pass
     if owner:
         away = R.handler.AWAY_NOTE()
@@ -615,8 +616,9 @@ def handle(R, u, released=False):
                     note = f"⏳ You've hit the limit ({os.environ.get('RELAY_MEMBER_RATE','20')}/hour). Try again in ~{mins} min."
                     th = {"message_thread_id": m["message_thread_id"]} if m.get("is_topic_message") else {}
                     try: R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=note, ephemeral_message_parameters=json.dumps({"receiver_user_id": m["from"]["id"]}), **th)   # only they see it
-                    except Exception:
-                        try: R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=f"{m['from'].get('first_name','')}: " + note, reply_parameters=json.dumps({"message_id": m["message_id"], "allow_sending_without_reply": True}), **th)
+                    except Exception as e:
+                        try:
+                            if refused(e): R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=f"{m['from'].get('first_name','')}: " + note, reply_parameters=json.dumps({"message_id": m["message_id"], "allow_sending_without_reply": True}), **th)
                         except Exception: pass
                 R.access.remember_context(m, t); return   # the agent learns of it with the next message
         if for_me and human_ok and cmd == "/help":
