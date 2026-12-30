@@ -609,9 +609,10 @@ def set_thread(R, m):
 #   typing/<key>    key = "<chat_id>" or "<chat_id>:<thread_id>"; holds how many requests are pending; its
 #                   mtime is the last activity (a new request or a progress update)
 #   thinking/<chat> private chats: the placeholder's draft id, then optionally its text (a progress update)
-# Each agent reply answers one request; the indicators stop when none is left, on Stop or /stop, or after
-# RELAY_TYPING_TTL seconds (default 900) with no activity. After STILL_WORKING_AFTER seconds with no activity,
-# a private chat's placeholder says "Still working…", so a long task (or a stuck one) is visible as such.
+# Each agent reply answers one request; the indicators stop when none is left, on Stop or /stop, when Telegram says the
+# bot can't write there any more (403), or after RELAY_TYPING_TTL seconds (default 900) with no activity. After
+# STILL_WORKING_AFTER seconds with no activity, a private chat's placeholder says "Still working…", so a long task (or a
+# stuck one) is visible as such.
 TYPING_EVERY, DRAFT_EVERY, STILL_WORKING_AFTER = 4 * TIME_SCALE, 10 * TIME_SCALE, 180
 IDLE_LOOK = 60   # an idle bot's typing folder is looked at this often all the same (typing_loop)
 SEND_HOLD = 30   # longest a reply may take to go out before typing resumes anyway
@@ -626,7 +627,9 @@ def typing_loop(R):
         files = sorted(os.listdir(R.config.TYP)) if os.path.isdir(R.config.TYP) else []
         for f in files:
             try: R.messenger.activity_tick(f)
-            except Exception: pass   # one chat failing (left, blocked…) never stops the others
+            except urllib.error.HTTPError as e:
+                if e.code == 403: R.messenger.clear_activity(f)   # the bot can't write there any more (blocked, removed, a deleted account)
+            except Exception: pass   # one chat failing never stops the others
         if not files: R.messenger._BUSY.wait(IDLE_LOOK)
         time.sleep(TIME_SCALE)   # also for a new request: mark_typing shows its first "typing" itself
 
