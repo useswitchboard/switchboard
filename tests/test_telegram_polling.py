@@ -197,7 +197,8 @@ class TestTelegramPolling(setups.OwnBot, unittest.TestCase):
         self.dm(OWNER, "two"); self.gets(t, "one", "two")
         first = next(p for p in self.tg.with_token(new, "getUpdates") if p.get("timeout") == str(self.poll.HOLD_S))
         self.assertEqual(int(first["offset"]), self.sent[-2]["update_id"] + 1)   # from where the old one was
-        def taken(): self.elsewhere("getUpdates", new); return self.told("another program")
+        before = len(self.told("another program"))   # refused() may have ended a call of the old token, which says so too
+        def taken(): self.elsewhere("getUpdates", new); return len(self.told("another program")) > before
         wait_for(taken, "a 409"); n = len(self.asks())   # and the next long wait is one again
         for _ in range(2): time.sleep(0.2); self.elsewhere("getUpdates", new)   # a call that's open would end, and another follow
         time.sleep(0.2); self.assertEqual(len(self.asks()), n)
@@ -208,6 +209,7 @@ class TestTelegramPolling(setups.OwnBot, unittest.TestCase):
         another bot's place, or one that can't be read."""
         t = self.set_up(); at, seen = int(time.time()), []
         for place in ({"bot": BOT, "next": 10 ** 9, "at": at - 8 * 86400}, {"bot": "77", "next": 10 ** 9, "at": at}, {"bot": BOT}, "?"):
+            wait_for(lambda: not self.tg.queue.get(BOT), "Telegram to hear that the last one was handled")   # else it comes again
             self.app.BOTS[BOT].stop(); t.R.state.write_json(self.poll.PLACE, place); t = self.restart()
             seen.append(f"after {place}"); self.dm(OWNER, seen[-1]); self.gets(t, *seen)
         t.stop(); self.assertEqual(t.R.state.read_json(self.poll.PLACE)["next"], self.sent[-1]["update_id"] + 1)
