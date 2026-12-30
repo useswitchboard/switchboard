@@ -680,9 +680,14 @@ def handle(R, u, released=False):
             R.handler.send(m["chat"]["id"], f"Pairing code: {code}\nGive this code to the bot owner in Claude to get approved.")
         R.events.emit({"pairing_request": code, "from": name}, u)
     elif m["chat"]["type"] == "private":
-        # A stranger, most often a friend who met the bot in a group: say whose it is and how to get one of their own
-        note = R.share.stranger_reply(uid)
-        if note: R.handler.send(m["chat"]["id"], note)
+        R.handler.answer_stranger(m)
+
+def answer_stranger(R, m):
+    """Someone who isn't let in wrote to the bot, most often a friend who met it in a group: say whose it is and how to get
+    one of their own. Not where others can ask for a pairing code: the bot isn't only its owner's there."""
+    if R.access.load().get("dmPolicy") == "pairing": return
+    note = R.share.stranger_reply(m["from"]["id"])
+    if note: R.handler.send(m["chat"]["id"], note)
 
 def init_bot(R, me=None):
     """Learn who we are: our @username (for group mention detection) if TELEGRAM_BOT_USERNAME isn't set, and our id
@@ -809,7 +814,7 @@ def per_bot(R):
         "CLAIMER": lambda: None,
         "AGENT": lambda: None,   # the agent's name for /start ("Codex", "Claude Duet"…): Switchboard Cloud sets it   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
         "AWAY_NOTE": lambda: None,   # what to say while nothing hands the agent its messages (Claude Duet without its waker), else None
-        "ALL_HANDED": lambda key: False,   # whether the agent was handed all of a chat's messages, so one reply answers them all; False: one reply, one message
+        "STILL_OPEN": lambda key, n, at: n - 1,   # how many of a chat's n open messages a reply started at `at` (None: skip) leaves open: the bot sets it
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
         "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration
         "COMMANDS_WAIT": [0.0],   # until when Telegram asked us not to send command menus (a 429's retry_after)

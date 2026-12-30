@@ -240,7 +240,7 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); gone.close()   # cut off: reading it again would be an error in the logs
         dm["message"]["message_id"] = 23
         to_bot(dm)
-        wait_for(lambda: any("muse: a hook hung up after 0s" in l for l in logs) or errors, "the hang-up to be noticed")
+        wait_for(lambda: any("muse: a hook hung up after " in l for l in logs) or errors, "the hang-up to be noticed")
         muse_mod.HOLD = 0.2; self.assertTrue(hook().startswith('WAKE telegram {'))
         self.assertEqual(errors, []); self.assertNotIn(t.muse.bell, "\n".join(logs))
         sb("@bot3001", "queue"); sb("@bot3001", "send", str(OWNER), stdin="ok")

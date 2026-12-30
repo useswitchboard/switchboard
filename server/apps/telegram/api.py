@@ -283,14 +283,14 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     """Send a reply (Markdown/HTML + BUTTONS/APPROVAL/EFFECT/FILE directives). Returns the sent message ids.
     reply_to: quote this message id. parse_mode: None = Rich Markdown with HTML fallback (default);
     "HTML"/"MarkdownV2" = classic only; "none" = plain text.
-    claim_pending: an agent's reply may answer a pending smart-mode message (see claim), and it answers one
-    pending request (see mark_typing). The relay's own replies (owner commands, /help) pass False so they
+    claim_pending: an agent's reply may answer a pending smart-mode message (see claim), and it answers
+    what the agent was handed (see answered). The relay's own replies (owner commands, /help) pass False so they
     never quote or 👀 a member's message, and leave the typing indicator and Thinking… as they are.
     An agent reply to work the user stopped (see late) is dropped: nothing is sent and the result is [].
     An agent reply that can't reach Telegram (no network, nothing of it sent) waits in the bot's outbox and goes out
     when Telegram answers again (flush_outbox); send raises Queued to say so. One that Telegram didn't confirm may have
     arrived: it counts as sent, the rest of it still goes out, and send raises Unconfirmed to say so."""
-    chat = str(chat); th_override = None; orig = text
+    at = time.time(); chat = str(chat); th_override = None; orig = text
     if ":" in chat: chat, th_override = chat.split(":", 1)
     text, files = extract_files(text)
     text = normalize(text, markdown=not parse_mode)   # literal \n -> newline; "a • b • c" -> a list
@@ -376,7 +376,7 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
             if not (claim_pending and not out and no_network(e)): raise
             _queue(R, chat, th, orig, quote, parse_mode, answer=not claimed)
         print(f"the rest of a message that wasn't confirmed didn't go out: {R.config.describe(e)}", file=sys.stderr, flush=True)
-    if claim_pending and not claimed: R.messenger.answered(key)
+    if claim_pending and not claimed: R.messenger.answered(key, at)
     if claim_pending and key in R.messenger._REFRESHED: R.messenger._REFRESHED[key][0] = time.time()   # still pending: typing resumes in TYPING_EVERY
     if unsure and claim_pending: raise Unconfirmed()
     return [i for i in ids if i]
@@ -411,7 +411,7 @@ def flush_outbox(R):
                 try:
                     ob.send(f"{item['chat']}:{item['th']}" if item["th"] else item["chat"], item["text"],
                             reply_to=item["quote"], parse_mode=item["parse_mode"], claim_pending=False)
-                    if item["answer"]: ob.answered(key)
+                    if item["answer"]: ob.answered(key, item["t"])
                 except Exception as e:
                     if no_network(e) or getattr(e, "code", None) == 429 and not e.partly: break   # still unreachable, or too soon: try again in OUTBOX_RETRY
                     print(f"[{_bid(R)}] outbox: a reply to {item['chat']} was refused; dropped: {R.config.describe(e)}",
@@ -423,7 +423,7 @@ _NOT_A_PHOTO = re.compile(r"PHOTO_INVALID_DIMENSIONS|IMAGE_PROCESS_FAILED")   # 
 
 def send_file(R, chat, path, caption=None, thread_id=None):
     """The send_file tool: images up to 10 MB as photos, anything else as a document. Returns a status line."""
-    chat = str(chat); th = str(thread_id) if thread_id else None
+    at = time.time(); chat = str(chat); th = str(thread_id) if thread_id else None
     if ":" in chat: chat, th = chat.split(":", 1)
     if not th: th = R.messenger.reply_thread(chat) or None
     key = _key(chat, th)
@@ -441,7 +441,7 @@ def send_file(R, chat, path, caption=None, thread_id=None):
     except urllib.error.HTTPError as e:
         if not photo or not _NOT_A_PHOTO.search(getattr(e, "description", "")): raise
         mid = _once(R, lambda: R.messenger.upload("sendDocument", "document", name, data, **p), unsure)   # as it is, in a file
-    R.messenger.answered(key)
+    R.messenger.answered(key, at)
     if unsure: raise Unconfirmed()
     return f"sent file, message_id={mid}"
 
@@ -655,10 +655,10 @@ def set_thread(R, m):
 #   typing/<key>    key = "<chat_id>" or "<chat_id>:<thread_id>"; holds how many requests are pending; its
 #                   mtime is the last activity (a new request or a progress update)
 #   thinking/<chat> private chats: the placeholder's draft id, then optionally its text (a progress update)
-# Each agent reply answers one request; the indicators stop when none is left, on Stop or /stop, when Telegram says the
-# bot can't write there any more (403), or after RELAY_TYPING_TTL seconds (default 900) with no activity. After
-# STILL_WORKING_AFTER seconds with no activity, a private chat's placeholder says "Still working…", so a long task (or a
-# stuck one) is visible as such.
+# An agent reply answers what the agent was handed (answered); the indicators stop when none is left, on Stop or /stop, when
+# Telegram says the bot can't write there any more (403), or after RELAY_TYPING_TTL seconds (default 900) with no activity.
+# After STILL_WORKING_AFTER seconds with no activity, a private chat's placeholder says "Still working…", so a long task (or
+# a stuck one) is visible as such.
 TYPING_EVERY, DRAFT_EVERY, STILL_WORKING_AFTER = 4 * TIME_SCALE, 10 * TIME_SCALE, 180
 IDLE_LOOK = 60   # an idle bot's typing folder is looked at this often all the same (typing_loop)
 SEND_HOLD = 30   # longest a reply may take to go out before typing resumes anyway
@@ -736,12 +736,13 @@ def mark_typing(R, chat, thread=None):
         except Exception: pass
     if not thread: R.messenger.start_thinking(chat)
 
-def answered(R, key):
-    """An agent reply was sent. It answers every message the agent was handed (ALL_HANDED), else one request. If more are
-    pending, a fresh Thinking… appears under the reply (the old placeholder became the reply); otherwise the indicators stop."""
+def answered(R, key, at=None):
+    """An agent reply was sent (at: when it was started), or skip said that none comes (at None). It answers every message the
+    agent was handed, else one request (STILL_OPEN). If more are pending, a fresh Thinking… appears under the reply (the old
+    placeholder became the reply); otherwise the indicators stop."""
     key = str(key); chat, th = (key.split(":", 1) + [None])[:2]
-    n = R.replies._pending(key) - 1
-    if n <= 0 or R.handler.ALL_HANDED(key): R.messenger.clear_activity(key); return
+    n = R.replies.left_open(key, at)
+    if n <= 0: R.messenger.clear_activity(key); return
     open(f"{R.config.TYP}/{key}", "w").write(str(n))
     if not th:
         text = R.messenger._draft_text(chat)   # the remaining request's progress carries over to the new placeholder
