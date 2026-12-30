@@ -101,3 +101,4 @@ if __name__ == "__main__":
     repo = os.environ["GITHUB_REPOSITORY"]
     left = check(GitHub(repo, os.environ["GITHUB_TOKEN"]), int(sys.argv[1]), f"https://github.com/{repo}/blob/main/CLA.md")
     print("Has to sign the CLA: " + ", ".join(left) if left else "Everyone has signed the CLA, or doesn't need to")
+
