@@ -118,7 +118,7 @@ class TestGrokBot(setups.OwnBot, unittest.TestCase):
         listen(); self.assertNotIn("held_from", t.grok._load()); self.dm(OWNER, "for the chat"); self.assertIn("for the chat", self.call("messages")); self.assertEqual(self.hook.posts, [])
         self.assertFalse(t.grok.active()); self.assertIsNone(t.grok.P.WEBHOOK); self.assertNotIn("webhook", t.R.router.config_())
         self.call("identity", name="Nova"); self.assertEqual((t.agent, name()), ("Grok Bot", "Nova"))   # Grok Bot sets it up again, its name first
-        listen(); self.set_routine(); self.assertEqual((t.agent, name()), ("Grok Bot", "GrokBot")); self.assertTrue(self.call("messages").startswith("STOP"))
+        listen(); self.set_routine(); self.assertEqual((t.agent, name()), ("Grok Bot", "Grok Bot")); self.assertTrue(self.call("messages").startswith("STOP"))
         self.dm(OWNER, "for the routine"); wait_for(lambda: self.hook.posts, "the routine's wake"); self.assertIn("for the routine", json.loads(self.hook.posts[-1][1])["answer"])
 
 
