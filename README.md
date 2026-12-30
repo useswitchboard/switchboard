@@ -59,11 +59,11 @@ flowchart LR
         claude["🤖 Claude"]
         chatgpt["🤖 ChatGPT"]
         grok["🤖 Grok Bot"]
-        antigravity["🤖 Antigravity"]
+        gemini["🤖 Gemini"]
         muse["🤖 Muse"]
         yours["➕ your agent"]
     end
-    relay <--> claude & chatgpt & grok & antigravity & muse
+    relay <--> claude & chatgpt & grok & gemini & muse
     relay <-.-> yours
     muse ~~~ spacer["mmm"]
     style spacer fill:none,stroke:none,color:transparent
