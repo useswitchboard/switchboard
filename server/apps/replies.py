@@ -160,3 +160,10 @@ def square_image(path):
 def per_bot(R):
     """QUOTE: this bot's quote queue folder, and the lock its changes take."""
     return {"QUOTE": f"{R.config.STATE}/quote", "_QLOCK": threading.Lock()}
+
+
+class Told:
+    """What became of a notice to a bot's owner (tell_owner). True when it went. way: "bot" (in its own chat, as message id),
+    "other" (tell_through: the manager bot, on the hosted server) or None. error: why the bot itself couldn't say it."""
+    def __init__(self, way=None, id=None, error=None): self.way, self.id, self.error = way, id, error
+    def __bool__(self): return self.way is not None

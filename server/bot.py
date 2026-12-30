@@ -9,7 +9,6 @@ import base64, hashlib, json, mimetypes, os, re, secrets, threading, time, trace
 import urllib.parse, urllib.request
 
 from server import reports
-from server.apps.format import code_blocks
 from server.connector import guides
 from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
@@ -208,7 +207,7 @@ class Bot:
         self.public = ""           # this server's public URL (start)
         self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
-        self.tell_through = lambda t, text: False   # the app sets it: tell the owner another way, when they never opened this bot's chat. Returns whether it went
+        self.tell_through = lambda t, text: False   # the app sets it: tell the owner another way, when they never opened this bot's chat (tell_owner). Returns whether it went
         self.agent_fn = lambda: None   # the app sets it: the agent that was connected to this bot, asked when it starts
         self.extra_tools = lambda platform, agent, app: []   # the app sets it: tools listed after the bot's own (tools())
         self.extra_args = {}       # the app sets it: arguments each of the bot's own tools also takes, {name: its schema}
@@ -430,31 +429,27 @@ class Bot:
         """[(session key, title)] of the owner's own chats with the bot."""
         raise NotImplementedError
 
-    def tell_owner(self, text):
-        """Say something to the bot's owner (/add's code). Returns whether it went."""
+    def tell_owner(self, text, other=None, markdown=False, **extra):
+        """Every notice to the bot's owner goes through this one function: it says it in their chat with the bot, or another way
+        when they never opened it. Never raises. Returns a Told. (Telegram's is in its handler.py.)"""
         raise NotImplementedError
 
-    def _owner_alert(self, text):
-        """The watchdog's notice to the owner, in their chat with the bot. False when nobody is known yet; raises when it's refused."""
-        raise NotImplementedError
+    def _through(self, text):
+        """tell_through, for tell_owner: whether it went. One that breaks is no way."""
+        try: return bool(self.tell_through(self, text))
+        except Exception as e: self.log("telling the owner another way failed:", type(e).__name__, str(e)[:200]); return False
 
     def _alert(self, text):
-        """Tell the owner that the agent stopped (_owner_alert). When they never opened the bot's chat, it goes another way
-        (tell_through), or else it's kept until they do (held_alert). Never tried again by itself. Returns what became of
-        it, for the log."""
-        st = self.R.state; went = other = kept = False
-        try: went = self._owner_alert(text) is not False
-        except Exception as e:   # e.g. a revoked WhatsApp key
-            self.log("watchdog alert failed:", type(e).__name__, str(e)[:200])
-            if self.R.config.never_opened(e):
-                try: other = bool(self.tell_through(self, code_blocks(text)[0]))   # as plain text
-                except Exception as x: self.log("telling the owner another way failed:", type(x).__name__, str(x)[:200])
-                kept = not other
-        if not went: self.away_told.pop(st.owner_chat(), None)   # that chat was told nothing yet (away_due)
+        """Tell the owner that the agent stopped (tell_owner). When they never opened the bot's chat and there's no other way,
+        it's kept until they do (held_alert). Never tried again by itself. Returns what became of it, for the log."""
+        st = self.R.state; told = self.tell_owner(text)
+        if told.error: self.log("watchdog alert failed:", type(told.error).__name__, str(told.error)[:200])   # e.g. a revoked WhatsApp key
+        kept = not told and self.R.config.never_opened(told.error)
+        if told.way != "bot": self.away_told.pop(st.owner_chat(), None)   # that chat was told nothing yet (away_due)
         with st.editing(st.ROUTER) as w:
             w.pop("alert_held", None)   # an earlier outage's
             if kept: w["alert_held"] = text
-        return ("owner alerted (once)" if went else "owner alerted another way (once): they never opened the bot" if other else
+        return ("owner alerted (once)" if told.way == "bot" else "owner alerted another way (once): they never opened the bot" if told else
                 "owner not alerted: kept until they open the bot" if kept else "owner not alerted")
 
     def held_alert(self):
@@ -1308,12 +1303,12 @@ class Bot:
         with R.state.editing(LEGACY_FILE) as w:
             if w.get("sent"): return
             w["sent"] = int(time.time())
-        try: R.messenger.send(owner, self.DUET_UPDATE, claim_pending=False)
-        except Exception as e:
-            if R.config.unreachable(e):   # the owner can't get this bot's messages: asking again fails the same way
-                self.log("duet: update DM failed for good, not asking again:", self.describe(e)); return
+        told = self.tell_owner(self.DUET_UPDATE, markdown=True)
+        if not told:
+            if R.config.unreachable(told.error):   # the owner can't get this bot's messages: asking again fails the same way
+                self.log("duet: update DM failed for good, not asking again:", self.describe(told.error)); return
             with R.state.editing(LEGACY_FILE) as w: w.pop("sent", None)
-            self.log("duet: update DM failed:", self.describe(e)); return
+            self.log("duet: update DM failed:", self.describe(told.error)); return
         self.log("duet: owner asked to set up again (set up before the waker)")
 
     def _ours(self, out):

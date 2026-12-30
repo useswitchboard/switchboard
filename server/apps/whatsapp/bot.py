@@ -16,6 +16,7 @@ Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new ke
 import json, os, re, threading, time, traceback
 
 from server.storage import keybox
+from server.apps.replies import Told
 from server.bot import DUET_WAKER_NOTE, READY_FILE, SETUP_EVERY, Bot, connect_steps, load_relay
 
 KEYS_FILE = "wa_keys.sealed.json"
@@ -266,14 +267,9 @@ class WhatsAppBot(Bot):
             try: self.on_ready(self, told)
             except Exception: self.log("on_ready failed:", traceback.format_exc(limit=2))
 
-    def tell_owner(self, text):
-        """Say something to this agent's owner (once known: they said hi). Returns whether it went."""
+    def tell_owner(self, text, other=None, markdown=False, **extra):
+        """In the agent's chat. There's no other way here, and none is needed: its owner is who wrote to it first."""
         chat = self.R.state.owner_chat()
-        if not chat: return False
-        try: self.H.say(chat, text); return True
-        except Exception: self.log("owner message failed:", traceback.format_exc(limit=2)); return False
-
-    def _owner_alert(self, text):
-        chat = self.R.state.owner_chat()
-        if not chat: return False
-        self.H.say(chat, text)
+        if not chat: return Told()
+        try: self.H.say(chat, text); return Told("bot")
+        except Exception as e: self.log("owner message failed:", type(e).__name__, str(e)[:200]); return Told(error=e)
