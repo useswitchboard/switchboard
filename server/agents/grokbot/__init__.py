@@ -306,7 +306,7 @@ class Grok:
     def t_prompt(self, name, agent=None):
         if name == "setup" and agent == BUILD: return self.t.grokbuild.t_prompt()
         if name not in PROMPTS: raise ValueError(f"unknown prompt {name!r}: one of {', '.join(PROMPTS)}")
-        text = prompts.render(PROMPTS[name], self.R.config.MESSENGER, **({"BOT": self._handle(), "SETUP": guides.SETUP_LINK} if name == "routine" else {}))
+        text = prompts.render(PROMPTS[name], self.R.config.MESSENGER, SETUP=guides.SETUP_LINK, **({"BOT": self._handle()} if name == "routine" else {}))
         return guides.for_app(text, self.t.app()) if name == "routine" else text
 
     def funcs(self):
