@@ -6,7 +6,7 @@ from unittest import mock
 import setups
 from fake_whatsapp import FakeWhatsApp, Handler
 from inside import FakeH, FakeTG, _post, _until
-from server.bigfiles import FromRequest
+from server.bigfiles import Form, FromRequest
 from setups import KEY, OWNER
 
 MB = 1024 * 1024
@@ -163,9 +163,7 @@ class TestMuse(Large, setups.MuseBot, unittest.TestCase):
             self.assertEqual(self.tg.files[-1][2], there)
 
     def test_a_long_text_isnt_kept_either(self):
-        r = self.ask("/muse/send", args=[str(OWNER)], stdin="x" * (3 * MB)); self.assertEqual(r.status, 413)
-
-    def test_the_rest_of_a_long_text_isnt_the_next_request(self):
+        """It's refused, and the rest of it isn't taken for the next request."""
         s = socket.create_connection(self.srv.server_address, timeout=5); self.addCleanup(s.close)
         s.sendall(b'POST /muse/send HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ' + KEY.encode() + b'\r\nContent-Length: 3000000\r\n\r\n' + b"x" * (self.app.SMALL_BODY + 1))
         got = b""
@@ -284,6 +282,22 @@ class TestFromRequest(unittest.TestCase):
 
     def test_what_isnt_base64_is_no_file(self):
         for step in (1, 1000): self.assertEqual(self.read(b'{"file": {"name": "a", "data": "QUJDR"}, "bot": null}', step), ({"file": {"name": "a", "data": ""}, "bot": None}, None))
+
+
+
+class TestForm(unittest.TestCase):
+    def test_what_goes_out(self):
+        for data in (b"", b"hi", BLOCK[:20000]):
+            with tempfile.TemporaryFile() as f:
+                f.write(data); f.flush()
+                for given in (data, f):
+                    form = Form({"chat_id": "1", "caption": "\u05e9\U0001f44b"}, "document", "a.pdf", given); b = form.type.split("=")[1]
+                    want = (f'--{b}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n1\r\n--{b}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n\u05e9\U0001f44b\r\n'
+                            f'--{b}\r\nContent-Disposition: form-data; name="document"; filename="a.pdf"\r\nContent-Type: application/octet-stream\r\n\r\n').encode() + data + f"\r\n--{b}--\r\n".encode()
+                    for _ in range(2):   # sent again: from its start
+                        got = list(iter(lambda: form.read(8192), b"")); form.seek(0)
+                        self.assertEqual((b"".join(got), len(form)), (want, len(want)))
+                        self.assertEqual([len(g) for g in got[:-1]], [8192] * (len(got) - 1))   # full pieces: a small form is one write
 
 
 if __name__ == "__main__":

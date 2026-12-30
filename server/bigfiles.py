@@ -81,10 +81,12 @@ class Form:
         self._left = list(self._parts)
 
     def read(self, n):
-        while self._left:
-            if got := self._left[0].read(n): return got
-            self._left.pop(0)
-        return b""
+        """n bytes, fewer only at the end: a small form goes out in one piece."""
+        got = b""
+        while self._left and len(got) < n:
+            if more := self._left[0].read(n - len(got)): got += more
+            else: self._left.pop(0)
+        return got
 
 
 def save(answer, path):
