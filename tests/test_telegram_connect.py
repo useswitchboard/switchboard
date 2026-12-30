@@ -156,7 +156,7 @@ class TestTelegramConnect(unittest.TestCase):
 
     def test_no_answer_is_not_tried_again(self):
         R, T, tg = self._bot("silent", "answer")
-        self._patch(api, "CALL_TIMEOUT", 0.4)
+        self._patch(api, "SEND_TIMEOUT", 0.4)
         with self.assertRaises(TimeoutError) as e: T.call("sendMessage", chat_id="-100", text="hello")
         self.assertFalse(no_network(e.exception))
         self.assertEqual((tg.connections, len(tg.requests)), (1, 1))
