@@ -167,6 +167,33 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
         for secret in (KEY, "not-for-reports"): self.assertNotIn(secret, str(got))
 
 
+class TestAMusesCommands(setups.MuseBot, unittest.TestCase):
+    """Muse has no MCP: its commands that fail are told as a tool call that failed, and the ones that work aren't told."""
+    def test_only_a_failed_one_is_told(self):
+        hears = Hears(); self.app.reports.listen(hears); chat = str(OWNER)
+        def run(cmd, *args, **body):
+            hears.got.clear(); code, _, out = http(f"{self.base}/muse/{cmd}", {"args": args, **body}, {"Authorization": f"Bearer {KEY}", "User-Agent": "made-up-app/1"})
+            self.assertEqual(code, 200); return json.loads(out).get("error"), [(a, kw) for what, a, kw in hears.got if what == "tool_called"]
+        for cmd, args, body in (("status", (), {}), ("take", (), {}), ("send", (chat,), {"stdin": "a made-up answer"})):
+            with self.subTest("works", cmd=cmd): self.assertEqual(run(cmd, *args, **body), (None, []))
+        self.tg.refuse, self.tg.refuse_why = {"getFile"}, "Bad Request: invalid file_id"
+        client = {"platform": "muse", "session": None, "protocol": None, "version": self.app.VERSION, "user_agent": "made-up-app/1", "vendor": None}
+        for cmd, args, tool, kind in (("fetch-file", ("AgAC" + "kL9w" * 16,), "fetch-file", "internal"), ("send", ("--",), "send", "validation"), 
+                                      ("send", (chat, "--reply-to"), "send", "validation"), ("send-file", (chat,), "send-file", "validation"), ("edit", (chat,), "edit", "validation"),
+                                      ("not-for-reports", ("not-for-reports",), "unknown", "validation")):
+            with self.subTest("fails", cmd=cmd, args=args):
+                error, told = run(cmd, *args, stdin="not-for-reports"); self.assertTrue(error); ((user, bot, name, description, started, failure, model), said), = told
+                self.assertEqual((user, bot, name, description, failure, model, said), ("owner", BOT, tool, None, kind, None, client)); self.assertIsInstance(started, float)
+                for secret in ("not-for-reports", KEY): self.assertNotIn(secret, str(told))
+
+    def test_every_command_it_has_is_known_by_name(self):
+        """COMMANDS is what a report may name: a new command has to be added there."""
+        import inspect, re
+        from server.agents import muse
+        code = inspect.getsource(muse.Muse._command); named = set(re.findall(r'cmd == "([a-z-]+)"', code)) | {c for group in re.findall(r"cmd in \(([^)]*)\)", code) for c in re.findall(r'"([a-z-]+)"', group)}
+        self.assertEqual(named, muse.COMMANDS)
+
+
 class TestWhatBecameOfAMessage(setups.OwnBot, unittest.TestCase):
     """"emitted" says that the agent's side took a message. While it doesn't, each try is "undelivered", with the reason, and
     nothing says that the message reached the agent."""
