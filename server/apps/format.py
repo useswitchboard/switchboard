@@ -8,7 +8,7 @@ the format exactly right.
 
 Code (fenced blocks and `inline code`), table rows, and the BUTTONS: line are never changed.
 
-code_blocks() is for notices of our own that hold something to copy.
+code_blocks() is for notices of our own that hold something to copy. md_to_plain() is the text without its Markdown.
 
 hard_breaks() and prices() are separate, for the Rich Markdown send only: the first keeps single newlines as line breaks
 there, the second keeps prices from becoming a formula.
@@ -88,6 +88,16 @@ def code_blocks(text):
         if k % 2: blocks.append((len(out), len(out) + len(seg)))
         out += seg
     return out, blocks
+
+
+def md_to_plain(text):
+    """Markdown markers removed, for the last-resort plain-text send."""
+    t = re.sub(r"```[^\n`]*\n?(.*?)```", r"\1", text, flags=re.S)
+    t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", t)
+    t = re.sub(r"^#{1,6}\s+", "", t, flags=re.M)
+    t = re.sub(r"^(\s*)[-*+]\s+", r"\1• ", t, flags=re.M)
+    t = re.sub(r"\*\*(.+?)\*\*", r"\1", t); t = re.sub(r"~~(.+?)~~", r"\1", t)
+    return re.sub(r"`([^`\n]+)`", r"\1", t)
 
 
 def has_markdown(text):
