@@ -126,14 +126,13 @@ class Grok:
             with _lock, self._edit() as w: w["held_from"] = int(time.time())
         self.t.log("grokbot: routine from before one routine per bot: messages wait until it's set up again")
         if not g.get("update_sent"):
-            owner = self.t.owner()
-            if not owner: return
-            try: self.R.messenger.send(owner, UPDATE, claim_pending=False)
-            except Exception as e:
-                if not self.R.config.unreachable(e):   # worth trying again at the next start
-                    self.t.log("grokbot: update DM failed:", self.R.config.describe(e)); return
+            if not self.t.owner(): return
+            told = self.t.tell_owner(UPDATE, markdown=True)
+            if not told:
+                if not self.R.config.unreachable(told.error):   # worth trying again at the next start
+                    self.t.log("grokbot: update DM failed:", self.R.config.describe(told.error)); return
                 # the owner can't get this bot's messages: asking again at every start fails the same way
-                self.t.log("grokbot: update DM failed for good, not asking again:", self.R.config.describe(e))
+                self.t.log("grokbot: update DM failed for good, not asking again:", self.R.config.describe(told.error))
                 with _lock, self._edit() as w: w["update_sent"] = "unreachable"
                 return
             with _lock, self._edit() as w: w["update_sent"] = True
@@ -191,8 +190,8 @@ class Grok:
         if d.get("maybe_for_you"): return   # it didn't address the bot
         if not owner: return
         if time.time() - self._load().get("told", 0) > 86400:
-            try: self.R.messenger.send(owner, TOO_LONG_THERE.format(chat=router.title_of(d, key)), claim_pending=False)
-            except Exception as e: self.t.log("grokbot: the owner couldn't be told:", self.R.config.describe(e))
+            told = self.t.tell_owner(TOO_LONG_THERE.format(chat=router.title_of(d, key)), markdown=True)
+            if not told: self.t.log("grokbot: the owner couldn't be told:", self.R.config.describe(told.error))
             with _lock, self._edit() as g: g["told"] = int(time.time())
         self.R.messenger.send(key, TOO_LONG_OTHERS)
 
@@ -211,7 +210,7 @@ class Grok:
         """The messages that waited for this setup (see start), in one ANSWER block for the new routine."""
         try: text = self.t._take_batch()
         except Exception as e: self.t.log("grokbot: held messages not sent:", type(e).__name__); return
-        if not text or not any(ln.startswith(self.P.WORK) for ln in text.splitlines()): return
+        if not text or not any(ln.startswith(self.P.WORK) for ln in text.split("\n")): return
         try: self.P.wake(text)
         except Exception: return   # logged by _logged_post; they stay answered as read, like any failed wake
         self.t.log("grokbot: held messages sent to the routine")
