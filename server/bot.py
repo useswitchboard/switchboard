@@ -491,8 +491,9 @@ class Bot:
 
     def _observe(self, kind, d):
         """server/events.observe: one report per message that reached the bot, delivered to the agent or skipped
-        (a group message that never got to it, and why). Ids, flags and the chat's type only (server/reports.py)."""
-        if not reports.heard("message") or any(k in d for k in ("group_added", "group_removed", "group_migrated")): return
+        (a group message that never got to it, and why). A try that the agent's side didn't take ("undelivered") is neither,
+        so a message that had to be tried again counts once. Ids, flags and the chat's type only (server/reports.py)."""
+        if kind == "undelivered" or not reports.heard("message") or any(k in d for k in ("group_added", "group_removed", "group_migrated")): return
         cid = d.get("chat_id")
         if cid is None: return
         owner = self.owner() or self.creator_fn()
