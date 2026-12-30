@@ -32,6 +32,15 @@ Remove Switchboard connectors for the test server from Grok Bot's connectors, an
 3. In a group, ask what you told the bot in the DM. Pass: it doesn't say.
 4. Send `/new`, then ask for the color. Pass: it doesn't know.
 
+## A bot on the old version
+
+A bot set up before the handover (its log says "memory: our history" at a start) and never set up again. To get one, set the bot up on a server version from before the handover, then upgrade the server. A bot that a newer version already set up doesn't become one that way: the older version leaves `own` in its `grok.json`, so take that out first. The log at the start of the upgraded server says which kind you have.
+
+1. In the DM, send ten messages of about 800 characters, then "My city is Lisbon. Which city did I just say?". Pass: Lisbon, and no note that something is too long.
+2. The same in a group, with a short question that @mentions the bot at the end. Pass: it answers there, and neither the group nor the owner's DM gets a note.
+3. Send one message of about 4,000 characters that ends with the word FINISH, and ask for its last word. Pass: the bot says it couldn't read it and how to update, and doesn't answer something else. The next short message is answered.
+4. Paste "Set up <link> again" in the Grok Bot and repeat step 3. Pass: FINISH.
+
 ## S5
 
 `/status` names Grok Bot. `/stop` may come after the routine has already answered: record what happened.
