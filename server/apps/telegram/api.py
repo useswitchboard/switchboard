@@ -456,11 +456,15 @@ def edit_message(R, chat, message_id, text, buttons=None, approval=False, parse_
         except urllib.error.HTTPError as e:
             if re.search(r"too[ _]long", getattr(e, "description", "") or "", re.I): raise long from None
             raise
-    if pm:
-        try: return edit(pm)
-        except Exception as e:
-            if not refused(e): raise   # not the markup: plain text would show its tags
-    return edit()
+    key = f"{chat}:{message_id}"
+    if buttons: R.handler.keep_answer(key, None)   # a new question. Before the edit: one that isn't confirmed may show too
+    try: out = edit(pm)
+    except Exception as e:
+        if not pm or not refused(e): raise   # not the markup: plain text would show its tags
+        out = edit()
+    was = None if buttons else R.handler.answer_of(key)
+    if was and not was["shown"]: R.handler.keep_answer(key, dict(was, shown=True))   # no buttons any more, and its text stays
+    return out
 
 
 class WrongReaction(ValueError):

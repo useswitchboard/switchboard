@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **On Telegram, a button tapped twice counts once.** A quick double tap reached the agent as two answers, and so did a second tap when Telegram was slow to remove the buttons. An agent could do what you approved twice. Now the first tap counts, also when the second one is another option, and the message shows which it was. When the agent puts new buttons on the same message, that's a new question.
 - **When Grok Bot refuses your messages, the bot tells you instead of showing "Thinking…" for hours.** It says what to paste in Grok Bot, keeps the messages, and sends them once Grok Bot takes them again. That text also repairs a bot whose routine was deleted: before, Grok Bot offered a new bot instead. The same goes for a Grok Bot set up before 18 December, which can't be reached until you set it up again.
 - **No more "Still working…" after a delivery problem.** A message that had to be delivered several times counted as several, so the bot went on showing that it was at work after it had answered. For every agent on Telegram.
 - **A Telegram message no longer reaches the agent twice when the server restarts at the wrong moment.** Telegram sends a message again when it didn't hear that the server had taken it. The server handed it to the agent again, which could do the work or answer twice. Now it remembers what it handled, also after a restart.

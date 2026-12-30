@@ -11,11 +11,13 @@ migrated.json {"<old chat_id>": {"to": "<new chat_id>", "announced": bool, "repl
               id, and a reply to the old id goes to the new one (resolve()).
 handled.json  [[<update id>, <when>], …]
               The last updates Telegram's webhook brought that are done with (server/apps/telegram/bot.py _take_once).
+answered.json {"<chat>:<message id>": {"data": <the option>, "label": <what the message says then>, "shown": <whether it does>}}
+              The last questions with buttons that have their answer (server/apps/telegram/handler.py tapped).
 """
 import contextlib, fcntl, json, os, re
 
 
-ROUTES, ROUTER, MIGRATED, HANDLED = "routes.json", "router.json", "migrated.json", "handled.json"
+ROUTES, ROUTER, MIGRATED, HANDLED, ANSWERED = "routes.json", "router.json", "migrated.json", "handled.json", "answered.json"
 KEY = re.compile(r"-?\d+(:\d+)?")
 CHAT = re.compile(r"-?\d+")
 
