@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **A Telegram message no longer reaches the agent twice when the server restarts at the wrong moment.** Telegram sends a message again when it didn't hear that the server had taken it. The server handed it to the agent again, which could do the work or answer twice. Now it remembers what it handled, also after a restart.
 - **An unusual line break in a message no longer makes the agent forget the chat.** Text pasted from a document can bring one along (U+2028, U+2029 or U+0085). From the next message on, the agent got nothing of what was said before, and Muse didn't get that message at all. Chats where it already happened get their earlier messages back, except that one.
 - **An answer seldom arrives twice any more when Telegram is slow.** An answer that Telegram hadn't confirmed after 20 seconds was sent again. Now the wait is 30 seconds, and only then it's sent once more, so it doesn't get lost. When Telegram asks for a short wait, the answer goes out after it.
 - **On the hosted service, you hear from the manager bot what your Telegram bot can't tell you.** Telegram doesn't let a bot write first to someone who never opened its chat. Only the warning that the agent stopped came another way. Now every notice does: that the bot was added to a group or removed from one, that its privacy mode hides messages, that channels aren't supported, or that Claude Duet or Grok Bot needs an update.

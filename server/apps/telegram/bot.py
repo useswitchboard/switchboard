@@ -16,6 +16,7 @@ from server.apps.telegram.api import IDLE_LOOK
 from server.bot import (AGENT_PLATFORM, ANTIGRAVITY_AVATAR, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
 _FINISHING = threading.BoundedSemaphore(4)   # bots that do the rest of their start at once (_finish_start): a server that starts many has messages to answer meanwhile
+HANDLED_MAX, HANDLED_S = 200, 86400   # how many handled updates are remembered (state.HANDLED), and how long: Telegram keeps one for a day
 _COMMAND = re.compile(r"/[A-Za-z0-9_]{1,32}")
 
 
@@ -52,6 +53,7 @@ class TelegramBot(Bot):
         self._token = token
         self.webhook_path = secrets.token_urlsafe(24)
         self.webhook_secret = secrets.token_urlsafe(24)
+        self._handled, self._taking, self._taking_now = None, set(), threading.Condition()   # state.HANDLED once read, and the updates being handled (_take_once)
         self._menu_avatars = None   # whether the command menu last sent offered /newavatar (_refresh_menu)
         self._menu_new = None   # and whether it offered /new
         self._menu_retry = None   # the thread of the loop's last menu retry (_housekeeping): one at a time
@@ -447,7 +449,33 @@ class TelegramBot(Bot):
         if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403
         try: u = json.loads(body)
         except ValueError: return 400
-        return self.take_update(u)
+        return self._take_once(u)
+
+    def _take_once(self, u):
+        """take_update, for an update that Telegram may send again: when a call ends before our answer (a restart, a slow message),
+        Telegram can't know that it was handled. One that comes while it's still being handled waits for how that ends."""
+        n = u.get("update_id")
+        if n is None: return self.take_update(u)
+        with self._taking_now:
+            while n in self._taking: self._taking_now.wait()
+            if self._handled is None:
+                try: self._handled = self.R.state.read_json(self.R.state.HANDLED, [])
+                except self.R.state.StateError: self._handled = []   # it starts again
+            if any(i == n and time.time() - at < HANDLED_S for i, at in self._handled):
+                self.log(f"update {n} came again: handled already"); return 200
+            self._taking.add(n)
+        code = 500
+        try: code = self.take_update(u); return code
+        finally:
+            with self._taking_now:
+                self._taking.discard(n); self._taking_now.notify_all()
+                if code == 200: self._note_handled(n)
+
+    def _note_handled(self, n):
+        now = int(time.time())
+        self._handled = [x for x in self._handled if now - x[1] < HANDLED_S][1 - HANDLED_MAX:] + [[n, now]]
+        try: self.R.state.write_json(self.R.state.HANDLED, self._handled)
+        except OSError as e: self.log("handled updates not saved:", type(e).__name__)   # this server still knows
 
     def take_update(self, u):
         """One update, however it got here (the webhook, poll.py). Returns the webhook's HTTP status: a 500 says it couldn't
