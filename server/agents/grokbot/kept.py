@@ -6,11 +6,12 @@ nothing shows "typing", the owner is told once how to set the bot up again, and 
 
 A refusal isn't always for good: a routine that refused for two hours took the same message again with no new setup (seen
 2026-12-25). So the kept messages are tried again when a new one comes, and after a while that gets longer (FIRST_S to MOST_S). It
-can also be one message that Grok refuses, and not the routine: the others go past it, and it's given up after GIVE_UP times, at least
-FIRST_S apart. A message that is too long until the new setup's check is answered waits for that (sink.NotYet), with the rest of its chat.
+can also be one message that Grok refuses, and not the routine: the others go past it. Only a later message that gets through shows that,
+so only then the refusal counts, and it's given up after GIVE_UP of them, at least FIRST_S apart. While nothing gets through, all is
+kept: after GIVE_UP tries that's an outage, which the owner hears of. A message that is too long until the new setup's check is answered waits for that (sink.NotYet), with the rest of its chat.
 
 In grok.json: "kept": [{"id", "d": the event, "alone": it was refused, so it goes in a wake of its own,
-"no": how often it was refused though the routine takes others, "at": when that was last counted}], "refused": since when.
+"no": how often it was refused though a later one got through (0: refused when others had), "at": when that was last counted}], "refused": since when.
 """
 import json, os, secrets, threading, time, traceback
 
@@ -24,6 +25,7 @@ FIRST_S, MOST_S = 60, 1800   # until the next try with no new message: doubled e
 MOST = 300      # messages kept: past that the oldest go
 PART = 1200     # characters of one chat's messages that go out in one wake, as they are in its body: with what a wake says around them, they fit in it
 GIVE_UP = 3
+DEEPEST = 10    # refusals in a row that end a try. The first try ends after GIVE_UP + 1, and each one after it goes a message further
 NO_WAKE = ("new", "stop", "status")   # commands that wake no routine (sink.deliver)
 HELD_FILE = "grokbot_held.json"   # {"from": the inbox line from which on messages wait}: the bot was disconnected while some were kept
 
@@ -60,7 +62,10 @@ class Kept:
 
     def _save(self):
         with self._lock: unsaved, self._unsaved = self._unsaved, False
-        if unsaved: self.t.keep_state()
+        if not unsaved: return
+        try: self.t.keep_state()
+        except Exception as e:   # with the next change, then: the thread has to go on
+            self._unsaved = True; self.t.log("grokbot: what's kept couldn't be saved:", type(e).__name__)
 
     def deliver(self, d, u):
         """The bot's event sink. An event that wakes no routine is handled as always, and one that ends a chat's work takes what's kept of it along."""
@@ -216,15 +221,14 @@ class Kept:
 
     def _send(self):
         """One try with everything that's kept. Whether nothing is left."""
-        tried, bad, passed, newest = set(), [], False, False
+        tried, bad, passed = set(), [], False   # bad: refused since the last one that got through
+        no, stuck = set(), set()   # refused before one that got through; ones that fail here, and not at Grok
         while not self.t.stopped:
             with self._lock:
                 kept, hook = self.g._load().get("kept") or [], self._hook()
                 if not kept: self._works(); self.waiting = False; return True
                 part = self._part(kept, tried)
-            if not part or newest and not passed: break
-            if not passed and len(bad) >= GIVE_UP:   # the routine, or only these? The newest one shows it
-                newest, part = True, [next(x for x in reversed(kept) if x["id"] not in tried)]
+            if not part or not passed and len(bad) > min(GIVE_UP + self._tries, DEEPEST): break
             ids = {x["id"] for x in part}; tried |= ids; t0 = time.time()
             try: told = self._post([x["d"] for x in part]) is True   # answered here (Grok.too_long): that says nothing about the routine
             except sink.NotYet:
@@ -232,14 +236,16 @@ class Kept:
             except sink.Refused:
                 if hook != self._hook(): return False   # set up again meanwhile: load() brought the next try forward
                 if len(ids) > 1: tried -= ids   # which one? They go one by one now
-                else: bad.append(ids)
+                else: bad += ids
                 with self._lock, self.g._edit() as g:
                     for x in g.get("kept", []):
                         if x["id"] in ids: x["alone"] = True
                 continue
             except events.DeliveryError: break   # a passing fault: later
+            except Exception as e:   # e.g. the sender can't be told that it's too long
+                stuck |= ids; self.t.log("grokbot: a kept message failed:", self.R.config.describe(e)); continue
             with self._lock:
-                if not told: passed = True; self._tries = 0; self._works()
+                if not told: passed = True; no.update(bad); bad = []; self._tries = 0; self._works()
                 with self.g._edit() as g:
                     still = [x["d"] for x in g.get("kept", []) if x["id"] in ids]   # not after a /stop meanwhile
                     g["kept"] = [x for x in g.get("kept", []) if x["id"] not in ids]
@@ -249,21 +255,20 @@ class Kept:
             if asks and (self.R.replies.stopped_at(asks) or 0) < t0: self.R.messenger.mark_typing(*asks.split(":", 1))   # now it is being answered
             self.t.log(f"grokbot: {len(part)} kept message{'s' * (len(part) > 1)} sent to the routine")
         if not passed and not bad: self._say()
-        if not bad: return False
-        no = set().union(*bad)   # the ones it refuses
-        with self._lock: known = {x["id"] for x in self.g._load().get("kept", []) if x.get("no")}   # refused while the routine took others
-        if not passed and (self.refused or not no <= known):
+        with self._lock: known = {x["id"] for x in self.g._load().get("kept", []) if "no" in x}   # refused in a try in which others got through
+        if bad and not passed and (self.refused or self._tries >= GIVE_UP or not set(bad) <= known):
             with self._lock: new = not self.refused; self._refuses()
             if new: self._tell()   # a new routine that refuses too
             self._say()
             return False
-        with self._lock, self.g._edit() as g:   # the routine works, and refuses only these
+        with self._lock, self.g._edit() as g:
             now = time.time()
             for x in g.get("kept", []):
-                if x["id"] in no and now - x.get("at", 0) >= FIRST_S * TIME_SCALE: x["no"], x["at"] = x.get("no", 0) + 1, now   # not for a few quick tries: it may be about a limit
+                if passed and x["id"] in bad: x.setdefault("no", 0)   # these, or the routine from now on? The next tries show it
+                if x["id"] in no | stuck and now - x.get("at", 0) >= FIRST_S * TIME_SCALE: x["no"], x["at"] = x.get("no", 0) + 1, now   # not for a few quick tries: it may be about a limit
             left = [x for x in g.get("kept", []) if x.get("no", 0) < GIVE_UP]; gone = len(g.get("kept", [])) - len(left); g["kept"] = left
             if gone: self._unsaved = True
-        if gone: self.t.log(f"grokbot: {gone} message{'s' * (gone > 1)} given up: the routine takes others and refuses {'these' if gone > 1 else 'this one'}")
+        if gone: self.t.log(f"grokbot: {gone} message{'s' * (gone > 1)} given up: the others go through, {'these' if gone > 1 else 'this one'} never")
         return False
 
     def _works(self):

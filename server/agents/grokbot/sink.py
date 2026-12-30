@@ -130,15 +130,23 @@ def wake(R, block, d=None, u=None):
         if d is not None and len(P.body(block)) > READ: block, d = P.without_context(block, d)
         if d is not None and len(P.body(block)) > READ: P.too_long(d); return True
         P._post(P.WEBHOOK, P.SECRET, P.body(block).encode()); return reports.handed(getattr(R, "bot_id", None))
+    keys = _keys(block)
+    new = set(keys) & set(R.state.read_json(GROK_FILE, {}).get("new", []))
     text, fits = P.hand_over(block)
-    P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
+    if new: _new(R, lambda now: now - new)   # before the wake: a /new that comes during it is for the next one
+    try: P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
+    except BaseException:
+        if new: _new(R, lambda now: now | new)
+        raise
     if fits: reports.handed(getattr(R, "bot_id", None))   # else once it fetches them (the messages tool)
     if d is not None and not d.get("maybe_for_you"): P.handed(router.key_of(d))
     if not fits and d is not None: R.tools.note_more(u); R.tools.inbox_write(d)   # only now: when the wake fails, the update comes again
-    keys = _keys(block)
     for k in keys: R.history.forget(k)
-    if set(keys) & set(R.state.read_json(GROK_FILE, {}).get("new", [])):
-        with R.state.editing(GROK_FILE) as g: g["new"] = [k for k in g.get("new", []) if k not in keys]
+
+
+def _new(R, change):
+    """Change which chats start over with their next wake."""
+    with R.state.editing(GROK_FILE) as g: g["new"] = sorted(change(set(g.get("new", []))))
 
 
 def handed(R, key):

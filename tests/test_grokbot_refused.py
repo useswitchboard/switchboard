@@ -116,16 +116,61 @@ class TestRefused(Refused, unittest.TestCase):
         wait_for(lambda: self.got("fine") and not self.t.grok.kept.refused, "the other one"); self.assertEqual(self.kept(), ["poison"])
         for n in range(3): self.takes(f"more {n}"); wait_for(lambda: self.got(f"more {n}"), "the next"); time.sleep(0.05)
         self.assertEqual(self.kept(), ["poison"])   # not for a few quick messages: the refusal may be about a limit
-        notes = len(self.notes()); wait_for(lambda: not self.t.grok.kept.waiting, "it's given up"); self.assertEqual(self.kept(), [])
-        self.assertEqual(len(self.notes()), notes)   # tried alone and refused: the routine took others, so that's no outage
+        notes = len(self.notes())
+        for n in range(2): time.sleep(1.3); self.takes(f"later {n}"); wait_for(lambda: self.got(f"later {n}"), "the next")   # over FIRST_S apart
+        wait_for(lambda: not self.t.grok.kept.waiting, "it's given up"); self.assertEqual((self.kept(), len(self.notes())), ([], notes))
         self.assertTrue(any("given up" in l for l in self.lines)); self.assertFalse(any("poison" in l for l in self.lines)); self.assertEqual(self.woken("fine"), 1)
+
+    def test_it_takes_one_and_then_refuses_again(self):
+        """That's the routine, not the messages: none is given up, and the owner hears it."""
+        post, left = self.t.grok.P._post, [0]
+        def one(*a):
+            if not left[0]: raise sys.modules["server.agents.grokbot.sink"].Refused("HTTP Error 400")
+            left[0] -= 1; post(*a)
+        self.t.grok.P._post = one; texts = [f"m{n}" for n in range(5)]
+        for x in texts: self.takes(x, 50 if x == "m0" else FRIEND, *([] if x == "m0" else [dict(GROUP_CHAT, id=GROUP - int(x[1]))]), **({} if x == "m0" else REPLY))
+        n = len(self.kept()); self.assertGreater(n, 1); self.t.grok.kept._tries = 0; notes = len(self.notes()); left[0] = 1
+        with self.t.grok.kept._lock: self.t.grok.kept._soon()
+        wait_for(lambda: len(self.kept()) == n - 1, "one gets through"); wait_for(lambda: len(self.notes()) > notes, "the owner hears it", 20)
+        time.sleep(3); self.assertEqual(len(self.kept()), n - 1); self.assertTrue(self.t.grok.kept.refused)
+
+    def test_the_order_in_a_chat(self):
+        self.routine.status = 400
+        for x in ("poison 1", "poison 2", "poison 3", "poison 4", "one", "two", "three"): self.takes(x)
+        self.works(); self.routine.refuses = "poison"; self.set_routine(); wait_for(lambda: not [x for x in self.kept() if "poison" not in x], "all")
+        self.assertEqual([x for _, b in self.routine.posts if b"poison" not in b for l in json.loads(b)["answer"].splitlines() if l.startswith("EVENT ") for x in [json.loads(l[6:])["text"]]], ["one", "two", "three"])
+
+    def test_a_save_that_fails(self):
+        self.routine.status = 400; self.t.keep_state = mock.Mock(side_effect=OSError("disk")); self.takes("first"); self.works(); self.takes("second")
+        wait_for(lambda: self.got("first") and self.got("second"), "both")
+
+    def test_one_whose_note_cant_be_sent(self):
+        """Too long, and the sender blocked the bot: the others go past it, and it's given up."""
+        self.routine.status = 400
+        for x in ("stuck", "one"): self.takes(x)
+        deliver = self.t.grok.P.deliver
+        def blocked(d, u):
+            if d["text"] == "stuck": raise RuntimeError("blocked by the user")
+            return deliver(d, u)
+        self.t.grok.P.deliver = blocked; self.works()
+        with self.t.grok.kept._lock: self.t.grok.kept._soon()
+        wait_for(lambda: self.got("one"), "the other one"); wait_for(lambda: not self.t.grok.kept.waiting, "it's given up", 20)
+
+    def test_new_while_a_kept_one_is_being_sent(self):
+        """The Bot's own conversation still hears that the chat starts over, with its next message."""
+        self.t.grok.P.OWN = True; self.routine.status = 400; self.takes("old"); self.works(); post, sent = self.t.grok.P._post, threading.Event()
+        def slow(*a): sent.set(); time.sleep(0.3); post(*a)
+        self.takes("/new"); self.t.grok.kept._keep([{"chat_id": OWNER, "from": "U", "text": "before", "message_id": 1}]); self.t.grok.P._post = slow
+        with self.t.grok.kept._lock: self.t.grok.kept._soon()
+        self.assertTrue(sent.wait(5)); self.takes("/new"); wait_for(lambda: self.got("before"), "it went out"); time.sleep(0.2)
+        self.assertEqual(self.t.grok._load().get("new"), [str(OWNER)])
 
     def test_messages_that_it_refuses_dont_hold_up_the_others(self):
         """Also when they're all at the front, and after a new setup."""
         self.routine.status = 400
         for x in ("poison 1", "poison 2", "poison 3", "one", "two"): self.takes(x)
         self.works(); self.routine.refuses = "poison"; self.set_routine()
-        wait_for(lambda: self.woken("one") and self.woken("two"), "the good ones"); time.sleep(0.2)
+        wait_for(lambda: not {"one", "two"} & set(self.kept()), "the good ones"); time.sleep(0.2)
         self.assertIsNone(self.t.away_note()); self.assertEqual(len(self.notes()), 1)
 
     def test_a_long_one_waits_for_the_check_of_a_new_setup(self):
