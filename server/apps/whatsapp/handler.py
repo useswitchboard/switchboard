@@ -15,6 +15,8 @@ from server.apps.events import DeliveryError
 
 POLL_TIMEOUT, POLL_LIMIT = 25, 50   # "GET /agent/v1/updates": timeout 0-25 s, limit <= 100
 SEEN_MAX = 500
+RETRY_S, RETRY_MAX_S = 5, 60   # messages the agent couldn't be handed are tried again: first after this, then less and less often
+GIVE_UP_S = 24 * 3600   # as Telegram does
 
 HELP_TEXT = """*Hi! I'm an AI agent on WhatsApp.*
 
@@ -98,7 +100,37 @@ def handle_change(R, kid, agent, value):
         except ValueError: ts = 0
         R.messenger.note_agent(agent, kid, to=frm, name=names.get(frm), last_in=wamid)
         if ts and ts < since: continue   # sent before this key was added: not answered
-        R.handler.handle_message(agent, msg, names.get(frm) or R.messenger.agent_info(agent).get("name") or "")
+        try: R.handler.handle_message(agent, msg, names.get(frm) or R.messenger.agent_info(agent).get("name") or "")
+        except Exception: R.handler._log("a message failed:", traceback.format_exc(limit=3))   # the batch's next ones still count
+
+
+def hand_over(R, agent, d, msg):
+    """Give the agent a message. One that can't reach it now (only an agent that's posted to: Grok Bot) waits in the state, and
+    later ones wait behind it, until send_unsent gets them through. Only the delivery is tried again: the rest, like using up a
+    choice, was done. Commands and sign-in codes don't wait."""
+    q = R.messenger._read("unsent", agent, [])
+    if not q:
+        try: R.events.emit(d, msg); return
+        except DeliveryError as e: R.handler._log("event delivery failed, will retry:", e)
+    else: R.events.observe("emitted", d, msg)
+    R.messenger._write("unsent", agent, q + [{"d": d, "msg": msg, "at": time.time()}])
+
+
+def send_unsent(R, agent):
+    """Hand over the messages that wait, oldest first. True if some still wait."""
+    while True:
+        q = R.messenger._read("unsent", agent, [])
+        if not q: return False
+        x = q[0]
+        try:
+            if time.time() - x["at"] > GIVE_UP_S: R.handler._log("a message couldn't be delivered for a day: given up")
+            else:
+                for k in ("image_file_id", "file_id"): R.events.handed_out(x["d"].get(k))
+                with R.handler.COMING_IN: R.events.EMIT_SINK(x["d"], x["msg"])   # not emit: it was reported the first time
+        except DeliveryError: return True
+        except Exception: R.handler._log("a waiting message failed:", traceback.format_exc(limit=3))
+        if q[1:]: R.messenger._write("unsent", agent, q[1:])
+        else: R.messenger._drop("unsent", agent)
 
 
 def _owner(R, agent, frm, name):
@@ -125,7 +157,7 @@ def command(R, agent, msg, text, name):
         R.handler.say(agent, R.handler.NO_NEW()); return True
     if cmd in ("/new", "/stop", "/status"):
         ev = {"command": cmd[1:], "chat_id": int(agent), "from": name, "messenger": "whatsapp"}
-        if cmd in ("/new", "/stop"): R.messenger.clear_activity(agent)
+        if cmd in ("/new", "/stop"): R.messenger.clear_activity(agent); R.messenger._drop("unsent", agent)   # what still waits is over too
         if cmd == "/stop": R.messenger.mark_stopped(agent)
         handled = R.events.emit(ev, msg) is True
         if cmd == "/status" and handled: return True
@@ -183,17 +215,17 @@ def handle_message(R, agent, msg, name):
         with R.handler.COMING_IN:   # a reply that goes out meanwhile doesn't answer this one
             R.messenger.queue_quote(agent, None, msg["id"])
             R.messenger.mark_typing(agent, message_id=msg["id"])
-            R.events.emit(d, msg)
+            R.handler.hand_over(agent, d, msg)
         return
-    R.events.emit(d, msg)
+    R.handler.hand_over(agent, d, msg)
 
 
 # ---------------------------------------------------------------- polling
 
-def poll_once(R, key, kid, offset):
+def poll_once(R, key, kid, offset, hold=POLL_TIMEOUT):
     """One GET /updates. Returns (entries, next_offset); ([], offset) on 204."""
     R.messenger.LIMIT.wait(f"{kid}:updates_floor")   # never more than 12 polls a minute from here (15 allowed)
-    st, js = R.messenger.request(key, "GET", "/updates", query={"offset": offset, "limit": POLL_LIMIT, "timeout": POLL_TIMEOUT},
+    st, js = R.messenger.request(key, "GET", "/updates", query={"offset": offset, "limit": POLL_LIMIT, "timeout": hold},
                        timeout=POLL_TIMEOUT + 30)
     if st == 204 or not js: return [], offset
     return js.get("entry") or [], js.get("next_offset", offset)
@@ -220,9 +252,14 @@ def loop(R, key, n, status, stop=None, accepted=None):
     offset = R.handler.key_state(kid).get("offset") or 0
     label = f"WhatsApp agent key #{n}"
     err_since, reported, conflicts = None, False, 0
+    again, wait = 0, RETRY_S   # when the messages that wait for the agent are tried next
     while not (stop and stop()):
+        agent = R.handler.key_state(kid).get("agent"); waiting = bool(agent and R.messenger._read("unsent", agent, []))
+        if waiting and time.time() >= again:
+            waiting = R.handler.send_unsent(agent)
+            again, wait = time.time() + wait * TIME_SCALE, min(RETRY_MAX_S, wait * 2) if waiting else RETRY_S
         try:
-            entries, nxt = R.handler.poll_once(key, kid, offset)
+            entries, nxt = R.handler.poll_once(key, kid, offset, RETRY_S if waiting else POLL_TIMEOUT)
         except R.messenger.WAError as e:
             if e.status == 409:
                 conflicts += 1
@@ -243,8 +280,6 @@ def loop(R, key, n, status, stop=None, accepted=None):
             if accepted: accepted(); accepted = None
             err_since, reported, conflicts = None, False, 0
             try: R.handler.process(kid, entries)
-            except DeliveryError as e:   # keep the offset: the batch is fetched again (handled ones are skipped)
-                R.handler._log("event delivery failed, will retry:", e); time.sleep(5 * TIME_SCALE); continue
             except Exception: R.handler._log("update failed:", traceback.format_exc(limit=3))
             if nxt != offset:
                 offset = nxt; R.handler.set_key_state(kid, offset=offset)
