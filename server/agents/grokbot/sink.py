@@ -56,6 +56,10 @@ class Refused(events.DeliveryError):
     """The routine doesn't take the wake, and the same one again would be refused too: any 4xx but these two."""
 
 
+class NotYet(events.DeliveryError):
+    """A message that is too long now, and won't be once the Bot's own conversation answers: a new setup's check is under way (Grok.too_long)."""
+
+
 PASSING = (408, 429)   # a timeout, and too many at once
 
 
@@ -99,7 +103,7 @@ def _post(R, url, secret, body):
 
 
 def deliver(R, d, u):
-    """The relay's event sink. True when the event was answered here (/status)."""
+    """The relay's event sink. True when the event was answered here (/status, or a message that is too long)."""
     if not isinstance(d, dict): return None
     if d.get("command") == "status" and "chat_id" in d:
         try: R.messenger.send(router.key_of(d), STATUS, claim_pending=False)
@@ -109,7 +113,7 @@ def deliver(R, d, u):
         with R.state.editing(GROK_FILE) as g: g["new"] = sorted({*g.get("new", []), router.key_of(d)})
     block = R.router.answer([(json.dumps(d, ensure_ascii=False), d)])
     if block and any(ln.startswith(WORK) for ln in block.splitlines()):
-        try: R.grok_sink.wake(block, d, u)
+        try: return R.grok_sink.wake(block, d, u)
         except events.DeliveryError: R.router.not_delivered([d]); raise   # it comes again, and joins the chat's history then
     return None
 
@@ -124,7 +128,7 @@ def wake(R, block, d=None, u=None):
     if not P.OWN:
         block = P.shorten(block)   # only as much history as fits: the new message comes last, and a longer body loses its end
         if d is not None and len(P.body(block)) > READ: block, d = P.without_context(block, d)
-        if d is not None and len(P.body(block)) > READ: return P.too_long(d)
+        if d is not None and len(P.body(block)) > READ: P.too_long(d); return True
         P._post(P.WEBHOOK, P.SECRET, P.body(block).encode()); return reports.handed(getattr(R, "bot_id", None))
     text, fits = P.hand_over(block)
     P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())

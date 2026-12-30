@@ -6,12 +6,13 @@ nothing shows "typing", the owner is told once how to set the bot up again, and 
 
 A refusal isn't always for good: a routine that refused for two hours took the same message again with no new setup (seen
 2026-12-25). So the kept messages are tried again when a new one comes, and after a while that gets longer (FIRST_S to MOST_S). It
-can also be one message that Grok refuses, and not the routine: the others go past it, and it's given up after GIVE_UP times.
+can also be one message that Grok refuses, and not the routine: the others go past it, and it's given up after GIVE_UP times, at least
+FIRST_S apart. A message that is too long until the new setup's check is answered waits for that (sink.NotYet), with the rest of its chat.
 
 In grok.json: "kept": [{"id", "d": the event, "alone": it was refused, so it goes in a wake of its own,
-"no": how often it was refused while others got through}], "refused": since when.
+"no": how often it was refused though the routine takes others, "at": when that was last counted}], "refused": since when.
 """
-import json, secrets, threading, time, traceback
+import json, os, secrets, threading, time, traceback
 
 from server.agents.grokbot import sink
 from server.apps import events, replies
@@ -21,9 +22,13 @@ from server.storage import state
 
 FIRST_S, MOST_S = 60, 1800   # until the next try with no new message: doubled each time
 MOST = 300      # messages kept: past that the oldest go
-PART = 1200     # characters of one chat's messages that go out in one wake: with what a wake says around them, they fit in it
+PART = 1200     # characters of one chat's messages that go out in one wake, as they are in its body: with what a wake says around them, they fit in it
 GIVE_UP = 3
 NO_WAKE = ("new", "stop", "status")   # commands that wake no routine (sink.deliver)
+HELD_FILE = "grokbot_held.json"   # {"from": the inbox line from which on messages wait}: the bot was disconnected while some were kept
+
+
+def _size(d): return len(json.dumps(json.dumps(d, ensure_ascii=False), ensure_ascii=False))   # JSON in JSON: a quote takes 4
 
 
 def wakes(d): return isinstance(d, dict) and "chat_id" in d and "owner_claimed" not in d and d.get("command") not in NO_WAKE
@@ -36,29 +41,46 @@ class Kept:
         self._lock, self._go, self._thread = threading.RLock(), threading.Event(), None
         self._next, self._tries = 0.0, 0
         self._askers = {}   # chat -> how to tell it that its message waits (tell_after)
+        self._unsaved = False   # what's kept changed: a crash must not lose a message, nor send one again (_save)
 
     # ------------------------------------------------------------ what is kept
     def load(self):
         """From grok.json, at the bot's start and after a setup: what's kept goes out."""
         with self._lock:
             with self.g._edit() as g:
-                for x in g.get("kept", []): x.pop("alone", None); x.pop("no", None)
+                for x in g.get("kept", []): [x.pop(k, None) for k in ("alone", "no", "at")]
             self.refused, self.waiting = bool(g.get("refused")), bool(g.get("refused") or g.get("kept"))
             self._tries = 0
             if self.waiting: self._soon()
+
+    def again(self):
+        """The Bot's own conversation answers from now on: what was too long until then goes out."""
+        with self._lock:
+            if self.waiting and not self.g.old: self._tries = 0; self._soon()
+
+    def _save(self):
+        with self._lock: unsaved, self._unsaved = self._unsaved, False
+        if unsaved: self.t.keep_state()
 
     def deliver(self, d, u):
         """The bot's event sink. An event that wakes no routine is handled as always, and one that ends a chat's work takes what's kept of it along."""
         if not wakes(d):
             if isinstance(d, dict): self._over(d)
+            if self.g.old: self._save()   # no thread does it
             return self.g.P.deliver(d, u)
         with self._lock:
-            if self.waiting or self.g.old:
+            waits = self.waiting or self.g.old
+            if waits:
                 self._keep([d])
-                if not self.g.old: self._soon()
-                return None
+                if not self.g.old: self._soon()   # and the thread saves it
+        if waits:
+            if self.g.old: self._save()
+            return None
         hook = self._hook()
         try: return self.g.P.deliver(d, u)
+        except sink.NotYet:
+            with self._lock: self._keep([d]); self._later()
+            return None
         except sink.Refused:
             with self._lock:
                 self._keep([d], alone=True); told = self.refused or hook != self._hook()   # set up again meanwhile: the new routine gets it
@@ -74,9 +96,10 @@ class Kept:
             new = [{"id": secrets.token_hex(4), "d": d, **({"alone": True} if alone else {})} for d in ds]
             with self.g._edit() as g:
                 kept = new + g.get("kept", []) if first else g.get("kept", []) + new
-                g["kept"] = kept[-MOST:]
-            if len(kept) > MOST: self.t.log(f"grokbot: more than {MOST} messages wait: the oldest are dropped")
-            self.waiting = True
+                over = {x["id"] for x in sorted(kept, key=lambda x: not x["d"].get("maybe_for_you"))[:max(len(kept) - MOST, 0)]}   # a group's chatter goes first
+                g["kept"] = [x for x in kept if x["id"] not in over]
+            if over: self.t.log(f"grokbot: more than {MOST} messages wait: the oldest are dropped")
+            self.waiting = self._unsaved = True
         for d in ds:
             if replies.counted(d) and not first: self.R.replies.not_handed(router.key_of(d))
 
@@ -90,13 +113,16 @@ class Kept:
         """What's kept of a chat whose work ended isn't sent any more."""
         over = self._ends(d) if self.waiting else None
         if not over: return
-        with self._lock, self.g._edit() as g: g["kept"] = [x for x in g.get("kept", []) if not over(router.key_of(x["d"]))]
+        with self._lock:
+            with self.g._edit() as g: g["kept"] = [x for x in g.get("kept", []) if not over(router.key_of(self._moved(x["d"])))]
+            self._unsaved = True; self._go.set()
 
     def from_inbox(self):
-        """What an older version kept in the inbox for a new setup."""
-        W = self.t.W
+        """What waits in the inbox for a new setup: an older version kept it there, or to_inbox did."""
+        W = self.t.W; p = self.R.state.path(HELD_FILE)
         with self.t.inbox_lock:
-            done = W._int_file(W.DONE)
+            done = max(W._int_file(W.DONE), self.R.state.read_json(HELD_FILE, {}).get("from", 0))
+            if os.path.exists(p): os.remove(p)
             try: new = W._lines()[done:]
             except FileNotFoundError: return
             ds = []
@@ -107,12 +133,21 @@ class Kept:
             W.mark_read(done + len(new))
 
     def to_inbox(self):
-        """Another agent answers the bot from now on: it finds them in the inbox."""
+        """Another agent answers the bot from now on: it finds them in the inbox. So does Grok Bot, when it's set up again next (in_inbox)."""
         with self._lock:
             if not self.g.active(): return
             with self.g._edit() as g: kept = g.pop("kept", []); g.pop("refused", None)
+            if kept:
+                try: n = len(self.t.W._lines())
+                except FileNotFoundError: n = 0
+                with self.R.state.editing(HELD_FILE) as h: h["from"] = n
             for x in kept: self.R.tools.inbox_write(x["d"])
             self.refused = self.waiting = False
+
+    def in_inbox(self):
+        """Whether what to_inbox left is still there, unread by any other agent."""
+        n = self.R.state.read_json(HELD_FILE, {}).get("from")
+        return n is not None and self.t.W._int_file(self.t.W.DONE) <= n
 
     # ------------------------------------------------------------ the owner
     def _refuses(self):
@@ -154,6 +189,7 @@ class Kept:
 
     def _loop(self):
         while True:
+            self._save()
             with self._lock:
                 if self.t.stopped or not self.waiting or self.g.old: self._thread = None; return
                 wait = self._next - time.time()
@@ -171,50 +207,62 @@ class Kept:
         for x in kept:
             key = router.key_of(x["d"])
             if x["id"] in tried: continue
-            if not part: part, size = [x], len(json.dumps(x["d"], ensure_ascii=False)); continue
+            if not part: part, size = [x], _size(x["d"]); continue
             if key != router.key_of(part[0]["d"]): continue
-            size += len(json.dumps(x["d"], ensure_ascii=False))
+            size += _size(x["d"])
             if size > PART or any(y.get("alone") or y["d"].get("command") for y in (x, part[0])): break
             part.append(x)
         return part
 
     def _send(self):
         """One try with everything that's kept. Whether nothing is left."""
-        tried, bad, passed = set(), [], False
+        tried, bad, passed, newest = set(), [], False, False
         while not self.t.stopped:
             with self._lock:
                 kept, hook = self.g._load().get("kept") or [], self._hook()
                 if not kept: self._works(); self.waiting = False; return True
                 part = self._part(kept, tried)
-            if not part or (not passed and len(bad) >= GIVE_UP): break
-            ids = {x["id"] for x in part}; tried |= ids
-            try: self._post([x["d"] for x in part])
+            if not part or newest and not passed: break
+            if not passed and len(bad) >= GIVE_UP:   # the routine, or only these? The newest one shows it
+                newest, part = True, [next(x for x in reversed(kept) if x["id"] not in tried)]
+            ids = {x["id"] for x in part}; tried |= ids; t0 = time.time()
+            try: told = self._post([x["d"] for x in part]) is True   # answered here (Grok.too_long): that says nothing about the routine
+            except sink.NotYet:
+                tried |= {x["id"] for x in kept if router.key_of(x["d"]) == router.key_of(part[0]["d"])}; continue   # what came after it in its chat waits with it
             except sink.Refused:
                 if hook != self._hook(): return False   # set up again meanwhile: load() brought the next try forward
-                bad.append(ids)
+                if len(ids) > 1: tried -= ids   # which one? They go one by one now
+                else: bad.append(ids)
                 with self._lock, self.g._edit() as g:
                     for x in g.get("kept", []):
                         if x["id"] in ids: x["alone"] = True
                 continue
             except events.DeliveryError: break   # a passing fault: later
-            passed = True; self._tries = 0
             with self._lock:
-                self._works()
-                with self.g._edit() as g: g["kept"] = [x for x in g.get("kept", []) if x["id"] not in ids]
-            asks = next((x["d"] for x in part if replies.counted(x["d"])), None)
-            if asks: self.R.messenger.mark_typing(*self.R.state.resolve(router.key_of(asks)).split(":", 1))   # now it is being answered
+                if not told: passed = True; self._tries = 0; self._works()
+                with self.g._edit() as g:
+                    still = [x["d"] for x in g.get("kept", []) if x["id"] in ids]   # not after a /stop meanwhile
+                    g["kept"] = [x for x in g.get("kept", []) if x["id"] not in ids]
+                self._unsaved = True
+            if told: continue
+            asks = next((self.R.state.resolve(router.key_of(d)) for d in still if replies.counted(d)), None)
+            if asks and (self.R.replies.stopped_at(asks) or 0) < t0: self.R.messenger.mark_typing(*asks.split(":", 1))   # now it is being answered
             self.t.log(f"grokbot: {len(part)} kept message{'s' * (len(part) > 1)} sent to the routine")
         if not passed and not bad: self._say()
         if not bad: return False
-        if not passed:
+        no = set().union(*bad)   # the ones it refuses
+        with self._lock: known = {x["id"] for x in self.g._load().get("kept", []) if x.get("no")}   # refused while the routine took others
+        if not passed and (self.refused or not no <= known):
             with self._lock: new = not self.refused; self._refuses()
             if new: self._tell()   # a new routine that refuses too
             self._say()
             return False
-        no = set().union(*(b for b in bad if len(b) == 1))   # the routine works, and refuses these. Several that went together: which one, the next try shows
-        with self._lock, self.g._edit() as g:
-            for x in g.get("kept", []): x["no"] = x.get("no", 0) + (x["id"] in no)
-            left = [x for x in g.get("kept", []) if x["no"] < GIVE_UP]; gone = len(g.get("kept", [])) - len(left); g["kept"] = left
+        with self._lock, self.g._edit() as g:   # the routine works, and refuses only these
+            now = time.time()
+            for x in g.get("kept", []):
+                if x["id"] in no and now - x.get("at", 0) >= FIRST_S * TIME_SCALE: x["no"], x["at"] = x.get("no", 0) + 1, now   # not for a few quick tries: it may be about a limit
+            left = [x for x in g.get("kept", []) if x.get("no", 0) < GIVE_UP]; gone = len(g.get("kept", [])) - len(left); g["kept"] = left
+            if gone: self._unsaved = True
         if gone: self.t.log(f"grokbot: {gone} message{'s' * (gone > 1)} given up: the routine takes others and refuses {'these' if gone > 1 else 'this one'}")
         return False
 
@@ -226,8 +274,9 @@ class Kept:
         self.t.log("grokbot: the routine takes messages again")
 
     def _post(self, ds):
+        """True: it was answered here, and woke nothing."""
         ds = [self._moved(d) for d in ds]
-        if len(ds) == 1: self.g.P.deliver(ds[0], {}); return
+        if len(ds) == 1: return self.g.P.deliver(ds[0], {})
         items = [(json.dumps(d, ensure_ascii=False), d) for d in ds]
         block = self.R.router.answer(items)
         try: self.g.P.wake(block if self.g.P.OWN else self.g.P.shorten(block))

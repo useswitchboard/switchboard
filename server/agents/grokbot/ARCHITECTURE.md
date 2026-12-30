@@ -68,11 +68,12 @@ sequenceDiagram
 
 It refuses the wake (a 4xx such as 400, but not 408 or 429), or it's from before one routine answered every chat. Then:
 
-- **The messages are kept** in `grok.json` (300 at most: past that the oldest go), and the app is told that all is well, so it doesn't send the same one for hours.
+- **The messages are kept** in `grok.json` (300 at most: past that the oldest go, a group's messages that didn't address the bot first), and the app is told that all is well, so it doesn't send the same one for hours. Each change to them is saved at once, so a crash neither loses one nor sends one again.
 - **The owner is told once**, in their DM, what to paste in Grok Bot. If they never opened the bot, they hear it when they do. Whoever writes meanwhile, or sends `/start`, gets the same note (at most once a minute, and only once Grok Bot has refused that message too: it may take them again by now), and someone who isn't the owner a shorter one, without the steps. In a group nothing is said.
 - **Nothing shows "typing"**, and a kept message doesn't count as open until it's sent.
-- **They go out** when the bot is set up again (`set_router_webhook`), and also with no new setup: a routine that refused for two hours has taken the same message again. So a refusing routine is tried again when a message comes, and after 1, 2, 4… minutes, 30 at most. One wake carries a chat's waiting messages, as many as fit. `/new` and `/stop` drop what waits in that chat.
-- **One message that Grok refuses while it takes others** is given up after 3 more tries, so it can't hold up the rest.
+- **They go out** when the bot is set up again (`set_router_webhook`), and also with no new setup: a routine that refused for two hours has taken the same message again. So a refusing routine is tried again when a message comes, and after 1, 2, 4… minutes, 30 at most. One wake carries a chat's waiting messages, as many as fit. `/new` and `/stop` drop what waits in that chat. When the owner disconnects the bot, they wait in the inbox for the next agent, and go out again if that is Grok Bot.
+- **One that is too long** right after a setup waits until the setup's check is answered (at most 10 minutes), with the later ones of its chat: the Bot's own conversation can fetch it.
+- **One message that Grok refuses while it takes others** is given up after 3 more tries, at least a minute apart, so it can't hold up the rest. After 3 refusals in a row the newest message is tried too, which shows whether it's the routine or only those messages. That one alone being refused later is no outage: the owner isn't told again.
 
 The log has what Grok said about a refusal (`grokbot: wake failed after …`), shortened, and without the routine's address, its key or the message's text.
 

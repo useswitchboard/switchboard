@@ -201,6 +201,8 @@ class Grok:
     def too_long(self, d):
         """The run would answer this message without having seen all of it (sink.READ), even with none of the chat's history. So the bot says how to update it instead: in the
         owner's own chat each time, and for a message elsewhere, there briefly and to the owner at most once a day."""
+        g = self._load()
+        if (g.get("check") or {}).get("code") and time.time() - g["router"].get("at", 0) < CHECK_AGAIN_S: raise sink.NotYet("its check isn't answered yet")   # just set up: it waits (kept.py)
         key, owner = router.key_of(d), self.R.state.owner_chat()
         self.t.log("grokbot: too long for a routine from before the handover: asked to update")
         if owner and state.chat_of(key) == owner: self.R.messenger.send(key, TOO_LONG); return
@@ -220,6 +222,7 @@ class Grok:
             g["own"] = True
         self._inbox_read()   # what waits there is from before: only long messages do from now on (sink.wake)
         self.use_memory()
+        self.kept.again()
         self.t.log("grokbot: the handover works: its own conversation answers from now on")
         return "ok: the bot's messages come to this conversation from now on"
 
@@ -243,9 +246,10 @@ class Grok:
             g["router"] = {"url": url, "key": key, "at": int(time.time())}
             g["v"] = VERSION; held = g.pop("held_from", None)
             for k in ("update_sent", "own", "check", "new", "told", "refused"): g.pop(k, None)   # this routine has to show that it hands over
+            g["check"] = {"code": secrets.token_hex(4), "at": int(time.time()), "tries": 0}   # already now: what's kept goes out before it's sent (too_long)
         self.t.grokbuild.stand_down()   # a Grok Build chat that ran this bot until now
         self.answers_for("Grok Bot")
-        if held: self.kept.from_inbox()
+        if held or self.kept.in_inbox(): self.kept.from_inbox()
         self._activate()   # and what was kept goes to the new routine
         self.t.reconnected()   # a sign-in that picked this bot again: its new routine is this one
         self.t.log("grokbot: routine webhook set")
