@@ -21,6 +21,17 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         self.arrives(message={"message_id": n, "date": int(time.time()), "chat": {"id": U, "type": "private"},
                              "from": {"id": U, "first_name": "Ann"}, "text": text, **more})
 
+    def test_open_waits_end_when_the_server_is_replaced(self):
+        """Seen on every deploy: the agent isn't told that its open call was cut, and calls again only when it gives up on it,
+        5 minutes after it made it. So a server that is about to be replaced ends the open calls itself."""
+        t = self.claimed(); self.call("router_setup", session_id="duet", agent="duet"); self.call("wake_duet")
+        for tool, says, started in (("wake_duet", "NO WAKE", lambda: t.waker_gen), ("next_events", "NO ACTIONS", lambda: t.gen)):
+            with self.subTest(tool):
+                box, was = {}, started(); t.replaced = False
+                threading.Thread(target=lambda: box.update(out=self.call(tool, mcp_tool_timeout="2400000")), daemon=True).start()
+                T._until(lambda: started() > was); time.sleep(0.5); self.assertEqual(box, {})
+                t.end_waits(); T._until(lambda: box, 3); self.assertTrue(box["out"].startswith(says), box["out"])
+
     def test_duet_answers_the_owner_itself_with_history(self):
         t = self.claimed()
         out = self.call("router_setup", session_id="duet", agent="duet")

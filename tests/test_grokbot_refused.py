@@ -169,7 +169,7 @@ class TestRefused(Refused, unittest.TestCase):
         """Also when they're all at the front, and after a new setup."""
         self.routine.status = 400
         for x in ("poison 1", "poison 2", "poison 3", "one", "two"): self.takes(x)
-        self.works(); self.routine.refuses = "poison"; self.set_routine()
+        self.routine = Routine(); self.addCleanup(self.routine.shutdown); self.routine.refuses = "poison"; self.set_routine()   # the old one goes on refusing: it must not take the good ones first
         wait_for(lambda: not {"one", "two"} & set(self.kept()), "the good ones"); time.sleep(0.2)
         self.assertIsNone(self.t.away_note()); self.assertEqual(len(self.notes()), 1)
 
