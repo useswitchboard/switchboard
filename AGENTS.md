@@ -36,6 +36,7 @@ After moving code between files, also run `python3 tests/lost_code.py <the serve
 - Write a pull request's description for someone who sees only this repo, and keep it short:
   - Nothing about another repo they can't open: no mention, link, pull request number or test count of it.
   - Say what changed and what you tested. No list of what wasn't tested: a pass in an agent's app on one system is enough for the others.
+  - Show every change in what people get to read, before and after, with the exact text and where it appears: what the bot sends, and also what the agent says in its own app because a setup text or guide tells it to.
   - No status notes or history on top (merges, earlier versions, what goes with what).
 - Report security problems privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
 

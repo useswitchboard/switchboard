@@ -4,7 +4,8 @@
 
 ## What people see differently
 
-<!-- Before and after, with the exact text of each new or changed message, for example:
+<!-- Before and after, with the exact text of each new or changed message and where it appears: what the bot sends,
+and what the agent says in its own app because a setup text or guide tells it to. For example:
 Before: the bot says nothing. After: "⏳ I can't answer right now". Write "Nothing" if nothing changes for them. -->
 
 ## How you tested it
