@@ -215,6 +215,8 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         to_bot(dm)
         self.assertIn("There's no /new here", self.tg.by(BOT, "sendMessage")[-1]["text"])
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
+        to_bot({**gu, "message": {**gu["message"], "message_id": 43, "text": "/new", "entities": [], "from": {"id": 61, "first_name": "Eve"}}})   # a member in a group: it isn't only the owner's to use
+        said = self.tg.by(BOT, "sendMessage")[-1]; self.assertEqual(said["chat_id"], "-100555"); self.assertIn("There's no /new here", said["text"])
         # typing goes on after the relay took the messages, until the Muse chat's one reply to them
         typ = os.path.join(t.R.config.TYP, str(OWNER))
         for i in (20, 21):
