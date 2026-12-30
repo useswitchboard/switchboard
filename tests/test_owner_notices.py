@@ -1,5 +1,6 @@
 """Telegram lets a bot write first only to someone who opened its chat. So every notice to a bot's owner goes another way when
-it's refused for that (Bot.other_way: the manager bot, on the hosted server), and new code that forgets it fails here.
+it's refused for that (the manager bot, on the hosted server). One function decides that, tell_owner, and new code that
+sends to the owner without it fails here.
 The watchdog's alerts have tests of their own (test_watchdog.py)."""
 import ast, os, pathlib, time, unittest
 
@@ -10,16 +11,16 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 NEVER, BLOCKED = "Bad Request: chat not found", "Forbidden: bot was blocked by the user"
 SENDS = {"sendMessage", "sendRichMessage", "sendPhoto", "sendDocument"}
 OWNER_NAMES = {"owner", "creator", "creator_fn", "owner_chat"}
-# Functions that send, name the owner and don't call other_way, each with why that's right. WhatsApp has none of this: its
+# Functions that send by themselves and name the owner, each with why that's right. WhatsApp has none of this: its
 # owner is whoever wrote to the agent first, so that chat is always open.
 FINE = {
     ("server/apps/telegram/bot.py", "became_ready"): "on_ready gets who was told, and the hosted side tells the creator",
     ("server/apps/telegram/bot.py", "setting_up_note"): "it tries until they open the chat, and the manager bot has just sent them there",
     ("server/apps/telegram/bot.py", "_not_ready_reply"): "it answers a message, so the chat is open",
-    ("server/apps/telegram/bot.py", "_held_reply"): "it answers a message, so the chat is open",
-    ("server/apps/telegram/bot.py", "tell_owner"): "an /add code: the hosted side asks the manager bot first",
-    ("server/apps/telegram/bot.py", "_owner_alert"): "_alert, which calls it, goes another way",
+    ("server/apps/telegram/handler.py", "tell_owner"): "the one function that decides the way",
     ("server/apps/telegram/handler.py", "_welcome"): "it sends to the group, and to the owner with tell_owner",
+    ("server/apps/telegram/bot.py", "waker_note"): "it sends to who else waits, and to the owner with tell_owner",
+    ("server/agents/grokbot/__init__.py", "too_long"): "it answers a message, and tells the owner with tell_owner",
 }
 
 
@@ -76,7 +77,7 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
             except FileNotFoundError: pass
             t._legacy_update(); t._legacy_update()
             self.assertEqual(len(self.went), 1); self.assertIn("Switchboard update: one step needed", self.went[0]); self.assertNotIn("**", self.went[0]); self.assertNotIn("`", self.went[0])
-            self.assertEqual(sum("asked another way" in l for l in self.logs), 1)   # once, for the one that went
+            self.assertEqual(sum("owner asked to set up again" in l for l in self.logs), 1)   # once, for the one that went
             self.tearDown(); logs = self.logs; self.setUp(); self.logs[:] = logs
 
     def test_grok_bots_update(self):
@@ -98,10 +99,9 @@ class TestEveryNoticeHasAnotherWay(unittest.TestCase):
             name = path.relative_to(ROOT).as_posix()
             if name.startswith("server/apps/whatsapp/"): continue
             for f in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and self.sends(f) and self.names(f) & OWNER_NAMES and not self.names(f) & {"other_way", "OTHER_WAY"}:
+                if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and self.sends(f) and self.names(f) & OWNER_NAMES:
                     found.add((name, f.name))
-        self.assertEqual(found - set(FINE), set(), "sends to the owner with no other way when they never opened the bot's chat: use R.handler.tell_owner or "
-                                                   "Bot.other_way (AGENTS.md, Rules), or say in FINE why it needs none")
+        self.assertEqual(found - set(FINE), set(), "sends to the owner by itself: use tell_owner (AGENTS.md, Rules), or say in FINE why it needn't")
         self.assertEqual(set(FINE) - found, set(), "no longer needed in FINE")
 
     def names(self, f):

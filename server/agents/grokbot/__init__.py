@@ -29,7 +29,6 @@ import hashlib, hmac, json, os, secrets, threading, time, urllib.parse
 from server.agents import avatar
 from server.agents.grokbot import sink
 from server.agents.grokbot.sink import GROK_FILE
-from server.apps.format import md_to_plain
 from server.connector import guides, prompts, router
 from server.storage import state
 
@@ -127,17 +126,13 @@ class Grok:
             with _lock, self._edit() as w: w["held_from"] = int(time.time())
         self.t.log("grokbot: routine from before one routine per bot: messages wait until it's set up again")
         if not g.get("update_sent"):
-            owner = self.t.owner()
-            if not owner: return
-            try: self.R.messenger.send(owner, UPDATE, claim_pending=False)
-            except Exception as e:
-                if self.t.other_way(e, md_to_plain(UPDATE)):
-                    with _lock, self._edit() as w: w["update_sent"] = True
-                    self.t.log("grokbot: owner asked another way to set up again: they never opened the bot"); return
-                if not self.R.config.unreachable(e):   # worth trying again at the next start
-                    self.t.log("grokbot: update DM failed:", self.R.config.describe(e)); return
+            if not self.t.owner(): return
+            told = self.t.tell_owner(UPDATE, markdown=True)
+            if not told:
+                if not self.R.config.unreachable(told.error):   # worth trying again at the next start
+                    self.t.log("grokbot: update DM failed:", self.R.config.describe(told.error)); return
                 # the owner can't get this bot's messages: asking again at every start fails the same way
-                self.t.log("grokbot: update DM failed for good, not asking again:", self.R.config.describe(e))
+                self.t.log("grokbot: update DM failed for good, not asking again:", self.R.config.describe(told.error))
                 with _lock, self._edit() as w: w["update_sent"] = "unreachable"
                 return
             with _lock, self._edit() as w: w["update_sent"] = True
@@ -195,10 +190,8 @@ class Grok:
         if d.get("maybe_for_you"): return   # it didn't address the bot
         if not owner: return
         if time.time() - self._load().get("told", 0) > 86400:
-            text = TOO_LONG_THERE.format(chat=router.title_of(d, key))
-            try: self.R.messenger.send(owner, text, claim_pending=False)
-            except Exception as e:
-                if not self.t.other_way(e, md_to_plain(text)): self.t.log("grokbot: the owner couldn't be told:", self.R.config.describe(e))
+            told = self.t.tell_owner(TOO_LONG_THERE.format(chat=router.title_of(d, key)), markdown=True)
+            if not told: self.t.log("grokbot: the owner couldn't be told:", self.R.config.describe(told.error))
             with _lock, self._edit() as g: g["told"] = int(time.time())
         self.R.messenger.send(key, TOO_LONG_OTHERS)
 

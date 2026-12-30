@@ -3,6 +3,7 @@ a session that was replaced."""
 import os, time, unittest, urllib.error
 
 import setups
+from server.apps.replies import Told  # noqa: E402
 from setups import BOT, OWNER
 
 
@@ -57,8 +58,8 @@ class TestWatchdog(setups.OwnBot, unittest.TestCase):
     def test_failed_alert_is_not_retried(self):
         t = self.set_up_day_one()
         tries = []
-        def fail(text): tries.append(text); raise RuntimeError("WhatsApp 400: Invalid or missing Authorization Bearer token")
-        t._owner_alert = fail
+        def fail(text): tries.append(text); return Told(error=RuntimeError("WhatsApp 400: Invalid or missing Authorization Bearer token"))
+        t.tell_owner = fail
         t.last_poll = time.time() - 3600
         t._watchdog_tick(); t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(len(tries), 1)

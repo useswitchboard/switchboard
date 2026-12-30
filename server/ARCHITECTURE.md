@@ -123,7 +123,7 @@ Some chats stop as a matter of course: Grok Build or Antigravity on a computer t
 
 In Telegram a bot can't write first to someone who never opened its chat, and an owner may only use it in a group. The alert then goes the way the start gives the bot (`tell_through`). With no such way, or when that fails too, it's kept (`alert_held` in `router.json`) and told once the owner opens the bot, if it's still true. The log says which of these happened, and "owner alerted" only when it was delivered. An owner who blocked the bot isn't told another way.
 
-Every other notice to the owner goes the same way when they never opened the chat (`other_way` in `bot.py`; `tell_owner` in `apps/telegram/handler.py` for what happens in groups): added to a group or removed from one, someone else tried to add it, privacy mode, channels, Claude Duet's waker, and the notes of Claude Duet and Grok Bot that they need an update. These aren't kept when there's no other way. The question how to reply in groups is left out there, since only the bot itself gets the taps on its buttons.
+Every notice to the owner goes through one function, `tell_owner` (`apps/telegram/handler.py`; each bot has it too), which decides between the bot's chat and the other way. Besides the alert these are: added to a group or removed from one, someone else tried to add it, privacy mode, channels, Claude Duet's waker, and the notes of Claude Duet and Grok Bot that they need an update. These aren't kept when there's no other way. The question how to reply in groups is left out there, since only the bot itself gets the taps on its buttons.
 
 ## State
 
