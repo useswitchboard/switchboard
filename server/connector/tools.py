@@ -85,7 +85,7 @@ def _need_token(R):
 def _chat_ok(chat, thread_id=None):
     """Every tool's chat: a chat id, or "<chat_id>:<thread_id>". It names files in the state dir (progress/, stopped/,
     quote/ …), so anything else (e.g. "../access.json") is refused before it gets near a path."""
-    if not state.valid_key(chat): raise router.MalformedChat(f'not a valid chat (<chat_id> or "<chat_id>:<thread_id>"): {chat!r}')   # the same words as state._need
+    state._need(state.valid_key(chat), 'chat (<chat_id> or "<chat_id>:<thread_id>")', chat)
     if thread_id not in (None, "") and not str(thread_id).isdigit(): state._need(False, "thread_id", thread_id)
 
 

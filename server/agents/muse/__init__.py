@@ -39,13 +39,6 @@ MAX_UPLOAD = 20 * 1024 * 1024
 # Commands whose change a restart must not lose (setup done, a chat dropped, the bot's name and picture): kept (Bot.keep_state)
 # before they return, like the routing tools (server/bot.py SAVE_NOW). The rest keep the throttled save.
 SAVE_NOW = {"hooks", "forget", "identity"}
-# every command _command has: a report of one that failed names it (server/app.py muse_call)
-COMMANDS = {"take", "refresh", "hooks", "status", "forget", "send", "progress", "skip", "claim", "react", "edit", "group-desc", "fetch-image", "fetch-file",
-            "group-photo", "send-file", "identity"}
-
-
-class WrongCommand(ValueError):
-    """A command that SB doesn't have, or one without what it needs: the Muse's mistake."""
 
 
 class Muse:
@@ -142,7 +135,7 @@ class Muse:
     # ------------------------------------------------------------ SB commands
     def _upload(self, f):
         """A file the Muse sent, written outside the state dir (the relay refuses its own state files)."""
-        if not isinstance(f, dict) or not f.get("data"): raise WrongCommand("no file in the request")
+        if not isinstance(f, dict) or not f.get("data"): raise ValueError("no file in the request")
         data = base64.b64decode(f["data"])
         if len(data) > MAX_UPLOAD: raise ValueError("file larger than 20MB")
         name = re.sub(r"[^\w.\-]", "_", os.path.basename(str(f.get("name") or "file")))[:100] or "file"
@@ -201,7 +194,7 @@ class Muse:
             reply = None
             if "--reply-to" in args:
                 i = args.index("--reply-to")
-                if i + 1 >= len(args): raise WrongCommand("--reply-to needs a message id")
+                if i + 1 >= len(args): raise ValueError("--reply-to needs a message id")
                 reply = args[i + 1]; del args[i:i + 2]
             r = s.t_send(args[0], stdin, reply_to_message_id=reply)
             if r.startswith("sent"): C.replied(args[0], stdin, self.own_memory)
@@ -238,4 +231,4 @@ class Muse:
             with self.R.state.editing(MUSE_FILE) as m: m["identity_at"] = int(time.time())
             self._setup_step("identity")
             return {"out": "identity set"}
-        raise WrongCommand(f"unknown command: {cmd} {' '.join(args)}".strip())
+        raise ValueError(f"unknown command: {cmd} {' '.join(args)}".strip())
