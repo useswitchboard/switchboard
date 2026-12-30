@@ -1,6 +1,6 @@
-"""A message Telegram doesn't confirm (server/apps/telegram/api.py): the person never gets it twice, and the agent is told.
+"""A message Telegram doesn't confirm (server/apps/telegram/api.py): an agent's goes out once more, and then the agent is told.
 Only a refusal of the text itself is a reason to send it in another format."""
-import itertools, json, os, sys, tempfile, threading, time, unittest, urllib.error
+import io, itertools, json, os, re, sys, tempfile, threading, time, unittest, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import parse_qs
@@ -50,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
 class TestUnconfirmed(unittest.TestCase):
     def setUp(self):
         self.addCleanup(reach.ok)
-        for name, v in (("CALL_TIMEOUT", 0.3), ("UPLOAD_TIMEOUT", 0.3), ("TIME_SCALE", 0.1), ("OUTBOX_RETRY", 0.5)):
+        for name, v in (("CALL_TIMEOUT", 0.3), ("SEND_TIMEOUT", 0.3), ("UPLOAD_TIMEOUT", 0.3), ("TIME_SCALE", 0.1), ("OUTBOX_RETRY", 0.5)):
             p = mock.patch.object(api, name, v); p.start(); self.addCleanup(p.stop)
 
     def bot(self, **does):
@@ -68,30 +68,41 @@ class TestUnconfirmed(unittest.TestCase):
         try: return str(call())
         except Exception as e: return f"error: {R.config.describe(e)}"
 
-    def once(self, tg, said):
-        self.assertEqual(len(tg.chat), 1, [m for m, *_ in tg.calls]); self.assertIn("may have arrived", said); self.assertIn("Don't send it again", said)
+    def told(self, said): self.assertIn("may have arrived", said); self.assertIn("Don't send it again", said)
 
-    def test_a_reply_that_may_have_arrived_comes_once(self):
+    def replies(self):
+        """(name, the method it uses, how the agent sends it): a reply with and without Markdown, and a file in both tools."""
+        return (("rich", "sendRichMessage", lambda R: R.tools.t_send(GROUP, "**hi** there")), ("plain", "sendMessage", lambda R: R.tools.t_send(GROUP, "hi there")),
+                ("caption", "sendDocument", lambda R: R.tools.t_send(GROUP, f"**here** it is\n{FILE}")), ("send_file", "sendDocument", lambda R: R.tools.t_send_file(GROUP, self.file(R), "here")))
+
+    def test_a_slow_confirmation_is_waited_for_and_logged(self):
         """SWI-70: Telegram was slow to confirm a reply, and the same text went out again as HTML."""
-        for name, do in UNSURE.items():
-            for text, method in ("**hi** there", "sendRichMessage"), ("hi there", "sendMessage"):
-                with self.subTest(name, method=method):
-                    R, tg = self.bot(**{method: [do]}); self.once(tg, self.agent(R, lambda: R.tools.t_send(GROUP, text)))
+        for name, method, send in self.replies()[:2]:
+            with self.subTest(name), mock.patch.object(api, "SEND_TIMEOUT", 5), mock.patch.object(api, "SLOW", 0.5), mock.patch("sys.stderr", io.StringIO()) as log:
+                R, tg = self.bot(**{method: ["slow"]}); self.assertRegex(self.agent(R, lambda: send(R)), "^sent 1 message"); self.assertEqual(len(tg.chat), 1)
+                self.assertRegex(log.getvalue(), r"\[\d+\] Telegram confirmed a message after 1s")
 
-    def test_a_file_that_may_have_arrived_comes_once(self):
-        for name, do in UNSURE.items():
-            with self.subTest(name, tool="send"):
-                R, tg = self.bot(sendDocument=[do]); self.once(tg, self.agent(R, lambda: R.tools.t_send(GROUP, f"**here** it is\n{FILE}")))
-            with self.subTest(name, tool="send_file"):
-                R, tg = self.bot(sendDocument=[do]); path = self.file(R); self.once(tg, self.agent(R, lambda: R.tools.t_send_file(GROUP, path, "here")))
+    def test_no_clear_answer_sends_the_same_once_more(self):
+        for name, method, send in self.replies():
+            for do, get in UNSURE.items():
+                with self.subTest(name, answer=do):
+                    R, tg = self.bot(**{method: [get]}); self.assertRegex(self.agent(R, lambda: send(R)), "^sent")
+                    self.assertEqual([m for m, _ in tg.chat], [method] * 2); strip = lambda p: re.sub(r"----relay\d+", "", str(p)); self.assertEqual(strip(tg.chat[0][1]), strip(tg.chat[1][1]))
+
+    def test_after_the_second_it_stops_and_says_so(self):
+        for name, method, send in self.replies():
+            for then in "slow", 5, 300:   # 5, 300: too many requests, and the first one may be there
+                with self.subTest(name, then=then):
+                    R, tg = self.bot(**{method: ["slow"] + [then] * 4}); self.told(self.agent(R, lambda: send(R))); self.assertLessEqual(len(tg.chat), 2)
+                    self.assertEqual(len(tg.calls), {"slow": 2, 5: 3, 300: 2}[then])
 
     def test_the_rest_of_a_long_reply_still_comes(self):
-        R, tg = self.bot(sendMessage=["slow"]); said = self.agent(R, lambda: R.tools.t_send(GROUP, "a" * 4000 + "\n" + "b" * 4000))
-        self.assertEqual([p["text"][0] for _, p in tg.chat], ["a", "b"]); self.assertIn("Don't send it again", said)
+        R, tg = self.bot(sendMessage=["slow", "slow"]); self.told(self.agent(R, lambda: R.tools.t_send(GROUP, "a" * 4000 + "\n" + "b" * 4000)))
+        self.assertEqual([p["text"][0] for _, p in tg.chat], ["a", "a", "b"])
 
     def test_it_counts_as_an_answer(self):
         """Nothing is left "typing", and the next reply doesn't quote the message this one answered."""
-        R, tg = self.bot(sendRichMessage=["slow"]); R.messenger.mark_typing(GROUP); self.agent(R, lambda: R.tools.t_send(GROUP, "**hi**"))
+        R, tg = self.bot(sendRichMessage=["slow", "slow"]); R.messenger.mark_typing(GROUP); self.agent(R, lambda: R.tools.t_send(GROUP, "**hi**"))
         self.assertEqual(R.replies._pending(GROUP), 0)
 
     def test_too_many_requests_waits_and_sends_the_same_once(self):
@@ -116,8 +127,8 @@ class TestUnconfirmed(unittest.TestCase):
         R, tg = self.bot(sendDocument=[MARKUP]); self.agent(R, lambda: R.tools.t_send(GROUP, f"**here**\n{FILE}"))
         self.assertEqual(len(tg.chat), 1); self.assertNotIn("parse_mode", tg.chat[0][1]["file"])
 
-    def test_what_waits_in_the_outbox_comes_once_too(self):
-        for do, posts in ("slow", 1), (5, 1):
+    def test_what_waits_in_the_outbox_goes_the_same_way(self):
+        for do, posts in ("slow", 2), (5, 1):
             with self.subTest(do):
                 R, tg = self.bot(sendRichMessage=[do]); api_ = R.config.API; R.config.API = "http://127.0.0.1:1/botfake/"
                 self.assertIn("queued", self.agent(R, lambda: R.tools.t_send(GROUP, "**hi**"))); R.config.API = api_
@@ -127,7 +138,7 @@ class TestUnconfirmed(unittest.TestCase):
 
     def test_a_long_one_from_the_outbox_never_starts_over(self):
         """Telegram asks for a wait after its first part: the first part isn't sent again."""
-        R, tg = self.bot(sendMessage=["ok", 5]); api_ = R.config.API; R.config.API = "http://127.0.0.1:1/botfake/"
+        R, tg = self.bot(sendMessage=["ok", 300]); api_ = R.config.API; R.config.API = "http://127.0.0.1:1/botfake/"
         self.agent(R, lambda: R.tools.t_send(GROUP, "a" * 4000 + "\n" + "b" * 4000)); R.config.API = api_
         end = time.time() + 5
         while R.messenger._OUTBOX and time.time() < end: time.sleep(0.02)

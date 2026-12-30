@@ -14,6 +14,9 @@ from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, 
 # One Telegram call's limit once it's connected, for each step (sending, each read). The Bot API answers in about a second,
 # so a call this slow is a network that doesn't get through. Connecting has its own, shorter limit (connect.py).
 CALL_TIMEOUT = 20
+SEND_TIMEOUT = 30      # a message's: Telegram's answer is the only way to know that it arrived. Its docs name no time to wait
+SLOW = 10              # a message confirmed later than this is logged, with the time it took: is SEND_TIMEOUT right?
+AGAIN_AFTER = 2        # seconds before a message without a clear answer goes out once more
 UPLOAD_TIMEOUT = 120   # the wait for the answer to a file, once it's all sent
 UPLOAD_STALL = 20      # a file Telegram takes nothing of for this long is sent again, once, on a new connection
 WAIT_MAX = 30          # an agent's message waits this long at most when Telegram asks for a wait (429): the agent's call is open meanwhile
@@ -41,7 +44,7 @@ def _refused(e):
 
 # After a send that failed, what it was decides what comes next:
 #   refused      Telegram didn't take the text (its markup, most often): the same in another format may get through
-#   maybe_sent   the request went out and no clear answer came: the message may be in the chat, so it's never sent again
+#   maybe_sent   the request went out and no clear answer came: the message may be in the chat. An agent's goes out once more, ours don't (_once)
 #   a 429        nothing was sent, and Telegram says how long to wait
 #   no_network   nothing was sent (server/config.py)
 
@@ -54,28 +57,34 @@ def maybe_sent(e):
     if isinstance(e, urllib.error.HTTPError): return e.code >= 500
     return not no_network(e) and isinstance(e, (OSError, http.client.HTTPException, json.JSONDecodeError))
 
-def _once(R, go, unsure, wait=True):
-    """go() sends one message. Its id, or None when it may have arrived without Telegram saying so (then the error is added
-    to unsure). The second one of a reply that goes like that is raised: the network is down. wait: after a 429, go() once
-    more when the wait is over, if it's not longer than WAIT_MAX."""
-    try:
+def _once(R, go, unsure, again=True):
+    """go() sends one message. Its id, or None when it may have arrived without Telegram saying so (the error is then in
+    unsure). again: an agent's message, which must not get lost. After no clear answer the same goes out once more (twice is
+    better than not at all), and after a 429 too, when the wait is over, if it's not longer than WAIT_MAX. Then it's enough.
+    The second part of a message that ends without a clear answer is raised: the network is down."""
+    waited = repeated = False
+    while True:
         try: return _mid(go())
-        except urllib.error.HTTPError as e:
-            if not wait or e.code != 429 or not 0 < getattr(e, "retry_after", 0) <= WAIT_MAX: raise
-            time.sleep(e.retry_after * TIME_SCALE)
-        return _mid(go())
-    except Exception as e:
-        if unsure or not maybe_sent(e): raise
-        unsure.append(e)
-        print(f"a message wasn't confirmed, and isn't sent again: {R.config.describe(e)}", file=sys.stderr, flush=True)
+        except Exception as e:
+            limited = getattr(e, "code", None) == 429
+            if again and limited and not waited and 0 < getattr(e, "retry_after", 0) <= WAIT_MAX:
+                waited = True; time.sleep(e.retry_after * TIME_SCALE); continue
+            if unsure or not (maybe_sent(e) or limited and repeated): raise   # repeated: the first one may be there
+            repeat = again and not repeated
+            print(f"[{_bid(R)}] Telegram didn't confirm a message; {'sending it once more' if repeat else 'not sent again'}: {R.config.describe(e)}",
+                  file=sys.stderr, flush=True)
+            if not repeat: unsure.append(e); return None
+            repeated = True; time.sleep(AGAIN_AFTER * TIME_SCALE)
 
 
 def call(R, method, **p):
     if not R.config.TOKEN: raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
     data = urllib.parse.urlencode(p).encode()
+    message = method in ("sendMessage", "sendRichMessage"); t0 = time.time()
     try:
-        with connect.urlopen(R.config.API + method, data, timeout=CALL_TIMEOUT) as r:
+        with connect.urlopen(R.config.API + method, data, timeout=SEND_TIMEOUT if message else CALL_TIMEOUT) as r:
             out = json.load(r)
+        if message and time.time() - t0 > SLOW: print(f"[{_bid(R)}] Telegram confirmed a message after {time.time() - t0:.0f}s", file=sys.stderr, flush=True)
     except urllib.error.HTTPError as e:
         reach.ok(); err, out = _refused(e)
         reports.outbound(R, "telegram", method, p, out); raise err from None
@@ -279,7 +288,7 @@ def send_classic(R, chat, text, extra, parse_mode="HTML", markdown=False, once=l
         else: ids.append(once(lambda: R.messenger.call("sendMessage", chat_id=chat, text=c, **ex)))
     return ids
 
-def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
+def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True, again=None):
     """Send a reply (Markdown/HTML + BUTTONS/APPROVAL/EFFECT/FILE directives). Returns the sent message ids.
     reply_to: quote this message id. parse_mode: None = Rich Markdown with HTML fallback (default);
     "HTML"/"MarkdownV2" = classic only; "none" = plain text.
@@ -288,8 +297,9 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     never quote or 👀 a member's message, and leave the typing indicator and Thinking… as they are.
     An agent reply to work the user stopped (see late) is dropped: nothing is sent and the result is [].
     An agent reply that can't reach Telegram (no network, nothing of it sent) waits in the bot's outbox and goes out
-    when Telegram answers again (flush_outbox); send raises Queued to say so. One that Telegram didn't confirm may have
-    arrived: it counts as sent, the rest of it still goes out, and send raises Unconfirmed to say so."""
+    when Telegram answers again (flush_outbox); send raises Queued to say so. One that Telegram didn't confirm
+    twice may have arrived: it counts as sent, the rest of it still goes out, and send raises Unconfirmed to say so.
+    again: see _once; for an agent's reply by default, also when it comes from the outbox."""
     at = time.time(); chat = str(chat); th_override = None; orig = text
     if ":" in chat: chat, th_override = chat.split(":", 1)
     text, files = extract_files(text)
@@ -326,7 +336,7 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
         _queue(R, chat, th, orig, quote, parse_mode, answer=not claimed)
     ids, unsure, out = [], [], []   # out: every part that went out, also when a later one fails
     def once(go):
-        out.append(_once(R, go, unsure, wait=claim_pending))   # our own messages don't wait: the bot's next updates would too
+        out.append(_once(R, go, unsure, again=claim_pending if again is None else again))   # our own go out once, and don't wait: the bot's next updates would too
         return out[-1]
     try:
         # Rich Markdown unless the caller asks for a classic parse_mode, or the reply has no Markdown at all: that goes
@@ -410,7 +420,7 @@ def flush_outbox(R):
             elif not R.replies.late(key, item["quote"]):
                 try:
                     ob.send(f"{item['chat']}:{item['th']}" if item["th"] else item["chat"], item["text"],
-                            reply_to=item["quote"], parse_mode=item["parse_mode"], claim_pending=False)
+                            reply_to=item["quote"], parse_mode=item["parse_mode"], claim_pending=False, again=True)
                     if item["answer"]: ob.answered(key, item["t"])
                 except Exception as e:
                     if no_network(e) or getattr(e, "code", None) == 429 and not e.partly: break   # still unreachable, or too soon: try again in OUTBOX_RETRY

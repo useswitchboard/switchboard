@@ -3,7 +3,7 @@ import json, os, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
-FAKE_TOKEN = "123456:FAKE-test-token"
+FAKE_TOKEN = f"123456:FAKE-test-token-{os.getpid()}"   # its own in each process: harness/poller.py looks on the whole computer for another poller of its token
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 
 
