@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **On WhatsApp, a message no longer gets lost when Grok Bot can't be reached for a moment.** It was tried once and then skipped, and nobody was told. Now it waits and is tried again for up to a day, as on Telegram. Later messages wait behind it, so they arrive in order. Also, for every agent: when one message fails, the ones sent right after it still arrive.
 - **A long answer on Telegram is no longer cut in the middle of a word or a link.** An answer that agents send as plain text or HTML was cut at exactly 4,000 characters. Now it's cut where a paragraph ends, else a line or a word. Formatting and code blocks go on in the next message.
 - **An unusual line break in a message no longer makes the agent forget the chat.** Text pasted from a document can bring one along (U+2028, U+2029 or U+0085). From the next message on, the agent got nothing of what was said before, and Muse didn't get that message at all. Chats where it already happened get their earlier messages back, except that one.
 - **An answer seldom arrives twice any more when Telegram is slow.** An answer that Telegram hadn't confirmed after 20 seconds was sent again. Now the wait is 30 seconds, and only then it's sent once more, so it doesn't get lost. When Telegram asks for a short wait, the answer goes out after it.
