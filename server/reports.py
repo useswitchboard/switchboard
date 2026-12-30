@@ -138,5 +138,6 @@ def tool_called(user, bot, tool, description, started, error, model, **client):
     """A tool call ended. bot: None for the account's own tools. error: None; "validation" when the agent sent
     arguments the tool doesn't have, left out a required one, wrote a chat in a form no chat has, copied a file id wrong, or
     reacted with an emoji Telegram doesn't take; "internal" for any other failure; "cancelled" when the app went
-    away. model: (the AI model that called, how that's known), or None."""
+    away. model: (the AI model that called, how that's known), or None. For Muse, which has no tools but the SB commands
+    (platform "muse"), only a command that failed is told: tool is its name, or "unknown", and description is None."""
     _tell("tool_called", user, bot, tool, description, started, error, model, **client)
