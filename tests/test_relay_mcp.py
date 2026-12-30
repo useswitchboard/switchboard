@@ -505,6 +505,29 @@ class TestGroups(Base):
         ev = p.channel(); self.assertEqual((ev["meta"]["kind"], ev["meta"]["group_removed"]), ("group_removed", str(GROUP)))
         self.assertNotIn(str(GROUP), self.acc()["groups"])
 
+    def moved(self, uid, by, chat, old, new):
+        """The bot's own place in a chat changed, as Telegram reports it: who did it, and the bot itself as the member."""
+        me = {"id": 1, "is_bot": True, "first_name": "Bot", "username": "testbot"}
+        return {"update_id": uid, "my_chat_member": {"chat": chat, "from": me if by == "itself" else by, "old_chat_member": {"user": me, "status": old},
+                                                     "new_chat_member": {"user": me, "status": new}}}
+
+    def test_leaving_by_itself_tells_the_owner_once(self):
+        """Somebody else adds the bot, so it leaves, and Telegram reports that too: "I was removed by <the bot>" came on top."""
+        mal = {"id": STRANGER, "first_name": "Mal"}; chats = [{"id": -2002 - i, "type": k, "title": f"Spam {k}"} for i, k in enumerate(("group", "supergroup", "channel"))]
+        for i, chat in enumerate(chats): self.tg.push(self.moved(2 * i + 1, mal, chat, "left", "administrator"), self.moved(2 * i + 2, "itself", chat, "administrator", "left"))
+        p = self.start()
+        for chat in chats: self.assertEqual(p.channel()["meta"]["group_removed"], str(chat["id"]))
+        self.assertEqual([t for t in self.sent() if "Spam" in t],
+                         [f"🚫 Mal (id {STRANGER}) tried to add me to “{c['title']}”. I left, since only you can add me to groups." for c in chats])
+
+    def test_the_owner_hears_who_removed_the_bot(self):
+        """Somebody else, a person or another bot. Not when the owner did it."""
+        for i, (by, new) in enumerate(((EVE, "left"), ({"id": 77, "is_bot": True, "first_name": "Guard"}, "kicked"), (ANN, "left"))):
+            self.tg.push(self.moved(i + 1, by, G, "member", new))
+        p = self.start()
+        for _ in range(3): self.assertEqual(p.channel()["meta"]["group_removed"], str(GROUP))
+        self.assertEqual([t for t in self.sent() if "removed" in t], [f"ℹ️ I was removed from “{G['title']}” by {n}." for n in ("Eve", "Guard")])
+
     def added(self, uid, gid, old="left", new="member", kind="group"):
         return {"update_id": uid, "my_chat_member": {"chat": {"id": gid, "type": kind, "title": f"T{gid}"}, "from": ANN,
                                                      "old_chat_member": {"status": old}, "new_chat_member": {"status": new}}}
