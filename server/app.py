@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 if __name__ == "__main__": sys.exit("server/app.py isn't a start. Run the server with: python3 -m server")   # it used to start the hosted server
-from server import bot as bot_mod, reports  # noqa: E402
+from server import bigfiles, bot as bot_mod, reports  # noqa: E402
 from server.bot import Bot  # noqa: E402
 from server.agents import antigravity, grokbot, grokbuild  # noqa: E402
 from server.agents.claude import computer  # noqa: E402
@@ -303,6 +303,7 @@ class WebHandler(BaseHTTPRequestHandler):
     """One request. What it doesn't know itself (who calls, which bot a call is for, the sign-in's addresses), it asks `accounts`."""
     protocol_version = "HTTP/1.1"
     server_version = "switchboard"
+    sent = None   # what a Muse sent (_body)
     timeout = SOCKET_TIMEOUT   # each read or write on the connection: an idle or stalled client is dropped
 
     # Two steps, for the llm_model argument; a start that does something with the model sets its own. list_step: every tool list,
@@ -316,19 +317,24 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _body(self, path):
         """The request body, or None after an error reply: the length must be a plain number within the limit (only a
-        signed-in Muse may send a large one), and the body must arrive before BODY_DEADLINE."""
+        signed-in Muse may send a large one), and the body must arrive before BODY_DEADLINE. A Muse's file goes straight to disk
+        (self.sent), and isn't in the body."""
         raw = (self.headers.get("Content-Length") or "0").strip()
         if not raw.isdigit(): self.close_connection = True; self._send(400); return None
         size = int(raw)
         big = path.startswith("/muse/") and accounts.caller("/muse", self.headers)
         if size > (MAX_BODY if big else SMALL_BODY): self.close_connection = True; self._send(413); return None
+        if big: self.sent = bigfiles.FromRequest()
         chunks, got, end = [], 0, time.time() + BODY_DEADLINE
         while got < size:
             if time.time() > end: self.close_connection = True; return None
             c = self.rfile.read1(min(65536, size - got)) if hasattr(self.rfile, "read1") else self.rfile.read(min(65536, size - got))
             if not c: self.close_connection = True; return None
-            chunks.append(c); got += len(c)
-        return b"".join(chunks)
+            got += len(c)
+            if not big: chunks.append(c); continue
+            self.sent.feed(c)
+            if len(self.sent.json) > SMALL_BODY: self.close_connection = True; self._send(413); return None   # all but the file
+        return bytes(self.sent.json) if big else b"".join(chunks)
 
     def log_message(self, *a): pass
 
@@ -341,12 +347,16 @@ class WebHandler(BaseHTTPRequestHandler):
         finally: c.settimeout(timeout)
 
     def _send(self, code, body=b"", ctype="application/json", extra=None):
+        """body: all of it, or (its length, its pieces)."""
+        length, pieces = body if isinstance(body, tuple) else (len(body), [body])
         self.send_response(code)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(length))
         # a header value never carries a line break, so no request can add headers or split the response
         for k, v in (extra or {}).items(): self.send_header(k, str(v).replace("\r", "").replace("\n", ""))
-        try: self.end_headers(); self.wfile.write(body)
+        try:
+            self.end_headers()
+            for piece in pieces: self.wfile.write(piece)
         except (BrokenPipeError, ConnectionResetError):   # one line, not a traceback; only the path's start: the rest can be a secret
             self.close_connection = True
             log(f"{self.command} /{re.split('[/?]', self.path.lstrip('/'))[0][:30]}: client went away before the answer")
@@ -440,6 +450,12 @@ class WebHandler(BaseHTTPRequestHandler):
         self._send(200 if self.path.split("?")[0] in MCP_PATHS else 404)
 
     def do_POST(self):
+        self.sent = None
+        try: self._post()
+        finally:
+            if self.sent: self.sent.close()
+
+    def _post(self):
         path, _, query = self.path.partition("?")
         body = self._body(path)
         if body is None: return
@@ -521,7 +537,7 @@ class WebHandler(BaseHTTPRequestHandler):
         return self.tool_call(answers, mid, p, platform, (caller["user"], bid))
 
     def muse_call(self, cmd, body):
-        """One SB command from a Muse: {"args": [...], "stdin": "...", "file": {"name", "data"}} -> JSON."""
+        """One SB command from a Muse: {"args": [...], "stdin": "...", "file": {"name", "data"}} -> JSON. The data is in self.sent."""
         caller = accounts.caller("/muse", self.headers)
         if not caller: return accounts.refuse(self, f"/muse/{cmd}", body)
         try: req = json.loads(body or b"{}")
@@ -534,10 +550,11 @@ class WebHandler(BaseHTTPRequestHandler):
         if not t:
             log(f"[{bid or 'no bot'}] muse {cmd}: bot not running")
             return self._send(503, b'{"error":"bot not running"}')
-        t0 = time.time()
+        t0, file = time.time(), req.get("file")
+        file = {"name": file.get("name"), "path": self.sent.path} if isinstance(file, dict) and self.sent and self.sent.path else None
         try:
             t.agent_seen = t0   # the Muse is at work: no setup nudge
-            out = t.muse.command(cmd, req.get("args") or [], req.get("stdin") or "", req.get("file"),
+            out = t.muse.command(cmd, req.get("args") or [], req.get("stdin") or "", file,
                                  own_memory=req.get("own_memory") is True, rules=req.get("rules"), got=req["got"] if isinstance(req.get("got"), list) else None)
             if cmd == "take" and "rules" in req: out["sb"] = hashlib.sha256(MUSE_SB).hexdigest()   # its own copy is older: it gets this one
             code = 200
@@ -548,7 +565,7 @@ class WebHandler(BaseHTTPRequestHandler):
             reports.tool_called(caller["user"], bid, cmd if cmd in COMMANDS else "unknown", None, t0, "validation" if isinstance(e, WRONG_CALLS) else "internal", None,
                                 **self._client("muse", None, None))
         if cmd not in ("hooks",): t.log(f"muse {cmd}" + (f": {out.get('error')}" if "error" in out else ""))
-        return self._send(code, t.redact(json.dumps(out)).encode(), extra={"Cache-Control": "no-store"})
+        return self._send(code, bigfiles.pieces(out, t.redact), extra={"Cache-Control": "no-store"})
 
     def tool_call(self, tenant, mid, p, platform, who=None):
         """Answer as an SSE stream: comments keep a long call alive, then one result event."""
@@ -587,9 +604,11 @@ class WebHandler(BaseHTTPRequestHandler):
         reports.event(getattr(tenant, "id", None), "tool", {"name": name, "platform": platform, "seconds": round(time.time() - t0, 1),
                       **({"chat": str(args["chat"])} if isinstance(args, dict) and args.get("chat") is not None else {}),
                       "ok": not res.get("isError"), **({"result": _result_kind(res)} if name in ("next_events", "wake_duet") else {})})
-        line = json.dumps({"jsonrpc": "2.0", "id": mid, "result": res})
+        _, line = bigfiles.pieces({"jsonrpc": "2.0", "id": mid, "result": res}, tenant.redact, b"event: message\ndata: ", b"\n\n")
         try:
-            with lk: self.wfile.write(b"event: message\ndata: " + tenant.redact(line).encode() + b"\n\n"); self.wfile.flush()
+            with lk:
+                for piece in line: self.wfile.write(piece)
+                self.wfile.flush()
             tenant.log(f"tool {name} done in {time.time() - t0:.0f}s" + (f": {_result_kind(res)}" if name in ("next_events", "wake_duet") else ""))
         except (BrokenPipeError, ConnectionResetError):
             tenant.log(f"tool {name}: client went away before the result ({time.time() - t0:.0f}s)")

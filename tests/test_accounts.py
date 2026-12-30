@@ -109,7 +109,9 @@ class TestTheWebServer(setups.WebServer, unittest.TestCase):
         c = HTTPConnection(self.base.split("//")[1], timeout=10); self.addCleanup(c.close)
         c.putrequest("POST", "/muse/status"); c.putheader("Content-Length", str(len(big))); c.endheaders()
         self.assertEqual(c.getresponse().status, 413)
-        self.assertEqual(self.ask("/muse/status", big)[0], 400)   # read, and it isn't JSON
+        self.assertEqual(self.ask("/muse/status", {"file": {"name": "a.bin", "data": "A" * len(big)}})[0], 200)   # read
+        self.assertEqual(self.ask("/muse/status", b"x" * 1000)[0], 400)   # read, and it isn't JSON
+        self.assertEqual(self.ask("/muse/status", big)[0], 413)   # large, and not a file
 
     def test_which_bot(self):
         self.assertEqual(self.tool("bots"), "one bot runs here")

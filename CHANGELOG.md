@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **Large files no longer fill the server's memory.** A 20 MB file that Muse sent, or that any agent opened, took the server 100 to 160 MB for as long as it was on its way, and several at once could end the server. Now files go through in small pieces, and take about 1 MB.
 - **When Claude Duet's waker stops, you hear it after 15 minutes instead of 75.** The waker is the Claude Code session that wakes Duet when a message arrives. The alert says how to start it again, as before. Duet reading its messages because you wrote to it no longer puts the alert off.
 - **A new bot is named "Grok Bot" or "Dots", as the products are called.** It was "GrokBot" or "Dot". A bot that already has the old name keeps it.
 - **On Telegram, a button tapped twice counts once.** A quick double tap reached the agent as two answers, and so did a second tap when Telegram was slow to remove the buttons. An agent could do what you approved twice. Now the first tap counts, also when the second one is another option, and the message shows which it was. When the agent puts new buttons on the same message, that's a new question.

@@ -7,7 +7,7 @@ doesn't open, and the next one does.
 * The error names every address tried. Python's own is only the last one's: "Network is unreachable" for IPv6, on a server
   that has none, hides why IPv4 failed.
 """
-import functools, http.client, io, socket, ssl, urllib.error, urllib.request
+import functools, http.client, socket, ssl, urllib.error, urllib.request
 
 from server import config
 
@@ -91,8 +91,6 @@ def urlopen(req, data=None, timeout=20):
 
 
 def upload(req, timeout, stall):
-    """urlopen for a request with a file in it. stall: how long it may take none of it. timeout: for the answer."""
-    size = len(req.data)
-    req.data = io.BytesIO(req.data)   # http.client sends that in pieces, each with its own time
-    req.add_header("Content-Length", str(size)); req.stall = stall
+    """urlopen for a request with a file in it (bigfiles.Form), which http.client sends in pieces, each with its own time. stall: how long it may take none of it. timeout: for the answer."""
+    req.add_header("Content-Length", str(len(req.data))); req.stall = stall
     return urlopen(req, timeout=timeout)
