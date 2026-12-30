@@ -11,6 +11,7 @@ import json, os, re, secrets, threading, time, traceback
 
 from server import reports
 from server.apps.telegram import api, poll
+from server.apps.replies import Told
 from server.apps.telegram.api import IDLE_LOOK
 from server.bot import (AGENT_PLATFORM, ANTIGRAVITY_AVATAR, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
@@ -67,6 +68,7 @@ class TelegramBot(Bot):
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
         self.R.handler.STILL_OPEN = self.still_open   # a reply answers every message the agent was handed: typing stops
+        self.R.handler.TELL_THROUGH = self._through   # for a notice to an owner who never opened its chat (handler.py tell_owner)
         self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
 
     def _load_relay(self, state_dir):
@@ -353,7 +355,12 @@ class TelegramBot(Bot):
         creator = self.creator_fn()
         for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
             try:
-                self.R.messenger.call("sendMessage", chat_id=chat, text=DUET_WAKER_NOTE); self.log(f"waker note to {chat}: sent")
+                if chat == str(creator):
+                    told = self.tell_owner(DUET_WAKER_NOTE)
+                    if told.way == "other": self.log(f"waker note to {chat}: told another way"); continue
+                    if not told: raise told.error
+                else: self.R.messenger.call("sendMessage", chat_id=chat, text=DUET_WAKER_NOTE)
+                self.log(f"waker note to {chat}: sent")
                 self.away_due(chat)   # counts as this chat's note: a message right after it isn't told the same again
                 with self.gen_lock: self.noted[chat] = time.time(); self.waiting.add(chat)   # told "I'm ready" once the waker starts
             except Exception as e: self.log(f"waker note to {chat} failed: {_tg_error(e)}")
@@ -412,8 +419,7 @@ class TelegramBot(Bot):
         text = self.held_alert()
         if not text or said: return
         self.away_due(self.owner())   # counts as this chat's note
-        self.R.messenger.call("sendMessage", chat_id=self.owner(), **api.with_code(text), link_preview_options=json.dumps({"is_disabled": True}))
-        self.log("the owner opened the bot: told what they couldn't be told before")
+        if self.tell_owner(text): self.log("the owner opened the bot: told what they couldn't be told before")
 
     def _app_reply(self, u):
         """The owner sent the bot the words that a note gave them for their agent: say where to send them, every time.
@@ -424,7 +430,7 @@ class TelegramBot(Bot):
         if not text: return None
         self.away_told[chat] = time.time()   # counts as this chat's note
         if self.starting() or self.reconnecting(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once it is
-        self.R.messenger.call("sendMessage", chat_id=chat, text=text, link_preview_options=json.dumps({"is_disabled": True}))
+        if not self.tell_owner(text): return None
         self.log("the owner wrote the agent's words to the bot: told where to send them"); return chat
 
     def _away_reply(self, u):
@@ -495,16 +501,6 @@ class TelegramBot(Bot):
         uid = self.owner() or self.creator_fn()
         return [(str(uid), "Owner")] if uid else []
 
-    def tell_owner(self, text):
-        """Say something to this bot's owner, in Telegram (the one thing every messaging app's bot offers for /add's
-        code). Returns whether it went."""
+    def tell_owner(self, text, other=None, markdown=False, **extra):
         owner = self.owner() or self.creator_fn()
-        if not owner: return False
-        try: r = self.R.messenger.call("sendMessage", chat_id=owner, text=text, link_preview_options=json.dumps({"is_disabled": True}))
-        except Exception: return False
-        return bool(isinstance(r, dict) and r.get("ok"))
-
-    def _owner_alert(self, text):
-        owner = self.owner()
-        if not owner: return False
-        self.R.messenger.call("sendMessage", chat_id=owner, **api.with_code(text), link_preview_options=json.dumps({"is_disabled": True}))
+        return self.R.handler.tell_owner(str(owner), text, other, markdown, **extra) if owner else Told()
