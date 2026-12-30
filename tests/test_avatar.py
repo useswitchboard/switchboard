@@ -35,6 +35,18 @@ def rgba_png(w, h, px):
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
+def png_chunk(t, d):
+    import struct, zlib
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+
+
+def png(w, h, kind, rows, more=b""):
+    """An 8-bit PNG of any kind (its color type), from the bytes of its rows. more: chunks that come before the picture."""
+    import struct, zlib
+    return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, kind, 0, 0, 0)) + more
+            + png_chunk(b"IDAT", zlib.compress(b"".join(b"\x00" + r for r in rows))) + png_chunk(b"IEND", b""))
+
+
 class TestFitToCircle(unittest.TestCase):
     """RELAY_AVATAR is fitted to Telegram's circular crop before upload."""
 
@@ -64,7 +76,7 @@ class TestFitToCircle(unittest.TestCase):
         self.assertEqual(rows[0][0][:3], (128, 128, 128))
 
     def test_oversized_pictures_are_not_decoded(self):
-        # a small file can claim a huge picture (every pixel becomes a Python tuple), or unpack to far more data than it
+        # a small file can claim a huge picture, or unpack to far more data than it
         # needs: either took the server's memory. Such a picture is uploaded as it is, unfitted.
         import struct, time, tracemalloc, zlib
         def png(w, h, extra=0):
@@ -83,6 +95,33 @@ class TestFitToCircle(unittest.TestCase):
         finally: tracemalloc.stop()
         self.assertLess(time.time() - t, 60)
         self.assertIsNotNone(avatar._decode_png(png(64, 64)))               # a normal picture still decodes
+
+    def test_a_large_picture_takes_little_memory(self):
+        """Each pixel was a tuple: one picture took over 100 MB on its way to a bot's profile."""
+        import tracemalloc
+        from server.agents.grokbot import on_white
+        from server.bot import framed
+        rows = [bytes(4 * 100) + bytes((y % 256, 90, 200, 255)) * 400 + bytes(4 * 100) for y in range(600)]
+        large = png(600, 600, 6, rows)
+        for name, fit in ("fit_to_circle", lambda d: avatar.fit_to_circle(d, size=100)), ("framed", framed), ("on_white", on_white):
+            with self.subTest(name):
+                tracemalloc.start()
+                try: out = fit(large); peak = tracemalloc.get_traced_memory()[1]
+                finally: tracemalloc.stop()
+                self.assertNotEqual(out, large)   # it was read
+                self.assertLess(peak, 600 * 600 * 30)   # it was 120 bytes a pixel and more
+
+    def test_every_kind_of_png(self):
+        black, half = (0, 0, 0), (9, 8, 7)
+        more = png_chunk(b"PLTE", bytes(black + half)) + png_chunk(b"tRNS", b"\x05")
+        for kind, row, want in ((0, (1, 2), [(1, 1, 1, 255), (2, 2, 2, 255)]), (2, (1, 2, 3, 4, 5, 6), [(1, 2, 3, 255), (4, 5, 6, 255)]),
+                                (3, (0, 1), [(0, 0, 0, 5), (9, 8, 7, 255)]), (4, (1, 2, 3, 4), [(1, 1, 1, 2), (3, 3, 3, 4)]), (6, range(8), [(0, 1, 2, 3), (4, 5, 6, 7)])):
+            with self.subTest(kind):
+                w, h, rows = avatar._decode_png(png(2, 1, kind, [bytes(row)], more if kind == 3 else b""))
+                self.assertEqual((w, h, len(rows), len(rows[0]), list(rows[0])), (2, 1, 1, 2, want))
+                self.assertEqual((rows[0][0], rows[0][-1], rows[0][::2]), (want[0], want[1], want[:1]))
+                with self.assertRaises(IndexError): rows[0][2]
+        with self.assertRaises(IndexError): avatar._decode_png(png(1, 1, 3, [b"\x02"], more))   # a color its palette doesn't have
 
 
 if __name__ == "__main__":

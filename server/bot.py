@@ -1633,7 +1633,7 @@ def framed(data, bg=(221, 228, 242), room=0.68):
     if not d: return data
     w, h, rows = d
     size = max(w, h); n = int(round(size / room)); ox, oy = (n - w) // 2, (n - h) // 2
-    out = [[bg[i % 3] for i in range(n * 3)] for _ in range(n)]
+    out = [bytearray(bg * n) for _ in range(n)]
     for y, row in enumerate(rows):
         line = out[y + oy]
         for x, (r, g, b, a) in enumerate(row):

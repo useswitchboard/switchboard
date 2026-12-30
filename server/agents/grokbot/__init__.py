@@ -320,8 +320,8 @@ def on_white(data):
     if not d: return data
     w, h, rows = d
     if all(p[3] == 255 for r in rows for p in r): return data
-    flat = [[c for (r, g, b, a) in row for c in (
-        (r * a + 255 * (255 - a)) // 255, (g * a + 255 * (255 - a)) // 255, (b * a + 255 * (255 - a)) // 255)] for row in rows]
+    flat = (bytes(c for (r, g, b, a) in row for c in (
+        (r * a + 255 * (255 - a)) // 255, (g * a + 255 * (255 - a)) // 255, (b * a + 255 * (255 - a)) // 255)) for row in rows)
     return avatar._png(w, h, flat)
 
 
