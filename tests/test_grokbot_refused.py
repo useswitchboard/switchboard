@@ -116,7 +116,8 @@ class TestRefused(Refused, unittest.TestCase):
         wait_for(lambda: self.got("fine") and not self.t.grok.kept.refused, "the other one"); self.assertEqual(self.kept(), ["poison"])
         for n in range(3): self.takes(f"more {n}"); wait_for(lambda: self.got(f"more {n}"), "the next"); time.sleep(0.05)
         self.assertEqual(self.kept(), ["poison"])   # not for a few quick messages: the refusal may be about a limit
-        notes = len(self.notes())
+        notes = len(self.notes()); time.sleep(10); self.assertGreaterEqual(self.t.grok.kept._tries, 3)   # nothing else comes for a while: still no false alarm
+        self.assertEqual((self.kept(), len(self.notes()), self.t.away_note()), (["poison"], notes, None))
         for n in range(2): time.sleep(1.3); self.takes(f"later {n}"); wait_for(lambda: self.got(f"later {n}"), "the next")   # over FIRST_S apart
         wait_for(lambda: not self.t.grok.kept.waiting, "it's given up"); self.assertEqual((self.kept(), len(self.notes())), ([], notes))
         self.assertTrue(any("given up" in l for l in self.lines)); self.assertFalse(any("poison" in l for l in self.lines)); self.assertEqual(self.woken("fine"), 1)

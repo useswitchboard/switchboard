@@ -8,7 +8,7 @@ A refusal isn't always for good: a routine that refused for two hours took the s
 2026-12-25). So the kept messages are tried again when a new one comes, and after a while that gets longer (FIRST_S to MOST_S). It
 can also be one message that Grok refuses, and not the routine: the others go past it. Only a later message that gets through shows that,
 so only then the refusal counts, and it's given up after GIVE_UP of them, at least FIRST_S apart. While nothing gets through, all is
-kept: after GIVE_UP tries that's an outage, which the owner hears of. A message that is too long until the new setup's check is answered waits for that (sink.NotYet), with the rest of its chat.
+kept: after GIVE_UP tries that's an outage, which the owner hears of (for a single one left, the next message shows it). A message that is too long until the new setup's check is answered waits for that (sink.NotYet), with the rest of its chat.
 
 In grok.json: "kept": [{"id", "d": the event, "alone": it was refused, so it goes in a wake of its own,
 "no": how often it was refused though a later one got through (0: refused when others had), "at": when that was last counted}], "refused": since when.
@@ -256,7 +256,7 @@ class Kept:
             self.t.log(f"grokbot: {len(part)} kept message{'s' * (len(part) > 1)} sent to the routine")
         if not passed and not bad: self._say()
         with self._lock: known = {x["id"] for x in self.g._load().get("kept", []) if "no" in x}   # refused in a try in which others got through
-        if bad and not passed and (self.refused or self._tries >= GIVE_UP or not set(bad) <= known):
+        if bad and not passed and (self.refused or self._tries >= GIVE_UP and len(kept) > 1 or not set(bad) <= known):
             with self._lock: new = not self.refused; self._refuses()
             if new: self._tell()   # a new routine that refuses too
             self._say()
