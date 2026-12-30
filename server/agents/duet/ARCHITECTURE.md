@@ -47,7 +47,7 @@ A Duet set up before the waker existed loops on `next_events` itself, so none of
 - Too early: Duet is busy with something else in its own chat for more than 90 s, which the server can't tell from a lost wake. Or the server restarts during a long answer: `in_hand` is only in memory.
 - Too late, or never: a Duet that answers and ends its turn without asking for more is reported 15 minutes after its last call at the earliest. One that took a message and stopped isn't reported while no other message waits.
 
-**The watchdog** also tells the owner once when neither the waker nor Duet has called for `CLOUD_WATCHDOG_DUET_S` (75 minutes): that the waker hasn't started, or, if it ran before, that Claude Duet stopped listening. Only a waker's call counts as "back and listening again": Duet reading its messages because the person wrote to it doesn't.
+**The watchdog** also tells the owner once when a waker that ran hasn't called for `CLOUD_WATCHDOG_WAKER_S` (15 minutes, counted from a restart too): that Claude Duet stopped listening. A waker calls every 4.5 minutes, and Duet's own calls don't put the alert off. When the waker never started, the owner hears that once nothing has called for `CLOUD_WATCHDOG_DUET_S` (75 minutes). Only a waker's call counts as "back and listening again": Duet reading its messages because the person wrote to it doesn't.
 
 **Approvals.** Duet sends without asking in the owner's own DM, which the ANSWER block marks `OWNER` (in a new channel Duet can't otherwise tell that the DM's sender is the person it works for). In a group, Duet's own rules may have it show the owner the reply first: that's Duet's policy, not Switchboard's.
 
