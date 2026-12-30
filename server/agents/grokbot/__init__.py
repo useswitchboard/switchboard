@@ -44,11 +44,11 @@ REFUSED = ("⚠️ Grok Bot doesn't take new messages to this bot right now, so 
            "To fix it, paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
            "Your messages here are kept, and I'll answer them once it works again.")
 AWAY_OTHERS = "⏳ I can't answer right now: my owner has to fix my connection first. Your message is kept, and I'll answer it after that."
-TOO_LONG = ("⚠️ **I couldn't read your last message: this chat is too long for my current version**\n\n"
+TOO_LONG = ("⚠️ **I couldn't read your last message: this message is too long for my current version**\n\n"
             "Update me and it works again. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
             "It takes about a minute. Then send your message here again.")
-TOO_LONG_OTHERS = "⚠️ I couldn't read that: this chat is too long for my current version. My owner has to update me first, and I've told them how."
-TOO_LONG_THERE = ("⚠️ **I couldn't read a message in {chat}: that chat is too long for my current version**\n\n"
+TOO_LONG_OTHERS = "⚠️ I couldn't read that: this message is too long for my current version. My owner has to update me first, and I've told them how."
+TOO_LONG_THERE = ("⚠️ **I couldn't read a message in {chat}: that message is too long for my current version**\n\n"
                   "Update me and it works again. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
                   "It takes about a minute.")
 CHECK = "check:"   # and a code: the "chat" that the Bot's conversation skips, to show that a handover reached it
