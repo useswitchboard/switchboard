@@ -559,12 +559,15 @@ def handle(R, u, released=False):
         human_ok = not is_bot and (is_admin or acc.get("allowGroupMembers", True))
         # Is a command for *this* bot? "/cmd@thisbot" yes, "/cmd@otherbot" never. A plain "/cmd" sent as a reply to a bot
         # is for that bot. Any other plain "/cmd" (what Telegram clients send when the group has one bot): an owner
-        # command from the owner or a co-owner is ours (only they can run it), and /help is ours unless we've seen
-        # another bot in this group (then it could be meant for that one, and the menu sends "/help@<bot>" there).
+        # command from the owner or a co-owner is ours (only they can run it). /help, and an owner command from anyone
+        # else (they're told that it's the owner's), are ours unless we've seen another bot in this group (then it could
+        # be meant for that one, and the menu sends "/help@<bot>" there).
         if not cmd: for_me = False
         elif cmd_target: for_me = cmd_target == R.handler.BOT
         elif rf.get("is_bot"): for_me = replied_to_me
-        else: for_me = not is_bot and ((is_admin and cmd in OWNER_GROUP_CMDS) or (cmd == "/help" and not acc.get("groups", {}).get(cid, {}).get("bots")))
+        else:
+            only_us = not acc.get("groups", {}).get(cid, {}).get("bots")
+            for_me = not is_bot and ((cmd in OWNER_GROUP_CMDS and (is_admin or only_us)) or (cmd == "/help" and only_us))
         to_bot = bool(R.handler.BOT and re.search("@" + re.escape(R.handler.BOT) + r"(?!\w)", t, re.I)) or replied_to_me or for_me
         edited = "message" not in u; goes_on = not cmd and R.handler._goes_on(m, cid, uid, edited)
         to_bot = to_bot or goes_on
@@ -612,7 +615,7 @@ def handle(R, u, released=False):
         if for_me and human_ok and cmd == "/help":
             R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], help_text(R) + share.group_line()); return
         if for_me and human_ok and cmd in OWNER_GROUP_CMDS:   # a member's owner command, addressed to us: say why nothing happens
-            R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], f"🔒 Only my owner can use {cmd}."); return
+            R.messenger.set_thread(m); R.handler.send(m["chat"]["id"], (cmd == "/new" and R.handler.NO_NEW()) or f"🔒 Only my owner can use {cmd}."); return
         smart = acc.get("groups", {}).get(cid, {}).get("mode", acc.get("mode", "mention")) == "smart"   # group's own mode, else the DM-set default
         has_media = bool(m.get("photo") or (m.get("document") or {}).get("mime_type", "").startswith("image/") or file_info(m))
         # a command ("/" and a Latin letter, a digit or _) isn't for the agent. Small talk ("ok", "👍", "/") isn't either, except as a caption
