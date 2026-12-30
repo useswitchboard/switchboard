@@ -39,7 +39,26 @@ class TestTheAgentsLooks(setups.WebServer, unittest.TestCase):
         for name in ("name.txt", "avatar.png"):
             with open(os.path.join(t.dir, name), "w") as f: f.write("Nova")
         t.apply_identity(); self.assertEqual(self.tg.by(BOT, "setMyName")[-1]["name"], "Nova")
-        t.set_agent("Grok Bot"); self.assertEqual(self.tg.by(BOT, "setMyName")[-1]["name"], "GrokBot"); self.assertFalse({"name.txt", "avatar.png"} & set(os.listdir(t.dir)))
+        t.set_agent("Grok Bot"); self.assertEqual(self.tg.by(BOT, "setMyName")[-1]["name"], "Grok Bot"); self.assertFalse({"name.txt", "avatar.png"} & set(os.listdir(t.dir)))
+
+    def test_a_bot_has_its_products_name(self):
+        names, agents = {}, ("Claude", "Claude Duet", "ChatGPT", "Codex", "Dots", "Grok Bot", "Grok Build", "Antigravity", "Muse")
+        for agent in agents: self.t.set_agent(agent); names[agent] = self.tg.by(BOT, "setMyName")[-1]["name"]
+        self.assertEqual(names, {a: a for a in agents})
+
+    def test_a_bot_with_an_old_name_keeps_it_until_its_agent_changes(self):
+        """"GrokBot" and "Dot" were our names for them. A new picture alone, or a restart, doesn't rename the bot."""
+        t = self.t; name = lambda: self.tg.by(BOT, "setMyName")[-1]["name"]
+        for agent, old in (("Grok Bot", "GrokBot"), ("Dots", "Dot")):
+            with self.subTest(agent):
+                t.set_agent(agent); a = t.R.access.load(); a["name_set"] = old; t.R.access.save(a)
+                t.R.messenger.call("setMyName", name=old); before = len(self.tg.by(BOT, "setMyName"))
+                t.set_agent(agent); self.assertEqual(len(self.tg.by(BOT, "setMyName")), before)
+                with open(os.path.join(t.dir, "avatar.png"), "wb") as f: f.write(b"\x89PNG made up")
+                t.apply_identity(); self.assertEqual(name(), old)
+                self.assertFalse(t.R.identity._named_by_owner())   # ours, so the next agent's name replaces it
+                t.set_agent("Claude"); self.assertEqual(name(), "Claude")
+                t.set_agent(agent); self.assertEqual(name(), agent)
 
 
 class TestBeforeSetup(setups.WebServer, unittest.TestCase):

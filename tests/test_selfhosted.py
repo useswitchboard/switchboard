@@ -345,7 +345,7 @@ class TestTheStart(Quiet):
         with self.world() as w:
             me = w.start_own("claude"); w.claim(me); set_up(w, me); talk(w, "claude", me, "one", "1")
             me = w.start_own("grokbot"); self.assertIn('"state": "free"', w.bots(me)); set_up(w, me); talk(w, "grokbot", me, "two", "2")
-            until(lambda: w.tg.by(BOT, "setMyName")[-1:] == [{"name": "GrokBot"}], "the agent's name on the bot")
+            until(lambda: w.tg.by(BOT, "setMyName")[-1:] == [{"name": "Grok Bot"}], "the agent's name on the bot")
             w.start_own("grokbot"); self.assertIn('"state": "live"', w.bots(me))
 
 

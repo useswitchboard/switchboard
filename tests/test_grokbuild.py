@@ -41,7 +41,9 @@ class TestGrokBuild(setups.OwnBot, unittest.TestCase):
 
         out, cmd = self.listen()
         self.assertTrue(out.startswith("LISTENING @bot3001\n"), out[:80])
-        self.assertNotIn("{{", out); self.assertNotIn("Grok Bot", out); self.assertIn("https://cloud.test/setup.md", out)
+        self.assertNotIn("{{", out)
+        rest = [ln for ln in out.splitlines() if not ln.startswith("Getting one: ")]; self.assertEqual(len(rest), len(out.splitlines()) - 1)   # that line lists every agent
+        self.assertNotIn("Grok Bot", "\n".join(rest)); self.assertIn("https://cloud.test/setup.md", out)
         self.assertNotIn(KEY, out)
         self.assertTrue(self.t.ready()); self.assertIn('"state": "live"', self.call("bots"))
         self.assertTrue(any(m["text"].startswith("🟢 I'm ready") for m in self.tg.by(BOT, "sendMessage")))
