@@ -324,8 +324,10 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     if reply_to: quote = str(reply_to)
     if claim_pending and R.messenger._OUTBOX:   # Telegram is unreachable: this reply waits behind the ones before it
         _queue(R, chat, th, orig, quote, parse_mode, answer=not claimed)
-    ids, unsure = [], []
-    once = lambda go: _once(R, go, unsure, wait=claim_pending)   # our own messages don't wait: the bot's next updates would too
+    ids, unsure, out = [], [], []   # out: every part that went out, also when a later one fails
+    def once(go):
+        out.append(_once(R, go, unsure, wait=claim_pending))   # our own messages don't wait: the bot's next updates would too
+        return out[-1]
     try:
         # Rich Markdown unless the caller asks for a classic parse_mode, or the reply has no Markdown at all: that goes
         # out as a plain message, so Telegram draws it like any chat message (a rich one shows its time under the text)
@@ -370,8 +372,8 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True):
     except Exception as e:
         # nothing of it went out, and Telegram wasn't reached: the agent's reply waits instead of being lost
         if not unsure:
-            e.partly = bool(ids)   # for flush_outbox
-            if not (claim_pending and not ids and no_network(e)): raise
+            e.partly = bool(out)   # for flush_outbox
+            if not (claim_pending and not out and no_network(e)): raise
             _queue(R, chat, th, orig, quote, parse_mode, answer=not claimed)
         print(f"the rest of a message that wasn't confirmed didn't go out: {R.config.describe(e)}", file=sys.stderr, flush=True)
     if claim_pending and not claimed: R.messenger.answered(key)

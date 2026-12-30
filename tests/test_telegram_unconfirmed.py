@@ -1,6 +1,6 @@
 """A message Telegram doesn't confirm (server/apps/telegram/api.py): the person never gets it twice, and the agent is told.
 Only a refusal of the text itself is a reason to send it in another format."""
-import itertools, json, os, sys, tempfile, threading, time, unittest
+import itertools, json, os, sys, tempfile, threading, time, unittest, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import parse_qs
@@ -132,6 +132,15 @@ class TestUnconfirmed(unittest.TestCase):
         end = time.time() + 5
         while R.messenger._OUTBOX and time.time() < end: time.sleep(0.02)
         self.assertEqual([p["text"][0] for _, p in tg.chat], ["a"])
+
+    def test_a_long_one_cut_off_by_an_outage_never_starts_over(self):
+        """Its first part arrived, then the network went: queued whole, the first part came again."""
+        R, tg = self.bot(); real = R.messenger.call
+        def call(method, **p):
+            if p.get("text", "").startswith("b"): raise urllib.error.URLError(OSError(101, "Network is unreachable"))
+            return real(method, **p)
+        R.messenger.call = call; said = self.agent(R, lambda: R.tools.t_send(GROUP, "a" * 4000 + "\n" + "b" * 4000))
+        self.assertIn("error", said); self.assertFalse(R.messenger._OUTBOX); self.assertEqual([p["text"][0] for _, p in tg.chat], ["a"])
 
     def test_our_own_messages_come_once(self):
         """/help and the like, a group's welcome, and the note to a member who writes too often."""
