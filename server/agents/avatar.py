@@ -7,15 +7,15 @@ It also fits a platform's own image (RELAY_AVATAR) to Telegram's circular crop: 
 Usage: python3 server/agents/avatar.py out.png [seed] [platform]
        python3 server/agents/avatar.py fit in.png out.png     (also writes out.preview.png, a circle-cropped preview)
 """
-import importlib.util, os, re, struct, sys, zlib
+import array, importlib.util, os, re, struct, sys, zlib
 
 PLATFORMS = os.path.dirname(os.path.abspath(__file__))   # server/agents/<platform>/avatar.py
 
 
 def _png(w, h, rows):
-    raw = b"".join(b"\x00" + bytes(r) for r in rows)
+    z = zlib.compressobj(9); idat = b"".join([*(z.compress(b"\x00" + bytes(r)) for r in rows), z.flush()])
     def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
 def _hsv(h, s, v):
@@ -27,11 +27,38 @@ def _hsv(h, s, v):
 
 # ---- Fitting a platform's own image (RELAY_AVATAR) to Telegram's circular crop ----
 
-MAX_PIXELS = 1024 * 1024   # every pixel becomes a Python tuple (~80 bytes): a larger picture is uploaded as it is
+MAX_PIXELS = 1024 * 1024   # a larger picture is uploaded as it is: fitting this one takes seconds of CPU
+
+
+class Row:
+    """One row of a picture: row[x] is the pixel's (r, g, b, a). It keeps the bytes, 4 a pixel: a tuple for each took 20 times that."""
+    __slots__ = ("rgba",)
+    def __init__(self, rgba): self.rgba = rgba
+    def __len__(self): return len(self.rgba) // 4
+    def __iter__(self): return struct.iter_unpack("4B", self.rgba)
+    def __getitem__(self, x):
+        if isinstance(x, slice): return [self[i] for i in range(*x.indices(len(self)))]
+        if x < 0: x += len(self)
+        if not 0 <= x < len(self): raise IndexError(x)
+        return tuple(self.rgba[x * 4:x * 4 + 4])
+
+
+def _rgba(ctype, cur, plte, trns):
+    """A PNG row's bytes, unfiltered, as 4 a pixel."""
+    if ctype == 6: return bytes(cur)
+    out = bytearray(b"\xff") * (len(cur) // {0: 1, 2: 3, 3: 1, 4: 2}[ctype] * 4)
+    if ctype == 0: out[0::4] = out[1::4] = out[2::4] = cur
+    elif ctype == 2: out[0::4], out[1::4], out[2::4] = cur[0::3], cur[1::3], cur[2::3]
+    elif ctype == 4: out[0::4] = out[1::4] = out[2::4] = cur[0::2]; out[3::4] = cur[1::2]
+    else:
+        if max(cur) >= len(plte): raise IndexError("a color that isn't in the picture's palette")
+        for k in range(3): out[k::4] = cur.translate(bytes(c[k] for c in plte[:256]).ljust(256, b"\0"))
+        out[3::4] = cur.translate((trns or b"")[:256].ljust(256, b"\xff"))
+    return bytes(out)
 
 
 def _decode_png(data):
-    """8-bit, non-interlaced PNG -> (w, h, rows of (r, g, b, a)), or None if the format isn't supported or the picture
+    """8-bit, non-interlaced PNG -> (w, h, a Row each), or None if the format isn't supported or the picture
     is larger than MAX_PIXELS (a small file can claim a huge size, or unpack to far more data than its size needs)."""
     if data[:8] != b"\x89PNG\r\n\x1a\n": return None
     i, idat, plte, trns = 8, b"", None, None
@@ -58,15 +85,7 @@ def _decode_png(data):
             elif f == 4:
                 pa, pb, pc = abs(b - cc), abs(a - cc), abs(a + b - 2 * cc)
                 cur[x] = (cur[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else cc)) & 255
-        prev = cur; px = []
-        for x in range(w):
-            v = cur[x * bpp:(x + 1) * bpp]
-            if ctype == 0: px.append((v[0], v[0], v[0], 255))
-            elif ctype == 2: px.append((v[0], v[1], v[2], 255))
-            elif ctype == 3: px.append(plte[v[0]] + ((trns[v[0]] if trns and v[0] < len(trns) else 255),))
-            elif ctype == 4: px.append((v[0], v[0], v[0], v[1]))
-            else: px.append(tuple(v))
-        rows.append(px)
+        prev = cur; rows.append(Row(_rgba(ctype, cur, plte, trns)))
     return w, h, rows
 
 
@@ -79,7 +98,7 @@ def _decode(data):
         im = Image.open(io.BytesIO(data))   # reads only the header: the size is known before any pixel is decoded
         if im.size[0] * im.size[1] > MAX_PIXELS: return None
         im = im.convert("RGBA"); w, h = im.size; b = im.tobytes()
-        return w, h, [[tuple(b[(y * w + x) * 4:(y * w + x) * 4 + 4]) for x in range(w)] for y in range(h)]
+        return w, h, [Row(b[y * w * 4:(y + 1) * w * 4]) for y in range(h)]
     except Exception:
         return None
 
@@ -101,14 +120,17 @@ def fit_to_circle(data, size=1024, fill=0.98):
         bg = max(corners, key=corners.count)
         is_bg = lambda p: abs(p[0] - bg[0]) + abs(p[1] - bg[1]) + abs(p[2] - bg[2]) < 60
     step = max(1, int((w * h / 250000) ** 0.5))   # measure the shape on at most ~250k pixels
-    pts = [(x, y) for y in range(0, h, step) for x in range(0, w, step) if not is_bg(rows[y][x])]
-    if not pts: return None
-    cx = sum(x for x, _ in pts) / len(pts) + 0.5; cy = sum(y for _, y in pts) / len(pts) + 0.5
-    r = max(((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2) ** 0.5 for x, y in pts) + step
-    scale = fill * (size / 2) / r; half = size / 2
+    xs, ys = array.array("I"), array.array("I")
+    for y in range(0, h, step):
+        for x, p in zip(range(0, w, step), rows[y][::step]):
+            if not is_bg(p): xs.append(x); ys.append(y)
+    if not xs: return None
+    cx = sum(xs) / len(xs) + 0.5; cy = sum(ys) / len(ys) + 0.5
+    r = max(((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2) ** 0.5 for x, y in zip(xs, ys)) + step
+    scale = fill * (size / 2) / r; half = size / 2; raw = [row.rgba for row in rows]   # the inner loop below asks for 4 million pixels
     def col(x, y):
         if not (0 <= x < w and 0 <= y < h): return (0, 0, 0)
-        p = rows[y][x]
+        p = raw[y][x * 4:x * 4 + 4]
         if is_bg(p): return (0, 0, 0)
         a = p[3] / 255 if alpha else 1
         return (p[0] * a, p[1] * a, p[2] * a)   # composite on black
