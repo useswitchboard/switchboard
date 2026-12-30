@@ -110,6 +110,7 @@ A cloud session has no background process to wake it, so `next_events` is the wa
 - Claude Code moves a call still running at 120 s to the background and ends the turn; the call's result wakes the idle session.
 - Claude Code cuts a connector call at 60 s unless the session's `MCP_TOOL_TIMEOUT` is higher. `next_events` asks the session for that value (`CHECK_TIMEOUT`) and waits 50 s until it knows; setup asks the user to set `MCP_TOOL_TIMEOUT=2400000` on the environment. Claude Duet's waker raises its own instead, in Claude Code's settings file ([Claude Duet](agents/duet/ARCHITECTURE.md)).
 - The connector proxy ends any call at about 300 s, so a call returns at 270 s at the latest (`CLOUD_WAIT_MAX`).
+- An agent isn't told that its call was cut because the server was replaced: it noticed only at that proxy's 300 s, and heard no message until then. So a server that another one takes over from ends its open `next_events` and `wake_duet` calls itself (`end_waits`), as if their time was up, and the agent's next call reaches the new one.
 - A newer `next_events` call for the same bot supersedes an older one (`SUPERSEDED`), so two calls never get the same events.
 - A call whose computer went to sleep, or whose network is gone, looks open for minutes, and what it returns goes nowhere. An agent that got messages makes a call about them (`send`, `skip`, `progress`, `fetch_image` …) before it asks for more. So when `next_events` comes and none did, the same messages are handed over again with what came since, and an `AGAIN` line at the end: twice at most, and only if they need an answer (`bot._unseen_batch`). Not for ChatGPT, whose events have batch ids. This is kept in memory: a restart in between forgets it.
 
@@ -184,7 +185,7 @@ Two things need no question. Every bot gets the `bots` and `add_bot` tools (`ext
 
 The other nine members are only used inside the hosted side: `forget_bot`, `set_creator`, `resume_login`, `resume_add`, `add_waiting`, `owner_tell`, `bot_label`, `mtoken`, `_tg`.
 
-The hosted side also tells the web server things: start this bot, stop it (`stop_bot`), and start none again (`HANDED_OVER`, after a handover). It reads which bots run (`BOTS`).
+The hosted side also tells the web server things: start this bot, stop it (`stop_bot`), end its open waits (`end_waits`, at a handover), and start none again (`HANDED_OVER`, after a handover). It reads which bots run (`BOTS`).
 
 A start sets `CLOUD_PUBLIC_URL` before it imports `server/app.py`: `connector/guides.py` reads the address as it's imported. `app.py` isn't a start: run by itself, it says to run `python3 -m server` and stops.
 
