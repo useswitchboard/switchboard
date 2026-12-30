@@ -321,6 +321,16 @@ class TestRouter(TempState):
         self.assertIn("NEW 111: the person started this chat over", out)
         self.assertNotIn("\nHISTORY ", self.R.router.answer([ev(chat_id=OWNER, text="hi")]))
 
+    def test_an_unusual_line_break_in_a_message_keeps_the_history(self):
+        for i, text in enumerate(("one", "two\u2028\u2029\x85more", "three")): self.R.history.remember("111", "Ann", text)
+        self.assertEqual([m["text"] for m in self.R.history.recent("111")], ["one", "two\u2028\u2029\x85more", "three"])
+
+    def test_a_history_that_an_older_version_broke_comes_back_without_that_message(self):
+        self.R.history.remember("111", "Ann", "one"); p = self.R.history._path("111")
+        with open(p, "a", encoding="utf-8") as f: f.write('{"t": 1, "from": "Ann", "text": "two\nmore"}\n')
+        self.assertEqual([m["text"] for m in self.R.history.recent("111")], ["one"])
+        self.R.history.remember("111", "Ann", "three"); self.assertEqual([m["text"] for m in self.R.history.recent("111")], ["one", "three"])
+
     def test_commands_and_group_events(self):
         sent = []
         out = self.R.router.answer([ev(chat_id=GROUP, command="status"), ev(chat_id=GROUP, command="stop")],

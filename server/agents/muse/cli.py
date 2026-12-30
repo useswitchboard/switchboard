@@ -28,7 +28,9 @@ UPDATES_NOTE = ("The person sees only this chat, not your work. When it takes mi
                 "permission in the Muse app. If this needs no answer, run  SB status skip <target>  instead of a send, so nobody waits for one.")
 
 
-def _j(v): return json.dumps(v, ensure_ascii=False)
+def _j(v):
+    """v on one line. SB on the Muse, also one from an older version, takes these characters for a line's end: it gets them escaped."""
+    return re.sub("[\u2028\u2029\x85]", lambda m: f"\\u{ord(m[0]):04x}", json.dumps(v, ensure_ascii=False))
 
 
 # ---------------------------------------------------------------- take

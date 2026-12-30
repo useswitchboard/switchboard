@@ -29,10 +29,7 @@ def remember(R, key, who, text):
     if not R.history.KEPT: return
     p = R.history._path(key); os.makedirs(os.path.dirname(p), exist_ok=True)
     entry = {"t": int(time.time()), "from": str(who), "text": str(text)[:2000]}
-    try:
-        with open(p, encoding="utf-8") as f: lines = f.read().splitlines()
-    except FileNotFoundError: lines = []
-    lines = (lines + [json.dumps(entry, ensure_ascii=False)])[-KEEP:]
+    lines = (state.saved_lines(p) + [json.dumps(entry, ensure_ascii=False)])[-KEEP:]
     tmp = p + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f: f.write("\n".join(lines) + "\n")
     os.replace(tmp, p)
@@ -40,8 +37,7 @@ def remember(R, key, who, text):
 
 def recent(R, key):
     """The chat's recent conversation, oldest first: at most SHOW entries and SHOW_CHARS of text."""
-    try:
-        with open(R.history._path(key), encoding="utf-8") as f: rows = [json.loads(l) for l in f if l.strip()]
+    try: rows = state.saved_rows(R.history._path(key))
     except (OSError, ValueError): return []
     out, size = [], 0
     for e in reversed(rows[-SHOW:]):

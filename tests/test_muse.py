@@ -224,6 +224,13 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
             to_bot(dm)
         self.assertIn("part 21", sb("@bot3001", "queue")[1]); self.assertTrue(os.path.exists(typ))
         self.assertTrue(sb("@bot3001", "send", str(OWNER), stdin="Both done")[1].startswith("sent")); self.assertFalse(os.path.exists(typ))
+        # an unusual line break in a message: SB splits what it takes into lines there too, and must still get all of it
+        dm["message"]["message_id"], dm["message"]["text"] = 24, "first\u2028second\u2029third\x85fourth"
+        to_bot(dm)
+        self.assertIn("first second third fourth", sb("@bot3001", "queue")[1])
+        self.assertTrue(sb("@bot3001", "send", str(OWNER), stdin="Got it")[1].startswith("sent"))
+        for text in ("one", "two\u2028more", "three"): t.muse.S.remember("7", "Ann", text)
+        self.assertEqual([m["text"] for m in t.muse.S.history("7")], ["one", "two\u2028more", "three"]); t.muse.S.forget_all_history()
         # the bell waits for an event and wakes at once; that wake may have reached nobody, so it repeats after 1 min, not 5
         muse_mod.HOLD = 10; rang = []
         th = threading.Thread(target=lambda: rang.append((hook(), time.time()))); th.start(); time.sleep(1)
