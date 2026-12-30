@@ -98,7 +98,8 @@ class TelegramBot(Bot):
         elif known.get("webhook"): self.log("started @", self.username, "webhook: set already")
         else: self._set_webhook("started @", self.username, "setWebhook:")
         # the rest on its own thread: nobody waits for it
-        self.setup_done = threading.Thread(target=self._finish_start, args=(me, bool(known.get("webhook"))), daemon=True); self.setup_done.start()
+        rest = threading.Thread(target=self._finish_start, args=(me, bool(known.get("webhook"))), daemon=True); rest.start()
+        self.setup_done = rest   # only once it runs: whoever sees it may join it
         threading.Thread(target=R.messenger.typing_loop, daemon=True).start()
         threading.Thread(target=self._joins_loop, daemon=True).start()
         threading.Thread(target=self._watchdog_loop, daemon=True).start()
@@ -437,12 +438,17 @@ class TelegramBot(Bot):
 
     def _away_reply(self, u):
         """A DM while the agent isn't getting its messages (away_note): say so instead of "typing"."""
-        m = self._private_dm(u); note = self.away_note() if m else None
+        m = self._private_dm(u); chat = str(m["chat"]["id"]) if m else None; note = self.away_note(chat) if m else None
         if not note: return
-        chat = str(m["chat"]["id"])
+        if self.grok.away_note() and self.reconnecting(): return   # its setup is under way: _reconnecting_note says so
         if not self._answers(chat): return
-        if not self.away_due(chat): return
-        if self.starting(): self.waiting.add(m["chat"]["id"])   # told "I'm ready" once its messages reach the agent
+        if self.grok.kept.tell_after(chat, lambda: self._say_away(chat)): return   # its routine may take this very message
+        self._say_away(chat, note)
+
+    def _say_away(self, chat, note=None):
+        note = note or self.away_note(chat)
+        if not note or not self.away_due(chat): return
+        if self.starting(): self.waiting.add(int(chat))   # told "I'm ready" once its messages reach the agent
         self.R.messenger.call("sendMessage", chat_id=chat, **api.with_code(note)); self.log("the agent isn't getting messages: said so in a DM")
 
     def webhook(self, headers, body):

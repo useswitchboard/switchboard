@@ -17,9 +17,10 @@ Handled here, in code, so no routine run is spent on them: owner_claimed, pairin
 recorded), group_removed (its routes and history are forgotten), group_migrated (the relay already moved them),
 /status, and /new and /stop (the chat's history is cleared, or the next handover says that it starts over; the relay drops
 what a run still sends after /stop).
-The webhook is retried 3 times and then raised, so Telegram sends the update again.
+A network error or a 5xx is tried 3 times and then raised, so Telegram sends the update again. A refusal (Refused) isn't: kept.py
+keeps the message until the routine takes it.
 """
-import json, sys, threading, time, urllib.error, urllib.request
+import json, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 from server import reports
 from server.apps import events
@@ -51,8 +52,34 @@ def too_long(d):
     raise NotImplementedError("set by server/agents/grokbot/__init__.py")
 
 
+class Refused(events.DeliveryError):
+    """The routine doesn't take the wake, and the same one again would be refused too: any 4xx but these two."""
+
+
+class NotYet(events.DeliveryError):
+    """A message that is too long now, and won't be once the Bot's own conversation answers: a new setup's check is under way (Grok.too_long)."""
+
+
+PASSING = (408, 429)   # a timeout, and too many at once
+
+
+def _why(answer, body, secrets):
+    """What a refusal said, for the log: one short line, without the routine's address, key or signature, and without what we sent
+    (message text is never logged)."""
+    text = " ".join(answer[:2000].decode("utf-8", "replace").split())
+    for s in secrets:
+        if s and len(s) >= 8: text = text.replace(s, "***")
+    sent = body.decode("utf-8", "replace"); sent += "\n" + json.dumps(sent); out, i = "", 0
+    while i < len(text) and len(out) < 300:
+        n = 0
+        while i + n < len(text) and text[i:i + n + 1] in sent: n += 1
+        if n >= 12: out += "…"; i += n
+        else: out += text[i]; i += 1
+    return out + "…" * (i < len(text))
+
+
 def _post(R, url, secret, body):
-    """POST body to url. A 4xx is not retried. Raises DeliveryError when every attempt fails."""
+    """POST body to url. A 4xx is not tried again here. Raises Refused for one that would stay so, else DeliveryError when every attempt fails."""
     hdr = {"Content-Type": "application/json"}
     if secret: hdr["Authorization"] = R.grok_sink.auth_header(secret, body)
     last = None
@@ -64,6 +91,10 @@ def _post(R, url, secret, body):
                 last, code = f"HTTP {r.status}", r.status
         except urllib.error.HTTPError as e:
             last, code = str(e), e.code
+            if 400 <= code < 500 and code not in PASSING:
+                try: why = _why(e.read(2000), body, [url, urllib.parse.urlsplit(url).path, url.rsplit("/", 1)[-1], secret, *hdr.get("Authorization", "").split(",")])
+                except Exception: why = ""   # the status alone, then
+                raise Refused(f"{last}: {why}" if why else last) from None
         except Exception as e:
             last = str(e)
         if code is not None and 400 <= code < 500: break
@@ -72,7 +103,7 @@ def _post(R, url, secret, body):
 
 
 def deliver(R, d, u):
-    """The relay's event sink. True when the event was answered here (/status)."""
+    """The relay's event sink. True when the event was answered here (/status, or a message that is too long)."""
     if not isinstance(d, dict): return None
     if d.get("command") == "status" and "chat_id" in d:
         try: R.messenger.send(router.key_of(d), STATUS, claim_pending=False)
@@ -81,7 +112,9 @@ def deliver(R, d, u):
     if R.grok_sink.OWN and d.get("command") == "new" and "chat_id" in d:   # no wake: the chat's next one says it
         with R.state.editing(GROK_FILE) as g: g["new"] = sorted({*g.get("new", []), router.key_of(d)})
     block = R.router.answer([(json.dumps(d, ensure_ascii=False), d)])
-    if block and any(ln.startswith(WORK) for ln in block.split("\n")): R.grok_sink.wake(block, d, u)
+    if block and any(ln.startswith(WORK) for ln in block.split("\n")):
+        try: return R.grok_sink.wake(block, d, u)
+        except events.DeliveryError: R.router.not_delivered([d]); raise   # it comes again, and joins the chat's history then
     return None
 
 
@@ -95,17 +128,25 @@ def wake(R, block, d=None, u=None):
     if not P.OWN:
         block = P.shorten(block)   # only as much history as fits: the new message comes last, and a longer body loses its end
         if d is not None and len(P.body(block)) > READ: block, d = P.without_context(block, d)
-        if d is not None and len(P.body(block)) > READ: return P.too_long(d)
+        if d is not None and len(P.body(block)) > READ: P.too_long(d); return True
         P._post(P.WEBHOOK, P.SECRET, P.body(block).encode()); return reports.handed(getattr(R, "bot_id", None))
+    keys = _keys(block)
+    new = set(keys) & set(R.state.read_json(GROK_FILE, {}).get("new", []))
     text, fits = P.hand_over(block)
-    P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
+    if new: _new(R, lambda now: now - new)   # before the wake: a /new that comes during it is for the next one
+    try: P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
+    except BaseException:
+        if new: _new(R, lambda now: now | new)
+        raise
     if fits: reports.handed(getattr(R, "bot_id", None))   # else once it fetches them (the messages tool)
     if d is not None and not d.get("maybe_for_you"): P.handed(router.key_of(d))
     if not fits and d is not None: R.tools.note_more(u); R.tools.inbox_write(d)   # only now: when the wake fails, the update comes again
-    keys = _keys(block)
     for k in keys: R.history.forget(k)
-    if set(keys) & set(R.state.read_json(GROK_FILE, {}).get("new", [])):
-        with R.state.editing(GROK_FILE) as g: g["new"] = [k for k in g.get("new", []) if k not in keys]
+
+
+def _new(R, change):
+    """Change which chats start over with their next wake."""
+    with R.state.editing(GROK_FILE) as g: g["new"] = sorted(change(set(g.get("new", []))))
 
 
 def handed(R, key):

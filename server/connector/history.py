@@ -29,10 +29,26 @@ def remember(R, key, who, text):
     if not R.history.KEPT: return
     p = R.history._path(key); os.makedirs(os.path.dirname(p), exist_ok=True)
     entry = {"t": int(time.time()), "from": str(who), "text": str(text)[:2000]}
-    lines = (state.saved_lines(p) + [json.dumps(entry, ensure_ascii=False)])[-KEEP:]
+    _write(p, (state.saved_lines(p) + [json.dumps(entry, ensure_ascii=False)])[-KEEP:])
+
+
+def _write(p, lines):
     tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f: f.write("\n".join(lines) + "\n")
+    with open(tmp, "w", encoding="utf-8") as f: f.write("".join(l + "\n" for l in lines))
     os.replace(tmp, p)
+
+
+def take_back(R, key, who, text):
+    """Undo remember: that message didn't reach the agent. The newest one that says this goes."""
+    if not R.history.KEPT: return
+    p = R.history._path(key)
+    lines, says = state.saved_lines(p), (str(who), str(text)[:2000])
+    def same(l):
+        try: e = json.loads(l); return (e.get("from"), e.get("text")) == says
+        except (ValueError, AttributeError): return False   # broken by an older version
+    i = next((i for i in range(len(lines) - 1, -1, -1) if same(lines[i])), None)
+    if i is None: return
+    _write(p, lines[:i] + lines[i + 1:])
 
 
 def recent(R, key):

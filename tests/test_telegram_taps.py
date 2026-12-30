@@ -66,6 +66,11 @@ class TestTaps(unittest.TestCase):
         with self.assertRaises(self.R.events.DeliveryError): self.tap("Yes")
         self.tap("Yes"); self.n = 0; self.tap("Yes"); self.assertEqual(self.got, [(90, "[button] Yes")])
 
+    def test_the_first_tap_comes_again_before_the_second(self):
+        self.away = 1
+        with self.assertRaises(self.R.events.DeliveryError): self.tap("Yes")
+        self.n = 0; self.tap("Yes"); self.tap("No"); self.assertEqual(self.got, [(90, "[button] Yes")]); self.assertEqual(self.R.replies._pending("11"), 1)
+
     def test_the_list_of_answers_stays_short(self):
         for i in range(210): self.tap("Yes", mid=1000 + i)
         self.tap("Yes", mid=1209); self.assertEqual((len(self.got), len(self.R.state.read_json("answered.json", {}))), (210, 200))
