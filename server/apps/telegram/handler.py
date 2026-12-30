@@ -30,20 +30,41 @@ def mark_chosen(R, cm, label):
       source. Its blocks are sent back as they are, plus a paragraph with the label. Text blocks have the same
       shape going in and out; if Telegram refuses the rebuild (media blocks, for example), the fallback runs.
     * Fallback, and for any other message: only the buttons are removed (editMessageReplyMarkup). The message
-      keeps its formatting, and the tapper already saw the choice in the answerCallbackQuery toast."""
+      keeps its formatting, and the tapper already saw the choice in the answerCallbackQuery toast.
+
+    Returns whether Telegram said that it's done."""
     ids = dict(chat_id=cm["chat"]["id"], message_id=cm["message_id"])
     try:
         if cm.get("text"):
             ent = {"entities": json.dumps(cm["entities"])} if cm.get("entities") else {}
-            R.messenger.call("editMessageText", text=cm["text"] + "\n\n" + label, **ids, **ent); return
+            R.messenger.call("editMessageText", text=cm["text"] + "\n\n" + label, **ids, **ent); return True
         rm = cm.get("rich_message")
         if isinstance(rm, dict) and isinstance(rm.get("blocks"), list):
             new = {"blocks": rm["blocks"] + [{"type": "paragraph", "text": label}]}
             if rm.get("is_rtl"): new["is_rtl"] = True
-            R.messenger.call("editMessageText", rich_message=json.dumps(new), **ids); return
+            R.messenger.call("editMessageText", rich_message=json.dumps(new), **ids); return True
     except Exception: pass
-    try: R.messenger.call("editMessageReplyMarkup", **ids)
-    except Exception: pass
+    try: R.messenger.call("editMessageReplyMarkup", **ids); return True
+    except Exception: return False
+
+
+ANSWERED_MAX = 200   # how many answered questions are remembered (state.ANSWERED)
+
+
+def answer_of(R, key):
+    """The answer this question has already, or None. key: "<chat>:<message id>"."""
+    try: return R.state.read_json(R.state.ANSWERED, {}).get(key)
+    except R.state.StateError: return None   # better an answer twice than none
+
+
+def keep_answer(R, key, answer):
+    """answer None: the message asks anew."""
+    try:
+        with R.state.editing(R.state.ANSWERED) as a:
+            if answer: a[key] = answer
+            else: a.pop(key, None)
+            for k in list(a)[:-ANSWERED_MAX]: del a[k]
+    except (R.state.StateError, OSError) as e: print(f"answered questions not saved: {type(e).__name__}", file=sys.stderr, flush=True)
 
 
 def _put_image(R, d, *msgs):
@@ -533,11 +554,18 @@ def handle(R, u, released=False):
             try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], text="Only the owner can choose this." if approval else "Not allowed.", show_alert=approval)
             except Exception: pass
             return
-        try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], text="✅ " + data[:150])
+        # The first tap that reaches the agent is the answer. A later one says which that was, and removes buttons that stayed
+        key = f"{cm['chat']['id']}:{cm['message_id']}" if cm.get("message_id") else None
+        was = R.handler.answer_of(key) if key else None
+        try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], text="✅ " + (was["data"] if was else data)[:150])
         except Exception: pass
-        if cm.get("message_id"):
+        if was:
+            print(f"message {cm['message_id']}: tapped again, it has its answer already", file=sys.stderr, flush=True)
+            if not was["shown"] and R.handler.mark_chosen(cm, was["label"]): R.handler.keep_answer(key, dict(was, shown=True))
+            return
+        if key:
             label = ("🔐 " if approval else "✅ ") + ("Approved" if approval and data.startswith("✅") else "Denied" if approval else "Selected") + ": " + data + ("" if not in_group else f" (by {cq['from'].get('first_name','')})")
-            R.handler.mark_chosen(cm, label)
+            shown = R.handler.mark_chosen(cm, label)
         if cm:
             ch = cm["chat"]; R.messenger.mark_typing(ch["id"], cm.get("message_thread_id") if cm.get("is_topic_message") else None)
             if ch["type"] != "private": R.messenger.set_thread(cm)
@@ -546,6 +574,7 @@ def handle(R, u, released=False):
             if approval: d["by_owner" if is_owner else "by_approver"] = True
             if ch["type"] != "private": d["group"] = ch.get("title")
             R.events.emit(d, u)
+            if key: R.handler.keep_answer(key, {"data": data, "label": label, "shown": shown})
         return
     if migration_of(u.get("message")):
         R.handler.on_migrate(u["message"], u); return

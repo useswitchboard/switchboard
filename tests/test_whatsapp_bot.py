@@ -58,6 +58,14 @@ class TestWhatsAppBot(setups.WebServer, unittest.TestCase):
         t.H.handle_change(t.Wa.key_id(self.key), "777", {"messages": [{"id": "wamid.t1", "from": self.wa.keys[self.key].user, "type": "text", "text": {"body": "hi"}}]})
         self.assertEqual(said, [("undelivered", 777, "down")])
 
+    def test_a_choice_answered_twice_is_one_answer(self):
+        """As on Telegram (test_telegram_taps.py). What they write after it is a message."""
+        t = self.app.start_whatsapp_bot("wa777", keys=[self.key]); got = []; t.R.router.setup("session_A"); t.R.events.set_emit(lambda d, u: got.append(d["text"]))
+        t.Wa.set_choices("777", ["✅ Approve", "❌ Deny"], True)
+        for i, x in enumerate(("yes", "yes", "2")):
+            self.wa.keys[self.key].inbound.add(f"wamid.t{i}"); t.H.handle_change(t.Wa.key_id(self.key), "777", {"messages": [{"id": f"wamid.t{i}", "from": self.wa.keys[self.key].user, "type": "text", "text": {"body": x}}]})
+        self.assertEqual(got, ["[approval] ✅ Approve", "yes", "2"])
+
     def test_a_muse_is_only_for_telegram(self):
         """WhatsApp has a Muse of its own built in, so its messages don't offer one."""
         for app, offered in (("telegram", True), ("whatsapp", False)): self.assertEqual("a new Muse chat" in self.app.bot_mod.connect_steps("https://cloud.test", app), offered, app)
