@@ -29,10 +29,7 @@ def remember(R, key, who, text):
     if not R.history.KEPT: return
     p = R.history._path(key); os.makedirs(os.path.dirname(p), exist_ok=True)
     entry = {"t": int(time.time()), "from": str(who), "text": str(text)[:2000]}
-    try:
-        with open(p, encoding="utf-8") as f: lines = f.read().splitlines()
-    except FileNotFoundError: lines = []
-    _write(p, (lines + [json.dumps(entry, ensure_ascii=False)])[-KEEP:])
+    _write(p, (state.saved_lines(p) + [json.dumps(entry, ensure_ascii=False)])[-KEEP:])
 
 
 def _write(p, lines):
@@ -45,17 +42,18 @@ def take_back(R, key, who, text):
     """Undo remember: that message didn't reach the agent. The newest one that says this goes."""
     if not R.history.KEPT: return
     p = R.history._path(key)
-    try:
-        with open(p, encoding="utf-8") as f: lines = f.read().splitlines()
-        i = next(i for i in range(len(lines) - 1, -1, -1) if (e := json.loads(lines[i])).get("from") == str(who) and e.get("text") == str(text)[:2000])
-    except (OSError, ValueError, StopIteration): return
+    lines, says = state.saved_lines(p), (str(who), str(text)[:2000])
+    def same(l):
+        try: e = json.loads(l); return (e.get("from"), e.get("text")) == says
+        except (ValueError, AttributeError): return False   # broken by an older version
+    i = next((i for i in range(len(lines) - 1, -1, -1) if same(lines[i])), None)
+    if i is None: return
     _write(p, lines[:i] + lines[i + 1:])
 
 
 def recent(R, key):
     """The chat's recent conversation, oldest first: at most SHOW entries and SHOW_CHARS of text."""
-    try:
-        with open(R.history._path(key), encoding="utf-8") as f: rows = [json.loads(l) for l in f if l.strip()]
+    try: rows = state.saved_rows(R.history._path(key))
     except (OSError, ValueError): return []
     out, size = [], 0
     for e in reversed(rows[-SHOW:]):

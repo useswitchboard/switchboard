@@ -19,6 +19,7 @@ class FakeTG(ThreadingHTTPServer):
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), FakeH); self.calls = []; self.mids = {}; self.mid = 1; self.lock = threading.Lock(); self.deleted = set()
+        self.closed = {}      # chat id -> why Telegram refuses everything sent there (403), as after a block
         self.meanwhile = {}   # method -> what happens elsewhere while Telegram handles that call: f(bot, its parameters)
         self.queue, self.polls, self.moved = {}, {}, threading.Condition()   # for a bot that polls: {bot: its updates}, {bot: its getUpdates calls}
         threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -71,6 +72,9 @@ class FakeH(BaseHTTPRequestHandler):
             out = json.dumps({"ok": False, "error_code": 429 if wait else 400, "description": "Too Many Requests" if wait else getattr(self.server, "refuse_why", "Bad Request"),
                               **({"parameters": {"retry_after": wait}} if wait else {})}).encode()
             self.send_response(429 if wait else 400); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
+        if p.get("chat_id") in self.server.closed:
+            out = json.dumps({"ok": False, "error_code": 403, "description": self.server.closed[p["chat_id"]]}).encode()
+            self.send_response(403); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return
         if method == "getManagedBotToken" and p["user_id"] in self.server.deleted:
             out = json.dumps({"ok": False, "error_code": 403, "description": "Forbidden: user is deactivated"}).encode()
             self.send_response(403); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out); return

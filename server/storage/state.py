@@ -9,11 +9,13 @@ routes.json   {"<key>": {"id": "<session id, or "webhook" for Grok Bot's routine
 migrated.json {"<old chat_id>": {"to": "<new chat_id>", "announced": bool, "replaced": [ids]}}
               Basic groups that Telegram turned into supergroups (a new chat id). Their routes moved to the new
               id, and a reply to the old id goes to the new one (resolve()).
+handled.json  [[<update id>, <when>], …]
+              The last updates Telegram's webhook brought that are done with (server/apps/telegram/bot.py _take_once).
 """
 import contextlib, fcntl, json, os, re
 
 
-ROUTES, ROUTER, MIGRATED = "routes.json", "router.json", "migrated.json"
+ROUTES, ROUTER, MIGRATED, HANDLED = "routes.json", "router.json", "migrated.json", "handled.json"
 KEY = re.compile(r"-?\d+(:\d+)?")
 CHAT = re.compile(r"-?\d+")
 
@@ -68,6 +70,23 @@ def editing(R, name):
         data = R.state.read_json(name, {})
         yield data
         R.state.write_json(name, data)
+
+
+def saved_lines(p):
+    """The lines of a file that has one JSON value in each. Not splitlines(): a message can hold a U+2028, U+2029 or U+0085, which it
+    takes for a line's end too."""
+    try:
+        with open(p, encoding="utf-8") as f: return [line for line in f.read().split("\n") if line.strip()]
+    except FileNotFoundError: return []
+
+
+def saved_rows(p):
+    """Their values, without the lines that can't be read: older versions broke a message with such a character in two."""
+    rows = []
+    for line in saved_lines(p):
+        try: rows.append(json.loads(line))
+        except ValueError: pass
+    return rows
 
 
 def valid_key(key):

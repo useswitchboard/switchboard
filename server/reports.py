@@ -66,7 +66,10 @@ def event(bot_id, kind, data):
     _tell("event", bot_id, kind, data)
 
 def bot_event(R, kind, data):
-    """A message was "emitted" to the agent, or "skipped"."""
+    """What became of a message: "emitted" (the agent's side took it for the agent), "handled" (the agent's side dealt with it
+    itself, so the agent wasn't given it: a /status the server answers, an edit that changed nothing. data["reason"] says why, where
+    there is one), "skipped" (it wasn't for the agent), or "undelivered" (the agent's side didn't take it: data["error"] says why,
+    and each try says so again)."""
     _tell("bot_event", R, kind, data)
 
 

@@ -2,6 +2,11 @@
 
 <!-- One or two lines. Link the issue if there is one: Fixes #123 -->
 
+## What people see differently
+
+<!-- Before and after, with the exact text of each new or changed message, for example:
+Before: the bot says nothing. After: "⏳ I can't answer right now". Write "Nothing" if nothing changes for them. -->
+
 ## How you tested it
 
 <!-- e.g. ran the tests, tried it in a Telegram group with Claude Code -->

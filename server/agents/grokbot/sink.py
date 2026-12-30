@@ -56,6 +56,10 @@ class Refused(events.DeliveryError):
     """The routine doesn't take the wake, and the same one again would be refused too: any 4xx but these two."""
 
 
+class NotYet(events.DeliveryError):
+    """A message that is too long now, and won't be once the Bot's own conversation answers: a new setup's check is under way (Grok.too_long)."""
+
+
 PASSING = (408, 429)   # a timeout, and too many at once
 
 
@@ -99,7 +103,7 @@ def _post(R, url, secret, body):
 
 
 def deliver(R, d, u):
-    """The relay's event sink. True when the event was answered here (/status)."""
+    """The relay's event sink. True when the event was answered here (/status, or a message that is too long)."""
     if not isinstance(d, dict): return None
     if d.get("command") == "status" and "chat_id" in d:
         try: R.messenger.send(router.key_of(d), STATUS, claim_pending=False)
@@ -108,8 +112,8 @@ def deliver(R, d, u):
     if R.grok_sink.OWN and d.get("command") == "new" and "chat_id" in d:   # no wake: the chat's next one says it
         with R.state.editing(GROK_FILE) as g: g["new"] = sorted({*g.get("new", []), router.key_of(d)})
     block = R.router.answer([(json.dumps(d, ensure_ascii=False), d)])
-    if block and any(ln.startswith(WORK) for ln in block.splitlines()):
-        try: R.grok_sink.wake(block, d, u)
+    if block and any(ln.startswith(WORK) for ln in block.split("\n")):
+        try: return R.grok_sink.wake(block, d, u)
         except events.DeliveryError: R.router.not_delivered([d]); raise   # it comes again, and joins the chat's history then
     return None
 
@@ -124,17 +128,25 @@ def wake(R, block, d=None, u=None):
     if not P.OWN:
         block = P.shorten(block)   # only as much history as fits: the new message comes last, and a longer body loses its end
         if d is not None and len(P.body(block)) > READ: block, d = P.without_context(block, d)
-        if d is not None and len(P.body(block)) > READ: return P.too_long(d)
+        if d is not None and len(P.body(block)) > READ: P.too_long(d); return True
         P._post(P.WEBHOOK, P.SECRET, P.body(block).encode()); return reports.handed(getattr(R, "bot_id", None))
+    keys = _keys(block)
+    new = set(keys) & set(R.state.read_json(GROK_FILE, {}).get("new", []))
     text, fits = P.hand_over(block)
-    P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
+    if new: _new(R, lambda now: now - new)   # before the wake: a /new that comes during it is for the next one
+    try: P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
+    except BaseException:
+        if new: _new(R, lambda now: now | new)
+        raise
     if fits: reports.handed(getattr(R, "bot_id", None))   # else once it fetches them (the messages tool)
     if d is not None and not d.get("maybe_for_you"): P.handed(router.key_of(d))
     if not fits and d is not None: R.tools.note_more(u); R.tools.inbox_write(d)   # only now: when the wake fails, the update comes again
-    keys = _keys(block)
     for k in keys: R.history.forget(k)
-    if set(keys) & set(R.state.read_json(GROK_FILE, {}).get("new", [])):
-        with R.state.editing(GROK_FILE) as g: g["new"] = [k for k in g.get("new", []) if k not in keys]
+
+
+def _new(R, change):
+    """Change which chats start over with their next wake."""
+    with R.state.editing(GROK_FILE) as g: g["new"] = sorted(change(set(g.get("new", []))))
 
 
 def handed(R, key):
@@ -181,7 +193,7 @@ def without_context(R, block, d):
     return block, new
 
 
-def _keys(block): return [ln.split(" ", 2)[1] for ln in block.splitlines() if ln.startswith("CHAT ")]
+def _keys(block): return [ln.split(" ", 2)[1] for ln in block.split("\n") if ln.startswith("CHAT ")]
 
 
 HAND_OVER = ("HAND OVER: this run answers nothing itself, because it doesn't know these chats. This Bot's main conversation does. As your first "
@@ -202,7 +214,7 @@ def hand_over(R, block):
     are fetched by the conversation (the messages tool)."""
     P, bot = R.grok_sink, R.grok_sink.bot()
     new, lines, notes = R.state.read_json(GROK_FILE, {}).get("new", []), [], []
-    for ln in block.splitlines()[1:]:
+    for ln in block.split("\n")[1:]:
         lines.append(ln)
         if ln.startswith("CHAT ") and (k := ln.split(" ", 2)[1]) in new:
             lines.append(f"NEW {k}: the person started this chat over. Forget what was said in it before this line."); notes.append(lines[-1])

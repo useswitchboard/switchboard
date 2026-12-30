@@ -1,6 +1,6 @@
 """Reports (server/reports.py): the core says what happened, and whoever started the server decides who listens. A listener
 that fails is logged and skipped: the message still reaches the agent, and the next listener still hears of it."""
-import contextlib, io, json, sys, types, unittest
+import contextlib, io, json, sys, time, types, unittest
 
 import setups
 from inside import ROOT, Clock, http, wait_for
@@ -165,6 +165,120 @@ class TestAFailingListener(setups.OwnBot, unittest.TestCase):
             self.assertEqual((what, user, tool, bot, error, model, said), ("tool_called", "owner", *want, {**client, "session": "s1"}))
             self.assertIn(description[:200], told[tool]); self.assertIsInstance(started, float)
         for secret in (KEY, "not-for-reports"): self.assertNotIn(secret, str(got))
+
+
+class TestWhatBecameOfAMessage(setups.OwnBot, unittest.TestCase):
+    """"emitted" says that the agent's side took a message. While it doesn't, each try is "undelivered", with the reason, and
+    nothing says that the message reached the agent."""
+
+    def loaded(self):
+        sys.modules["server.apps.telegram.poll"].AGAIN_S = 0.2   # an update that couldn't be delivered comes again that soon
+
+    def hear(self):
+        """(the bot, what was said of each message: [(kind, what it holds)], which messages were counted: [delivered or not])."""
+        t = self.set_up(); hears = Hears(); self.app.reports.listen(hears); self.addCleanup(self.app.reports.listen)
+        return t, lambda: [a[1:] for what, a, _ in hears.got if what == "bot_event"], lambda: [a[6] for what, a, _ in hears.got if what == "message"]
+
+    def test_one_the_agent_took_on_the_third_try(self):
+        t, said, counted = self.hear(); sink, left = t.R.events.EMIT_SINK, [2]
+        def down(d, u):
+            if left[0]: left[0] -= 1; raise t.R.events.DeliveryError("HTTP Error 400: Bad Request")
+            return sink(d, u)
+        t.R.events.set_emit(down); self.dm(OWNER, SAID)   # done with it once the agent has it
+        self.assertEqual([(kind, str(d["chat_id"]), d["message_id"], d.get("error")) for kind, d in said()],
+                         [("undelivered", str(OWNER), self.n, "HTTP Error 400: Bad Request")] * 2 + [("emitted", str(OWNER), self.n, None)])
+        self.assertEqual(counted(), [True])   # one message reached the agent, once
+
+    def test_one_the_agent_took_at_once_is_said_as_it_was(self):
+        t, said, counted = self.hear(); self.dm(OWNER, SAID)
+        (kind, d), = said(); self.assertEqual((kind, d["message_id"], d["text"], "error" in d), ("emitted", self.n, SAID, False)); self.assertEqual(counted(), [True])
+
+    def test_one_the_agents_side_dealt_with_itself(self):
+        """The server answers /status itself, so the agent isn't given it: that's "handled", and no message reached the agent."""
+        t, said, counted = self.hear(); given = []; write = t.R.tools.inbox_write
+        t.R.tools.inbox_write = lambda d: (given.append(d), write(d))[1]
+        self.dm(OWNER, "/status"); self.dm(OWNER, "/new")   # the agent is told of /new
+        self.assertEqual([(kind, d["command"], d["chat_id"], d.get("reason")) for kind, d in said()], [("handled", "status", OWNER, None), ("emitted", "new", OWNER, None)])
+        self.assertEqual(([d["command"] for d in given], counted()), (["new"], [True]))
+        self.assertEqual(len([p for _, m, p in self.tg.calls if "**Sessions**" in str(p.get("rich_message"))]), 1)   # the server's own answer
+        for answer, reason in ((True, None), ("unchanged_edit", "unchanged_edit")):   # a sink can say why the agent doesn't need it
+            t.R.events.set_emit(lambda d, u: answer); self.assertIs(t.R.events.emit({"chat_id": OWNER, "text": SAID}, {"message": {"message_id": 7}}), True)
+            kind, d = said()[-1]; self.assertEqual((kind, d["message_id"], d.get("reason")), ("handled", 7, reason))
+        self.assertEqual(counted(), [True])
+
+    def test_whatever_was_on_its_way(self):
+        """A topic's message, an edit, and what has no message: each says where it was going, and why it didn't get there."""
+        t, said, counted = self.hear(); E = t.R.events
+        def down(d, u): raise E.DeliveryError(f"down, with the token {BOT}:token-of-{BOT}")
+        E.set_emit(down)
+        for d, u in (({"chat_id": -5, "thread_id": 6, "user_id": 9, "text": SAID}, {"message": {"message_id": 7}}),
+                     ({"chat_id": -5, "user_id": 9, "text": SAID, "edited": True}, {"edited_message": {"message_id": 8}}),
+                     ({"command": "stop", "chat_id": OWNER, "from": "Stop button"}, {})):
+            with self.assertRaises(E.DeliveryError): E.emit(d, u)
+            self.assertNotIn("error", d)   # the event itself is as it was, for the next try
+        self.assertEqual([(kind, d.get("chat_id"), d.get("thread_id"), d.get("message_id")) for kind, d in said()],
+                         [("undelivered", -5, 6, 7), ("undelivered", -5, None, 8), ("undelivered", OWNER, None, None)])
+        self.assertEqual({d["error"] for kind, d in said()}, {"down, with the token ***"}); self.assertEqual(counted(), [])
+
+    def test_a_sink_that_breaks(self):
+        """Its error can quote the message, so only its kind is said."""
+        t, said, counted = self.hear()
+        def broken(d, u): raise ValueError(f"can't take {d['text']}")
+        t.R.events.set_emit(broken)
+        with contextlib.redirect_stderr(io.StringIO()): self.dm(OWNER, SAID)
+        self.assertEqual([(kind, d["message_id"], d["error"]) for kind, d in said()], [("undelivered", self.n, "ValueError")]); self.assertEqual(counted(), [])
+
+
+class TestAMuseThatCantBeWrittenTo(setups.MuseBot, unittest.TestCase):
+    def test_its_message_is_undelivered(self):
+        said = []; self.app.reports.listen(types.SimpleNamespace(bot_event=lambda R, kind, d: said.append((kind, d.get("message_id"), d.get("error"))))); self.addCleanup(self.app.reports.listen)
+        E, put = self.t.R.events, self.t.R.spool.put
+        def full(*a, **k): raise OSError(28, "No space left on device")
+        self.t.R.spool.put = full
+        with self.assertRaises(E.DeliveryError): E.emit({"chat_id": OWNER, "from": "U", "text": SAID, "message_id": 9}, {"update_id": 9})
+        self.t.R.spool.put = put; E.emit({"chat_id": OWNER, "from": "U", "text": SAID, "message_id": 9}, {"update_id": 9})
+        self.assertEqual(said, [("undelivered", 9, "spool write failed: [Errno 28] No space left on device"), ("emitted", 9, None)])
+
+
+class TestWhatAMuseIsntGiven(setups.MuseBot, unittest.TestCase):
+    """What a Muse's side deals with itself is "handled", with the reason where there is one. The Muse gets nothing of it, and
+    nothing says that it did."""
+
+    def setUp(self):
+        super().setUp(); self.said, self.counted, self.given = [], [], []
+        self.app.reports.listen(types.SimpleNamespace(bot_event=lambda R, kind, d: self.said.append((kind, d)), message=lambda *a, **kw: self.counted.append(a[6])))
+        self.addCleanup(self.app.reports.listen); put = self.t.R.spool.put
+        def given(queue, record): self.given.append(record["event"]); return put(queue, record)
+        self.t.R.spool.put = given
+
+    def write(self, kind="message", **m):
+        """The owner writes to the bot, or Telegram says that a message of theirs changed. Returns the message's id."""
+        m = dict({"message_id": self.n + 1, "date": int(time.time()), "chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER, "first_name": "U"}}, **m)
+        self.arrives(**{kind: m}); return m["message_id"]
+
+    def became(self): return [(kind, d.get("message_id"), d.get("reason")) for kind, d in self.said]
+
+    def test_an_edit_that_changed_nothing(self):
+        """Telegram sends an edit also when nothing that a bot sees has changed, as when a link's preview loads."""
+        mid = self.write(text="at 3"); self.write("edited_message", message_id=mid, text="at 5", edit_date=1)
+        self.write("edited_message", message_id=mid, text="at 5", edit_date=2)
+        self.assertEqual(self.became(), [("emitted", mid, None), ("emitted", mid, None), ("handled", mid, "unchanged_edit")])
+        self.assertEqual([(e["text"], e.get("edited")) for e in self.given], [("at 3", None), ("at 5", True)]); self.assertEqual(self.counted, [True, True])
+
+    def test_a_location_that_moved(self):
+        mid = self.write(location={"latitude": 32.06, "longitude": 34.77, "live_period": 900})
+        self.write("edited_message", message_id=mid, location={"latitude": 32.07, "longitude": 34.78, "live_period": 900}, edit_date=1)
+        self.assertEqual(self.became(), [("emitted", mid, None), ("handled", mid, "location_update")])
+        self.assertEqual((len(self.given), self.counted), (1, [True]))
+
+    def test_status_and_a_group_it_joined(self):
+        """The server answers /status, and tells the owner of the group: neither goes to the Muse."""
+        self.write(text="/status")
+        self.arrives(my_chat_member={"chat": {"id": -31, "type": "group", "title": "Team"}, "from": {"id": OWNER, "first_name": "U"},
+                                     "old_chat_member": {"status": "left"}, "new_chat_member": {"status": "member"}})
+        self.assertEqual([(kind, d.get("command"), d.get("group_added"), d.get("reason")) for kind, d in self.said], [("handled", "status", None, None), ("handled", None, -31, None)])
+        self.assertEqual((self.given, self.counted), ([], []))
+        self.assertEqual(len([p for _, m, p in self.tg.calls if "**Status**" in str(p.get("rich_message"))]), 1)
 
 
 class TestABotsPicture(setups.OwnBot, unittest.TestCase):

@@ -16,6 +16,7 @@ Its id is "wa<agent id>". It holds that agent's key (briefly two, while a new ke
 import json, os, re, threading, time, traceback
 
 from server.storage import keybox
+from server.apps.replies import Told
 from server.bot import DUET_WAKER_NOTE, READY_FILE, SETUP_EVERY, Bot, connect_steps, load_relay
 
 KEYS_FILE = "wa_keys.sealed.json"
@@ -210,16 +211,19 @@ class WhatsAppBot(Bot):
             self.H.say(agent, self.on_unlink(msg["from"]) or "This number isn't linked to another Switchboard account."); return True
         if self.ready():
             self._first_dm()
-            note = None if text.startswith("/") else self.away_note()
-            if note and not self.grok.kept.tell_after(agent, lambda: self.away_due(agent) and self.H.say(agent, note)) and self.away_due(agent):
+            where = self.in_its_app(text)   # the words a note gave them for their agent
+            note = where or (None if text.startswith("/") else self.away_note())
+            if where: self.away_told[agent] = time.time()   # said every time, and it counts as this chat's note
+            if note and (where or not self.grok.kept.tell_after(agent, lambda: self.away_due(agent) and self.H.say(agent, note)) and self.away_due(agent)):
                 if self.starting(): self.waiting.add(agent)   # told "I'm ready" once its messages reach the agent
                 self.H.say(agent, note)   # the message is still taken, for when the agent gets its messages
             return False
         self.waiting.add(agent)
         told = self.noted.get(agent, 0)
-        if time.time() - told >= SETUP_EVERY:
+        where = self.in_its_app(text)
+        if where or time.time() - told >= SETUP_EVERY:
             self.noted[agent] = time.time()
-            self.H.say(agent, self.still_setting_up() if told else self._not_ready_text())
+            self.H.say(agent, where or self.still_setting_up() if told else self._not_ready_text())
         return True
 
     def _first_dm(self):
@@ -263,14 +267,9 @@ class WhatsAppBot(Bot):
             try: self.on_ready(self, told)
             except Exception: self.log("on_ready failed:", traceback.format_exc(limit=2))
 
-    def tell_owner(self, text):
-        """Say something to this agent's owner (once known: they said hi). Returns whether it went."""
+    def tell_owner(self, text, other=None, markdown=False, **extra):
+        """In the agent's chat. There's no other way here, and none is needed: its owner is who wrote to it first."""
         chat = self.R.state.owner_chat()
-        if not chat: return False
-        try: self.H.say(chat, text); return True
-        except Exception: self.log("owner message failed:", traceback.format_exc(limit=2)); return False
-
-    def _owner_alert(self, text):
-        chat = self.R.state.owner_chat()
-        if not chat: return False
-        self.H.say(chat, text)
+        if not chat: return Told()
+        try: self.H.say(chat, text); return Told("bot")
+        except Exception as e: self.log("owner message failed:", type(e).__name__, str(e)[:200]); return Told(error=e)

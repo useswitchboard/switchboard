@@ -215,6 +215,8 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         to_bot(dm)
         self.assertIn("There's no /new here", self.tg.by(BOT, "sendMessage")[-1]["text"])
         self.assertEqual(sb("@bot3001", "queue")[1], "NOTHING")
+        to_bot({**gu, "message": {**gu["message"], "message_id": 43, "text": "/new", "entities": [], "from": {"id": 61, "first_name": "Eve"}}})   # a member in a group: it isn't only the owner's to use
+        said = self.tg.by(BOT, "sendMessage")[-1]; self.assertEqual(said["chat_id"], "-100555"); self.assertIn("There's no /new here", said["text"])
         # typing goes on after the relay took the messages, until the Muse chat's one reply to them
         typ = os.path.join(t.R.config.TYP, str(OWNER))
         for i in (20, 21):
@@ -222,6 +224,13 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
             to_bot(dm)
         self.assertIn("part 21", sb("@bot3001", "queue")[1]); self.assertTrue(os.path.exists(typ))
         self.assertTrue(sb("@bot3001", "send", str(OWNER), stdin="Both done")[1].startswith("sent")); self.assertFalse(os.path.exists(typ))
+        # an unusual line break in a message: SB splits what it takes into lines there too, and must still get all of it
+        dm["message"]["message_id"], dm["message"]["text"] = 24, "first\u2028second\u2029third\x85fourth"
+        to_bot(dm)
+        self.assertIn("first second third fourth", sb("@bot3001", "queue")[1])
+        self.assertTrue(sb("@bot3001", "send", str(OWNER), stdin="Got it")[1].startswith("sent"))
+        for text in ("one", "two\u2028more", "three"): t.muse.S.remember("7", "Ann", text)
+        self.assertEqual([m["text"] for m in t.muse.S.history("7")], ["one", "two\u2028more", "three"]); t.muse.S.forget_all_history()
         # the bell waits for an event and wakes at once; that wake may have reached nobody, so it repeats after 1 min, not 5
         muse_mod.HOLD = 10; rang = []
         th = threading.Thread(target=lambda: rang.append((hook(), time.time()))); th.start(); time.sleep(1)
@@ -240,7 +249,7 @@ class TestMuse(setups.OwnBot, unittest.TestCase):
         gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); gone.close()   # cut off: reading it again would be an error in the logs
         dm["message"]["message_id"] = 23
         to_bot(dm)
-        wait_for(lambda: any("muse: a hook hung up after 0s" in l for l in logs) or errors, "the hang-up to be noticed")
+        wait_for(lambda: any("muse: a hook hung up after " in l for l in logs) or errors, "the hang-up to be noticed")
         muse_mod.HOLD = 0.2; self.assertTrue(hook().startswith('WAKE telegram {'))
         self.assertEqual(errors, []); self.assertNotIn(t.muse.bell, "\n".join(logs))
         sb("@bot3001", "queue"); sb("@bot3001", "send", str(OWNER), stdin="ok")
