@@ -165,6 +165,13 @@ class TestMuse(Large, setups.MuseBot, unittest.TestCase):
     def test_a_long_text_isnt_kept_either(self):
         r = self.ask("/muse/send", args=[str(OWNER)], stdin="x" * (3 * MB)); self.assertEqual(r.status, 413)
 
+    def test_the_rest_of_a_long_text_isnt_the_next_request(self):
+        s = socket.create_connection(self.srv.server_address, timeout=5); self.addCleanup(s.close)
+        s.sendall(b'POST /muse/send HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ' + KEY.encode() + b'\r\nContent-Length: 3000000\r\n\r\n' + b"x" * (self.app.SMALL_BODY + 1))
+        got = b""
+        while piece := s.recv(65536): got += piece   # until the server closes it
+        self.assertTrue(got.startswith(b"HTTP/1.1 413 "), got)
+
     def test_who_isnt_a_muse_of_ours_leaves_no_file(self):
         self.assertEqual(self.ask("/muse/send-file", 1000, token="nope", args=[], stdin="").status, 401)
         self.no_file_left()
