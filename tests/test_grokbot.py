@@ -248,6 +248,84 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.dm(OWNER, "/new"); time.sleep(0.3); self.assertEqual(len(self.router.posts), n)   # no wake for it alone
         self.assertIn("NEW 50: ", self.wake("b")); self.assertNotIn("NEW 50: ", self.wake("c"))
 
+    def reply(self, text="ok", chat=OWNER, **a):
+        out, err = self.ucall(None, "send", chat=str(chat), text=text, **a); self.assertFalse(err, out)
+
+    def open(self, chat=OWNER):
+        """How many messages the chat shows as open: typing, and in a DM Thinking… too."""
+        n = self.t.R.replies._pending(str(chat))
+        if chat == OWNER: self.assertEqual(self.t.R.messenger.thinking_id(str(chat)) is not None, n > 0)
+        return n
+
+    def earlier(self, s, chat=OWNER):
+        """What the conversation got in this chat, it got s seconds earlier."""
+        H = self.t.grok.P.HANDED; H[str(chat)] = [t - s for t in H[str(chat)]]
+
+    def test_one_reply_answers_all_it_was_handed(self):
+        self.set_up(); M = self.t.R.messenger
+        self.wake("one"); self.wake("two"); self.assertEqual(self.open(), 2); self.earlier(25)
+        self.reply("both"); self.assertEqual(self.open(), 0)
+        # nothing is left for the next one
+        self.wake("three"); self.assertEqual(self.open(), 1); self.reply(); self.assertEqual(self.open(), 0)
+        # what comes after the reply shows typing, and "Still working…" when it takes long
+        self.wake("four"); self.assertEqual(self.open(), 1); fp = f"{self.t.R.config.TYP}/{OWNER}"
+        os.utime(fp, (time.time() - 200,) * 2); M._REFRESHED.clear(); self.tg.calls.clear(); M.activity_tick(str(OWNER))
+        self.assertIn(M.STILL_WORKING, [c["text"] for c in self.tg.by(BOT, "sendMessageDraft")])
+
+    def test_a_message_just_before_the_reply_stays_open(self):
+        """The conversation can't have read it yet: only the next reply answers it."""
+        self.set_up(); self.wake("one"); self.wake("two"); self.earlier(25); self.wake("three")
+        self.reply("one and two"); self.assertEqual(self.open(), 1)
+        self.reply("three"); self.assertEqual(self.open(), 0)
+        # two in a moment and a quick reply: it answers the first
+        self.wake("four"); self.wake("five"); self.reply("four"); self.assertEqual(self.open(), 1); self.reply("five"); self.assertEqual(self.open(), 0)
+        # what counts is when the reply was started: one that came while it went out is open
+        self.wake("six"); self.wake("seven"); at = time.time(); self.earlier(25); self.wake("eight")
+        self.t.R.messenger.answered(str(OWNER), at); self.assertEqual(self.open(), 1)
+        self.earlier(25); self.reply(); self.assertEqual(self.open(), 0)
+
+    def test_a_message_that_is_just_coming_in_stays_open(self):
+        self.set_up(); self.wake("one"); self.wake("two"); self.earlier(25)
+        with self.t.update_lock:   # as while an update is handled
+            self.t.R.messenger.mark_typing(str(OWNER)); self.reply("both"); self.assertEqual(self.open(), 1)
+        self.reply(); self.assertEqual(self.open(), 0)
+        # one of another chat doesn't count here
+        self.wake("three"); self.wake("four"); self.earlier(25)
+        with self.t.update_lock: self.reply("both"); self.assertEqual(self.open(), 0)
+
+    def test_skip_and_stop(self):
+        self.set_up(); self.wake("one"); self.wake("two"); self.earlier(25)
+        self.ucall(None, "skip", chat=str(OWNER)); self.assertEqual(self.open(), 1)   # nothing to say to one of them
+        self.reply(); self.assertEqual(self.open(), 0)
+        # after /stop the ones before it are gone
+        self.wake("three"); self.wake("four"); self.dm(OWNER, "/stop"); self.assertEqual(self.open(), 0)
+        self.wake("five"); self.reply(); self.assertEqual(self.open(), 0)
+        self.wake("six"); self.wake("seven"); self.reply("six"); self.assertEqual(self.open(), 1)
+
+    def test_a_wake_that_fails_hands_nothing_over(self):
+        self.set_up(); self.router.status = 400
+        with self.assertRaises(Exception): self.t.grok.deliver({"chat_id": str(OWNER), "from": "U", "text": "x", "message_id": 9}, {"update_id": 99})
+        self.assertEqual(self.t.grok.P.HANDED, {})
+
+    def test_in_a_group_the_next_reply_quotes_its_own_message(self):
+        self.set_up(); g = -57; chat = {"id": g, "type": "group", "title": "Fam"}
+        def says(text, **more):
+            n = len(self.router.posts); self.arrives(message={"message_id": self.n + 1, "date": int(time.time()), "chat": chat, "from": {"id": OWNER, "first_name": "U"}, "text": text, **more})
+            wait_for(lambda: len(self.router.posts) > n, "the wake"); return self.n
+        def quoted(): return json.loads(self.tg.by(BOT, "sendMessage")[-1]["reply_parameters"])["message_id"]
+        first = says("@bot3001 tea?"); says("@bot3001 or coffee?"); self.earlier(25, g); third = says("@bot3001 sugar?")
+        self.reply("Tea", g); self.assertEqual((quoted(), self.open(g)), (first, 1))
+        self.reply("No sugar", g); self.assertEqual((quoted(), self.open(g)), (third, 0))
+        # a smart-mode message that it claims is answered by its reply, not the mention that came meanwhile
+        a = self.t.R.access.load(); a["mode"] = "smart"; self.t.R.access.save(a)
+        m = says("who knows a good cafe?"); self.assertNotIn(str(g), self.t.grok.P.HANDED)
+        self.assertEqual(self.ucall(None, "claim", chat=str(g), message_id=m)[0], "claimed"); says("@bot3001 and a bar?")
+        self.reply("Cafe Uno", g); self.assertEqual((quoted(), self.open(g)), (m, 1)); self.reply("Bar Due", g); self.assertEqual(self.open(g), 0)
+
+    def test_a_run_for_each_message_answers_one(self):
+        self.set_up(prove=False); self.wake("one"); self.wake("two"); self.assertEqual(self.t.grok.P.HANDED, {})
+        self.reply("one"); self.assertEqual(self.open(), 1); self.reply("two"); self.assertEqual(self.open(), 0)
+
     def test_a_long_message_is_fetched_whole(self):
         self.set_up(); long = "é" * 3900 + " FINISH"
         wake = self.wake(long)
@@ -275,17 +353,38 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.t.grok.start()
         for i in range(5): self.t.R.history.remember(str(OWNER), "you", f"{i} " + "blah " * 200); self.t.R.history.remember("-1009", "you", "blah " * 300)
 
-    def test_a_chat_too_long_for_the_old_version_asks_to_update(self):
+    def test_a_long_chat_on_the_old_version_loses_its_oldest_history_not_the_message(self):
+        self.from_before(); n = len(self.tg.by(BOT, "reply"))
+        wake = self.wake("my city is Lisbon"); self.assertLessEqual(self.last, 3900)
+        rows = json.loads(next(l for l in wake.splitlines() if l.startswith("HISTORY "))[8:])
+        self.assertIn("my city is Lisbon", next(l for l in wake.splitlines() if l.startswith("EVENT ")))
+        self.assertIn("4 blah", json.dumps(rows)); self.assertNotIn("0 blah", json.dumps(rows))   # the newest stays
+        # in a group too, and nobody is asked to update
+        posts = len(self.router.posts)
+        self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": "hi team", "message_id": 7}, {"update_id": 9})
+        self.assertEqual(len(self.router.posts), posts + 1); self.assertIn("hi team", json.loads(self.router.posts[-1][1])["answer"])
+        self.assertEqual(len(self.tg.by(BOT, "reply")), n)
+
+    def test_shortening_keeps_unusual_line_breaks(self):
+        self.from_before(); self.t.R.history.remember(str(OWNER), "U", "x\u2028y " + "blah " * 100)
+        wake = self.wake("one\u2028two\x85three"); self.assertLessEqual(self.last, 3900)
+        event = next(l for l in wake.split("\n") if l.startswith("EVENT "))
+        self.assertEqual(json.loads(event[6:])["text"], "one\u2028two\x85three")
+
+    def test_a_message_too_long_for_the_old_version_asks_to_update(self):
         self.from_before(); posts, said = len(self.router.posts), lambda: [reply_text(m) for m in self.tg.by(BOT, "reply")]
-        n = len(said()); self.dm(OWNER, "my city is Lisbon"); wait_for(lambda: len(said()) > n, "the notice")
+        long = "é" * 3900 + " FINISH"
+        n = len(said()); self.dm(OWNER, long); wait_for(lambda: len(said()) > n, "the notice")
         self.assertIn("https://cloud.test/setup.md again", said()[-1]); self.assertIn("couldn't read your last message", said()[-1])
-        self.assertEqual(len(self.router.posts), posts)   # the run would answer without having seen it
+        self.assertEqual(len(self.router.posts), posts)   # the run would answer without having seen all of it
         # elsewhere: a short line there, and the owner is told how once a day
-        ask = lambda **more: self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": "hi", "message_id": 7, **more}, {"update_id": 9})
+        ask = lambda **more: self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": long, "message_id": 7, **more}, {"update_id": 9})
         n = len(said()); ask(); ask(); ask(maybe_for_you=True)
         new = self.tg.by(BOT, "reply")[n:]
         self.assertEqual([m["chat_id"] for m in new], [str(OWNER), "-1009", "-1009"])
         self.assertIn("in Team", reply_text(new[0])); self.assertNotIn("Set up", reply_text(new[1])); self.assertEqual(len(self.router.posts), posts)
+        # the next message that fits is answered again
+        self.assertIn("my city is Lisbon", self.wake("my city is Lisbon")); self.assertLessEqual(self.last, 3900)
         # set up again: at once it works, before the check is answered too, and then it knows what was said
         self.again(prove=False); wake = self.wake("which city?"); self.assertLessEqual(self.last, 3900)
         self.assertTrue(wake.startswith("ANSWER\n")); self.assertIn("which city?", wake); self.assertIn("Lisbon", wake)

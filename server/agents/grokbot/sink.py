@@ -19,7 +19,7 @@ recorded), group_removed (its routes and history are forgotten), group_migrated 
 what a run still sends after /stop).
 The webhook is retried 3 times and then raised, so Telegram sends the update again.
 """
-import json, sys, time, urllib.error, urllib.request
+import json, sys, threading, time, urllib.error, urllib.request
 
 from server import reports
 from server.apps import events
@@ -32,6 +32,7 @@ STATUS = ("**Status**\n\nOne Grok Bot answers every chat with this bot: the Bot 
 GROK_FILE = "grok.json"   # in the bot's state dir: see __init__.py
 MAX_BODY = 3500   # characters: Grok Bot hands a run only about the first 4,000 of a webhook's body (measured, not documented)
 READ = 3900   # so a longer body loses its end, and that's where the new message is when the run answers (not OWN)
+READ_S = 20 * TIME_SCALE   # a message handed over later than this before a reply was started isn't answered by it (still_open)
 WORK = ("EVENT ", "GROUP PHOTO TASK ", "GROUP DESCRIPTION TASK ")   # lines a routine run is woken for
 
 
@@ -46,7 +47,7 @@ def auth_header(secret, body):
 
 
 def too_long(d):
-    """A message that a routine from before the handover would get cut off: server/agents/grokbot/__init__.py sets it (it asks to update)."""
+    """A message that a routine from before the handover would get cut off, even without the chat's history: server/agents/grokbot/__init__.py sets it (it asks to update)."""
     raise NotImplementedError("set by server/agents/grokbot/__init__.py")
 
 
@@ -92,14 +93,14 @@ def wake(R, block, d=None, u=None):
     """Wake the routine for an ANSWER block. d, u: the one event in it, which waits in the inbox when it's too long to send."""
     P = R.grok_sink
     if not P.OWN:
-        # set up with today's text, and its handover isn't shown to work yet: only as much history as fits
-        if R.state.read_json(GROK_FILE, {}).get("check"): block = P.shorten(block)
+        block = P.shorten(block)   # only as much history as fits: the new message comes last, and a longer body loses its end
         if d is not None and len(P.body(block)) > READ: block, d = P.without_context(block, d)
         if d is not None and len(P.body(block)) > READ: return P.too_long(d)
         P._post(P.WEBHOOK, P.SECRET, P.body(block).encode()); return reports.handed(getattr(R, "bot_id", None))
     text, fits = P.hand_over(block)
     P._post(P.WEBHOOK, P.SECRET, P.body(text).encode())
     if fits: reports.handed(getattr(R, "bot_id", None))   # else once it fetches them (the messages tool)
+    if d is not None and not d.get("maybe_for_you"): P.handed(router.key_of(d))
     if not fits and d is not None: R.tools.note_more(u); R.tools.inbox_write(d)   # only now: when the wake fails, the update comes again
     keys = _keys(block)
     for k in keys: R.history.forget(k)
@@ -107,9 +108,30 @@ def wake(R, block, d=None, u=None):
         with R.state.editing(GROK_FILE) as g: g["new"] = [k for k in g.get("new", []) if k not in keys]
 
 
+def handed(R, key):
+    """The Bot's own conversation gets a message of this chat or topic now."""
+    P = R.grok_sink
+    with P.HANDED_LOCK: P.HANDED[key] = P.HANDED.get(key, [])[-49:] + [time.time()]
+
+
+def still_open(R, key, n, at, coming_in):
+    """How many of a chat's n open messages stay open after a reply of the Bot's own conversation, started at `at`. We can't see
+    what the conversation has read. Its replies answer all it has: so what it got READ_S or more before the reply is answered. What
+    came later isn't, as handing over and writing take that long; it stays open until the next reply. When all of them came
+    later, the reply answers the oldest. coming_in: a message is being handed over right now; it's counted in n, not in HANDED."""
+    P = R.grok_sink
+    with P.HANDED_LOCK:
+        ours = P.HANDED.pop(key, [])[-n:]   # more than n: from before a skip, /stop or a long silence
+        late = [t for t in ours if t > at - READ_S]
+        more = n > len(ours)   # one that is coming in, or a smart-mode message it claimed (never in HANDED)
+        if len(late) == len(ours) and (coming_in or not more): late = late[1:]
+        if late: P.HANDED[key] = late
+    return len(late) + (1 if more and coming_in else 0)
+
+
 def shorten(R, block):
     """The block without the oldest of its history, until it fits in a wake."""
-    lines = block.splitlines()
+    lines = block.split("\n")   # not splitlines: a message can hold a U+2028
     while len(R.grok_sink.body("\n".join(lines))) > READ:
         i = max((i for i, ln in enumerate(lines) if ln.startswith("HISTORY ")), key=lambda i: len(lines[i]), default=None)
         if i is None: break
@@ -177,4 +199,5 @@ def _earlier(key, rows): return f"EARLIER {key}, already answered (\"you\" is yo
 
 def per_bot(R):
     """The routine's URL and key, for this bot, and whether the Bot's own conversation answers: set by server/agents/grokbot/__init__.py."""
-    return {"WEBHOOK": None, "SECRET": None, "OWN": False}
+    return {"WEBHOOK": None, "SECRET": None, "OWN": False,
+            "HANDED": {}, "HANDED_LOCK": threading.Lock()}   # chat key -> when its own conversation got each message that no reply answered yet

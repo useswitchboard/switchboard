@@ -39,11 +39,11 @@ VERSION = 2   # 2: one routine answers every chat (the ANSWER block). A routine 
 UPDATE = ("🔄 **Switchboard update: one step needed**\n\n"
           "Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + "\n```\n"
           "Until then I can't answer. Messages wait, and I'll answer them right after.")
-TOO_LONG = ("⚠️ **I couldn't read your last message: this chat is too long for my current version**\n\n"
+TOO_LONG = ("⚠️ **I couldn't read your last message: this message is too long for my current version**\n\n"
             "Update me and it works again. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
             "It takes about a minute. Then send your message here again.")
-TOO_LONG_OTHERS = "⚠️ I couldn't read that: this chat is too long for my current version. My owner has to update me first, and I've told them how."
-TOO_LONG_THERE = ("⚠️ **I couldn't read a message in {chat}: that chat is too long for my current version**\n\n"
+TOO_LONG_OTHERS = "⚠️ I couldn't read that: this message is too long for my current version. My owner has to update me first, and I've told them how."
+TOO_LONG_THERE = ("⚠️ **I couldn't read a message in {chat}: that message is too long for my current version**\n\n"
                   "Update me and it works again. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
                   "It takes about a minute.")
 CHECK = "check:"   # and a code: the "chat" that the Bot's conversation skips, to show that a handover reached it
@@ -183,7 +183,7 @@ class Grok:
         return c["code"]
 
     def too_long(self, d):
-        """The run would answer this message without having seen it (sink.READ). So the bot says how to update it instead: in the
+        """The run would answer this message without having seen all of it (sink.READ), even with none of the chat's history. So the bot says how to update it instead: in the
         owner's own chat each time, and for a message elsewhere, there briefly and to the owner at most once a day."""
         key, owner = router.key_of(d), self.R.state.owner_chat()
         self.t.log("grokbot: too long for a routine from before the handover: asked to update")
