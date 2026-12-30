@@ -131,13 +131,15 @@ Latency: the bell answers as soon as a message comes, then it takes two agent ru
 
 ## Keeping the computer on
 
-Hooks run only while the Muse's computer is on, and they don't keep it on: an idle one was off for 10.5 of 10.8 hours, and messages waited until something woke it. Muse's scheduler can turn the computer on, so setup adds one scheduled job, `switchboard-keep-awake`, which runs a one-line command every 5 minutes. All the bots of a Muse share it.
+Muse runs hooks only while it has work: a few minutes after its last run ends, it pauses them, and messages wait until something starts it again. The computer itself stays on: its own timers go on running through the pause. A chat in the Muse app or a scheduled run starts the hooks again, and they run for as long as that run lasts. So setup adds one scheduled job, `switchboard-keep-awake`, which starts every 15 minutes and waits 14 (`sleep 840`). All the bots of a Muse share it.
 
-Why 5 minutes (measured 2026-12-22 and 23): the computer goes off about 100 s after a job starts, unless the next one is near. Jobs every 2 and 3 minutes kept it on for about 50 minutes each. Every 5 minutes kept it on overnight on two accounts, through 15 computer replacements: the longest gap between the hook's checks was 20 s. Every 7 minutes left it off for 5 minutes of each 7, and every 10 for longer. 6 wasn't tested.
+Why a run that waits: a Muse account without a subscription may run about 200 scheduled runs a day (seen from 29 December 2026; only the owner's own interval and daily jobs count). The first version ran a one-line command every 5 minutes, 288 runs a day: Muse refuses to save that, so a new bot stopped hearing messages minutes after its setup. Every 15 minutes is 96 runs, which leaves the owner 104 for their own tasks. Measured 2026-12-30 on a real Muse with its app closed: without the job the hook's checks stopped 3 minutes after the last chat; with it they came every 15 s through two runs and the change between them, and the bot answered a message in 30 s while a run waited.
 
-Muse's scheduler has no kind that runs only a command, so each run starts a small agent and uses some of the owner's weekly limit. Every minute cost about 3-4% of a free limit a day; every 5 minutes is a fifth of the runs. Setup tells the owner about the job. Pausing it is safe: the bot then answers only while the computer is on for something else.
+The job is the only thing that starts Muse again after a pause, so the longest wait for a message is one interval: when Muse replaces the computer in the middle of a run, the hooks may pause until the next run starts.
 
-The server can't see the job, only that the hook asks the bell. When it didn't for 10 minutes, two runs of the job didn't come: the server logs that the computer is off and reports it (`reports.muse_computer`), also when nobody waits, and again when it's back. The job may never have been added (setups before 23 December 2026 have none), may have been paused, or the Muse has no usage left to run it. Nobody is told in the chat.
+Muse's scheduler has no kind that runs only a command, so each run starts a small agent and uses some of the owner's weekly limit; the waiting itself is one command. Setup tells the owner about the job only if it couldn't be added. Pausing it is safe: the bot then answers only while Muse is at work on something else, for example with its app open.
+
+The server can't see the job, only that the hook asks the bell. When it didn't for 10 minutes, the job isn't doing its work: the server logs that the computer is off and reports it (`reports.muse_computer`), also when nobody waits, and again when it's back. The job may never have been added (setups before 23 December 2026 have none), may have been paused, or the Muse has no usage left to run it. Nobody is told in the chat.
 
 ## After the computer is replaced
 
@@ -164,7 +166,7 @@ sequenceDiagram
     M->>S: SB hooks
     S-->>M: HOOK {"hook", "script_path", "prompt_path"}
     M->>M: hooks.add (with its prompt), dry_run, enable
-    M->>M: cron.add switchboard-keep-awake, every 5 min (once per Muse)
+    M->>M: cron.add switchboard-keep-awake, every 15 min (once per Muse)
 ```
 
 Paste `https://mcp.useswitchboard.chat/setup.md` into a new Muse chat (Muse asks once whether to follow a web page's instructions: say yes). That page is [server/connector/SETUP.md](../../connector/SETUP.md); its Muse line sends Muse to `/setup-muse.md`, which is [prompts/cloud_setup.md](prompts/cloud_setup.md). The Muse:

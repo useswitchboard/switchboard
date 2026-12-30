@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **A new Muse bot keeps hearing messages.** Since late December, Muse lets an account without a subscription run about 200 scheduled runs a day. Setup's "Switchboard: keep awake" job ran every 5 minutes, 288 a day, so Muse refused it, and a new bot stopped hearing messages a few minutes after it was set up. The job now starts every 15 minutes and waits until the next one is near: 96 runs a day. A bot set up before gets it when you paste the setup link again in the Muse chat that runs it.
 - **Large files no longer fill the server's memory.** A 20 MB file that Muse sent, or that any agent opened, took the server 100 to 160 MB for as long as it was on its way, and several at once could end the server. Now files go through in small pieces, and take about 1 MB.
 - **When Claude Duet's waker stops, you hear it after 15 minutes instead of 75.** The waker is the Claude Code session that wakes Duet when a message arrives. The alert says how to start it again, as before. Duet reading its messages because you wrote to it no longer puts the alert off.
 - **A new bot is named "Grok Bot" or "Dots", as the products are called.** It was "GrokBot" or "Dot". A bot that already has the old name keeps it.
