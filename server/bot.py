@@ -131,6 +131,7 @@ WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events 
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
 COMPUTER_QUIET_S = 6 * 3600   # a chat on the owner's computer, or one that loops in its ChatGPT turn: how long until the owner may be told again that it's away
 WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
+WATCH_AFTER_WAKER = int(os.environ.get("CLOUD_WATCHDOG_WAKER_S", "900"))   # its waker calls every 4.5 minutes: silent for this long = stopped. A deploy or a short outage is over sooner
 DUET = "Claude Duet"
 # Tools that change how events are routed. Their changes are saved to the database at once instead of with the
 # throttled background save, so a restart or deploy right after setup can't lose them.
@@ -465,7 +466,7 @@ class Bot:
         with st.editing(st.ROUTER) as w: text = w.pop("alert_held", None); r = dict(w)   # two messages at once: one gets it
         self.keep_state()
         if not text or self.reconnecting(): return None
-        listens = time.time() - self.seen() <= self.watch_after()
+        listens = not self.went_silent()
         told = r.get("computer_told") and (on_computer(r.get("session_id")) or not listens)   # _quiet_alert
         true = told or self.wake_missed() or self.waiting_for_events() or bool(self.grok.away_note()) or (r.get("down_alerted") == r.get("session_id") and not listens)
         return text if true else None
@@ -1091,6 +1092,12 @@ class Bot:
     def watch_after(self):
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
 
+    def went_silent(self, since=0.0):
+        """Whether nobody has listened for so long that the owner should hear it. since: what counts when nobody has called yet. Claude
+        Duet with a waker: only the waker's calls count, as Duet reads its messages by itself only when the person writes to it."""
+        if self.uses_waker() and not self.waiting_for_waker(): return time.time() - (self.waker_poll or since) > WATCH_AFTER_WAKER
+        return time.time() - (self.seen() or since) > self.watch_after()
+
     def t_router_setup(self, session_id, agent=None, take_over=False, name=None, picture=None, app=None, sign_in=None):
         R = self.R
         kind = str(agent or "").lower() if str(agent or "").lower() in CHATGPT_KINDS else None   # set by server/app.py only
@@ -1465,7 +1472,7 @@ class Bot:
         sid = r.get("session_id")
         if not sid or self.reconnecting(): return   # never set up, or a new router is on its way: nothing to watch
         if self.waiting_for_events(): return self._subscribe_tick()
-        down = time.time() - (self.seen() or self.watch["since"]) > self.watch_after()
+        down = self.went_silent(self.watch["since"])
         chatgpt = str(sid).startswith(CHATGPT_SESSION) and self.events_on()
         late = chatgpt and self._overdue()
         if late and r.get("wake_missed") != late:

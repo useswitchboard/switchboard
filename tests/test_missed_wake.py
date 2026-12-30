@@ -99,7 +99,8 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
         self.duet(); self.dm(U, "research solar"); self.group("coffee?"); self.wake(); self.takes("research solar", "coffee?")
         self.answers(text="I'll take it on, give me a few minutes"); self.call("skip", chat=str(self.GROUP))
         self.dm(U, "also wind power"); self.wake(); self.assertEqual(self.after(95), []); self.assertTrue(self.typing())
-        self.answers(text="Solar: done"); self.assertEqual(self.after(890), []); self.waker_starts(); self.assertEqual(self.after(20), [self.MISSED])
+        self.answers(text="Solar: done"); self.assertEqual(self.after(600), []); self.waker_starts(); self.assertEqual(self.after(290), []); self.waker_starts()
+        self.assertEqual(self.after(20), [self.MISSED])
         self.takes("also wind power"); self.answers(); self.hears_no_actions()
         self.dm(U, "thanks"); self.wake(); self.assertEqual(self.after(60), [self.MISSED]); self.assertEqual(self.after(35), [self.MISSED] * 2)
 
@@ -142,6 +143,32 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
         # what the last Duet chat had to answer isn't the new one's: its first miss is told in time
         self.waker_starts(); self.takes("first"); self.clock.ahead += 400; self.call("router_setup", session_id="duet", agent="duet"); self.waker_starts()
         self.dm(U, "second"); self.wake(); self.assertEqual(len(self.after(95)), 3)
+
+    def test_a_waker_that_stopped_is_told_after_15_minutes(self):
+        self.duet(); gone = "⚠️ Claude Duet stopped listening"
+        self.assertEqual(self.after(890), [])
+        alerts = self.after(20); self.assertEqual(len(alerts), 1); self.assertTrue(alerts[0].startswith(gone), alerts)
+        self.assertEqual(self.after(9000), alerts)   # once
+
+    def test_duet_reading_its_messages_does_not_put_the_wakers_alert_off(self):
+        self.duet(); self.assertEqual(self.after(600), [])
+        self.call("next_events", mcp_tool_timeout="2400000", wait_s=1)   # the person wrote to Duet: the waker is still gone
+        self.assertEqual(len(self.after(310)), 1)
+
+    def test_a_waker_that_calls_is_not_reported_as_stopped(self):
+        self.duet()
+        for i in range(5):   # over 15 minutes in all
+            self.dm(U, f"message {i}"); self.wake(); self.takes(f"message {i}"); self.answers(); self.hears_no_actions()
+            self.assertEqual(self.after(240), [])
+
+    def test_after_a_restart_the_waker_has_15_minutes_to_come_back(self):
+        self.duet(); self.clock.ahead += 600; self.restart()
+        self.assertEqual(self.after(890), []); self.assertEqual(len(self.after(20)), 1)
+
+    def test_a_waker_that_never_started_is_told_after_75_minutes_as_before(self):
+        self.dm(U, "/start claim_" + CLAIM); self.call("router_setup", session_id="duet", agent="duet")
+        self.assertEqual(self.after(4400), [])
+        self.assertTrue(self.after(200)[0].startswith("⚠️ Claude Duet's waker hasn't started"))
 
     def test_no_missed_wake_is_told_while_the_waker_is_awaited(self):
         t = self.duet(); self.dm(U, "first"); self.wake(); self.clock.ahead += 400
