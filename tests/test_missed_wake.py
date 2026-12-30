@@ -6,6 +6,7 @@ import inside as T
 import setups
 from fake_telegram import reply_text
 from fake_whatsapp import FakeWhatsApp
+from server.apps.replies import Told  # noqa: E402
 from setups import BOT, CLAIM, OWNER as U
 
 
@@ -188,8 +189,8 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
 
     def test_an_alert_that_does_not_go_out_is_not_tried_again(self):
         t = self.duet(); tries = []
-        def fail(text): tries.append(text); raise RuntimeError("refused")
-        t._owner_alert = fail; self.dm(U, "first"); self.wake(); self.after(95); self.after(30); self.after(30)
+        def fail(text): tries.append(text); return Told(error=RuntimeError("refused"))
+        t.tell_owner = fail; self.dm(U, "first"); self.wake(); self.after(95); self.after(30); self.after(30)
         self.assertEqual(len(tries), 1); self.assertEqual(sum("watchdog alert failed: RuntimeError refused" in l for l in self.logs), 1)
 
 

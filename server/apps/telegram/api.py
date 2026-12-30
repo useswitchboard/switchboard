@@ -6,7 +6,7 @@ from server import reports
 from server.config import EFFECTS, REACTIONS, TIME_SCALE, no_network
 from server.apps.events import WrongFileId
 from server.apps.telegram import connect, reach
-from server.apps.format import code_blocks, has_markdown, hard_breaks, normalize, prices
+from server.apps.format import code_blocks, has_markdown, hard_breaks, md_to_plain, normalize, prices
 from server.apps.replies import (STOPPED, _key, _maybe_load, _pending, _quotes, _touch, _ttl,  # noqa: F401 (shared by every app)
                                       Queued, clear_quotes, clear_stopped, extract_files, late, mark_stopped,
                                       queue_quote, square_image, stopped_at, take_quote)
@@ -182,15 +182,6 @@ def md_to_html(text):
         seg = re.sub("\x00(\\d+)\x00", lambda m: codes[int(m.group(1))], seg)
         out.append(seg)
     return "".join(out)
-
-def md_to_plain(text):
-    """Markdown markers removed, for the last-resort plain-text send."""
-    t = re.sub(r"```[^\n`]*\n?(.*?)```", r"\1", text, flags=re.S)
-    t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", t)
-    t = re.sub(r"^#{1,6}\s+", "", t, flags=re.M)
-    t = re.sub(r"^(\s*)[-*+]\s+", r"\1• ", t, flags=re.M)
-    t = re.sub(r"\*\*(.+?)\*\*", r"\1", t); t = re.sub(r"~~(.+?)~~", r"\1", t)
-    return re.sub(r"`([^`\n]+)`", r"\1", t)
 
 def with_code(text):
     """sendMessage's text for a notice of ours: a code block in it is one in Telegram too, which a tap copies. Everything else
