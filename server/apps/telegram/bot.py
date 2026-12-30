@@ -98,7 +98,8 @@ class TelegramBot(Bot):
         elif known.get("webhook"): self.log("started @", self.username, "webhook: set already")
         else: self._set_webhook("started @", self.username, "setWebhook:")
         # the rest on its own thread: nobody waits for it
-        self.setup_done = threading.Thread(target=self._finish_start, args=(me, bool(known.get("webhook"))), daemon=True); self.setup_done.start()
+        rest = threading.Thread(target=self._finish_start, args=(me, bool(known.get("webhook"))), daemon=True); rest.start()
+        self.setup_done = rest   # only once it runs: whoever sees it may join it
         threading.Thread(target=R.messenger.typing_loop, daemon=True).start()
         threading.Thread(target=self._joins_loop, daemon=True).start()
         threading.Thread(target=self._watchdog_loop, daemon=True).start()
