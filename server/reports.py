@@ -102,6 +102,12 @@ def muse_state(owner, bot_id, where, waited_s, **counts):
     waited. counts: what its computer said last: pending, pending_s, processing, processing_s, used (percent)."""
     _tell("muse_state", owner, bot_id, where, waited_s, **counts)
 
+def muse_computer(owner, bot_id, step, seconds, waiting, setup_age_s, used):
+    """A Muse's computer went off and stayed off, which its own job should prevent (agents/muse/quiet.py GONE_S). step: "off", or "back"
+    when it's on again; seconds: how long it was off by then. waiting: in how many chats someone waits. setup_age_s: how long ago the bot was
+    set up last (setup adds that job, since 23 December 2026). used: percent of the Muse's usage limit when it was last on, or None."""
+    _tell("muse_computer", owner, bot_id, step, seconds, waiting, setup_age_s, used)
+
 def subscription(owner, bot_id, agent, step, seconds):
     """A ChatGPT chat's (Dots', a Work chat's) subscription to its bot's messages. step: "ended": ChatGPT ended the bot's last one,
     after so many seconds. "told": Dots made no new one, so its owner was told, so long after that. "back": it made one after
