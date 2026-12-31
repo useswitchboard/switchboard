@@ -38,6 +38,13 @@ class TestAChatThatLoops(setups.OwnBot, unittest.TestCase):
         self.sets_up(app="codex"); self.later(100); self.restart(); self.later(100)
         self.sets_up("q7m4xk", take_over=True); self.later(100); self.assertEqual(len(self.told()), 1)
 
+    def test_a_group_never_sees_it(self):
+        """Also when all that's going on is in the group: the people there can't do anything about it."""
+        self.dm(OWNER, "/start claim_" + CLAIM); self.sets_up()
+        for uid in (OWNER, 51): self.dm(uid, "@bot3001 hi", id=-77, type="group", title="G")
+        self.later(100); self.dm(51, "@bot3001 still there?", id=-77, type="group", title="G"); self.later(100)
+        self.assertEqual([p["chat_id"] for p in self.tg.by(BOT, "sendMessage") if self.NOTE in p["text"]], [str(OWNER)])
+
     def test_a_chat_that_subscribed_is_not_told(self):
         self.dm(OWNER, "/start claim_" + CLAIM); self.sets_up()
         with mock.patch.object(self.app.EVENTS, "has", lambda bot: True): self.later(100)
