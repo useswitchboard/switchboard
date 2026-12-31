@@ -235,9 +235,16 @@ class TestFilesOnTheMuse(setups.OnTheMuse, Quiet, unittest.TestCase):
         self.assertNotIn(new, self.event()); self.assertNotIn(step, self.read("HANDLING.md")); self.assertTrue(self.m.old_job())
         self.m.command("hooks", []); self.assertFalse(self.m.old_job()); self.assertNotIn("job_failed", self.m._state())   # setup, run again
         with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
-        del said[:]; asked = [new in self.event() for _ in range(6)]   # a Muse chat that doesn't answer isn't asked with every message for good
-        self.assertEqual(asked, [True] * 4 + [False] * 2); self.assertEqual(said, [("ignored", None)]); self.assertNotIn(step, self.read("HANDLING.md"))
+        del said[:]; asked = [new in self.event() for _ in range(6)]   # a busy chat: six messages within minutes, before its Muse chat got to the step
+        self.assertEqual(asked, [True] * 6); self.assertEqual(said, []); self.assertIn(step, self.read("HANDLING.md"))
+        def ten_minutes_later():
+            with self.t.R.state.editing(quiet.MUSE_FILE) as m: m["job_asked_at"] -= 600
+            return new in self.event()
+        asked = [ten_minutes_later() for _ in range(5)]   # a Muse chat that doesn't answer isn't asked with every message for good
+        self.assertEqual(asked, [True] * 3 + [False] * 2); self.assertEqual(said, [("ignored", None)]); self.assertNotIn(step, self.read("HANDLING.md"))
         self.assertTrue(self.m.old_job())   # its owner is still told when it stops hearing messages
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job_asked_at")   # counted out within minutes, before asks were spaced
+        self.assertIn(new, self.event()); self.assertIn(step, self.read("HANDLING.md")); self.assertEqual(self.m._state()["job_asks"], 1)
 
     def test_a_newer_program_replaces_the_old_one(self):
         with open(self.sb, "a") as f: f.write("\n# older\n")
