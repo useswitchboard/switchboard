@@ -719,7 +719,7 @@ class Bot:
             return self._next_events(ping, 2) + ("\nNOT_SUBSCRIBED: nothing wakes you when messages to " + self.handle() +
                 " arrive. Subscribe to this connector's " + events_name() + " event with {\"bot\": \"" + self.handle() + "\"} now.")
         if chatgpt:
-            return self._next_events(ping, min(int(wait_s or CHATGPT_WAIT), CHATGPT_WAIT))
+            return self._next_events(ping, min(int(wait_s or CHATGPT_WAIT), CHATGPT_WAIT), again=True)
         self._where(runs_in)
         # Its app ended the last call, and it called again before our next ping found that out (seen 2026-12-27: every wait was cut)
         sid, (since, whose) = self.R.router.config_().get("session_id"), self.open_call
@@ -740,7 +740,7 @@ class Bot:
         return out + DUET_NO_WAKER.replace("<bot>", self.handle()) if out == "NO ACTIONS" and self.no_waker() else out
 
     def _next_events(self, ping, wait_s, ping_every=PING, again=False):
-        """again: hand over once more what the agent did nothing about (not for ChatGPT, whose events keep their own books)."""
+        """again: hand over once more what the agent did nothing about (not for a chat that events wake: they keep their own books)."""
         W = self.W
         with self.gen_lock:
             self.gen += 1; me = self.gen
@@ -778,7 +778,7 @@ class Bot:
 
     def _unseen_batch(self):
         """What the agent was handed and did nothing about, with everything that came since, or None. A call that ends in sleep
-        (a closed laptop) or with the network looks open from here for minutes, so its answer goes nowhere. An agent that got
+        (a closed laptop, a closed app) or with the network looks open from here for minutes, so its answer goes nowhere. An agent that got
         it makes a call about it (send, skip, fetch_image…) before it asks for more. More than once: the first call after the
         sleep can be a dead one too (seen 2026-12-28). At most HAND_AGAIN times, for an agent that has it and does nothing."""
         u = self.unseen
@@ -827,7 +827,7 @@ class Bot:
         self.in_hand = True; reports.handed(self.id)
         if again:
             told = self.unseen["again"] if self.unseen else 0
-            self.unseen = {"text": text, "chats": chats, "again": told} if not chats or self._wants_answer(chats) else None
+            self.unseen = {"text": text, "chats": chats, "again": told, "at": time.time()} if not chats or self._wants_answer(chats) else None
         return text
 
     def sent_together(self, chat):
@@ -1012,6 +1012,10 @@ class Bot:
         listening (the watchdog)."""
         if not (EVENTS and EVENTS.has(self.id)) or not self.chatgpt_kind(): return
         now = self.waker_poll = time.time()
+        # handed to the chat that looped before this one subscribed, and no call came about it. Not at once: it may be answering
+        if (lost := self.unseen) and now - lost["at"] >= REWAKE_S:
+            text = self._unseen_batch(); self.unseen = None   # from here on it's an event's, sent again until it's picked up
+            if text: self.wake_at = 0.0; self.woken = (_batch_of(text), now); self._hold(text)   # goes out below, now. woken first, as below
         held = self._held_answer()
         if not held: self.new_listener = False   # nothing waits for it: what comes next goes to it anyway
         if held:
