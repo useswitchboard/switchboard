@@ -99,6 +99,38 @@ class TestDuet(Stopped, unittest.TestCase):
         self.assertEqual(self.says("check Switchboard"), [POINTS + DUET + "check Switchboard"])
 
 
+class NoSession:
+    """Grok Bot and a Muse take their messages without a session: nothing the owner could send them brings them back, so the bot
+    points nowhere, whatever words the message has."""
+    WORDS = ("are you done?", "let's start", "what is Switchboard?", "please set up the meeting", "resume", "continue")
+
+    def says(self, text):
+        said = lambda: [str(p.get("text") or p.get("rich_message")) for m in ("sendMessage", "sendRichMessage") for p in self.tg.by(BOT, m)]
+        before = len(said()); self.dm(OWNER, text); return said()[before:]
+
+    def nowhere(self, t):
+        self.assertTrue(t.ready()); self.assertFalse(t.R.router.config_().get("session_id"))
+        for text in self.WORDS:
+            with self.subTest(text): self.assertIsNone(t.in_its_app(text)); self.assertNotIn(POINTS, str(self.says(text)))
+
+
+class TestAMuse(NoSession, setups.MuseBot, unittest.TestCase):
+    def test_it_points_nowhere(self):
+        self.nowhere(self.t)
+        with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r["computer_told"] = True   # also when its owner heard that it's away
+        self.nowhere(self.t)
+        self.assertIn("are you done?", self.m.command("take", [])["out"])   # the Muse gets every one of them
+
+
+class TestGrokBot(NoSession, setups.OwnBot, unittest.TestCase):
+    AGENT = "grokbot"
+
+    def test_it_points_nowhere(self):
+        self.dm(OWNER, "/start claim_" + CLAIM); t = self.app.BOTS[BOT]
+        with t.grok._edit() as g: g["router"] = {"url": "http://127.0.0.1:9/hook"}
+        self.nowhere(t)
+
+
 class TestOnWhatsApp(setups.WebServer, unittest.TestCase):
     def setUp(self):
         self.wa = FakeWhatsApp(hold=0.3); self.addCleanup(self.wa.shutdown); self.ENV = {"WHATSAPP_API_BASE": self.wa.base, "CLOUD_KEY_SECRET": "a-test-secret-of-32-characters!!"}
