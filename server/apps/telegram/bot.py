@@ -13,7 +13,7 @@ from server import reports
 from server.apps.telegram import api, poll
 from server.apps.replies import Told
 from server.apps.telegram.api import IDLE_LOOK
-from server.bot import (AGENT_PLATFORM, ANTIGRAVITY_AVATAR, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
+from server.bot import (AGENT_PLATFORM, ANTIGRAVITY_AVATAR, CHATGPT_AGENTS, CHATGPT_AVATAR, CODEX_AVATAR, DOT_AVATAR, DUET, DUET_AVATAR, DUET_GROUP_NOTE, DUET_WAKER_NOTE, GROK_AVATAR, GROKBUILD_AVATAR, READY_FILE, SETUP_EVERY, Bot, load_relay)
 
 _FINISHING = threading.BoundedSemaphore(4)   # bots that do the rest of their start at once (_finish_start): a server that starts many has messages to answer meanwhile
 HANDLED_MAX, HANDLED_S = 200, 86400   # how many handled updates are remembered (state.HANDLED), and how long: Telegram keeps one for a day
@@ -72,6 +72,7 @@ class TelegramBot(Bot):
         self.R.handler.STILL_OPEN = self.still_open   # a reply answers every message the agent was handed: typing stops
         self.R.handler.TELL_THROUGH = self._through   # for a notice to an owner who never opened its chat (handler.py tell_owner)
         self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
+        self.R.handler.GROUP_AWAY = self.group_away   # and when somebody addresses the bot in a group, its owner hears it
 
     def _load_relay(self, state_dir):
         return load_relay(self.id, self._token, state_dir)
@@ -534,6 +535,17 @@ class TelegramBot(Bot):
         they ever write)."""
         uid = self.owner() or self.creator_fn()
         return [(str(uid), "Owner")] if uid else []
+
+    def group_away(self, uid, name, title):
+        """Somebody addressed the bot in a group: remind its owner in their own chat when that's due (group_away_due). One outage
+        stays one message there: the reminder takes the place of the note before it (alert_msg)."""
+        if not self.group_away_due(): return
+        st = self.R.state; owner = st.owner_chat(); before = self.R.router.config_().get("alert_msg")
+        told = self.R.handler.tell_owner_instead(owner, DUET_GROUP_NOTE.format(who="You" if str(uid) == str(owner) else name or "Someone", title=title), before)
+        self.log("a group wrote while the agent isn't getting messages:", "told the owner" if told else "the owner couldn't be told")
+        if told.way == "bot":
+            with st.editing(st.ROUTER) as w: w["alert_msg"] = told.id
+            self.keep_state()
 
     def tell_owner(self, text, other=None, markdown=False, **extra):
         owner = self.owner() or self.creator_fn()

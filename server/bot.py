@@ -80,6 +80,11 @@ DUET_WAKER_NOTE = ("⏳ Almost there: go back to your Claude Duet chat and tap S
                    "I'll message you here when I'm ready.")
 DUET_STOPPED_NOTE = ("⚠️ Claude Duet's waker stopped, so Duet doesn't see new messages by itself. To start it again, tell Claude "
                      "Duet: restart Switchboard. Then tap Start on the waker card it shows.\n\nYour messages here are kept until then.")
+# To the owner, in their own chat with the bot, when somebody writes to it in a group later in the same outage. The group hears
+# nothing: nobody else there can do something about it
+DUET_GROUP_NOTE = ("⚠️ {who} wrote to me in “{title}”, but Claude Duet's waker isn't running.\n\n"
+                   "To start it, tell Claude Duet:\n```\nrestart Switchboard\n```\n"
+                   "Then tap Start on the card it shows. I'm keeping the messages until then.")
 DUET_MISSED_NOTE = ("⚠️ Claude Duet didn't pick up new messages to this bot.\n\n"
                     "To have them answered, open your Claude Duet chat and send: check Switchboard. If its waker (the Claude Code "
                     "session) asks for approval, choose Always allow.\n\nYour messages here are kept until then.")
@@ -112,6 +117,7 @@ def _alerted(r):
 AGENT_WORDS = re.compile(r"(?<![a-z])(done|(re)?start|continue|resume|switchboard|set[ -]?up|reconnect)(?![a-z])", re.I)
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
+GROUP_AWAY_EVERY = 3600   # the owner hears that somebody wrote in a group meanwhile at most this often, counted from any note there
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 # After the agent's name in the bots tool. It says what to do, not only what is: a Grok Bot asked to set up again often follows
@@ -346,6 +352,13 @@ class Bot:
         if not self.duet() and chat is not None and str(chat) != (self.R.state.owner_chat() or str(chat)): return AWAY_OTHERS   # only its owner can do something
         return self.missed_note()
 
+    def group_away_due(self):
+        """Whether to remind the owner that somebody wrote in a group while no waker runs, counting it as done: at most once in
+        GROUP_AWAY_EVERY. The watchdog's alert comes first: a waker that's only late, after a deploy say, isn't an outage yet.
+        Not while Duet itself is calling, as its owner wrote to it: then it does read the messages."""
+        if not self.no_waker() or time.time() - self.duet_call < WAKER_LIVE_S: return False
+        return (self.wake_missed() or _alerted(self.R.router.config_())) and self.away_due(self.R.state.owner_chat(), GROUP_AWAY_EVERY)
+
     def missed_note(self):
         if self.duet(): return DUET_MISSED_NOTE
         return (f"⚠️ {self.chatgpt_name()} didn't pick up new messages to this bot.\n\n"
@@ -418,12 +431,12 @@ class Bot:
         if sid.startswith(antigravity.SESSION): return "its chat in Antigravity", "continue"
         return "its session in Claude Code" if computer.session(sid) else f"https://claude.ai/code/{sid}", "resume"
 
-    def away_due(self, chat):
-        """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent. Not while Dots may only be replacing its
+    def away_due(self, chat, every=AWAY_EVERY):
+        """Whether to send this chat the away note now (once in so many seconds), counting it as sent. Not while Dots may only be replacing its
         subscription (DOT_GONE_S)."""
         if self._events_ended() and not self._subscribe_late(): return False
         with self.gen_lock:
-            if time.time() - self.away_told.get(str(chat), 0) < AWAY_EVERY: return False
+            if time.time() - self.away_told.get(str(chat), 0) < every: return False
             self.away_told[str(chat)] = time.time(); return True
 
     def all_handed(self, key):
@@ -468,8 +481,9 @@ class Bot:
         kept = not told and self.R.config.never_opened(told.error)
         if told.way != "bot": self.away_told.pop(st.owner_chat(), None)   # that chat was told nothing yet (away_due)
         with st.editing(st.ROUTER) as w:
-            w.pop("alert_held", None)   # an earlier outage's
+            for k in ("alert_held", "alert_msg"): w.pop(k, None)   # an earlier outage's
             if kept: w["alert_held"] = text
+            if told.way == "bot" and told.id: w["alert_msg"] = told.id   # a reminder of the same outage takes its place (group_away)
         return ("owner alerted (once)" if told.way == "bot" else "owner alerted another way (once): they never opened the bot" if told else
                 "owner not alerted: kept until they open the bot" if kept else "owner not alerted")
 
@@ -1537,6 +1551,7 @@ class Bot:
                         f"Open https://claude.ai/code/{sid}\n\n"
                         "• If it's asking for permission, allow it. To be asked less often, choose Auto in the mode menu next to the message box.\n"
                         "• If not, send: resume")
+            self.away_told[st.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
             told = self._alert(text)
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = not never   # "I'm ready" follows a first start
             self.keep_state()
