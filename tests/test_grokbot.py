@@ -1,6 +1,6 @@
 """Grok Bot as a bot's agent: its tools and prompts, the bot's name and picture, the server-issued routine keys, and signed
 wakes to fake routine webhooks."""
-import hashlib, hmac, json, os, re, time, types, unittest, urllib.error, urllib.parse
+import hashlib, hmac, json, os, re, time, types, unittest, unittest.mock, urllib.error, urllib.parse
 
 import setups
 from fake_telegram import reply_text
@@ -36,7 +36,7 @@ class TestGrokBot(setups.OwnBot, unittest.TestCase):
         tools = self.mcp("tools/list")["result"]["tools"]; names = {x["name"] for x in tools}
         self.assertTrue(all(x.get("title") and all(h in x["annotations"] for h in ("readOnlyHint", "destructiveHint", "openWorldHint")) for x in tools))
         self.assertEqual(names, {"send", "progress", "skip", "claim", "edit", "react", "fetch_image", "fetch_file",
-                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook", "identity", "bots", "add_bot",
+                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook", "setup_problem", "identity", "bots", "add_bot",
                                  "listen", "messages"})   # the last two: Grok Build, on this same connector
         self.assertTrue(all("bot" in x["inputSchema"]["properties"] for x in tools if x["name"] not in ("bots", "add_bot")))
         # setup starts by picking this Bot's bot: the connector's one bot, free (no routine answers it yet)
@@ -178,6 +178,21 @@ class TestGrokBot(setups.OwnBot, unittest.TestCase):
         self.assertEqual(t.R.events.EMIT_SINK, t.grok.deliver)
 
         router.shutdown()
+
+    def test_it_says_why_the_setup_cant_go_on(self):
+        """Only the Bot sees what its app, or the person, refused. Its words are logged, without the key or an address."""
+        self.dm(OWNER, "/start claim_" + CLAIM); t = self.app.BOTS[BOT]; lines = []
+        self.assertIn("setup_problem", self.ucall(None, "prompt", name="setup")[0])
+        key = self.ucall(None, "webhook_key")[0].split()[1]
+        with unittest.mock.patch.object(t, "log", lambda *p: lines.append(" ".join(map(str, p)))):
+            out, err = self.ucall(None, "setup_problem", said=f"The routine: denied\nin the app ({key}, https://grok.test/x?a=1) " + "x" * 400)
+        self.assertFalse(err, out); self.assertIn("tell the person", out); self.assertIn("The routine: denied in the app (…", t.grok.problem)
+        (line,) = [l for l in lines if "setup can't go on" in l]
+        self.assertIn("go on: The routine: denied in the app (…", line); self.assertNotIn(key, line); self.assertNotIn("grok.test", line); self.assertLess(len(line), 400)
+        # it goes on: the reason is over
+        self.ucall(None, "webhook_key"); self.assertIsNone(t.grok.problem)
+        self.ucall(None, "setup_problem", said="x"); router = Routine(); self.addCleanup(router.shutdown)
+        self.assertFalse(self.ucall(None, "set_router_webhook", url=router.url)[1]); self.assertIsNone(t.grok.problem)
 
 
 class TestOwnMemory(setups.OwnBot, unittest.TestCase):

@@ -63,6 +63,10 @@ class TestDelivery(setups.WebServer, unittest.TestCase):
         self.grok(); self.fault(); self.says("one"); _until(lambda: self.tried()); self.says("/help")
         _until(lambda: any("_Commands_" in m["text"]["body"] for m in self.wa.sent(self.key) if m.get("type") == "text")); self.works_again("one")
 
+    def test_help_has_the_way_to_support(self):
+        self.t.support_fn = lambda: "manager_bot"; self.grok(); self.says("/help")
+        _until(lambda: any(m["text"]["body"].endswith("💬 I need help: https://t.me/manager_bot?start=help_wa777") for m in self.wa.sent(self.key) if m.get("type") == "text"))
+
     def test_new_and_stop_also_drop_what_waits(self):
         for cmd in ("/new", "/stop"):
             with self.subTest(cmd):

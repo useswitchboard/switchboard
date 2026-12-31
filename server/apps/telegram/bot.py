@@ -69,6 +69,7 @@ class TelegramBot(Bot):
         self.poller = poll.Poller(self) if arrive == "poll" else None
         self.R.handler.CLAIMER = lambda: self.creator_fn()   # only the creator can claim the bot (handler.py)
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
+        self.R.handler.SUPPORT = self.support_link
         self.R.handler.STILL_OPEN = self.still_open   # a reply answers every message the agent was handed: typing stops
         self.R.handler.TELL_THROUGH = self._through   # for a notice to an owner who never opened its chat (handler.py tell_owner)
         self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
@@ -426,7 +427,8 @@ class TelegramBot(Bot):
             self.noted[chat] = time.time()
         text = where or (self.still_setting_up() if told else self._not_ready_text(theirs))
         self.waiting.add(m["chat"]["id"])
-        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text)
+        button = self.R.handler.support_button() if theirs else None
+        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text, **({"reply_markup": button} if button else {}))
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
         if not told and not where: self._setup_told(chat, r)
         if theirs: self._note_sent(chat, r, text)

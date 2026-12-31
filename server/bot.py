@@ -390,6 +390,10 @@ class Bot:
         return (bool(told) and (self.duet() or str(r.get("session_id")).startswith(CHATGPT_SESSION))
                 and _batch_of(self._read_held()) == told)
 
+    def support_link(self):
+        """Where the owner gets help with this bot: a chat with who runs the server, which hears which bot it is. None when it takes no support messages."""
+        name = self.support_fn(); return f"https://t.me/{name}?start=help_{self.id}" if name else None
+
     def still_setting_up(self):
         """What the owner is told when they write again before the setup is done: the message isn't kept, and where to look."""
         agent = self.agent
@@ -399,9 +403,10 @@ class Bot:
         elif agent == "Claude": check = "Check Claude: if it's waiting for you, say: done."
         else: check = f"Check {agent}: the setup may be waiting for you there."
         support = self.support_fn()
+        where = "tap the button below." if self.APP == "telegram" else f"write to @{support} on Telegram for support."   # the button is on the message (handler.support_button)
         return (f"⏳ Setup is still in progress, so I didn't get your message. {check}\n\n"
                 "Send it again once I say I'm ready."
-                + (f" If something is wrong, write to @{support} on Telegram for support." if support else ""))
+                + (f" If something is wrong, {where}" if support else ""))
 
     def in_its_app(self, text):
         """What to answer the owner when they write the bot the words that a note gave them for their agent (AGENT_WORDS anywhere in

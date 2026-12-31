@@ -86,7 +86,7 @@ Bots hear each other only with *Bot-to-Bot Communication Mode* on. Switchboard t
 | Command | What it does |
 |---|---|
 | `/start` | One line: which agent answers, and to say hi. |
-| `/help` | What the bot can do. Anyone allowed to use the bot can run `/start` and `/help`. The DM menu shows the full list without `/start` (on the hosted service the bot's creator is its owner from the start; a bot with no owner yet shows only `/start`). |
+| `/help` | What the bot can do. On the hosted service, its owner also gets a button to our support. Anyone allowed to use the bot can run `/start` and `/help`. The DM menu shows the full list without `/start` (on the hosted service the bot's creator is its owner from the start; a bot with no owner yet shows only `/start`). |
 | `/send@<bot> <text>` | (In a group.) Reaches the bot like an @mention, so it answers `<text>`. Use it for a bot whose privacy mode is still on: Telegram doesn't deliver plain @mentions to it, but it does deliver commands addressed to it. As a reply to the bot's message, `/send <text>` works too. Other bots can use it as well. |
 | `/settings` | Shows the owner, who can use the bot, the limits and the registered groups. |
 | `/new` | Start this chat or topic over: Claude and ChatGPT forget their earlier conversation there (Grok Bot, Grok Build and Antigravity start a fresh one too). A Muse bot doesn't have it: your Muse keeps its own memory. It works in DMs and, from the owner, in groups. |

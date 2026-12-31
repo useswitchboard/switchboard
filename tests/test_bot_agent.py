@@ -1,6 +1,6 @@
 """A Telegram bot takes its agent's looks, and says how its setup goes (server/apps/telegram/bot.py): its picture and menu for
 each agent, what it tells its creator while it's being set up, and what it asks of Telegram when it starts."""
-import json, os, threading, types, unittest
+import json, os, threading, types, unittest, unittest.mock
 
 import setups
 from inside import ROOT, wait_for
@@ -79,12 +79,32 @@ class TestBeforeSetup(setups.WebServer, unittest.TestCase):
         first = self.writes(); self.assertEqual(len(first), 1); self.assertTrue(first[0].startswith("⏳ Almost there"), first)
         self.assertEqual(len(self.writes()), 1)   # seconds later: not said again
         self.later(); said = self.writes(); self.assertEqual(len(said), 2)
-        for part in ("still in progress", "didn't get your message", "Check Claude", "@manager_bot"): self.assertIn(part, said[1])
+        for part in ("still in progress", "didn't get your message", "Check Claude", "tap the button below"): self.assertIn(part, said[1])
         self.later(); self.assertEqual(len(self.writes()), 3)
         self.t.R.router.config_ = lambda: {"session_id": "s"}; self.later(); self.assertEqual(len(self.writes()), 3)   # set up: no more
 
     def test_without_a_manager_bot_there_is_no_support_line(self):
-        self.t.support_fn = lambda: None; self.writes(); self.later(); self.assertNotIn("support", self.writes()[1])
+        self.t.support_fn = lambda: None; self.writes(); self.later(); self.assertNotIn("something is wrong", self.writes()[1]); self.assertEqual(self.buttons(), [None, None])
+
+    def buttons(self, who=OWNER): return [json.loads(p["reply_markup"])["inline_keyboard"] if p.get("reply_markup") else None for p in self.tg.by(BOT, "sendMessage") if str(p["chat_id"]) == str(who)]
+
+    def test_each_answer_has_the_way_to_support(self):
+        """Such as to /help, which somebody whose setup didn't finish wrote to the bot."""
+        need = [[{"text": "💬 I need help", "url": f"https://t.me/manager_bot?start=help_{BOT}"}]]
+        self.writes(); self.later(); self.writes(); self.assertEqual(self.buttons(), [need, need])
+        a = self.t.R.access.load(); a["allowFrom"].append("99"); self.t.R.access.save(a)
+        self.writes(99); self.assertEqual(self.buttons(99), [None])   # it isn't their bot
+
+    def test_help_has_the_way_to_support(self):
+        """In the owner's own chat only: not for someone they let in, nor in a group."""
+        sent = []; H = self.t.R.handler
+        a = self.t.R.access.load(); a.update(owner=str(OWNER)); self.t.R.access.save(a)
+        def help_in(chat, kind="private"):
+            sent.clear(); H.owner_command({"message_id": 1, "chat": {"id": chat, "type": kind}, "from": {"id": OWNER}, "text": "/help"}, "/help"); return sent[0]
+        with unittest.mock.patch.object(self.t.R.messenger, "call", lambda method, **p: sent.append(p) or {"ok": True, "result": {"message_id": 1}}):
+            self.assertEqual(json.loads(help_in(OWNER)["reply_markup"])["inline_keyboard"][0][0], {"text": "💬 I need help", "url": f"https://t.me/manager_bot?start=help_{BOT}"})
+            for chat, kind in ((99, "private"), (-100555, "supergroup")): self.assertNotIn("reply_markup", help_in(chat, kind))
+            self.t.support_fn = lambda: None; self.assertNotIn("reply_markup", help_in(OWNER))   # your own server
 
     def test_someone_the_owner_let_in_is_told_once(self):
         self.writes(); a = self.t.R.access.load(); a["allowFrom"].append("99"); self.t.R.access.save(a)   # anyone else: test_setup_strangers.py
