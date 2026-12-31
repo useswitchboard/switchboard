@@ -413,9 +413,9 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         ask = lambda **more: self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": long, "message_id": 7, **more}, {"update_id": 9})
         ask(); ask(); ask(maybe_for_you=True); ask(user_id=OWNER, chat_id="-1010", group="Fam")
         self.assertEqual(len(notes()), 1); self.assertTrue(changed()[-1].endswith("\n• you, here\n• Bo in Team\n• you in Fam")); self.assertEqual((len(self.router.posts), gone()), (posts, []))
-        # an hour later it comes again, as nobody is notified of a change, and the old one goes away
+        # a day later it comes again, as nobody is notified of a change, and the old one goes away
         def older():
-            with self.t.grok._edit() as g: g["long"]["note"]["at"] -= 3601; return str(g["long"]["note"]["id"])
+            with self.t.grok._edit() as g: g["long"]["note"]["at"] -= 86401; return str(g["long"]["note"]["id"])
         old = older(); ask(); self.assertEqual((len(notes()), gone()), (2, [old])); self.assertTrue(notes()[1]["text"].endswith("\n• you in Fam\n• Bo in Team"))
         # when the owner writes one here, it comes under that
         self.dm(OWNER, long); wait_for(lambda: len(notes()) > 2, "the note again"); self.assertEqual(len(gone()), 2)

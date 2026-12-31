@@ -110,8 +110,11 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
         t = self.set_up(); self.tg.calls.clear(); did = lambda: [(m, p.get("text")) for m in ("sendMessage", "editMessageText", "deleteMessage") for p in self.tg.by(BOT, m)]
         note = t.retell_owner("one"); self.assertEqual(did(), [("sendMessage", "one")])
         self.assertEqual(t.retell_owner("two", note), note); self.assertEqual(did(), [("sendMessage", "one"), ("editMessageText", "two")])
-        self.tg.calls.clear(); self.tg.refuse, self.tg.refuse_why = {"deleteMessage"}, "Bad Request: message can't be deleted"   # older than 48 hours: it changes, and stays the only one
-        again = t.retell_owner("three", dict(note, at=1)); self.assertEqual(did(), [("editMessageText", "three"), ("deleteMessage", None)]); self.assertEqual(again["id"], note["id"]); self.assertGreater(again["at"], 1)
+        self.tg.calls.clear(); again = t.retell_owner("three", dict(note, at=time.time() - 86401)); self.assertEqual(did(), [("sendMessage", "three"), ("deleteMessage", None)]); self.assertNotEqual(again["id"], note["id"])   # a day later: a new one in its place
+        self.tg.calls.clear(); self.tg.refuse, self.tg.refuse_why = {"deleteMessage"}, "Bad Request: message can't be deleted"   # older than 48 hours: it stays, and the owner still hears it
+        t.retell_owner("three", dict(note, at=1)); self.assertEqual(did(), [("sendMessage", "three"), ("deleteMessage", None)])
+        self.tg.calls.clear(); self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Forbidden: bot was blocked by the user"   # the new one doesn't arrive: the one before stays, and is still the one that changes
+        self.assertEqual(t.retell_owner("three", dict(note, at=1))["id"], note["id"]); self.assertEqual(self.tg.by(BOT, "deleteMessage"), [])
         self.tg.calls.clear(); self.tg.refuse = {"editMessageText"}; t.retell_owner("four", note); t.retell_owner("five", note, over=True); self.assertNotIn("sendMessage", [m for m, _ in did()])   # they deleted it
         self.tg.calls.clear(); self.tg.refuse = (); t.retell_owner("over", {"at": 1}, over=True); self.assertEqual(did(), [])   # told another way: nothing to change
         t.retell_owner("again", {"at": time.time() - 86000}); self.assertEqual(did(), []); t.retell_owner("again", {"at": time.time() - 86401}); self.assertEqual(did(), [("sendMessage", "again")])   # nor to take away: once a day

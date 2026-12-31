@@ -355,25 +355,24 @@ def tell_owner(R, owner, text, other=None, markdown=False, **extra):
         return Told("other" if went else None, error=e)
 
 
-RETELL_S, RETELL_ELSEWHERE_S = 3600, 86400   # how long a note only changes before it comes again; one told another way
+RETELL_S = 86400   # how long an owner's note about the same problem only changes, before it comes again
 
 def retell_owner(R, owner, text, note=None, anew=False, over=False):
-    """A notice about a problem that goes on: the owner has one message about it, which changes. note: what this returned the last
-    time for the same problem, which the caller keeps. Nobody is notified of a change, so with news after RETELL_S, or for one to be sent anew, the note goes away and comes again at the end of the chat. over: the problem is solved, so its note says that, and nobody is told anew.
-    One that went another way (tell_owner) can't change or go away: it comes again after RETELL_ELSEWHERE_S. Returns the note, {"at", "id"}."""
+    """A notice about a problem that goes on: the owner has one message about it, which changes. note: what this returned the
+    last time for the same problem, which the caller keeps. Nobody is notified of a change, so with news after RETELL_S, or for
+    one to be sent anew, a new one takes its place at the end of the chat. over: the problem is solved, so its note says that,
+    and nobody is told anew. One that went another way (tell_owner) has no id: it can't change. Returns the note, {"at", "id"}."""
     note = note or {}; mid = note.get("id")
-    recent = time.time() - note.get("at", 0) < (RETELL_S if mid else RETELL_ELSEWHERE_S)
-    def change():
-        try: R.messenger.call("editMessageText", chat_id=owner, message_id=mid, **with_code(text), link_preview_options=json.dumps({"is_disabled": True})); return True
+    if over or not anew and time.time() - note.get("at", 0) < RETELL_S:
+        try:
+            if mid: R.messenger.call("editMessageText", chat_id=owner, message_id=mid, **with_code(text), link_preview_options=json.dumps({"is_disabled": True}))
         except Exception as e: print(f"a notice to the owner didn't change: {R.config.describe(e)}", file=sys.stderr, flush=True)
-    if over or recent and not anew:
-        if mid: change()
         return note
-    if mid:
+    told = R.handler.tell_owner(owner, text)
+    if told.way == "bot" and mid:   # the one before goes only once this one is there
         try: R.messenger.call("deleteMessage", chat_id=owner, message_id=mid)
-        except Exception:   # Telegram deletes none that is older than 48 hours
-            if not anew and change(): return dict(note, at=int(time.time()))
-    return {"at": int(time.time()), "id": R.handler.tell_owner(owner, text).id}
+        except Exception as e: print(f"the note before it stays: {R.config.describe(e)}", file=sys.stderr, flush=True)   # Telegram deletes none that is older than 48 hours
+    return {"at": int(time.time()), "id": told.id or mid}
 
 
 def privacy_notice_owner(R, title):
