@@ -693,7 +693,7 @@ def handle(R, u, released=False):
             _put_bots(d, acc, cid)
             if not edited: R.handler._note_part(m, cid, uid, t, goes_on)   # before the delivery, which can fail
             R.events.emit(d, u)
-            if human_ok and not edited: _say_away(R, m)
+            if human_ok and not edited: R.handler.GROUP_AWAY(uid, m["from"].get("first_name"), m["chat"].get("title"))
         return
     name = m["from"].get("first_name", "") + (" @" + m["from"]["username"] if m["from"].get("username") else "")
     text = msg_text(m, "[non-text message]")
@@ -725,16 +725,6 @@ def handle(R, u, released=False):
         R.events.emit({"pairing_request": code, "from": name}, u)
     elif m["chat"]["type"] == "private":
         R.handler.answer_stranger(m)
-
-def _say_away(R, m):
-    """A person addressed the bot in a group, and nothing hands the agent its messages: say so under theirs. Never to a bot,
-    which could answer it. The message itself was taken, so a note that doesn't go out changes nothing."""
-    chat, topic = m["chat"]["id"], m.get("message_thread_id") if m.get("is_topic_message") else None
-    note = R.handler.GROUP_AWAY_NOTE(f"{chat}:{topic}" if topic else str(chat))
-    if not note: return
-    try: R.messenger.call("sendMessage", chat_id=chat, **with_code(note), **({"message_thread_id": topic} if topic else {}),
-                          reply_parameters=json.dumps({"message_id": m["message_id"], "allow_sending_without_reply": True}))
-    except Exception as e: print(f"away note in a group failed: {type(e).__name__}", file=sys.stderr, flush=True)
 
 def answer_stranger(R, m):
     """Someone who isn't let in wrote to the bot, most often a friend who met it in a group: say whose it is and how to get
@@ -868,7 +858,7 @@ def per_bot(R):
         "CLAIMER": lambda: None,
         "AGENT": lambda: None,   # the agent's name for /start ("Codex", "Claude Duet"…): Switchboard Cloud sets it   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
         "AWAY_NOTE": lambda chat=None: None,   # what to say (to the owner, or in this chat) while nothing hands the agent its messages (Claude Duet without its waker), else None
-        "GROUP_AWAY_NOTE": lambda key: None,   # the same for whoever addresses the bot in this group or topic, when it's due there
+        "GROUP_AWAY": lambda uid, name, title: None,   # somebody addressed the bot in a group: tell its owner when nothing hands the agent its messages
         "TELL_THROUGH": lambda text: False,   # tell the owner another way, when they never opened the bot's chat (tell_owner): the bot sets it
         "STILL_OPEN": lambda key, n, at: n - 1,   # how many of a chat's n open messages a reply started at `at` (None: skip) leaves open: the bot sets it
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
