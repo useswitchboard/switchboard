@@ -106,9 +106,19 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
             t.grok.start(); t.grok.start(); self.assertEqual(len(self.went), 1); self.assertIn("one step needed", self.went[0]); self.assertNotIn("```", self.went[0])
             self.assertEqual(t.grok._load()["update_sent"], kept); self.tearDown(); self.setUp()
 
+    def test_one_message_for_a_problem_that_goes_on(self):
+        t = self.set_up(); self.tg.calls.clear(); did = lambda: [(m, p.get("text")) for m in ("sendMessage", "editMessageText", "deleteMessage") for p in self.tg.by(BOT, m)]
+        note = t.retell_owner("one"); self.assertEqual(did(), [("sendMessage", "one")])
+        self.assertEqual(t.retell_owner("two", note), note); self.assertEqual(did(), [("sendMessage", "one"), ("editMessageText", "two")])
+        self.tg.calls.clear(); self.tg.refuse, self.tg.refuse_why = {"deleteMessage"}, "Bad Request: message can't be deleted"   # older than 48 hours: it changes, and stays the only one
+        again = t.retell_owner("three", dict(note, at=1)); self.assertEqual(did(), [("editMessageText", "three"), ("deleteMessage", None)]); self.assertEqual(again["id"], note["id"]); self.assertGreater(again["at"], 1)
+        self.tg.calls.clear(); self.tg.refuse = {"editMessageText"}; t.retell_owner("four", note); t.retell_owner("five", note, over=True); self.assertNotIn("sendMessage", [m for m, _ in did()])   # they deleted it
+        self.tg.calls.clear(); self.tg.refuse = (); t.retell_owner("over", {"at": 1}, over=True); self.assertEqual(did(), [])   # told another way: nothing to change
+        t.retell_owner("again", {"at": time.time() - 86000}); self.assertEqual(did(), []); t.retell_owner("again", {"at": time.time() - 86401}); self.assertEqual(did(), [("sendMessage", "again")])   # nor to take away: once a day
+
     def test_grok_bots_message_that_is_too_long(self):
         t = self.closed(); d = {"chat_id": "-55", "group": "Fam", "from": "Eve", "text": "x"}; self.tg.calls.clear()
-        t.grok.too_long(d); t.grok.too_long(d); self.assertEqual(len(self.went), 1); self.assertIn("I couldn't read a message from Eve in Fam", self.went[0])   # once an hour
+        t.grok.too_long(d); t.grok.too_long(d); self.assertEqual(len(self.went), 1); self.assertIn("I can't read long messages", self.went[0]); self.assertIn("• Eve in Fam", self.went[0])   # once a day: that way, it can't change
         self.assertFalse([p for m in SENDS for p in self.tg.by(BOT, m) if p["chat_id"] == "-55"])   # and the group hears nothing
 
 

@@ -17,7 +17,7 @@ as a Muse's are (server/agents/muse/__init__.py identity). Without a picture the
 
 State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at"},
 "pending": {"router": key}, "v": VERSION, "update_sent": bool, "check": {"code", "at", "tries"}, "own": bool, "new": [chat keys],
-"told": when the owner was last told that a chat is too long, "refused" and "kept": kept.py}.
+"long": {"lost": who wrote a message that is too long, and where, "note": the owner's note about them}, "refused" and "kept": kept.py}.
 
 Whose memory (sink.py has both ways): a bot starts with the history we keep. After each setup we send the routine a check that
 its run hands over to the Bot's own conversation, which answers it with skip and the code that set_router_webhook gave it: a run
@@ -44,14 +44,11 @@ REFUSED = ("⚠️ Grok Bot doesn't take new messages to this bot right now, so 
            "To fix it, paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
            "Your messages here are kept, and I'll answer them once it works again.")
 AWAY_OTHERS = "⏳ I can't answer right now: my owner has to fix my connection first. Your message is kept, and I'll answer it after that."
-TOO_LONG = ("⚠️ **I couldn't read your last message: this message is too long for my current version**\n\n"
-            "Update me and it works again. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
-            "It takes about a minute. Then send your message here again.")
+TOO_LONG = ("⚠️ I can't read long messages until you update me. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
+            "It takes about a minute. These weren't kept, so they have to be sent again after that:\n{lost}")
+TOO_LONG_OVER = "✅ I can read long messages now. These have to be sent again:\n{lost}"
 TOO_LONG_OTHERS = "⚠️ I couldn't read that: this message is too long for my current version. My owner has to update me first, and I've told them how."
-TOO_LONG_THERE = ("⚠️ **I couldn't read a message from {who} in {chat}: that message is too long for my current version**\n\n"
-                  "Update me and it works again. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
-                  "It takes about a minute. That message isn't kept, so after the update it has to be sent again there. I told only you.")
-TOLD_EVERY = 3600   # the owner hears of messages in other chats at most this often
+LOST_MAX = 10   # who wrote what's lost, and where, in the owner's note: the last ones
 CHECK = "check:"   # and a code: the "chat" that the Bot's conversation skips, to show that a handover reached it
 CHECK_AGAIN_S, CHECK_TRIES = 600, 3
 _lock = threading.Lock()
@@ -199,27 +196,37 @@ class Grok:
         return c["code"]
 
     def too_long(self, d):
-        """The run would answer this message without having seen all of it (sink.READ), even with none of the chat's history. So the bot says how to update it instead: in the
-        owner's own chat each time, and for a message elsewhere, to the owner at most once in TOLD_EVERY. A group hears nothing, as nobody
-        else there can do anything about it. Someone's own chat with the bot gets a short line: there, nobody else would answer them."""
+        """The run would answer this message without having seen all of it (sink.READ), even with none of the chat's history. So the owner
+        hears how to update the bot, in one note that names every such message (retell_owner). A group hears nothing, as nobody else there can
+        do anything about it. Someone's own chat with the bot gets a short line: there, nobody else would answer them."""
         g = self._load()
         if (g.get("check") or {}).get("code") and time.time() - g["router"].get("at", 0) < CHECK_AGAIN_S: raise sink.NotYet("its check isn't answered yet")   # just set up: it waits (kept.py)
         key, owner = router.key_of(d), self.R.state.owner_chat()
         self.t.log("grokbot: too long for a routine from before the handover: asked to update")
-        if owner and state.chat_of(key) == owner: self.R.messenger.send(key, TOO_LONG); return
-        if d.get("maybe_for_you"): return   # it didn't address the bot
-        if not owner: return
-        if time.time() - self._load().get("told", 0) > TOLD_EVERY:
-            told = self.t.tell_owner(TOO_LONG_THERE.format(who=d.get("from") or "someone", chat=router.title_of(d, key)), markdown=True)
-            if not told: self.t.log("grokbot: the owner couldn't be told:", self.R.config.describe(told.error))
-            with _lock, self._edit() as g: g["told"] = int(time.time())
-        if d.get("group"): self._not_read(key, d)
+        mine = bool(owner) and state.chat_of(key) == owner
+        if not mine and (d.get("maybe_for_you") or not owner): return   # it didn't address the bot, or nobody owns it yet
+        who = "you" if mine or str(d.get("user_id")) == owner else d.get("from") or "someone"
+        lost = who + (", here" if mine else " in " + router.title_of(d, key) if d.get("group") else ", in their own chat with me")
+        with _lock, self._edit() as w:
+            c = w.setdefault("long", {}); c["lost"] = ([x for x in c.get("lost", []) if x != lost] + [lost])[-LOST_MAX:]
+        self._tell_long(anew=mine)   # under what the owner just wrote here
+        if mine or d.get("group"): self._not_read(key, d)
         else: self.R.messenger.send(key, TOO_LONG_OTHERS)
 
+    def _tell_long(self, anew=False, over=False):
+        """The owner's one note about messages that are too long, as it is now. over: they aren't any more."""
+        g = self._load(); c = g.get("long")
+        if not c: return
+        text = (TOO_LONG_OVER if over else TOO_LONG).format(lost="\n".join("• " + x for x in c["lost"]))
+        note = self.t.retell_owner(text, c.get("note") or {"at": g.get("told", 0)}, anew=anew, over=over)   # told: when an older version told them
+        with _lock, self._edit() as w:
+            if over: w.pop("long", None)
+            elif "long" in w: w["long"]["note"] = note
+
     def _not_read(self, key, d):
-        """A group's message that nobody will answer: no "typing" for it, no reply that quotes it, and no 👀, which says that the agent has it."""
+        """A message that nobody will answer: no "typing" for it, and in a group no reply that quotes it and no 👀, which says that the agent has it."""
         self.R.replies.take_quote(key, d.get("message_id")); self.R.messenger.answered(key)
-        if d.get("message_id") is None: return
+        if not d.get("group") or d.get("message_id") is None: return
         try: self.R.messenger.react(d["chat_id"], d["message_id"], "")
         except Exception as e: self.t.log("grokbot: the 👀 stays on a message that wasn't read:", self.R.config.describe(e))
 
@@ -232,6 +239,7 @@ class Grok:
         self._inbox_read()   # what waits there is from before: only long messages do from now on (sink.wake)
         self.use_memory()
         self.kept.again()
+        self._tell_long(over=True)
         self.t.log("grokbot: the handover works: its own conversation answers from now on")
         return "ok: the bot's messages come to this conversation from now on"
 
@@ -271,6 +279,7 @@ class Grok:
         """A Grok Build chat runs this bot now: its messages wait in the inbox for that chat, and wake no routine."""
         if not self.active(): return
         self.kept.to_inbox()
+        self._tell_long(over=True)
         with _lock, self._edit() as g: [g.pop(k, None) for k in ("router", "held_from", "own", "check", "new")]
         with self.R.state.editing(self.R.state.ROUTER) as r: r.pop("webhook", None)
         self.P.WEBHOOK = self.P.SECRET = None; self.old = False

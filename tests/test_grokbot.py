@@ -404,19 +404,24 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
     def test_a_message_too_long_for_the_old_version_asks_to_update(self):
         self.from_before(); posts, said = len(self.router.posts), lambda: [reply_text(m) for m in self.tg.by(BOT, "reply")]
         long = "é" * 3900 + " FINISH"
-        n = len(said()); self.dm(OWNER, long); wait_for(lambda: len(said()) > n, "the notice")
-        self.assertIn("https://cloud.test/setup.md again", said()[-1]); self.assertIn("couldn't read your last message", said()[-1])
-        self.assertEqual(len(self.router.posts), posts)   # the run would answer without having seen all of it
-        # in a group: nothing there, and the owner is told how, once an hour
+        notes = lambda: [p for p in self.tg.by(BOT, "sendMessage") if "can't read long messages" in p["text"]]
+        changed, gone = (lambda: [p["text"] for p in self.tg.by(BOT, "editMessageText")]), lambda: [p["message_id"] for p in self.tg.by(BOT, "deleteMessage")]
+        self.dm(OWNER, long); wait_for(notes, "the notice"); (note,) = notes(); self.assertEqual(note["chat_id"], str(OWNER))
+        self.assertIn("\nSet up https://cloud.test/setup.md again\n", note["text"]); self.assertTrue(note["text"].endswith("\n• you, here")); self.assertIn("pre", note["entities"])
+        self.assertEqual((len(self.router.posts), self.t.R.replies._pending(str(OWNER))), (posts, 0))   # the run would answer without having seen all of it
+        # in a group: nothing there, and the owner's one note says who wrote, and where
         ask = lambda **more: self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": long, "message_id": 7, **more}, {"update_id": 9})
-        n = len(said()); ask(); ask(); ask(maybe_for_you=True)
-        new = self.tg.by(BOT, "reply")[n:]
-        self.assertEqual([m["chat_id"] for m in new], [str(OWNER)]); self.assertIn("a message from Bo in Team", reply_text(new[0])); self.assertEqual(len(self.router.posts), posts)
-        with self.t.grok._edit() as g: g["told"] -= 3601
-        ask(); self.assertEqual([m["chat_id"] for m in self.tg.by(BOT, "reply")[n:]], [str(OWNER)] * 2)
+        ask(); ask(); ask(maybe_for_you=True); ask(user_id=OWNER, chat_id="-1010", group="Fam")
+        self.assertEqual(len(notes()), 1); self.assertTrue(changed()[-1].endswith("\n• you, here\n• Bo in Team\n• you in Fam")); self.assertEqual((len(self.router.posts), gone()), (posts, []))
+        # an hour later it comes again, as nobody is notified of a change, and the old one goes away
+        def older():
+            with self.t.grok._edit() as g: g["long"]["note"]["at"] -= 3601; return str(g["long"]["note"]["id"])
+        old = older(); ask(); self.assertEqual((len(notes()), gone()), (2, [old])); self.assertTrue(notes()[1]["text"].endswith("\n• you in Fam\n• Bo in Team"))
+        # when the owner writes one here, it comes under that
+        self.dm(OWNER, long); wait_for(lambda: len(notes()) > 2, "the note again"); self.assertEqual(len(gone()), 2)
         # someone else's own chat with the bot: a short line, without the steps
         n = len(said()); ask(chat_id="77", group=None); (one,) = self.tg.by(BOT, "reply")[n:]
-        self.assertEqual(one["chat_id"], "77"); self.assertNotIn("Set up", reply_text(one))
+        self.assertEqual(one["chat_id"], "77"); self.assertNotIn("Set up", reply_text(one)); self.assertIn("• Bo, in their own chat with me", changed()[-1])
         # through Telegram: nothing in the group shows that the bot is on it
         self.dm(OWNER, "@bot3001 " + long, id=-1009, type="group", title="Team"); wait_for(lambda: len(self.tg.by(BOT, "setMessageReaction")) > 1, "the 👀 taken off")
         self.assertEqual([json.loads(p["reaction"]) for p in self.tg.by(BOT, "setMessageReaction")][-2:], [[{"type": "emoji", "emoji": "👀"}], []])
@@ -427,6 +432,7 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.again(prove=False); wake = self.wake("which city?"); self.assertLessEqual(self.last, 3900)
         self.assertTrue(wake.startswith("ANSWER\n")); self.assertIn("which city?", wake); self.assertIn("Lisbon", wake)
         self.assertEqual(self.ucall(None, "skip", chat="check:" + self.code)[1], False)
+        self.assertEqual(len(notes()), 3); self.assertTrue(changed()[-1].startswith("✅ I can read long messages now. These have to be sent again:\n• ")); self.assertNotIn("long", self.t.grok._load())   # its note says so
         wake = self.wake("and now?"); self.assertTrue(wake.startswith("HAND OVER: ")); self.assertIn("Lisbon", wake); self.assertLessEqual(self.last, 3500)
 
 

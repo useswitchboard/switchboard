@@ -451,6 +451,11 @@ class Bot:
         when they never opened it. Never raises. Returns a Told. (Telegram's is in its handler.py.)"""
         raise NotImplementedError
 
+    def retell_owner(self, text, note=None, anew=False, over=False):
+        """tell_owner, for a problem that goes on: one message that changes, where the app can do that. Returns the note, for the next
+        time. (Telegram's is in its handler.py.)"""
+        raise NotImplementedError
+
     def _through(self, text):
         """tell_through, for tell_owner: whether it went. One that breaks is no way."""
         try: return bool(self.tell_through(self, text))
