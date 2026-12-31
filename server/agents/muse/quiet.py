@@ -38,11 +38,11 @@ USAGE_WARN = 90             # percent
 ACTS = ("skip", "send", "send-file", "progress", "claim", "react", "edit", "group-photo", "group-desc")
 ANSWERS = ("skip", "send", "send-file", "react", "group-photo", "group-desc")
 MUSE_FILE = "muse.json"
-OLD_JOB = ("⚠️ **I stopped hearing new messages: Muse now pauses me when its app is closed**\n\n"
+OLD_JOB = ("⚠️ **I stopped hearing new messages after a change on Muse's side**\n\n"
            "Update me and it works again. Paste this in the Muse chat you set me up in:\n```\nSet up {setup} again\n```\n"
            "It takes about a minute. Messages sent meanwhile are kept, and I'll answer them right after.")
 # The same, when another bot says it about this one, to an owner who never opened its chat (tell_owner's other way)
-OLD_JOB_OTHER = ("⚠️ **It stopped hearing new messages: Muse now pauses it when the Muse app is closed**\n\n"
+OLD_JOB_OTHER = ("⚠️ **It stopped hearing new messages after a change on Muse's side**\n\n"
                  "Update it and it works again. Paste this in the Muse chat you set it up in:\n```\nSet up {setup} again\n```\n"
                  "It takes about a minute. Messages sent meanwhile are kept, and it answers them right after.")
 

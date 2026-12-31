@@ -129,7 +129,7 @@ class TestSilence(Quiet, unittest.TestCase):
         self.assertTrue(self.m.old_job()); self.later(-200); off(700); self.assertEqual(texts(), before)   # nobody has waited that long
         self.later(200); off(100); self.assertEqual(texts(), before)   # its computer asks the bell: the message is on its way
         self.assertEqual(off(601), []); (new,) = [t for t in texts() if t not in before]
-        self.assertIn("Set up https://cloud.test/setup.md again", new); self.assertIn("I stopped hearing new messages", new)
+        self.assertIn("Set up https://cloud.test/setup.md again", new); self.assertIn("**I stopped hearing new messages after a change on Muse's side**", new)
         self.assertEqual(said, [(str(OWNER), self.t.id, "told", True)]); after = texts()
         there = "👉 I can't do that from here. Open the Muse app, go to the chat you set me up in, and send: Set up https://cloud.test/setup.md again"
         self.assertEqual(self.t.in_its_app("Set up https://cloud.test/setup.md again"), there)   # the line, pasted to the bot
@@ -159,7 +159,7 @@ class TestSilence(Quiet, unittest.TestCase):
         self.tg.refuse, self.tg.refuse_why = {"sendMessage", "sendRichMessage"}, "Bad Request: chat not found"
         try: self.look()
         finally: self.tg.refuse = ()
-        self.assertEqual(went, ["⚠️ It stopped hearing new messages: Muse now pauses it when the Muse app is closed\n\n"
+        self.assertEqual(went, ["⚠️ It stopped hearing new messages after a change on Muse's side\n\n"
                                 "Update it and it works again. Paste this in the Muse chat you set it up in:\nSet up https://cloud.test/setup.md again\n\n"
                                 "It takes about a minute. Messages sent meanwhile are kept, and it answers them right after."])
 
