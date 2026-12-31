@@ -80,6 +80,25 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
             self.assertEqual(sum("owner asked to set up again" in l for l in self.logs), 1)   # once, for the one that went
             self.tearDown(); logs = self.logs; self.setUp(); self.logs[:] = logs
 
+    def test_an_owners_command_that_fails_in_a_group(self):
+        t = self.set_up(); t.R.identity.generates_avatars = lambda: True; t.R.identity.set_avatar = lambda **k: None
+        def broken(*a): raise RuntimeError("no such luck")
+        may, t.R.messenger.set_group_photo = [False], broken
+        t.R.messenger.can_change_info = lambda chat: may[0]; t.R.messenger.fetch_image = lambda m: "x"
+        square = t.R.handler.handle.__globals__["square_image"]; t.R.handler.handle.__globals__["square_image"] = lambda src: b"x"
+        self.addCleanup(t.R.handler.handle.__globals__.__setitem__, "square_image", square)
+        def said(text, **chat):
+            self.tg.calls.clear(); self.dm(OWNER, text, **chat); return [(p["chat_id"], p["text"]) for p in self.tg.by(BOT, "sendMessage")]
+        fam, me = {"id": -55, "type": "group", "title": "Fam"}, str(OWNER)
+        for cmd in ("/groupphoto", "/groupdesc", "/refreshgroup"):
+            ((there, text),) = said(cmd, **fam); self.assertEqual(there, "-55"); self.assertIn("An admin here has to make me an admin first", text)   # they can do it, and the owner has no special power there
+        self.assertEqual(said("/newavatar", **fam), [(me, "⚠️ Couldn't set a new profile picture, sorry.")])
+        self.assertEqual(said("/newavatar"), [(me, "⚠️ Couldn't set a new profile picture, sorry.")])   # and in their own chat, there
+        may[0] = True; self.tg.calls.clear()
+        self.arrives(message={"message_id": 900, "date": int(time.time()), "text": "/groupphoto", "chat": fam, "from": {"id": OWNER, "first_name": "U"},
+                              "reply_to_message": {"message_id": 1, "photo": [{"file_id": "p"}]}})
+        self.assertEqual([(p["chat_id"], p["text"]) for p in self.tg.by(BOT, "sendMessage")], [(me, "⚠️ Couldn't set the group photo of “Fam”: no such luck")])
+
     def test_grok_bots_update(self):
         for goes, kept in ((True, True), (False, "unreachable")):
             t = self.closed(goes=goes)
@@ -87,9 +106,24 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
             t.grok.start(); t.grok.start(); self.assertEqual(len(self.went), 1); self.assertIn("one step needed", self.went[0]); self.assertNotIn("```", self.went[0])
             self.assertEqual(t.grok._load()["update_sent"], kept); self.tearDown(); self.setUp()
 
+    def test_one_message_for_a_problem_that_goes_on(self):
+        t = self.set_up(); self.tg.calls.clear(); did = lambda: [(m, p.get("text")) for m in ("sendMessage", "editMessageText", "deleteMessage") for p in self.tg.by(BOT, m)]
+        note = t.retell_owner("one"); self.assertEqual(did(), [("sendMessage", "one")])
+        self.assertEqual(t.retell_owner("two", note), note); self.assertEqual(did(), [("sendMessage", "one")])   # they know
+        self.tg.calls.clear(); again = t.retell_owner("three", dict(note, at=time.time() - 86401)); self.assertEqual(did(), [("sendMessage", "three"), ("deleteMessage", None)]); self.assertNotEqual(again["id"], note["id"])   # a day later: a new one in its place
+        self.tg.calls.clear(); self.tg.refuse, self.tg.refuse_why = {"deleteMessage"}, "Bad Request: message can't be deleted"   # older than 48 hours: it stays, and the owner still hears it
+        t.retell_owner("three", dict(note, at=1)); self.assertEqual(did(), [("sendMessage", "three"), ("deleteMessage", None)])
+        self.tg.calls.clear(); self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Forbidden: bot was blocked by the user"   # the new one doesn't arrive: the one before stays, and is still the one that changes
+        self.assertEqual(t.retell_owner("three", dict(note, at=1))["id"], note["id"]); self.assertEqual(self.tg.by(BOT, "deleteMessage"), [])
+        self.tg.calls.clear(); self.tg.refuse = {"editMessageText"}; t.retell_owner("five", note, over=True); self.assertNotIn("sendMessage", [m for m, _ in did()])   # they deleted it
+        self.tg.calls.clear(); self.tg.refuse = (); t.retell_owner("over", {"at": 1}, over=True); self.assertEqual(did(), [])   # told another way: nothing to change
+        t.retell_owner("again", {"at": time.time() - 86000}); self.assertEqual(did(), []); t.retell_owner("again", {"at": time.time() - 86401}); self.assertEqual(did(), [("sendMessage", "again")])   # nor to take away: once a day
+
     def test_grok_bots_message_that_is_too_long(self):
-        t = self.closed(); d = {"chat_id": "-55", "group": "Fam", "text": "x"}
-        t.grok.too_long(d); t.grok.too_long(d); self.assertEqual(len(self.went), 1); self.assertIn("I couldn't read a message in", self.went[0])   # once a day
+        t = self.closed(); d = {"chat_id": "-55", "group": "Fam", "from": "Eve", "text": "x"}; self.tg.calls.clear()
+        t.grok.too_long(d); t.grok.too_long(d); self.assertEqual(len(self.went), 1); self.assertIn("I can't read long messages", self.went[0])   # once a day
+        self.assertEqual([p["chat_id"] for m in SENDS for p in self.tg.by(BOT, m)].count("-55"), 2)   # and each time, whoever wrote hears it there
+
 
 
 class TestEveryNoticeHasAnotherWay(unittest.TestCase):
