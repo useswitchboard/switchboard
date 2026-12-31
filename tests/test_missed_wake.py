@@ -204,6 +204,7 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
 
     # ------------------------------------------------------------ somebody writes in a group, while no waker runs
     def notes(self): return [p["text"] for p in self.tg.by(BOT, "sendMessage") if "wrote to me in" in p["text"]]
+    def warnings(self): return [m["text"] for m in self.tg.chat(BOT, U).values() if m["text"].startswith("⚠️")]   # what the owner still sees
     def quiet_group(self): self.assertEqual([p for p in self.tg.by(BOT, "sendMessage") if p["chat_id"].startswith("-") and "⚠️" in p["text"]], [])
     def member(self, text):
         self.arrives(message={"message_id": 900 + self.n, "date": int(time.time()), "text": "@bot3001 " + text, "chat": {"id": self.GROUP, "type": "group", "title": "Fam"},
@@ -218,15 +219,17 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
         self.clock.ahead += 101; self.group("three"); (note,) = self.notes()
         sent = next(p for p in self.tg.by(BOT, "sendMessage") if p["text"] == note); self.assertEqual(sent["chat_id"], str(U))
         self.assertTrue(note.startswith("⚠️ You wrote to me in “Fam”, but Claude Duet's waker isn't running")); self.assertIn("tell Claude Duet:\nrestart Switchboard\nThen tap Start", note)
+        self.assertEqual(self.warnings(), [note])   # in place of the alert: one outage is one message
         (code,) = json.loads(sent["entities"]); units = note.encode("utf-16-le")   # a code block, which a tap copies
         self.assertEqual((code["type"], units[2 * code["offset"]:2 * (code["offset"] + code["length"])].decode("utf-16-le").strip()), ("pre", "restart Switchboard"))
         self.group("four"); self.dm(U, "@bot3001 five", id=-58, type="group", title="Work"); self.assertEqual(len(self.notes()), 1)   # one an hour, for all groups
         self.clock.ahead += 3601; self.dm(U, "@bot3001 six", id=-58, type="group", title="Work"); self.assertIn("in “Work”", self.notes()[1])
+        self.assertEqual(self.warnings(), self.notes()[1:])
         self.assertFalse(self.typing(self.GROUP)); self.quiet_group(); self.takes("one", "two", "three", "four", "five", "six")   # and nothing was lost
 
     def test_the_owner_hears_who_else_wrote(self):
         self.duet(); self.group("one"); self.wake(); self.assertEqual(self.after(95), [self.MISSED])   # Duet didn't come, and then its waker stops too
-        self.clock.ahead += 3601; self.member("two")
+        self.restart(); self.clock.ahead += 3601; self.member("two"); self.assertEqual(self.warnings(), self.notes())   # also after a deploy
         self.assertTrue(self.notes()[0].startswith("⚠️ Ann wrote to me in “Fam”")); self.quiet_group()
 
     def test_the_owner_is_reminded_when_the_waker_never_started(self):
@@ -247,7 +250,7 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
         def refuse(method, **a):
             if "wrote to me in" in a.get("text", ""): raise RuntimeError("refused")
             return call(method, **a)
-        t.R.messenger.call = refuse; self.group("hello"); self.assertEqual(self.notes(), []); self.takes("one", "hello")
+        t.R.messenger.call = refuse; self.group("hello"); self.assertEqual(self.notes(), []); self.assertEqual(len(self.warnings()), 1); self.takes("one", "hello")
         self.assertTrue(any("the owner couldn't be told" in l for l in self.logs))
 
     def test_who_writes_meanwhile_is_told_at_most_once_a_minute(self):

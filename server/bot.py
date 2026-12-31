@@ -82,9 +82,9 @@ DUET_STOPPED_NOTE = ("⚠️ Claude Duet's waker stopped, so Duet doesn't see ne
                      "Duet: restart Switchboard. Then tap Start on the waker card it shows.\n\nYour messages here are kept until then.")
 # To the owner, in their own chat with the bot, when somebody writes to it in a group later in the same outage. The group hears
 # nothing: nobody else there can do something about it
-DUET_GROUP_NOTE = ("⚠️ {who} wrote to me in “{title}”, but Claude Duet's waker isn't running, so Duet doesn't see new messages by itself.\n\n"
-                   "To start it again, tell Claude Duet:\n```\nrestart Switchboard\n```\n"
-                   "Then tap Start on the waker card it shows. Messages to me are kept until then.")
+DUET_GROUP_NOTE = ("⚠️ {who} wrote to me in “{title}”, but Claude Duet's waker isn't running.\n\n"
+                   "To start it, tell Claude Duet:\n```\nrestart Switchboard\n```\n"
+                   "Then tap Start on the card it shows. I'm keeping the messages until then.")
 DUET_MISSED_NOTE = ("⚠️ Claude Duet didn't pick up new messages to this bot.\n\n"
                     "To have them answered, open your Claude Duet chat and send: check Switchboard. If its waker (the Claude Code "
                     "session) asks for approval, choose Always allow.\n\nYour messages here are kept until then.")
@@ -348,16 +348,12 @@ class Bot:
         if self.no_waker(): return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
         return self.missed_note() if self.wake_missed() else None
 
-    def group_away(self, uid, name, title):
-        """Somebody addressed the bot in a group while no waker runs: remind its owner in their own chat, at most once in
+    def group_away_due(self):
+        """Whether to remind the owner that somebody wrote in a group while no waker runs, counting it as done: at most once in
         GROUP_AWAY_EVERY. The watchdog's alert comes first: a waker that's only late, after a deploy say, isn't an outage yet.
         Not while Duet itself is calling, as its owner wrote to it: then it does read the messages."""
-        if not self.no_waker() or time.time() - self.duet_call < WAKER_LIVE_S: return
-        if not (self.wake_missed() or _alerted(self.R.router.config_())): return
-        owner = self.R.state.owner_chat()
-        if not self.away_due(owner, GROUP_AWAY_EVERY): return
-        told = self.tell_owner(DUET_GROUP_NOTE.format(who="You" if str(uid) == str(owner) else name or "Someone", title=title))
-        self.log("a group wrote while the agent isn't getting messages:", "told the owner" if told else "the owner couldn't be told")
+        if not self.no_waker() or time.time() - self.duet_call < WAKER_LIVE_S: return False
+        return (self.wake_missed() or _alerted(self.R.router.config_())) and self.away_due(self.R.state.owner_chat(), GROUP_AWAY_EVERY)
 
     def missed_note(self):
         if self.duet(): return DUET_MISSED_NOTE
@@ -481,8 +477,9 @@ class Bot:
         kept = not told and self.R.config.never_opened(told.error)
         if told.way != "bot": self.away_told.pop(st.owner_chat(), None)   # that chat was told nothing yet (away_due)
         with st.editing(st.ROUTER) as w:
-            w.pop("alert_held", None)   # an earlier outage's
+            for k in ("alert_held", "alert_msg"): w.pop(k, None)   # an earlier outage's
             if kept: w["alert_held"] = text
+            if told.way == "bot" and told.id: w["alert_msg"] = told.id   # a reminder of the same outage takes its place (group_away)
         return ("owner alerted (once)" if told.way == "bot" else "owner alerted another way (once): they never opened the bot" if told else
                 "owner not alerted: kept until they open the bot" if kept else "owner not alerted")
 

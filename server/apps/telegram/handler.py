@@ -346,6 +346,17 @@ def tell_owner(R, owner, text, other=None, markdown=False, **extra):
         return Told("other" if went else None, error=e)
 
 
+def tell_owner_instead(R, owner, text, before, **more):
+    """tell_owner, for a problem they were told about before: this takes the place of that message (before: its id, or None), so
+    one problem stays one message in their chat. A new message, as an edit notifies nobody. The one before goes only once this
+    one is there, and stays when Telegram doesn't delete it (it's older than 48 hours). Returns a Told."""
+    told = R.handler.tell_owner(owner, text, **more)
+    if told.way == "bot" and before:
+        try: R.messenger.call("deleteMessage", chat_id=owner, message_id=before)
+        except Exception as e: print(f"the note before it stays: {type(e).__name__}", file=sys.stderr, flush=True)
+    return told
+
+
 def privacy_notice_owner(R, title):
     return (f"⚠️ My privacy mode is on, so I can't see @mentions in “{title}”, only /send@{R.handler.BOT} and replies to me.\n"
             f"To fix it: open @BotFather → /setprivacy → @{R.handler.BOT} → Disable, then remove me from the group and add me back.")
