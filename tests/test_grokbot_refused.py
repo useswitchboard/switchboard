@@ -1,60 +1,15 @@
 """Grok Bot's routine doesn't take a message (server/agents/grokbot/kept.py): nothing is lost, the owner hears it once with what to
 do, nothing shows "typing" meanwhile, and a message that the app sends again counts as one."""
-import json, os, sys, threading, time, unittest
+import json, sys, threading, time, unittest
 
-import setups
-from fake_telegram import reply_text
 from inside import Routine, wait_for
-from setups import BOT, CLAIM, OWNER
+from setups import BOT, FRIEND, GROUP, GROUP_CHAT, OWNER, REPLY, GrokBot
 from unittest import mock
 
-FRIEND, GROUP = 77, -1009
-GROUP_CHAT = {"id": GROUP, "type": "group", "title": "Team"}
-REPLY = {"reply_to_message": {"message_id": 1, "date": 1, "chat": {"id": GROUP}, "from": {"id": 3001, "is_bot": True, "username": "bot3001"}}}
 PASTE = "again\n"   # the end of what the owner is told to paste
 
 
-class Refused(setups.OwnBot):
-    AGENT, ENV = "grokbot", {"RELAY_DIRECT_ALLOW_HTTP": "1", "RELAY_TIME_SCALE": "0.02"}
-
-    def setUp(self):
-        super().setUp(); self.routine = Routine(); self.addCleanup(self.routine.shutdown)
-        self.dm(OWNER, "/start claim_" + CLAIM); self.t = self.app.BOTS[BOT]; self.set_routine()
-        self.lines = []; log = self.t._log; self.t._log = lambda *a: (self.lines.append(" ".join(map(str, a))), log(*a))
-
-    def set_routine(self):
-        """And its check has come (Grok.check): it's a wake of its own."""
-        n = len(self.routine.checks); self.call("webhook_key"); self.assertIn("ok", self.call("set_router_webhook", url=self.routine.url))
-        wait_for(lambda: len(self.routine.checks) > n, "the check"); time.sleep(0.05)
-
-    def update(self, text, uid=OWNER, chat=None, **more):
-        """One update as Telegram has it: the same one again is the same update."""
-        self.n += 1
-        return {"update_id": self.n, "message": {"message_id": self.n, "date": int(time.time()), "text": text, "chat": chat or {"id": uid, "type": "private"},
-                                                 "from": {"id": uid, "first_name": "U"}, **more}}
-
-    def takes(self, *a, **k): return self.t.take_update(self.update(*a, **k))
-
-    def open(self, chat=OWNER):
-        """How many messages the bot counts as waiting for their answer."""
-        try:
-            with open(f"{self.t.dir}/typing/{chat}") as f: return int(f.read())
-        except FileNotFoundError: return 0
-
-    def said(self, chat=OWNER): return [reply_text(m) for m in self.tg.by(BOT, "reply") if str(m["chat_id"]) == str(chat)]
-    def notes(self, chat=OWNER): return [m for m in self.said(chat) if "right now, so I can't" in m]
-    def got(self, text): return [b for _, b in self.routine.posts if text in b.decode()]
-    def woken(self, text): return sum(any(l.startswith("EVENT ") and json.loads(l[6:])["text"] == text for l in json.loads(b)["answer"].splitlines()) for _, b in self.routine.posts)
-    def kept(self): return [x["d"]["text"] for x in self.t.grok._load().get("kept", [])]
-    def typing(self): return len(self.tg.by(BOT, "sendChatAction")) + len(self.tg.by(BOT, "sendMessageDraft"))
-    def works(self): self.routine.status = 200; self.routine.posts.clear()
-
-    def quiet(self):
-        """Nothing shows "typing" or "Thinking…" from now on, also when a minute passes."""
-        time.sleep(0.2); n = self.typing(); self.t.R.messenger._REFRESHED.clear(); time.sleep(0.6); self.assertEqual(self.typing(), n)
-
-
-class TestRefused(Refused, unittest.TestCase):
+class TestRefused(GrokBot, unittest.TestCase):
     def test_a_refused_message_waits_for_the_new_setup(self):
         self.routine.status = 400
         self.assertEqual(self.takes("first"), 200)   # Telegram doesn't send it again
@@ -259,7 +214,7 @@ class TestRefused(Refused, unittest.TestCase):
         for s in (key, self.routine.url, "Lisbon", "secret plan"): self.assertNotIn(s, line)
 
 
-class TestSentAgain(Refused, unittest.TestCase):
+class TestSentAgain(GrokBot, unittest.TestCase):
     """A passing fault: Telegram sends the update again."""
     def test_it_counts_once(self):
         for status in (503, 429, 408):
@@ -284,7 +239,7 @@ class TestSentAgain(Refused, unittest.TestCase):
         self.routine.status = 503; self.assertEqual(self.t.take_update(u), 500); self.works(); self.assertEqual(self.t.take_update(u), 200); self.assertEqual(len(self.got("your turn")), 1)
 
 
-class TestOldRoutine(Refused, unittest.TestCase):
+class TestOldRoutine(GrokBot, unittest.TestCase):
     """A routine from before one routine answered every chat."""
     def test_it_says_so_and_keeps_the_messages(self):
         with self.t.grok._edit() as g: g["v"] = 1; g["update_sent"] = "unreachable"   # its owner's DM failed

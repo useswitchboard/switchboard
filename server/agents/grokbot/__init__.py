@@ -17,7 +17,7 @@ as a Muse's are (server/agents/muse/__init__.py identity). Without a picture the
 
 State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at"},
 "pending": {"router": key}, "v": VERSION, "update_sent": bool, "check": {"code", "at", "tries"}, "own": bool, "new": [chat keys],
-"long": the owner's note about messages that are too long, "refused" and "kept": kept.py}.
+"long": the owner's note about messages that are too long, "refused" and "kept": kept.py, "waits", "silent" and "silent_at": quiet.py}.
 
 Whose memory (sink.py has both ways): a bot starts with the history we keep. After each setup we send the routine a check that
 its run hands over to the Bot's own conversation, which answers it with skip and the code that set_router_webhook gave it: a run
@@ -29,6 +29,7 @@ import hashlib, hmac, json, os, re, secrets, threading, time, urllib.parse
 from server.agents import avatar
 from server.agents.grokbot import sink
 from server.agents.grokbot.kept import Kept
+from server.agents.grokbot.quiet import KEYS as QUIET_KEYS, Quiet
 from server.agents.grokbot.sink import GROK_FILE
 from server.connector import guides, prompts, router
 from server.storage import state
@@ -90,7 +91,7 @@ class Grok:
         P._post = self._logged_post(P._post)
         self.P = P
         self.old = False   # its routine is from before one routine answered every chat (start)
-        self.kept = Kept(self)
+        self.kept, self.quiet = Kept(self), Quiet(self)
         self.problem = None  # why its setup stopped, in the Bot's words (setup_problem), until it goes on
         self.upload = None   # (token, expires): the picture link the identity tool gave out
 
@@ -248,7 +249,7 @@ class Grok:
             if not key: raise ValueError("call webhook_key first, and create the routine with that key")
             g["router"] = {"url": url, "key": key, "at": int(time.time())}
             g["v"] = VERSION; held = g.pop("held_from", None)
-            for k in ("update_sent", "own", "check", "new", "told", "refused"): g.pop(k, None)   # this routine has to show that it hands over
+            for k in ("update_sent", "own", "check", "new", "told", "refused", *QUIET_KEYS): g.pop(k, None)   # this routine has to show that it hands over
             g["check"] = {"code": secrets.token_hex(4), "at": int(time.time()), "tries": 0}   # already now: what's kept goes out before it's sent (too_long)
         self.t.grokbuild.stand_down()   # a Grok Build chat that ran this bot until now
         self.answers_for("Grok Bot")
@@ -273,7 +274,7 @@ class Grok:
         if not self.active(): return
         self.kept.to_inbox()
         self._reads_all()
-        with _lock, self._edit() as g: [g.pop(k, None) for k in ("router", "held_from", "own", "check", "new")]
+        with _lock, self._edit() as g: [g.pop(k, None) for k in ("router", "held_from", "own", "check", "new", *QUIET_KEYS)]
         with self.R.state.editing(self.R.state.ROUTER) as r: r.pop("webhook", None)
         self.P.WEBHOOK = self.P.SECRET = None; self.old = False
         self.use_memory()

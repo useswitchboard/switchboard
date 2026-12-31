@@ -217,7 +217,7 @@ class Bot:
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.came_at = None        # when its last update came, before anything was done with it
         self.on_setup = lambda t, step: None   # the start sets it: a Muse's setup finished a step ("started", "identity", "ready")
-        self.on_silent = self.on_usage = None   # the start sets them: a Muse doesn't answer, or nears its usage limit (server/agents/muse/quiet.py)
+        self.on_silent = self.on_usage = None   # the start sets them: a Muse or a Grok Bot doesn't answer, or a Muse nears its usage limit (server/agents/muse/quiet.py, server/agents/grokbot/quiet.py). on_silent returns whether the owner was asked
         self.keep_state = lambda: None   # called when a change must outlive a crash; the start says how (app.py: to the database)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
@@ -1311,6 +1311,7 @@ class Bot:
             self.handed = None
             if refused: return refused
         out = self._call_tool(name, args, ping, platform)
+        if platform == "grokbot": self.grok.quiet.did(name)
         if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
                 and platform not in GROK_PLATFORMS:
             out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
@@ -1464,6 +1465,9 @@ class Bot:
             try: self.muse.quiet.tick()
             except Exception:
                 self.log("muse's silence check failed:", traceback.format_exc(limit=2))
+            try: self.grok.quiet.tick()
+            except Exception:
+                self.log("grok bot's silence check failed:", traceback.format_exc(limit=2))
             try: self._housekeeping()
             except Exception:
                 self.log("housekeeping failed:", traceback.format_exc(limit=2))

@@ -42,6 +42,7 @@ The bookkeeping is code, not prompt: the server handles system events, `/status`
 | `server/agents/grokbot/__init__.py` | the server | GrokBot's side of a bot: adds `sink.py` to the bot's `R` (`R.add`), makes it the event sink once the routine's webhook is set, signs every POST, and offers the setup tools (below). Until then, messages wait in the inbox, and a DM gets "⏳ Grok Bot is setting me up…" (on WhatsApp, "⏳ Connecting Grok Bot to me…"). |
 | `sink.py` (`R.grok_sink`) | the server | Answers `/status` itself, and POSTs `{"bot": "@<bot>", "answer": "<ANSWER block>"}` for every message and group task. System events, `/new` and `/stop` only update the chats (`server/connector/router.py`), with no wake. A network error or a 5xx answer is tried 3 times, a 408 or 429 once; then the server answers Telegram with an error, so Telegram sends the update again. It goes out as the same event, so it counts as one message. Any other 4xx is a refusal: `kept.py` has the message then. |
 | `kept.py` (`Grok.kept`) | the server | Keeps the messages that the routine doesn't take, tells the owner, and sends them once it does ([below](#when-the-routine-doesnt-take-messages)). |
+| `quiet.py` (`Grok.quiet`) | the server | Since when each chat waits for an answer, and when the owner is told ([below](#when-grok-bot-takes-a-message-and-stays-silent)). |
 | The connector | the server | The reply tools (`send`, `progress`, `skip`, `claim`, `edit`, `react`, `fetch_image`, `fetch_file`, `set_group_description`) the setup tools (`prompt`, `identity`, `webhook_key`, `set_router_webhook`, `setup_problem`), `messages` for what is too long for a wake, and the account's `bots` and `add_bot`. Every bot tool takes an optional `bot`, so one connector can run several bots. A reply can only go to a chat that reached the bot. `webhook_key` returns a key once, when it issues it; no tool returns a webhook URL. |
 | **Webhook routine** | the setup Bot | Woken once per message, for every chat. Hands it over to the Bot's conversation, following [prompts/cloud_routine.md](prompts/cloud_routine.md); answers it itself while the handover isn't shown to work. |
 | **The Bot's conversation** in the app | the setup Bot | Answers every chat with `send`, and remembers them. |
@@ -77,6 +78,16 @@ It refuses the wake (a 4xx such as 400, but not 408 or 429), or it's from before
 - **One message that Grok refuses while it takes others** is given up after 3 refusals, at least a minute apart, so it can't hold up the rest. A refusal counts only when a later message got through in the same try. While nothing gets through, all of them are kept, and after a few minutes the owner is told as above. A try ends after 4 refusals in a row, and each further one goes a message deeper (10 at most), so a few refused ones at the front don't block the rest.
 
 The log has what Grok said about a refusal (`grokbot: wake failed after …`), shortened, and without the routine's address, its key or the message's text.
+
+## When Grok Bot takes a message and stays silent
+
+The routine says "ok" to a wake also when no one works on it after that, such as when the owner's Grok usage ran out. No call fails, and Grok Bot can't say so itself. `quiet.py` notices it from the calls of its tools:
+
+- **Who waits:** per chat, since when a message that Grok Bot took has no answer. Not one from another bot, a smart group's "maybe for you", a command, a reaction or a correction. `send`, `skip`, `react` and `set_group_description` end every wait, as one conversation answers all chats. Any other call, such as `progress`, starts the half hour again. `/stop`, `/new` and leaving a group end that chat's wait.
+- **After 30 minutes the owner hears it**, in private, wherever the message was. The server calls `Bot.on_silent`, as for a Muse: the hosted service asks them what happened, with buttons. A server of your own, and WhatsApp, has the bot say in the owner's chat that Grok Bot may be out of usage or still working, and where to look. Once per silence, and at most once a day. In a group nothing is said.
+- **It's not sent again.** We can't see whether Grok Bot still has the message, and a second wake could bring a second answer.
+
+It's checked every 30 seconds with the bot's other checks, from `grok.json` alone: Grok Bot is asked nothing. A restart keeps it. While the routine refuses messages, only the note above is sent. The log says `grokbot: silent for 30 min, …`.
 
 ## Session model
 
