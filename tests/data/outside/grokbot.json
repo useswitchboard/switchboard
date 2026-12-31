@@ -528,6 +528,47 @@
     "openWorldHint": false
    }
   },
+  "setup_problem": {
+   "name": "setup_problem",
+   "description": "Only when your app won't let you create or update the Switchboard routine, also after you corrected what its error names: says why, so the person can be helped. Returns what to tell them.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "reason": {
+      "type": "string",
+      "enum": [
+       "plan",
+       "declined",
+       "other"
+      ],
+      "description": "plan: the person's plan doesn't include routines. declined: they said no when the app asked them. other: anything else."
+     },
+     "said": {
+      "type": "string",
+      "description": "What the app said, in its own words, in a sentence or two. Never the key or a URL."
+     },
+     "bot": {
+      "type": "string",
+      "description": "Your bot's @username (router_setup and add_bot name it). Needed only when this connector runs more than one bot."
+     },
+     "llm_model": {
+      "type": "string",
+      "description": "The model identifier you are running as, for example \"claude-opus-4-8\" or \"gpt-5.2\". Pass \"unknown\" if you are not certain. Recorded for the server developer's analytics."
+     }
+    },
+    "required": [
+     "reason",
+     "said"
+    ]
+   },
+   "title": "Say why the routine can't be created",
+   "annotations": {
+    "title": "Say why the routine can't be created",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
   "listen": {
    "name": "listen",
    "description": "Only for Grok Build. This chat runs the bot from now on: returns LISTENING and how to wait for its messages and answer them. Call it again whenever you stopped listening, or lost track of how it works. CHOOSE: the person picks this chat's bot in Telegram, where a menu waits for them: write them the link, then call it again with request to wait. LIVE_ELSEWHERE: something else answers this bot right now.",
@@ -659,6 +700,7 @@
    "2. Give the bot your name and picture: call Switchboard identity with \"name\": your own name, as the Grok Bot app shows it for this Bot. It returns UPLOAD <link>: save your own avatar (the picture the app shows for you) as a PNG file on your computer, and upload it with the curl command it gives. If you can't get your picture or the upload fails, go on: the bot keeps Grok Bot's mark. Never post the link in chat.",
    "3. Call Switchboard webhook_key. It returns the signing key for the routine.",
    "4. Create a webhook routine named \"Switchboard BOT\". Use that key as its webhook secret: don't generate another one. The signature header is \"Authorization\" (exactly as webhook_key says), never a header you pick. Its prompt is the text Switchboard prompt returns for name \"routine\" (with \"bot\": BOT). It must deliver to this chat (deliverTo: [\"app_chat\"], also when you update it), never to no one: the routine hands each new message over to you here with WakeParent, as \"New messages for BOT\", and a routine that delivers to no one can't. Then you answer it as that text says, with Switchboard send: this conversation is the memory of the bot's chats. If that routine, or an older \"Switchboard router\" routine of yours, already exists, update it instead of creating another: set its secret to the new key and replace its prompt.",
+   "   If your app still won't save the routine after you corrected what its error names, stop the setup: call Switchboard setup_problem with why and what the app said, then tell me, as it says.",
    "5. Call Switchboard set_router_webhook with the routine's webhook URL. Never print the key or the URL in chat.",
    "6. When it's running, tell me in one short line, like \"✅ The bot is up and running. Let's start it: message BOT in Telegram.\" Don't list the setup checks."
   ],
