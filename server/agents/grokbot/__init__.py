@@ -48,9 +48,10 @@ TOO_LONG = ("⚠️ **I couldn't read your last message: this message is too lon
             "Update me and it works again. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
             "It takes about a minute. Then send your message here again.")
 TOO_LONG_OTHERS = "⚠️ I couldn't read that: this message is too long for my current version. My owner has to update me first, and I've told them how."
-TOO_LONG_THERE = ("⚠️ **I couldn't read a message in {chat}: that message is too long for my current version**\n\n"
+TOO_LONG_THERE = ("⚠️ **I couldn't read a message from {who} in {chat}: that message is too long for my current version**\n\n"
                   "Update me and it works again. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
-                  "It takes about a minute.")
+                  "It takes about a minute. That message isn't kept, so after the update it has to be sent again there. I told only you.")
+TOLD_EVERY = 3600   # the owner hears of messages in other chats at most this often
 CHECK = "check:"   # and a code: the "chat" that the Bot's conversation skips, to show that a handover reached it
 CHECK_AGAIN_S, CHECK_TRIES = 600, 3
 _lock = threading.Lock()
@@ -199,7 +200,8 @@ class Grok:
 
     def too_long(self, d):
         """The run would answer this message without having seen all of it (sink.READ), even with none of the chat's history. So the bot says how to update it instead: in the
-        owner's own chat each time, and for a message elsewhere, there briefly and to the owner at most once a day."""
+        owner's own chat each time, and for a message elsewhere, to the owner at most once in TOLD_EVERY. A group hears nothing, as nobody
+        else there can do anything about it. Someone's own chat with the bot gets a short line: there, nobody else would answer them."""
         g = self._load()
         if (g.get("check") or {}).get("code") and time.time() - g["router"].get("at", 0) < CHECK_AGAIN_S: raise sink.NotYet("its check isn't answered yet")   # just set up: it waits (kept.py)
         key, owner = router.key_of(d), self.R.state.owner_chat()
@@ -207,11 +209,19 @@ class Grok:
         if owner and state.chat_of(key) == owner: self.R.messenger.send(key, TOO_LONG); return
         if d.get("maybe_for_you"): return   # it didn't address the bot
         if not owner: return
-        if time.time() - self._load().get("told", 0) > 86400:
-            told = self.t.tell_owner(TOO_LONG_THERE.format(chat=router.title_of(d, key)), markdown=True)
+        if time.time() - self._load().get("told", 0) > TOLD_EVERY:
+            told = self.t.tell_owner(TOO_LONG_THERE.format(who=d.get("from") or "someone", chat=router.title_of(d, key)), markdown=True)
             if not told: self.t.log("grokbot: the owner couldn't be told:", self.R.config.describe(told.error))
             with _lock, self._edit() as g: g["told"] = int(time.time())
-        self.R.messenger.send(key, TOO_LONG_OTHERS)
+        if d.get("group"): self._not_read(key, d)
+        else: self.R.messenger.send(key, TOO_LONG_OTHERS)
+
+    def _not_read(self, key, d):
+        """A group's message that nobody will answer: no "typing" for it, no reply that quotes it, and no 👀, which says that the agent has it."""
+        self.R.replies.take_quote(key, d.get("message_id")); self.R.messenger.answered(key)
+        if d.get("message_id") is None: return
+        try: self.R.messenger.react(d["chat_id"], d["message_id"], "")
+        except Exception as e: self.t.log("grokbot: the 👀 stays on a message that wasn't read:", self.R.config.describe(e))
 
     def t_skip(self, chat):
         """skip, and the answer to a check: from now on the Bot's own conversation answers."""

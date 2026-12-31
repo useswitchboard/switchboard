@@ -80,6 +80,25 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
             self.assertEqual(sum("owner asked to set up again" in l for l in self.logs), 1)   # once, for the one that went
             self.tearDown(); logs = self.logs; self.setUp(); self.logs[:] = logs
 
+    def test_an_owners_command_that_fails_in_a_group(self):
+        t = self.set_up(); t.R.identity.generates_avatars = lambda: True; t.R.identity.set_avatar = lambda **k: None
+        def broken(*a): raise RuntimeError("no such luck")
+        may, t.R.messenger.set_group_photo = [False], broken
+        t.R.messenger.can_change_info = lambda chat: may[0]; t.R.messenger.fetch_image = lambda m: "x"
+        square = t.R.handler.handle.__globals__["square_image"]; t.R.handler.handle.__globals__["square_image"] = lambda src: b"x"
+        self.addCleanup(t.R.handler.handle.__globals__.__setitem__, "square_image", square)
+        def said(text, **chat):
+            self.tg.calls.clear(); self.dm(OWNER, text, **chat); return [(p["chat_id"], p["text"]) for p in self.tg.by(BOT, "sendMessage")]
+        fam, me = {"id": -55, "type": "group", "title": "Fam"}, str(OWNER)
+        for cmd in ("/groupphoto", "/groupdesc", "/refreshgroup"):
+            ((chat, text),) = said(cmd, **fam); self.assertEqual(chat, me); self.assertIn("“Fam”", text); self.assertIn("be an admin there", text); self.assertTrue(text.endswith("\n" + cmd))
+        self.assertEqual(said("/newavatar", **fam), [(me, "⚠️ Couldn't set a new profile picture, sorry.")])
+        self.assertEqual(said("/newavatar"), [(me, "⚠️ Couldn't set a new profile picture, sorry.")])   # and in their own chat, there
+        may[0] = True; self.tg.calls.clear()
+        self.arrives(message={"message_id": 900, "date": int(time.time()), "text": "/groupphoto", "chat": fam, "from": {"id": OWNER, "first_name": "U"},
+                              "reply_to_message": {"message_id": 1, "photo": [{"file_id": "p"}]}})
+        self.assertEqual([(p["chat_id"], p["text"]) for p in self.tg.by(BOT, "sendMessage")], [(me, "⚠️ Couldn't set the group photo of “Fam”: no such luck")])
+
     def test_grok_bots_update(self):
         for goes, kept in ((True, True), (False, "unreachable")):
             t = self.closed(goes=goes)
@@ -88,8 +107,9 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
             self.assertEqual(t.grok._load()["update_sent"], kept); self.tearDown(); self.setUp()
 
     def test_grok_bots_message_that_is_too_long(self):
-        t = self.closed(); d = {"chat_id": "-55", "group": "Fam", "text": "x"}
-        t.grok.too_long(d); t.grok.too_long(d); self.assertEqual(len(self.went), 1); self.assertIn("I couldn't read a message in", self.went[0])   # once a day
+        t = self.closed(); d = {"chat_id": "-55", "group": "Fam", "from": "Eve", "text": "x"}; self.tg.calls.clear()
+        t.grok.too_long(d); t.grok.too_long(d); self.assertEqual(len(self.went), 1); self.assertIn("I couldn't read a message from Eve in Fam", self.went[0])   # once an hour
+        self.assertFalse([p for m in SENDS for p in self.tg.by(BOT, m) if p["chat_id"] == "-55"])   # and the group hears nothing
 
 
 class TestEveryNoticeHasAnotherWay(unittest.TestCase):

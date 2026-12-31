@@ -128,6 +128,14 @@ def mode_tapped(R, cq):
     if ok and cm.get("message_id"): R.handler.mark_chosen(cm, done + " Change it with /mode.")
 
 
+def _failed(R, m, text):
+    """An owner's command didn't work: they hear it in their own chat with the bot, also when they sent it in a group. The others
+    there can do nothing about it."""
+    a = R.access.load(); chat = m["chat"]
+    owner = chat["id"] if chat["type"] == "private" else a.get("owner") or (a.get("allowFrom") or [None])[0]
+    if owner: R.handler.tell_owner(owner, text)
+
+
 def owner_command(R, m, text):
     """Owner-only DM commands handled by the relay itself. Returns True if handled."""
     cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
@@ -161,7 +169,8 @@ def owner_command(R, m, text):
         if m["chat"]["type"] == "private":
             R.handler.send(chat, "Use this inside a group where I'm an admin."); return True
         if not R.messenger.can_change_info(chat):
-            R.handler.send(chat, "I need to be a group **admin** with the *Change group info* permission for that."); return True
+            _failed(R, m, f"⚠️ I can't change the photo or description of “{m['chat'].get('title') or 'your group'}” yet: I need to be an admin there, with the "
+                          f"“Change group info” permission.\n\nOnce I am, send this there again:\n```\n{text.split()[0]}\n```"); return True
         th = m.get("message_thread_id") if m.get("is_topic_message") else None
         R.messenger.clear_stopped(f"{chat}:{th}" if th else str(chat))   # a new request: an earlier /stop no longer drops the result
         if cmd == "/groupphoto":
@@ -177,7 +186,7 @@ def owner_command(R, m, text):
             try:
                 R.messenger.set_group_photo(chat, data)
                 R.handler.send(chat, "🖼️ New group photo set (square).")
-            except Exception as e: R.handler.send(chat, f"Couldn't set the group photo: {str(e)[:120]}")
+            except Exception as e: _failed(R, m, f"⚠️ Couldn't set the group photo of “{m['chat'].get('title') or 'your group'}”: {str(e)[:120]}")
             return True
         # /groupdesc, /refreshgroup: the chat's agent writes it from recent context; the router applies it
         ev = {"command": "groupupdate" if cmd == "/refreshgroup" else "groupdesc", "chat_id": chat, "from": m["from"].get("first_name", ""), "group": m["chat"].get("title")}
@@ -221,7 +230,7 @@ def owner_command(R, m, text):
             if data:
                 try: R.messenger.upload("sendPhoto", "photo", "avatar.png", data, chat_id=m["chat"]["id"], caption="🎲 New profile picture set!")
                 except Exception: R.handler.send(m["chat"]["id"], "🎲 New profile picture set!")
-            else: R.handler.send(m["chat"]["id"], "Couldn't set a new profile picture, sorry.")
+            else: _failed(R, m, "⚠️ Couldn't set a new profile picture, sorry.")
         return True
     return False
 

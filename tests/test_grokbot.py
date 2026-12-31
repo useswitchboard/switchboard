@@ -407,12 +407,20 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         n = len(said()); self.dm(OWNER, long); wait_for(lambda: len(said()) > n, "the notice")
         self.assertIn("https://cloud.test/setup.md again", said()[-1]); self.assertIn("couldn't read your last message", said()[-1])
         self.assertEqual(len(self.router.posts), posts)   # the run would answer without having seen all of it
-        # elsewhere: a short line there, and the owner is told how once a day
+        # in a group: nothing there, and the owner is told how, once an hour
         ask = lambda **more: self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": long, "message_id": 7, **more}, {"update_id": 9})
         n = len(said()); ask(); ask(); ask(maybe_for_you=True)
         new = self.tg.by(BOT, "reply")[n:]
-        self.assertEqual([m["chat_id"] for m in new], [str(OWNER), "-1009", "-1009"])
-        self.assertIn("in Team", reply_text(new[0])); self.assertNotIn("Set up", reply_text(new[1])); self.assertEqual(len(self.router.posts), posts)
+        self.assertEqual([m["chat_id"] for m in new], [str(OWNER)]); self.assertIn("a message from Bo in Team", reply_text(new[0])); self.assertEqual(len(self.router.posts), posts)
+        with self.t.grok._edit() as g: g["told"] -= 3601
+        ask(); self.assertEqual([m["chat_id"] for m in self.tg.by(BOT, "reply")[n:]], [str(OWNER)] * 2)
+        # someone else's own chat with the bot: a short line, without the steps
+        n = len(said()); ask(chat_id="77", group=None); (one,) = self.tg.by(BOT, "reply")[n:]
+        self.assertEqual(one["chat_id"], "77"); self.assertNotIn("Set up", reply_text(one))
+        # through Telegram: nothing in the group shows that the bot is on it
+        self.dm(OWNER, "@bot3001 " + long, id=-1009, type="group", title="Team"); wait_for(lambda: len(self.tg.by(BOT, "setMessageReaction")) > 1, "the 👀 taken off")
+        self.assertEqual([json.loads(p["reaction"]) for p in self.tg.by(BOT, "setMessageReaction")][-2:], [[{"type": "emoji", "emoji": "👀"}], []])
+        self.assertEqual((self.t.R.replies._pending("-1009"), self.t.R.replies._quotes("-1009")), (0, [])); self.assertFalse([m for m in self.tg.by(BOT, "reply") if m["chat_id"] == "-1009"])
         # the next message that fits is answered again
         self.assertIn("my city is Lisbon", self.wake("my city is Lisbon")); self.assertLessEqual(self.last, 3900)
         # set up again: at once it works, before the check is answered too, and then it knows what was said
