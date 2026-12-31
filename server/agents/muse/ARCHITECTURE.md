@@ -151,7 +151,7 @@ Tried on a real Muse on 31 December 2026, and what didn't work is why it is buil
 
 A Muse chat that doesn't answer is asked with `JOB_ASKS` messages and no more, since reading the file again costs its owner usage.
 
-**A bot that no longer hears messages tells its owner, once.** When someone has waited 10 minutes and the hook didn't ask the bell for as long, the bot tells its owner to paste the setup line in its Muse chat again (`quiet.py` `_old_job`), in their chat with the bot or the way `tell_through` gives. This takes the place of the question after 30 minutes without an answer, which is theirs again a day later. Setup, run again, updates the job, and `SB hooks` notes it.
+**A bot that no longer hears messages tells its owner, once.** When someone has waited 10 minutes and the hook didn't ask the bell for as long, the bot tells its owner to paste the setup line in its Muse chat again (`quiet.py` `_old_job`), in their chat with the bot or the way `tell_through` gives. This takes the place of the question after 30 minutes without an answer, which is theirs again a day later. Said another way, by another bot, it speaks of the bot as "it" (`OLD_JOB_OTHER`). An owner who then pastes the line to the bot instead is told where it goes (`set_up_again`, for `Bot.in_its_app`). Setup, run again, updates the job, and `SB hooks` notes it.
 
 Every step is reported (`reports.muse_job`: `ok`, `failed`, `ignored`, `told`, `updated`).
 

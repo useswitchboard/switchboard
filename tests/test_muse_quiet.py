@@ -131,10 +131,25 @@ class TestSilence(Quiet, unittest.TestCase):
         self.assertEqual(off(601), []); (new,) = [t for t in texts() if t not in before]
         self.assertIn("Set up https://cloud.test/setup.md again", new); self.assertIn("I stopped hearing new messages", new)
         self.assertEqual(said, [(str(OWNER), self.t.id, "told", True)]); after = texts()
+        there = "👉 I can't do that from here. Open the Muse app, go to the chat you set me up in, and send: Set up https://cloud.test/setup.md again"
+        self.assertEqual(self.t.in_its_app("Set up https://cloud.test/setup.md again"), there)   # the line, pasted to the bot
+        self.m.quiet.bell_at = time.time(); self.assertIsNone(self.t.in_its_app("set up"))   # its computer asks again: the message is the Muse's
+        self.m.quiet.bell_at = time.time() - 9999
         self.later(3600); self.assertEqual(off(9999), []); self.assertEqual(texts(), after); self.assertEqual(len(said), 1)
         self.later(quiet.TOLD_EVERY); self.assertEqual(off(9999), ["computer_off"]); self.assertEqual(len(said), 1)   # a day later the question is theirs again
         self.m.command("hooks", []); self.assertFalse(self.m.old_job()); self.assertEqual(said[1:], [(str(OWNER), self.t.id, "updated", None)])   # setup, run again
         self.m.command("hooks", []); self.assertEqual(len(said), 2)
+
+    def test_another_bot_says_it_about_this_one_when_its_owner_never_opened_it(self):
+        went = []; self.t.tell_through = lambda t, text: (went.append(text), True)[1]
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        self.dm(OWNER, "hello"); self.later(700); self.m.quiet.bell_at = time.time() - 700
+        self.tg.refuse, self.tg.refuse_why = {"sendMessage", "sendRichMessage"}, "Bad Request: chat not found"
+        try: self.look()
+        finally: self.tg.refuse = ()
+        self.assertEqual(went, ["⚠️ It stopped hearing new messages: Muse now pauses it when the Muse app is closed\n\n"
+                                "Update it and it works again. Paste this in the Muse chat you set it up in:\nSet up https://cloud.test/setup.md again\n\n"
+                                "It takes about a minute. Messages sent meanwhile are kept, and it answers them right after."])
 
     def test_a_server_that_just_started_doesnt_call_a_computer_off(self):
         self.t.watch["since"] = time.time() - 590; self.look(); self.assertNotIn("off_at", self.m._state())

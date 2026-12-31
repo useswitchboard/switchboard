@@ -41,6 +41,10 @@ MUSE_FILE = "muse.json"
 OLD_JOB = ("⚠️ **I stopped hearing new messages: Muse now pauses me when its app is closed**\n\n"
            "Update me and it works again. Paste this in the Muse chat you set me up in:\n```\nSet up {setup} again\n```\n"
            "It takes about a minute. Messages sent meanwhile are kept, and I'll answer them right after.")
+# The same, when another bot says it about this one, to an owner who never opened its chat (tell_owner's other way)
+OLD_JOB_OTHER = ("⚠️ **It stopped hearing new messages: Muse now pauses it when the Muse app is closed**\n\n"
+                 "Update it and it works again. Paste this in the Muse chat you set it up in:\n```\nSet up {setup} again\n```\n"
+                 "It takes about a minute. Messages sent meanwhile are kept, and it answers them right after.")
 
 
 def _count(q, name):
@@ -147,9 +151,16 @@ class Quiet:
         if not self.m.old_job() or st.get("job_told") or not waits or not t.owner(): return
         if now - min(waits.values()) < GONE_S or now - max(self.bell_at, t.watch["since"]) < GONE_S: return
         self._change(lambda m: m.update(job_told=int(now), silent_at=int(now)))   # first, so that nothing that fails tells it again
-        told = t.tell_owner(OLD_JOB.format(setup=guides.SETUP_LINK), markdown=True)
+        told = t.tell_owner(OLD_JOB.format(setup=guides.SETUP_LINK), other=OLD_JOB_OTHER.format(setup=guides.SETUP_LINK), markdown=True)
         t.keep_state(); t.log(f"muse: it has the old keep-awake job and {len(waits)} chat(s) wait: its owner {'was' if told else 'could not be'} told to run setup again")
         reports.muse_job(t.owner(), t.id, "told", bool(told))
+
+    def set_up_again(self):
+        """(where, the words) for an owner who was told to run setup again and pastes that line to the bot (Bot.in_its_app). None once
+        its computer asks the bell again: then the message is the Muse's."""
+        if not self.m.old_job() or not self.m._state().get("job_told"): return None
+        if time.time() - max(self.bell_at, self.m.t.watch["since"]) < GONE_S: return None
+        return "the Muse app, go to the chat you set me up in,", f"Set up {guides.SETUP_LINK} again"
 
     def _usage(self, t):
         used, period = self.said.get("used"), self.said.get("resets") or f"week {int(time.time() // (7 * 86400))}"
