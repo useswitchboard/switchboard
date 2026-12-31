@@ -3,6 +3,7 @@ never asks it for MCP_TOOL_TIMEOUT, and events wake it."""
 import base64, hashlib, json, os, re, sys, threading, time, unittest
 from unittest import mock
 
+import inside as T
 import setups
 from inside import _post, wait_for
 from server.connector import guides
@@ -401,6 +402,51 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
             dm("long LIME-6"); wait_for(lambda: len(posts) > n, "the event")
         self.assertEqual(set(posts[n][5]["data"]), {"bot", "summary"}); self.assertIn("call next_events", posts[n][5]["data"]["summary"])
         self.assertIn("LIME-6", use("next_events"))
+
+
+class TestAChatThatIsGone(setups.OwnBot, unittest.TestCase):
+    """Seen 2026-12-30: the app of a ChatGPT chat that looped was closed, and a message went out on its dead call. "continue"
+    brought the chat back, and it was told NO ACTIONS: nobody ever answered."""
+    AGENT = "chatgpt"
+
+    def loaded(self):
+        self.logs = []; self.app.log = lambda *a: self.logs.append(" ".join(str(x) for x in a))
+        self.clock = T.Clock(sys.modules[self.app.Bot.__module__], by_hand=30)
+
+    def asks(self): return self.ucall(CODEX_UA, "next_events", bot="@bot3001", wait_s=1)[0]
+    def sets_up(self, sid="k7f3qz", **more): self.assertIn("RUNNING ", self.ucall(CODEX_UA, "router_setup", session_id=sid, **more)[0])
+
+    def loses(self, text):
+        """A chat that loops, whose app closes while it waits: the message goes out on that call."""
+        self.dm(OWNER, "/start claim_" + CLAIM); self.sets_up(); self.assertEqual(self.asks(), "NO ACTIONS")
+        dead = self.open("next_events"); T._until(lambda: dead.pings); dead.cut(); n = len(self.logs); self.dm(OWNER, text)
+        T._until(lambda: any("tool next_events: " in l for l in self.logs[n:]), "the message to go out")
+
+    def test_its_message_comes_again_when_it_is_back(self):
+        self.loses("PLUM-77"); got = self.asks(); self.assertIn("PLUM-77", got); self.assertIn("\nAGAIN: ", got)
+        self.assertFalse(self.ucall(CODEX_UA, "send", bot="@bot3001", chat=str(OWNER), text="Here")[1])
+        self.assertEqual(self.asks(), "NO ACTIONS")   # answered: never again
+
+    def test_also_when_it_sets_up_again_or_another_chat_does(self):
+        self.loses("PLUM-77"); self.sets_up(); self.assertIn("PLUM-77", self.asks())
+        self.sets_up("q7m4xk", take_over=True); self.assertIn("PLUM-77", self.asks())
+
+    def test_a_chat_that_subscribes_gets_it_as_an_event(self):
+        """Once, and not while the chat that has it may still be answering."""
+        self.loses("PLUM-77"); fired = []; t, E = self.app.BOTS[BOT], self.app.EVENTS
+        with mock.patch.object(E, "has", lambda bot: True), mock.patch.object(E, "fire", lambda bot, name, text, batch: fired.append((text, batch))):
+            t.event_tick(); self.assertEqual(fired, [])
+            self.clock.ahead += 301; t.event_tick(); t.event_tick()
+            self.assertEqual(len(fired), 1); self.assertIn("PLUM-77", fired[0][0])
+            self.assertFalse(self.ucall(CODEX_UA, "send", bot="@bot3001", chat=str(OWNER), text="Here", batch=fired[0][1])[1])
+            self.clock.ahead += 301; t.event_tick(); self.assertEqual(len(fired), 1)
+
+    def test_what_came_since_goes_out_in_the_same_event(self):
+        self.loses("PLUM-77"); fired = []; t, E = self.app.BOTS[BOT], self.app.EVENTS
+        self.dm(OWNER, "FIG-9"); self.assertTrue(t.batch_waits())   # the watchdog holds it
+        with mock.patch.object(E, "has", lambda bot: True), mock.patch.object(E, "fire", lambda bot, name, text, batch: fired.append(text)):
+            self.clock.ahead += 301; t.event_tick(); t.event_tick()
+        self.assertEqual(len(fired), 1); self.assertEqual([json.loads(l[6:])["text"] for l in fired[0].splitlines() if l.startswith("EVENT ")], ["PLUM-77", "FIG-9"])
 
 
 if __name__ == "__main__":
