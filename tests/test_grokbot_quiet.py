@@ -93,6 +93,9 @@ class TestQuiet(GrokBot, unittest.TestCase):
         self.assertFalse({"waits", "silent", "silent_at"} & set(g))
         self.takes("second"); self.t.disconnect(); self.t.grok.quiet.tick(); self.assertEqual(self.waits(), {}); self.assertEqual(len(self.told()), 1)
 
+    def test_another_agent_has_the_bot(self):
+        self.takes("first"); self.t.R.events.set_emit(self.t.R.tools.event_sink); self.pass_(31); self.assertEqual(self.told(), [])
+
     def test_an_owner_who_never_opened_the_bot(self):
         """They hear it the other way (Bot.tell_owner)."""
         went = []; self.t.tell_through = lambda t, text: went.append(text) or True
