@@ -450,7 +450,7 @@ class TelegramBot(Bot):
         note = note or self.away_note(chat)
         if not note or not self.away_due(chat): return
         if self.starting(): self.waiting.add(int(chat))   # told "I'm ready" once its messages reach the agent
-        self.R.messenger.call("sendMessage", chat_id=chat, **api.with_code(note)); self.log("the agent isn't getting messages: said so in a DM")
+        self.R.messenger.call("sendMessage", chat_id=chat, link_preview_options=json.dumps({"is_disabled": True}), **api.with_code(note)); self.log("the agent isn't getting messages: said so in a DM")
 
     def webhook(self, headers, body):
         if not secrets.compare_digest(headers.get("X-Telegram-Bot-Api-Secret-Token", ""), self.webhook_secret): return 403

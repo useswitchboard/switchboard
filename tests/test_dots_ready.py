@@ -10,7 +10,8 @@ from setups import BOT, DOT_UA, OWNER
 
 READY, STARTING, MISSING = "🟢 I'm ready. ", "⏳ Almost there: Dots is starting to listen", "⚠️ Dots is connected, but new messages to this bot don't reach it yet"
 ENDED = "⚠️ Dots no longer gets new messages to this bot"
-KEEPS = "⚠️ ChatGPT keeps disconnecting Dots from this bot"
+KEEPS = "⚠️ Dots keeps disconnecting from this bot"
+HELP = {"text": "💬 I need help", "url": f"https://t.me/helper_bot?start=help_{BOT}"}
 SUBSCRIBE = {"name": "bot.inbox", "delivery": {"mode": "webhook", "url": "https://8.8.8.8/a", "secret": "whsec_" + "MDEy" * 8}}
 
 
@@ -148,6 +149,10 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
     # ------------------------------------------------------------ it ends again and again
     def has_support(self): self.t.support_fn = lambda: "helper_bot"   # as the hosted service sets it
 
+    def buttons(self, what=KEEPS):
+        """The buttons under each message with these words."""
+        return [json.loads(p["reply_markup"])["inline_keyboard"] if "reply_markup" in p else None for _, _, p in self.tg.calls if what in str(p.get("text"))]
+
     def cut(self, n=1):
         """ChatGPT ends it n times: each time seconds after an event it took, that Dots never picked up. Dots is told to subscribe in between."""
         for _ in range(n):
@@ -156,17 +161,26 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
             T.wait_for(lambda: len(self.events) > n, "the event"); self.tg.calls.clear(); self.ends(); self.later(11)
 
     def test_a_subscription_that_keeps_being_ended(self):
-        """The second time, the owner is asked to write to the support. Everywhere where they'd hear to subscribe."""
+        """The second time, the owner is asked what ChatGPT shows, with a button to our support. Everywhere where they'd hear to subscribe."""
         self.has_support(); self.sets_up(); self.subscribes(); self.cut(); self.assertEqual(len(self.said(ENDED)), 1); self.assertEqual(self.said(KEEPS), [])
-        self.cut(); said = self.said(); self.assertEqual(len(said), 1); self.assertTrue(said[0].startswith(KEEPS)); self.assertNotIn("Subscribe to", said[0]); self.assertIn("We're here to help.\n\n👉 Open @helper_bot in Telegram", said[0]); self.assertEqual(self.copied(KEEPS), ["/support"])
+        self.cut(); said = self.said(); self.assertEqual(len(said), 1); self.assertTrue(said[0].startswith(KEEPS)); self.assertNotIn("Subscribe to", said[0]); self.assertIn("open Scheduled (chatgpt.com/scheduled)", said[0]); self.assertTrue(said[0].endswith("Tell us what you see, and we'll help:")); self.assertEqual(self.buttons(), [[[HELP]]])
         self.assertEqual(self.t.status(), "Dots connected, ⚠️ it no longer gets new messages"); self.assertEqual(os.listdir(self.t.R.config.TYP), [])   # no "typing"
         self.t = self.restart(); self.has_support(); self.later(400); self.assertEqual(self.said(), said)   # once, also after a restart
         self.clock.ahead += 61; self.dm(OWNER, "PLUM-10"); self.assertEqual(self.said(), said * 2)
-        n = len(self.tg.calls); self.dm(OWNER, "/start"); self.assertIn("ChatGPT keeps disconnecting Dots", str(self.tg.calls[n:]))
+        n = len(self.tg.calls); self.dm(OWNER, "/start"); self.assertIn(KEEPS, str(self.tg.calls[n:])); self.assertEqual(self.buttons(), [[[HELP]]] * 3)
         self.cut(); self.assertEqual(len(self.said(KEEPS)), 1)   # they had Dots subscribe all the same
         self.sets_up(); self.subscribes(); self.cut(); self.assertEqual(len(self.said(KEEPS)), 1)   # set up again by the same Dots: that didn't help either
         self.t.t_router_setup("chatgpt:k7", agent="codex", app="codex", take_over=True); self.assertIsNone(self.t.away_note()); self.assertIn("PLUM-9", self.use("next_events"))   # Codex takes what waited
         self.t.t_router_setup("chatgpt:dot", agent="dot", take_over=True); self.subscribes(); self.cut(); self.assertEqual((len(self.said(ENDED)), self.said(KEEPS)), (1, []))   # moved back: it starts over
+
+    def test_the_button_everywhere_else(self):
+        """With the first group's question it goes under that one's buttons. To an owner who never opened the bot, it's a link in the text."""
+        self.has_support(); self.sets_up(); self.subscribes(); self.cut(2); self.tg.calls.clear()
+        self.t.R.handler._welcome("-57", "Fam", "Ann", str(OWNER), {}, admin=True); rows = self.buttons()[0]
+        self.assertEqual(([b["text"] for b in rows[0]], rows[1:]), (["Mention 💬", "Smart 🧠"], [[HELP]])); self.assertNotIn("t.me/", self.tg.by(BOT, "sendMessage")[-1]["text"])
+        told = []; self.t.tell_through = lambda t, text: told.append(text) or True
+        self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Bad Request: chat not found"; self.cut(); self.assertEqual(len(told), 1)
+        self.assertTrue(told[0].endswith(f"we'll help:\n\n💬 I need help: {HELP['url']}")); self.tg.refuse = ()
 
     def test_a_server_without_a_support(self):
         """Your own server: there's nobody to write to, so it goes on saying how to subscribe again."""
@@ -334,6 +348,9 @@ class TestDotsReadyOnWhatsApp(setups.WebServer, unittest.TestCase):
         self.app.EVENTS.unsubscribe({"user": "50"}, {**SUBSCRIBE, "arguments": {"bot": "wa777"}}); self.wa.say(self.key, "PLUM-5"); time.sleep(0.5); t._watchdog_tick(); self.assertEqual(self.said(ENDED), [])
         clock.ahead += 11; t._watchdog_tick(); t._watchdog_tick(); self.assertEqual(len(self.said(ENDED)), 1); self.assertIn("```", self.said(ENDED)[0])
         self.app.EVENTS.subscribe({"user": "50", "id": "g", "bots": ["wa777"]}, {**SUBSCRIBE, "arguments": {"bot": "wa777"}}); T.wait_for(lambda: len(self.said(READY)) == 2, "the bot to say it's ready again")
+        t.support_fn = lambda: "helper_bot"; n = len(self.events); t.event_tick(); T.wait_for(lambda: len(self.events) > n, "the event with what waits")
+        self.app.EVENTS.unsubscribe({"user": "50"}, {**SUBSCRIBE, "arguments": {"bot": "wa777"}}); clock.ahead += 11; t._watchdog_tick()   # again: WhatsApp has no such button, so the link is in the text
+        self.assertEqual(len(self.said(KEEPS)), 1); self.assertIn("💬 I need help: https://t.me/helper_bot?start=help_wa777", self.said(KEEPS)[0])
 
 
 if __name__ == "__main__":

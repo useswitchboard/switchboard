@@ -106,11 +106,12 @@ DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subs
                   "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                   "Your messages here are kept until then. I'll message you here when I'm ready.")
 # And it was ended DOT_CUT_OFTEN times in a row with messages in it that Dots never picked up: one more would end the same way,
-# so its owner is sent to our support.
+# so its owner is asked what ChatGPT shows, and to tell our support. The last line is a button on Telegram (with_code in its api.py).
 DOT_CUT_OFTEN = 2
-DOT_KEEPS_ENDING_NOTE = ("⚠️ ChatGPT keeps disconnecting Dots from this bot. We're here to help.\n\n"
-                         "👉 Open @<support> in Telegram and send:\n```\n/support\n```\n\n"
-                         "Your messages here are kept.")
+DOT_KEEPS_ENDING_NOTE = ("⚠️ Dots keeps disconnecting from this bot. Your messages here are kept.\n\n"
+                         "👉 In ChatGPT, open Scheduled (chatgpt.com/scheduled) and find this bot's task. Is it paused, and what does it say there?\n\n"
+                         "Tell us what you see, and we'll help:\n\n"
+                         "💬 I need help: https://t.me/<support>?start=help_<id>")
 
 
 def _alerted(r):
@@ -229,7 +230,7 @@ class Bot:
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
         self.away_told = {}        # chat -> when it was last told that no waker runs (away_due)
         self.noted = {}            # chat -> when it was last told the agent isn't set up yet
-        self.support_fn = lambda: None   # the start sets it: the @username of a Telegram bot that takes support messages
+        self.support_fn = lambda: None   # the start sets it: the @username of a Telegram bot that takes support messages. Opened with /start help_<bot id>, it asks about that bot
         self.public = ""           # this server's public URL (start)
         self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
@@ -309,7 +310,7 @@ class Bot:
 
     def _not_subscribed_note(self):
         note = DOT_KEEPS_ENDING_NOTE if self._keeps_ending() else DOT_ENDED_NOTE if self._events_ended() else DOT_NOT_SUBSCRIBED_NOTE
-        return note.replace("<event>", events_name()).replace("<bot>", self.handle()).replace("<support>", str(self.support_fn()))
+        return note.replace("<event>", events_name()).replace("<bot>", self.handle()).replace("<support>", str(self.support_fn())).replace("<id>", str(self.id))
 
     def subscribed(self):
         """A chat subscribed to this bot's messages (mcp_events.py), which waits for our answer: what we say goes out beside it."""
