@@ -473,29 +473,59 @@ class Bot:
         when they never opened it. Never raises. Returns a Told. (Telegram's is in its handler.py.)"""
         raise NotImplementedError
 
+    def tell_owner_instead(self, text, before, **more):
+        """tell_owner, for the next word on something they were told about: it takes the place of that message (before: its id, or
+        None), where the app can do that. (Telegram's is in its handler.py.)"""
+        return self.tell_owner(text, **more)
+
     def retell_owner(self, text, note=None, anew=False, over=False):
-        """tell_owner, for a problem that goes on: one message that changes, where the app can do that. Returns the note, for the next
+        """tell_owner_instead, for a problem that goes on, or comes back: at most once a day. Returns the note, for the next
         time. (Telegram's is in its handler.py.)"""
         raise NotImplementedError
+
+    def change_told(self, message, text):
+        """Change what the owner was told, and notify nobody. Only Telegram can, and only there a notice has an id."""
 
     def _through(self, text):
         """tell_through, for tell_owner: whether it went. One that breaks is no way."""
         try: return bool(self.tell_through(self, text))
         except Exception as e: self.log("telling the owner another way failed:", type(e).__name__, str(e)[:200]); return False
 
-    def _alert(self, text):
-        """Tell the owner that the agent stopped (tell_owner). When they never opened the bot's chat and there's no other way,
-        it's kept until they do (held_alert). Never tried again by itself. Returns what became of it, for the log."""
-        st = self.R.state; told = self.tell_owner(text)
+    def _alert(self, text, over=False):
+        """Tell the owner that the agent stopped, or (over) that it's back. It's one message in their chat: each takes the place of the
+        one before, also of an earlier outage's. When they never opened the bot's chat and there's no other way, it's kept until they
+        do (held_alert). Never tried again by itself. Returns what became of it, for the log."""
+        st = self.R.state; told = self.tell_owner_instead(text, self.R.router.config_().get("alert_msg"))
         if told.error: self.log("watchdog alert failed:", type(told.error).__name__, str(told.error)[:200])   # e.g. a revoked WhatsApp key
         kept = not told and self.R.config.never_opened(told.error)
         if told.way != "bot": self.away_told.pop(st.owner_chat(), None)   # that chat was told nothing yet (away_due)
         with st.editing(st.ROUTER) as w:
-            for k in ("alert_held", "alert_msg"): w.pop(k, None)   # an earlier outage's
+            w.pop("alert_held", None)   # an earlier outage's
             if kept: w["alert_held"] = text
-            if told.way == "bot" and told.id: w["alert_msg"] = told.id   # a reminder of the same outage takes its place (group_away)
+            self._alert_there(w, told, over)
         return ("owner alerted (once)" if told.way == "bot" else "owner alerted another way (once): they never opened the bot" if told else
                 "owner not alerted: kept until they open the bot" if kept else "owner not alerted")
+
+    @staticmethod
+    def _alert_there(r, told, over=False):
+        """Note which message in the owner's chat is the alert (r: the router's state), and whether it still says that the agent stopped."""
+        if told.way == "bot" and told.id: r["alert_msg"] = told.id; r["alert_open"] = not over
+
+    def _alert_ends(self):
+        """An outage whose end isn't news to its owner: the agent takes the messages again, so they get their answers, or it stops many
+        times a day. Its alert says that it's over, and nobody is notified. (For the others, _watchdog_tick says that it's back.)"""
+        r = self.R.router.config_()
+        if not r.get("alert_open") or r.get("computer_told") or r.get("down_alerted") or r.get("back_pending"): return
+        if self.reconnecting() or self.away_note() or r.get("session_id") and self.went_silent(): return   # a routine (Grok Bot) never calls
+        with self.R.state.editing(self.R.state.ROUTER) as w:
+            if not w.pop("alert_open", None): return
+        self.change_told(r["alert_msg"], self._back()); self.keep_state(); self.log("the owner's alert says that it's over")
+
+    def _back(self):
+        sid = str(self.R.router.config_().get("session_id"))
+        who = ("Claude Duet" if self.duet() else "Grok Build" if sid.startswith(grokbuild.SESSION) else "Antigravity" if sid.startswith(antigravity.SESSION) else
+               self.chatgpt_name() if sid.startswith(CHATGPT_SESSION) else "Grok Bot" if self.agent == "Grok Bot" else "Your Claude agent")
+        return f"✅ {who} is back and listening again."
 
     def held_alert(self):
         """The alert that waits for the owner to open the bot's chat, taken out of the state: it's told once. None when there
@@ -1428,6 +1458,9 @@ class Bot:
             try: self._watchdog_tick()
             except Exception:
                 self.log("watchdog failed:", traceback.format_exc(limit=2))
+            try: self._alert_ends()
+            except Exception:
+                self.log("ending the alert failed:", traceback.format_exc(limit=2))
             try: self.muse.quiet.tick()
             except Exception:
                 self.log("muse's silence check failed:", traceback.format_exc(limit=2))
@@ -1571,8 +1604,7 @@ class Bot:
             self.keep_state()
             self.log("watchdog:", "Duet's waker never started," if never else "router down,", told)
         elif not down and r.get("back_pending") and back:   # a real poll, not just a fresh start after a deploy
-            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else (self.chatgpt_name() if str(sid).startswith(CHATGPT_SESSION) else "Your Claude agent")
-            if not r.get("alert_held"): self._alert(f"✅ {who} is back and listening again.")   # they never heard that it stopped
+            if not r.get("alert_held"): self._alert(self._back(), over=True)   # else they never heard that it stopped
             with st.editing(st.ROUTER) as w:
                 for k in ("back_pending", "down_alerted", "alert_held"): w.pop(k, None)   # its next outage is told too
             self.keep_state(); self.log("watchdog: router back")

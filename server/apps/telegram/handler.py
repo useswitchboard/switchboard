@@ -362,13 +362,17 @@ def tell_owner(R, owner, text, other=None, markdown=False, **extra):
 
 def tell_owner_instead(R, owner, text, before, **more):
     """tell_owner, for a problem they were told about before: this takes the place of that message (before: its id, or None), so
-    one problem stays one message in their chat. A new message, as an edit notifies nobody. The one before goes only once this
-    one is there, and stays when Telegram doesn't delete it (it's older than 48 hours). Returns a Told."""
+    one problem stays one message in their chat. A new message, as an edit notifies nobody, and it's at the bottom of the chat,
+    also when they wrote something in between. The one before goes only once this one is there. Returns a Told."""
     told = R.handler.tell_owner(owner, text, **more)
-    if told.way == "bot" and before:
-        try: R.messenger.call("deleteMessage", chat_id=owner, message_id=before)
-        except Exception as e: print(f"the note before it stays: {type(e).__name__}", file=sys.stderr, flush=True)
+    if told.way == "bot" and before: R.handler.take_back(owner, before)
     return told
+
+
+def take_back(R, chat, message):
+    """Delete a message of ours that a newer one took the place of. It stays when Telegram doesn't delete it (it's older than 48 hours)."""
+    try: R.messenger.call("deleteMessage", chat_id=chat, message_id=message)
+    except Exception as e: print(f"the note before it stays: {R.config.describe(e)}", file=sys.stderr, flush=True)
 
 
 RETELL_S = 86400   # how long before an owner hears about the same problem again
@@ -376,21 +380,20 @@ RETELL_S = 86400   # how long before an owner hears about the same problem again
 def retell_owner(R, owner, text, note=None, anew=False, over=False):
     """A notice about a problem that goes on: the owner has one message about it. note: what this returned the last time for the
     same problem, which the caller keeps. It comes again after RETELL_S, or at once when anew, in place of the one before. over:
-    the problem is solved, so its note changes to say that, and nobody is notified. One that went another way (tell_owner) has
-    no id: it can't change. Returns the note, {"at", "id"}."""
+    the problem is solved, and that takes its place too. One that went another way (tell_owner) has no id: then nothing is said.
+    Returns the note, {"at", "id"}."""
     note = note or {}; mid = note.get("id")
     if over:
-        try:
-            if mid: R.messenger.call("editMessageText", chat_id=owner, message_id=mid, **with_code(text), link_preview_options=json.dumps({"is_disabled": True}))
-        except Exception as e: print(f"a notice to the owner didn't change: {R.config.describe(e)}", file=sys.stderr, flush=True)
+        if mid: R.handler.tell_owner_instead(owner, text, mid)
         return note
     if not anew and time.time() - note.get("at", 0) < RETELL_S: return note
     told = R.handler.tell_owner_instead(owner, text, mid)
     return {"at": int(time.time()), "id": told.id or mid}
 
 
-def privacy_notice_owner(R, title):
-    return (f"⚠️ My privacy mode is on, so I can't see @mentions in “{title}”, only /send@{R.handler.BOT} and replies to me.\n"
+def privacy_notice_owner(R):
+    """Under "You added me to …"."""
+    return (f"⚠️ My privacy mode is on, so there I only see /send@{R.handler.BOT} and replies to me. "
             f"To fix it: open @BotFather → /setprivacy → @{R.handler.BOT} → Disable, then remove me from the group and add me back.")
 
 
@@ -432,11 +435,12 @@ def _welcome(R, chat, title, wname, owner, u, admin=False):
     if owner:
         away = R.handler.AWAY_NOTE()
         offer = not hidden and _offers_mode(R, chat)   # with privacy mode on, smart mode wouldn't get the messages either
-        added = f"✅ You added me to “{title}”." + ("\n\n" + away if away else ""); plain = added + ("" if away else " I'm ready there.")
+        added = f"✅ You added me to “{title}”." + ("\n\n" + away if away else "")
+        plain = added + ("\n\n" + R.handler.privacy_notice_owner() if hidden else "" if away else " I'm ready there.")
         if offer: told = R.handler.tell_owner(owner, added + ("\n\n" if away else " ") + MODE_OFFER, other=plain, reply_markup=MODE_BUTTONS)
         else: told = R.handler.tell_owner(owner, plain)
         if told.way == "bot" and offer: a = R.access.load(); a["mode_offered"] = True; R.access.save(a)
-        sent += [(owner, m) for m in (told.id, hidden and R.handler.tell_owner(owner, R.handler.privacy_notice_owner(title)).id) if m]
+        if told.id: sent.append((owner, told.id))
     R.handler.WELCOMED[str(chat)] = sent
     R.events.emit({"group_added": chat, "group": title, "added_by": wname}, u)
 

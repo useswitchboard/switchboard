@@ -176,8 +176,8 @@ What the person writes in the chat itself waits while it listens. For other work
 
 **What the owner is told when it stops**, in Telegram or WhatsApp:
 
-- **Cloud**, once: "⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now. To restart it, open (the chat's link) and send: continue". Then: "✅ Grok Build is back and listening again."
-- **On the computer**, only when messages wait, once until the chat reads them, and at most once in 6 hours: "⚠️ Messages to this bot are waiting, and Grok Build isn't answering. It runs on your computer, and answers while the computer is on and awake, with Grok Build open. If it still doesn't answer then, open its chat in Grok Build: choose Always Run if it asks to run a step, or send: continue". A computer that sleeps with no messages waiting sends nothing, and nothing says that it's back.
+- **Cloud**, once: "⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now. To restart it, open (the chat's link) and send: continue". Then, on Telegram in place of that message: "✅ Grok Build is back and listening again."
+- **On the computer**, only when messages wait, once until the chat reads them, and at most once in 6 hours: "⚠️ Messages to this bot are waiting, and Grok Build isn't answering. It runs on your computer, and answers while the computer is on and awake, with Grok Build open. If it still doesn't answer then, open its chat in Grok Build: choose Always Run if it asks to run a step, or send: continue". A computer that sleeps with no messages waiting sends nothing. When the chat reads them, nothing new is sent: on Telegram that message changes to say that it's back.
 
 **`/status`** answers:
 

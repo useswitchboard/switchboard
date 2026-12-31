@@ -418,7 +418,7 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
 
     def test_a_message_too_long_for_the_old_version_asks_to_update(self):
         self.from_before(); posts, said = len(self.router.posts), lambda: [reply_text(m) for m in self.tg.by(BOT, "reply")]
-        long = "é" * 3900 + " FINISH"
+        self.tg.calls.clear(); long = "é" * 3900 + " FINISH"
         notes = lambda: [p for p in self.tg.by(BOT, "sendMessage") if "can't read long messages" in p["text"]]
         changed, gone = (lambda: [p["text"] for p in self.tg.by(BOT, "editMessageText")]), lambda: [p["message_id"] for p in self.tg.by(BOT, "deleteMessage")]
         self.dm(OWNER, long); wait_for(notes, "the notice"); (note,) = notes(); self.assertEqual(note["chat_id"], str(OWNER))
@@ -443,7 +443,8 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
         self.again(prove=False); wake = self.wake("which city?"); self.assertLessEqual(self.last, 3900)
         self.assertTrue(wake.startswith("ANSWER\n")); self.assertIn("which city?", wake); self.assertIn("Lisbon", wake)
         self.assertEqual(self.ucall(None, "skip", chat="check:" + self.code)[1], False)
-        self.assertEqual(len(notes()), 3); self.assertEqual(changed(), ["✅ I can read long messages now."]); self.assertNotIn("long", self.t.grok._load())   # its note says so
+        self.assertEqual(len(notes()), 3); self.assertNotIn("long", self.t.grok._load())
+        self.assertEqual([p["text"] for p in self.tg.chat(BOT, OWNER).values() if "long messages" in p["text"]], ["✅ I can read long messages now."]); self.assertEqual(changed(), [])   # in place of the note
         wake = self.wake("and now?"); self.assertTrue(wake.startswith("HAND OVER: ")); self.assertIn("Lisbon", wake); self.assertLessEqual(self.last, 3500)
 
 

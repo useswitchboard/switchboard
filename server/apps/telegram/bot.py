@@ -285,7 +285,7 @@ class TelegramBot(Bot):
         for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
             try:
                 self.R.messenger.call("sendMessage", chat_id=chat, text=f"🟢 I'm ready. {self.R.handler.AGENT() or 'Your agent'} is listening: say hi!")
-                told.add(str(chat)); self.log(f"ready notice to {chat}: sent")
+                told.add(str(chat)); self.log(f"ready notice to {chat}: sent"); self._in_place_of(chat)
             except Exception as e:   # mostly "bot can't initiate conversation": they never started it (the manager tells them)
                 self.log(f"ready notice to {chat} failed: {_tg_error(e)}")
             if creator and chat == str(creator):
@@ -335,9 +335,27 @@ class TelegramBot(Bot):
         with self.gen_lock:   # webhooks run in parallel: check and note in one step
             if m["chat"]["id"] in self.waiting: return
             self.waiting.add(m["chat"]["id"])
-        self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=(
+        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=(
             f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in {self.agent or 'your agent'} "
             "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
+        self._setup_told(m["chat"]["id"], r)
+
+    def _setup_told(self, chat, r):
+        """This message (Telegram's answer to it, or its id) says how the setup goes in this chat. The one before it goes, and "I'm ready" takes
+        its place. Not for an answer to something they wrote during the setup."""
+        message = (r.get("result") or {}).get("message_id") if isinstance(r, dict) else r
+        if not message: return
+        with self.R.state.editing(READY_FILE) as s: notes = s.setdefault("notes", {}); before = notes.get(str(chat)); notes[str(chat)] = message
+        if before: self.R.handler.take_back(chat, before)
+
+    def _in_place_of(self, chat):
+        """"I'm ready" is in this chat: what it said there about the setup, or that the agent stopped, goes."""
+        chat, st = str(chat), self.R.state
+        with st.editing(READY_FILE) as r: over = [(r.get("notes") or {}).pop(chat, None)]
+        if chat == st.owner_chat():
+            with st.editing(st.ROUTER) as r: r.pop("alert_open", None); over.append(r.pop("alert_msg", None))
+        for message in over:
+            if message: self.R.handler.take_back(chat, message)
 
     def setting_up_note(self, tries=8, every=3):
         """A new bot, connected from an agent's sign-in, that the agent is still setting up: it tells its creator so
@@ -353,7 +371,7 @@ class TelegramBot(Bot):
             try: r = self.R.messenger.call("sendMessage", chat_id=creator, text=text)
             except Exception: continue   # mostly "bot can't initiate conversation": they haven't started it yet
             with self.gen_lock: self.noted[creator] = time.time(); self.waiting.add(creator)
-            self._note_sent(creator, r, text)
+            self._setup_told(creator, r); self._note_sent(creator, r, text)
             self.log("setting-up note sent"); return
 
     def waker_note(self):
@@ -364,7 +382,8 @@ class TelegramBot(Bot):
                     told = self.tell_owner(DUET_WAKER_NOTE)
                     if told.way == "other": self.log(f"waker note to {chat}: told another way"); continue
                     if not told: raise told.error
-                else: self.R.messenger.call("sendMessage", chat_id=chat, text=DUET_WAKER_NOTE)
+                    self._setup_told(chat, told.id)
+                else: self._setup_told(chat, self.R.messenger.call("sendMessage", chat_id=chat, text=DUET_WAKER_NOTE))
                 self.log(f"waker note to {chat}: sent")
                 self.away_due(chat)   # counts as this chat's note: a message right after it isn't told the same again
                 with self.gen_lock: self.noted[chat] = time.time(); self.waiting.add(chat)   # told "I'm ready" once the waker starts
@@ -411,6 +430,7 @@ class TelegramBot(Bot):
         button = self.R.handler.support_button() if theirs else None
         r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text, **({"reply_markup": button} if button else {}))
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
+        if not told and not where: self._setup_told(chat, r)
         if theirs: self._note_sent(chat, r, text)
 
     def _note_sent(self, chat, r, text):
@@ -425,7 +445,10 @@ class TelegramBot(Bot):
         text = self.held_alert()
         if not text or said: return
         self.away_due(self.owner())   # counts as this chat's note
-        if self.tell_owner(text): self.log("the owner opened the bot: told what they couldn't be told before")
+        told = self.tell_owner(text)
+        if not told: return
+        with self.R.state.editing(self.R.state.ROUTER) as r: self._alert_there(r, told)
+        self.log("the owner opened the bot: told what they couldn't be told before")
 
     def _app_reply(self, u):
         """The owner sent the bot the words that a note gave them for their agent: say where to send them, every time.
@@ -543,15 +566,23 @@ class TelegramBot(Bot):
         stays one message there: the reminder takes the place of the note before it (alert_msg)."""
         if not self.group_away_due(): return
         st = self.R.state; owner = st.owner_chat(); before = self.R.router.config_().get("alert_msg")
-        told = self.R.handler.tell_owner_instead(owner, DUET_GROUP_NOTE.format(who="You" if str(uid) == str(owner) else name or "Someone", title=title), before)
+        told = self.tell_owner_instead(DUET_GROUP_NOTE.format(who="You" if str(uid) == str(owner) else name or "Someone", title=title), before)
         self.log("a group wrote while the agent isn't getting messages:", "told the owner" if told else "the owner couldn't be told")
         if told.way == "bot":
-            with st.editing(st.ROUTER) as w: w["alert_msg"] = told.id
+            with st.editing(st.ROUTER) as w: self._alert_there(w, told)
             self.keep_state()
 
     def tell_owner(self, text, other=None, markdown=False, **extra):
         owner = self.owner() or self.creator_fn()
         return self.R.handler.tell_owner(str(owner), text, other, markdown, **extra) if owner else Told()
+
+    def tell_owner_instead(self, text, before, **more):
+        owner = self.owner() or self.creator_fn()
+        return self.R.handler.tell_owner_instead(str(owner), text, before, **more) if owner else Told()
+
+    def change_told(self, message, text):
+        try: self.R.messenger.call("editMessageText", chat_id=self.R.state.owner_chat(), message_id=message, **api.with_code(text))
+        except Exception as e: self.log("a notice to the owner didn't change:", self.describe(e))   # they deleted it, say
 
     def retell_owner(self, text, note=None, anew=False, over=False):
         owner = self.owner() or self.creator_fn()

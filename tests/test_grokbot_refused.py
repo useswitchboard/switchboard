@@ -65,6 +65,7 @@ class TestRefused(Refused, unittest.TestCase):
         wait_for(lambda: not self.t.grok._load().get("kept"), "the kept messages"); time.sleep(0.3)
         self.assertEqual((len(self.got("first")), len(self.got("second"))), (1, 1))
         self.assertIsNone(self.t.away_note()); self.assertEqual(self.open(), 1)   # one wake, which one reply answers
+        self.t._alert_ends(); self.assertEqual([p["text"] for p in self.tg.by(BOT, "editMessageText")], ["✅ Grok Bot is back and listening again."])   # what they were told says so
         self.call("send", chat=str(OWNER), text="both"); self.assertEqual(self.open(), 0); self.assertEqual(len(self.notes()), 1); self.assertEqual(self.t.status(), "Grok Bot connected")
 
     def test_the_setup_finds_the_bot_whose_routine_is_gone(self):

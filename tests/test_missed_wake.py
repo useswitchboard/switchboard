@@ -202,6 +202,15 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
         self.assertEqual(self.after(95), [self.MISSED]); self.assertFalse(self.typing(self.GROUP)); self.group("anyone?")
         self.assertEqual([p["chat_id"] for p in self.tg.by(BOT, "sendMessage")[n:]], [str(U)]); self.assertFalse(self.typing(self.GROUP))
 
+    def test_the_alert_says_when_its_over(self):
+        """Their answers tell them, so nothing new comes: the alert changes. The next one takes its place."""
+        t = self.duet(); sees = lambda: [p["text"][:40] for p in self.tg.chat(BOT, U).values() if p["text"].startswith(("⚠️", "✅"))]; over = "✅ Claude Duet is back and listening again."[:40]
+        self.dm(U, "first"); self.wake(); self.after(95); t._alert_ends(); (note,) = sees(); self.assertTrue(note.startswith("⚠️")); n = len(self.tg.by(BOT, "sendMessage"))
+        self.takes("first"); t._alert_ends(); t._alert_ends(); self.assertEqual(sees(), [over]); self.assertEqual((len(self.tg.by(BOT, "sendMessage")), len(self.tg.by(BOT, "editMessageText"))), (n, 1))
+        self.answers(); self.hears_no_actions(); self.dm(U, "second"); self.wake(); self.after(95); self.assertEqual([m[0] for m in sees()], ["⚠"])
+        t = self.restart(); self.takes("second"); t._alert_ends(); self.assertEqual([m[0] for m in sees()], ["⚠"])   # a deploy: nobody has seen the waker since
+        self.waker_starts(); t._alert_ends(); self.assertEqual(sees(), [over])
+
     # ------------------------------------------------------------ somebody writes in a group, while no waker runs
     def notes(self): return [p["text"] for p in self.tg.by(BOT, "sendMessage") if "wrote to me in" in p["text"]]
     def warnings(self): return [m["text"] for m in self.tg.chat(BOT, U).values() if m["text"].startswith("⚠️")]   # what the owner still sees
@@ -267,8 +276,8 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
 
     def test_an_alert_that_does_not_go_out_is_not_tried_again(self):
         t = self.duet(); tries = []
-        def fail(text): tries.append(text); return Told(error=RuntimeError("refused"))
-        t.tell_owner = fail; self.dm(U, "first"); self.wake(); self.after(95); self.after(30); self.after(30)
+        def fail(text, before): tries.append(text); return Told(error=RuntimeError("refused"))
+        t.tell_owner_instead = fail; self.dm(U, "first"); self.wake(); self.after(95); self.after(30); self.after(30)
         self.assertEqual(len(tries), 1); self.assertEqual(sum("watchdog alert failed: RuntimeError refused" in l for l in self.logs), 1)
 
 
