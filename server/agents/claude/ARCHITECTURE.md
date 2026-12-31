@@ -81,7 +81,7 @@ How long a call waits depends on the session's `MCP_TOOL_TIMEOUT`: Claude Code c
 
 The session never ends a turn without a `next_events` call open. If errors keep it from opening one, it calls `send_later` first, so it resumes by itself in 5 minutes.
 
-**Watchdog.** When a bot has had no `next_events` call for 6 minutes, the bot DMs its owner once, with a link to the session (`claude.ai/code/<session id>`) and what to do there (allow what it asks for, or send: resume: a permission prompt stops the loop, and the server can't see one), and again when it's back. Events wait on the server meanwhile.
+**Watchdog.** When a bot has had no `next_events` call for 10 minutes (`CLOUD_WATCHDOG_CLAUDE_S`), the bot DMs its owner once, with a link to the session (`claude.ai/code/<session id>`) and what to do there (allow what it asks for, or send: resume: a permission prompt stops the loop, and the server can't see one), and again when it's back. Not sooner: a session that resumes from its 5-minute `send_later` calls again 6 to 6.5 minutes after its last call, and at 6 minutes its owner heard "stopped" and "back" every few minutes. Events wait on the server meanwhile.
 
 ## One session, every chat
 
