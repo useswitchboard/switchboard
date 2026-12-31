@@ -53,7 +53,8 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
 
     def test_privacy_mode(self):
         t = self.closed(); t.R.handler.privacy_on = lambda: True
-        self.member("left", "member"); self.assertEqual(len(self.went), 2); self.assertIn("My privacy mode is on", self.went[1])
+        self.member("left", "member"); self.assertEqual(self.went, ["✅ You added me to “Fam”.\n\n⚠️ My privacy mode is on, so there I only see /send@bot3001 and replies to me. "
+                                     "To fix it: open @BotFather → /setprivacy → @bot3001 → Disable, then remove me from the group and add me back."])
 
     def test_an_owner_who_blocked_the_bot_is_left_alone(self):
         t = self.closed(BLOCKED); t.R.handler.privacy_on = lambda: True
@@ -113,10 +114,10 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
         self.tg.calls.clear(); again = t.retell_owner("three", dict(note, at=time.time() - 86401)); self.assertEqual(did(), [("sendMessage", "three"), ("deleteMessage", None)]); self.assertNotEqual(again["id"], note["id"])   # a day later: a new one in its place
         self.tg.calls.clear(); self.tg.refuse, self.tg.refuse_why = {"deleteMessage"}, "Bad Request: message can't be deleted"   # older than 48 hours: it stays, and the owner still hears it
         t.retell_owner("three", dict(note, at=1)); self.assertEqual(did(), [("sendMessage", "three"), ("deleteMessage", None)])
-        self.tg.calls.clear(); self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Forbidden: bot was blocked by the user"   # the new one doesn't arrive: the one before stays, and is still the one that changes
+        self.tg.calls.clear(); self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Forbidden: bot was blocked by the user"   # the new one doesn't arrive: the one before stays, and is still the one the next takes the place of
         self.assertEqual(t.retell_owner("three", dict(note, at=1))["id"], note["id"]); self.assertEqual(self.tg.by(BOT, "deleteMessage"), [])
-        self.tg.calls.clear(); self.tg.refuse = {"editMessageText"}; t.retell_owner("five", note, over=True); self.assertNotIn("sendMessage", [m for m, _ in did()])   # they deleted it
-        self.tg.calls.clear(); self.tg.refuse = (); t.retell_owner("over", {"at": 1}, over=True); self.assertEqual(did(), [])   # told another way: nothing to change
+        self.tg.calls.clear(); self.tg.refuse = (); t.retell_owner("solved", note, over=True); self.assertEqual(did(), [("sendMessage", "solved"), ("deleteMessage", None)])   # news too
+        self.tg.calls.clear(); t.retell_owner("over", {"at": 1}, over=True); self.assertEqual(did(), [])   # told another way: nothing to take the place of
         t.retell_owner("again", {"at": time.time() - 86000}); self.assertEqual(did(), []); t.retell_owner("again", {"at": time.time() - 86401}); self.assertEqual(did(), [("sendMessage", "again")])   # nor to take away: once a day
 
     def test_grok_bots_message_that_is_too_long(self):

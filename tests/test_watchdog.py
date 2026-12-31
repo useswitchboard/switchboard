@@ -49,6 +49,26 @@ class TestWatchdog(setups.OwnBot, unittest.TestCase):
         self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"); t._watchdog_tick()
         self.assertFalse([m for m in self.bot_says()[len(before):] if m.startswith(("⚠️", "✅"))])
 
+    def sees(self): return [p["text"] for p in self.tg.chat(BOT, OWNER).values() if p["text"].startswith(("⚠️", "✅", "🟢"))]
+
+    def test_one_message_says_how_it_goes(self):
+        """Each word on it is a new message, which their phone tells them of, at the bottom of the chat, also when they wrote in
+        between. The one before goes."""
+        t = self.set_up_day_one(); ready = "🟢 I'm ready. Claude is listening: say hi!"; back = "✅ Your Claude agent is back and listening again."
+        def down(): t.last_poll = time.time() - 3600; t._watchdog_tick(); t._alert_ends()
+        def up(): t.last_poll = time.time(); t._watchdog_tick(); t._alert_ends()
+        down(); hi, first = self.sees(); self.assertEqual(hi, ready); self.assertTrue(first.startswith("⚠️"))
+        self.dm(OWNER, "are you there?"); self.assertEqual(len(self.sees()), 2)   # it stays while it's true
+        up(); self.assertEqual(self.sees(), [ready, back]); self.assertEqual(self.bot_says()[-1], back)
+        t = self.restart(); t.watch = {"since": time.time() - 3600}; down(); self.assertEqual([m[0] for m in self.sees()], ["🟢", "⚠"])   # the next outage, after a deploy
+        up(); self.assertEqual(self.sees(), [ready, back]); self.assertEqual(self.tg.by(BOT, "editMessageText"), [])
+
+    def test_set_up_again_after_it_stopped(self):
+        """"I'm ready" is the news then: the warning goes."""
+        t = self.set_up_day_one(); t.last_poll = time.time() - 3600; t._watchdog_tick(); t.reconnect(); self.dm(OWNER, "hello?")
+        self.assertIn("⏳ Reconnecting", self.bot_says()[-1]); self.call("router_setup", session_id="session_B"); t._alert_ends()
+        self.assertEqual([m[0] for m in self.sees()], ["🟢", "🟢"]); self.assertFalse([p for p in self.tg.chat(BOT, OWNER).values() if "Reconnecting" in p["text"]])
+
     def test_the_bot_stops_typing_once_nobody_listens(self):
         """Nothing works on the message any more, so the chat doesn't go on showing that something does."""
         t = self.set_up_day_one(); typing = lambda: os.listdir(t.R.config.TYP)
@@ -58,8 +78,8 @@ class TestWatchdog(setups.OwnBot, unittest.TestCase):
     def test_failed_alert_is_not_retried(self):
         t = self.set_up_day_one()
         tries = []
-        def fail(text): tries.append(text); return Told(error=RuntimeError("WhatsApp 400: Invalid or missing Authorization Bearer token"))
-        t.tell_owner = fail
+        def fail(text, before): tries.append(text); return Told(error=RuntimeError("WhatsApp 400: Invalid or missing Authorization Bearer token"))
+        t.tell_owner_instead = fail
         t.last_poll = time.time() - 3600
         t._watchdog_tick(); t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(len(tries), 1)
@@ -152,7 +172,9 @@ class TestChatThatLoopsInItsTurn(setups.OwnBot, unittest.TestCase):
         t = self.loops(); self.stops(t); self.assertEqual(self.told(), [])
         self.dm(OWNER, "anyone?"); self.stops(t); self.assertEqual(len(self.told()), 1)
         self.assertTrue(self.told()[0].startswith("⚠️ Codex stopped listening")); self.assertTrue(self.told()[0].endswith("open the bot's Codex thread in ChatGPT and send: continue"))
+        sees = lambda: [p["text"][:22] for p in self.tg.chat(BOT, OWNER).values() if p["text"].startswith(("⚠️", "✅"))]; t._alert_ends(); self.assertEqual(sees(), ["⚠️ Codex stopped listening"[:22]])
         self.assertIn("anyone?", self.takes(t)); self.assertEqual(len(self.told()), 1)   # nothing was lost, and no "back"
+        t._alert_ends(); self.assertEqual(sees(), ["✅ Codex is back and listening again."[:22]]); self.assertEqual(len(self.told()), 1)   # the alert says it, quietly
 
     def test_at_most_once_in_six_hours(self):
         t = self.loops()
