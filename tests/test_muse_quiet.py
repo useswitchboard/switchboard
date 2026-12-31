@@ -140,6 +140,18 @@ class TestSilence(Quiet, unittest.TestCase):
         self.m.command("hooks", []); self.assertFalse(self.m.old_job()); self.assertEqual(said[1:], [(str(OWNER), self.t.id, "updated", None)])   # setup, run again
         self.m.command("hooks", []); self.assertEqual(len(said), 2)
 
+    def test_an_owner_who_was_asked_why_it_is_silent_is_told_without_a_new_message(self):
+        """They know it didn't answer and may have given up on it: nobody has to write to it again."""
+        texts = lambda: [json.dumps(p, ensure_ascii=False) for p in self.tg.by(BOT, "reply") + self.tg.by(BOT, "sendMessage")]
+        def off(s): self.m.quiet.bell_at = time.time() - s; self.look(); return [t for t in texts() if "I stopped hearing new messages" in t]
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        self.assertEqual(self.waits(), set()); self.assertEqual(off(700), [])   # never asked, and nobody waits: nothing to tell
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m["silent_at"] = int(time.time()) - 86400 * 2
+        self.assertEqual(off(100), [])   # its computer asks the bell
+        self.assertEqual(len(off(601)), 1); self.assertEqual(len(off(9999)), 1)   # once
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job_told"); m["job"] = self.m._state().get("job") or 2
+        self.m.command("hooks", []); self.assertEqual(len(off(9999)), 1)   # with today's job there is nothing to fix
+
     def test_another_bot_says_it_about_this_one_when_its_owner_never_opened_it(self):
         went = []; self.t.tell_through = lambda t, text: (went.append(text), True)[1]
         with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")

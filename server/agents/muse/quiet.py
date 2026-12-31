@@ -146,13 +146,16 @@ class Quiet:
 
     def _old_job(self, t, now):
         """A bot with the old job, someone waits, and its computer hasn't asked the bell: its owner is told how to fix it. Once per bot,
-        also when the notice can't be sent (they blocked the bot): the question after SILENT_S is theirs again a day later."""
+        also when the notice can't be sent (they blocked the bot): the question after SILENT_S is theirs again a day later.
+        Nobody has to wait when its owner was asked that question before ("silent_at"): they know it didn't answer, and may have given
+        up on it, so no new message would come to tell them the fix."""
         st = self.m._state(); waits = st.get("waits") or {}
-        if not self.m.old_job() or st.get("job_told") or not waits or not t.owner(): return
-        if now - min(waits.values()) < GONE_S or now - max(self.bell_at, t.watch["since"]) < GONE_S: return
+        if not self.m.old_job() or st.get("job_told") or not t.owner(): return
+        waited = bool(waits) and now - min(waits.values()) >= GONE_S
+        if not (waited or st.get("silent_at")) or now - max(self.bell_at, t.watch["since"]) < GONE_S: return
         self._change(lambda m: m.update(job_told=int(now), silent_at=int(now)))   # first, so that nothing that fails tells it again
         told = t.tell_owner(OLD_JOB.format(setup=guides.SETUP_LINK), other=OLD_JOB_OTHER.format(setup=guides.SETUP_LINK), markdown=True)
-        t.keep_state(); t.log(f"muse: it has the old keep-awake job and {len(waits)} chat(s) wait: its owner {'was' if told else 'could not be'} told to run setup again")
+        t.keep_state(); t.log(f"muse: it has the old keep-awake job and {f'{len(waits)} chat(s) wait' if waited else 'its owner was asked before why it is silent'}: its owner {'was' if told else 'could not be'} told to run setup again")
         reports.muse_job(t.owner(), t.id, "told", bool(told))
 
     def set_up_again(self):
