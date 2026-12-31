@@ -109,8 +109,9 @@ def muse_computer(owner, bot_id, step, seconds, waiting, setup_age_s, used):
     _tell("muse_computer", owner, bot_id, step, seconds, waiting, setup_age_s, used)
 
 def muse_job(owner, bot_id, step, ok):
-    """A Muse bot from before its keep-awake job waited (agents/muse JOB). step: "told", its owner was told to run setup again (ok: whether
-    that notice went); "updated", they did, and setup gave it today's job (ok: None)."""
+    """A Muse bot from before its keep-awake job waited (agents/muse JOB). step: "ok", its Muse chat changed the job by itself; "failed",
+    Muse wouldn't save it; "ignored", it was asked JOB_ASKS times and didn't answer; "told", its owner was told to run setup again (ok: whether that notice went, None for the other steps);
+    "updated", they did, and setup gave it today's job."""
     _tell("muse_job", owner, bot_id, step, ok)
 
 def subscription(owner, bot_id, agent, step, seconds):

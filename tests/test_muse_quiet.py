@@ -187,6 +187,31 @@ class TestFilesOnTheMuse(setups.OnTheMuse, Quiet, unittest.TestCase):
         self.dm(OWNER, "3"); self.assertIn("TELEGRAM REQUESTS WAITING", self.run_sb("@bot3001", "queue"))
         self.assertEqual(self.read("HANDLING.md"), "the new rules\n"); self.assertTrue(self.read("rules").startswith("new.")); self.assertIn("SB progress", before)
 
+    def test_a_bot_with_the_old_job_changes_it_with_its_next_message(self):
+        """HANDLING.md gets one more step, and the wake line says so: a Muse chat that knows its rules doesn't read them again by itself.
+        Its answer goes through `status`, which every SB passes on, and takes the step out again."""
+        new, step = "has a new step since you last read it: read the file again first.", "5. One more thing, once"
+        self.assertNotIn(new, self.event()); self.assertNotIn(step, self.read("HANDLING.md"))   # set up today: setup added today's job
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        said = []; listener = type("L", (), {"muse_job": staticmethod(lambda owner, bot, step, ok: said.append((step, ok)))})
+        reports = sys.modules[type(self.m.quiet).__module__].reports; was = reports._listeners; reports.listen(listener); self.addCleanup(reports.listen, *was)
+        out, text = self.event(), self.read("HANDLING.md")
+        self.assertTrue(out.splitlines()[0].startswith("TELEGRAM REQUESTS WAITING")); self.assertIn(new, out.splitlines()[0])
+        for part in (step, "about 200 scheduled runs a day", '"id": "switchboard-keep-awake"', '"every": "15m"', "sleep 840", "SB status job ok"): self.assertIn(part, text)
+        self.assertNotIn("{{", text); self.assertLess(text.index("4. Move the file"), text.index(step)); self.assertLess(text.index(step), text.index("This chat stays quiet"))
+        self.assertIn(new, self.event())   # until it answers
+        self.assertEqual(self.run_sb("@bot3001", "status", "job", "ok"), "noted"); self.assertFalse(self.m.old_job()); self.assertEqual(said, [("ok", None)])
+        self.assertNotIn(new, self.event()); self.assertNotIn(step, self.read("HANDLING.md"))
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        self.assertIn(new, self.event()); self.assertIn(step, self.read("HANDLING.md"))
+        self.assertEqual(self.run_sb("@bot3001", "status", "job", "failed"), "noted")   # Muse wouldn't save it: not asked with every message
+        self.assertNotIn(new, self.event()); self.assertNotIn(step, self.read("HANDLING.md")); self.assertTrue(self.m.old_job())
+        self.m.command("hooks", []); self.assertFalse(self.m.old_job()); self.assertNotIn("job_failed", self.m._state())   # setup, run again
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        del said[:]; asked = [new in self.event() for _ in range(6)]   # a Muse chat that doesn't answer isn't asked with every message for good
+        self.assertEqual(asked, [True] * 4 + [False] * 2); self.assertEqual(said, [("ignored", None)]); self.assertNotIn(step, self.read("HANDLING.md"))
+        self.assertTrue(self.m.old_job())   # its owner is still told when it stops hearing messages
+
     def test_a_newer_program_replaces_the_old_one(self):
         with open(self.sb, "a") as f: f.write("\n# older\n")
         script = os.path.join(self.hooks, "switchboard-bot3001.sh"); os.remove(script)
