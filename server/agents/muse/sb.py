@@ -259,10 +259,11 @@ def _strip_done(d):
         except (OSError, ValueError, KeyError, TypeError, AttributeError): continue
 
 
-def _summary(d, state, names, reqs):
+def _summary(d, state, names, reqs, reread=False):
     lines = [f"TELEGRAM REQUESTS WAITING: process the {state} request file(s) {', '.join(names)} in {_home(os.path.join(d, state))}/ now, "
              f"as {_home(os.path.join(d, 'HANDLING.md'))} says, reply on Telegram, and write nothing visible in this chat unless a "
              "step needs the owner in the Muse app."]
+    if reread: lines[0] += f" {_home(os.path.join(d, 'HANDLING.md'))} has a new step since you last read it: read the file again first."
     for r in reqs:
         for ev in r.get("events") or []:
             text = " ".join(str(ev.get("text") or ("/" + ev["command"] if ev.get("command") else "")).split())[:300]
@@ -284,7 +285,7 @@ def queue():
 def _queue(d):
     pend = os.path.join(d, "pending")
     _strip_done(d)
-    seen, chat, saved, names, done = _known(d), {}, [], [], []
+    seen, chat, saved, names, done, reread = _known(d), {}, [], [], [], False
     try:
         with open(os.path.join(d, "rules"), encoding="utf-8") as f: has = f.read().strip()
     except OSError: has = ""
@@ -292,8 +293,8 @@ def _queue(d):
         try: got = call("take", own_memory=True, rules=has.partition(".")[0], got=saved)
         except RuntimeError:
             if not names: raise
-            return _summary(d, "pending", names, done)   # these are saved; the rest comes with the next wake
-        out, reqs, saved = got["out"], {}, []   # the Muse chat answers: no history (a server from before still sends it)
+            return _summary(d, "pending", names, done, reread)   # these are saved; the rest comes with the next wake
+        out, reqs, saved, reread = got["out"], {}, [], reread or bool(got.get("reread"))   # the Muse chat answers: no history (a server from before still sends it)
         if out.strip() == "NOTHING": break
         for line in out.splitlines():
             kind, _, raw = line.partition(" ")
@@ -312,7 +313,7 @@ def _queue(d):
             name = f"{time.time_ns()}-{re.sub(r'[^0-9a-z_-]', '_', target)}.json"
             _write(os.path.join(pend, name), json.dumps(r, ensure_ascii=False)); names.append(name); done.append(r)
     _keep_current(has, got)
-    return _summary(d, "pending", names, done) if names else "NOTHING"
+    return _summary(d, "pending", names, done, reread) if names else "NOTHING"
 
 
 def _sha(data): return hashlib.sha256(data).hexdigest()

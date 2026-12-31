@@ -169,6 +169,7 @@ class Muse:
         if cmd == "take": self.set_own_memory(bool(own_memory))
         out = self._command(cmd, args, stdin, upload, note=own_memory and rules is None, got=got)
         if cmd == "take" and rules is not None: out["rules"] = self.files()["rules"]
+        if cmd == "take" and rules is not None and self.asks_for_job(): out["reread"] = True   # the summary says HANDLING.md changed (sb.py)
         self.quiet.did(cmd, args)
         if cmd in SAVE_NOW: self.t.keep_state()
         return out
