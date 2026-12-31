@@ -76,7 +76,7 @@ Telegram applies the change only to groups the bot joins afterwards. If the bot 
 
 **Still no @mentions?** Use `/send@<bot> <text>` instead: commands addressed to a bot are delivered even with privacy mode on (see [Commands](#commands)).
 
-**How you'll know.** When the owner adds the bot to a group while privacy mode is on and it isn't an admin, its welcome points to `/send@<bot>`, and the owner gets a DM with the fix.
+**How you'll know.** When the owner adds the bot to a group while privacy mode is on and it isn't an admin, its welcome points to `/send@<bot>`, and the DM that tells the owner about the new group has the fix.
 
 ### Optional: bot-to-bot in groups
 Bots hear each other only with *Bot-to-Bot Communication Mode* on. Switchboard turns it on for your bot when it starts it. If the bot was in the group before that, remove it and add it back, or make it a group admin. For a bot that Switchboard doesn't run, its owner turns the mode on in @BotFather.

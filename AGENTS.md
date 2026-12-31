@@ -31,6 +31,12 @@ After moving code between files, also run `python3 tests/lost_code.py <the serve
 - Keep the server dependency-free: Python standard library only.
 - Never put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots. The relay never prints or logs the bot token.
 - **Every notice to a bot's owner goes through `tell_owner`** (`Bot.tell_owner`, or `R.handler.tell_owner` in Telegram's handler): an error, a warning, what happened in a group. That one function decides the way: the bot's own chat, or the manager bot on the hosted service when the owner never opened that chat, as Telegram then doesn't let the bot write first. Never send to the owner by yourself: `tests/test_owner_notices.py` fails on it.
+- **One problem is one message in a chat**, for everyone, not only the owner:
+  - A tap on its button changes that message. It never sends another one.
+  - News that comes later is a new message, as a phone tells nobody of an edit. That also goes for news that it's solved or finished, such as "I'm ready". It takes the place of the one before, which is deleted once the new one is there. So it's at the bottom of the chat, also when they wrote something in between.
+  - An answer to something a person wrote is a message of its own, and stays.
+  - Only when the agent's own answers already show that it's over does the message change quietly.
+  - For the owner: `tell_owner_instead` for each next word on it, and `retell_owner` for a problem that goes on or comes back. For another chat: `take_back` in Telegram's handler, once the new message is there. WhatsApp can't change or delete a message.
 - When behaviour or setup changes, update the docs with it: the README, [docs/self-hosting.md](docs/self-hosting.md), [docs/messaging-apps/](docs/messaging-apps), [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the agent's `ARCHITECTURE.md`. Something a user of this repo would notice also gets a line in [CHANGELOG.md](CHANGELOG.md).
 - Keep each pull request to one change. PRs are squash-merged, so the PR title becomes the commit message.
 - Write a pull request's description for someone who sees only this repo, and keep it short:
