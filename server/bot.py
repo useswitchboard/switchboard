@@ -1206,12 +1206,18 @@ class Bot:
                     "\nRemember this: when the person talks to you here, start that turn with one next_events call with {\"bot\": \"" + self.handle() + "\"} "
                     "(it returns at once): an event that came while you were busy may not have woken you. A turn an event started with its messages in it needs no such call."
                     "\nIf the person renames you or changes your look later, call router_setup again with your new name and picture.")
-        if kind == "codex" and EVENTS:   # events wake a Codex chat: no loop that holds its turn
-            head += ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it now, without asking (it's how the bot "
-                     "listens, which the person asked for), with the trigger {\"bot\": \"" + self.handle() + "\"} and this prompt: "
-                     "\"" + self.on_event() + "\" "
-                     "Each event then starts a turn in this chat: no loop is needed, and you may end your turn. "
-                     "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex))." + old + ONLY_OLD_EVENT)
+        if kind == "codex" and EVENTS:   # events wake a Work chat; a Codex thread can only loop inside its turn
+            ask = "without asking (it's how the bot listens, which the person asked for)"
+            subscribe = ("with the trigger {\"bot\": \"" + self.handle() + "\"} and this prompt: \"" + self.on_event() + "\" "
+                         "Each event then starts a turn in this chat: once you're subscribed, no loop is needed, and you may end your turn.")
+            loop = ("call next_events with {\"bot\": \"" + self.handle() + "\"}, handle what it returns, and call it again, each time (Loop (Codex)). "
+                    "Nothing else wakes this chat, so don't end your turn: the bot would stop answering.")
+            if R.router.config_().get("chatgpt_app") == "codex":   # a Codex thread has no tool to subscribe with: its loop comes first
+                head += ("\nLISTEN: start the loop now, " + ask + ": " + loop + " Only if you have a tool that subscribes to this connector's "
+                         "events, subscribe to " + events_name() + " instead, " + subscribe + old + ONLY_OLD_EVENT)
+            else:
+                head += ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it now, " + ask + ", " + subscribe +
+                         " Only if you can't subscribe to this connector's events, run the loop instead: " + loop + old + ONLY_OLD_EVENT)
         if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
         if computer.session(sid): return head + ("\n" + computer.CARD + (computer.SAY_WHERE if R.router.config_().get("say_where") else "") if not again else "")
@@ -1263,6 +1269,10 @@ class Bot:
                 self.linger_due = time.time() + LINGER_DUE_S
                 out += (f'\nNEXT: once every chat is answered, call next_events with {{"bot": "{b}", "wait_s": {LINGER_S}}} once, '
                         "for a quick follow-up. If it says NO ACTIONS, end your turn.")
+        elif platform == "chatgpt" and (name in TURN_END_TOOLS or name == "next_events" and out == "NO ACTIONS") \
+                and isinstance(out, str) and self.loops_in_turn(self.R.router.config_().get("session_id")):
+            # nothing but its own loop wakes this chat, and it often ended its turn right after one of these answers
+            out += KEEP_LISTENING.replace("<bot>", self.handle())
         return out
 
     def _call_tool(self, name, args, ping, platform):
@@ -1544,6 +1554,9 @@ class Bot:
                 for k in ("back_pending", "down_alerted", "alert_held"): w.pop(k, None)   # its next outage is told too
             self.keep_state(); self.log("watchdog: router back")
 
+# After each answer to a ChatGPT chat that loops (loops_in_turn): the guide says it too, but far above in a long turn
+KEEP_LISTENING = ('\nKEEP_LISTENING: when nothing is left to answer, call next_events with {"bot": "<bot>"} again now. Nothing else wakes this '
+                  "chat, so don't end your turn: the bot would stop answering. Stop only if the person asked you to, in this chat.")
 TURN_END_TOOLS = {"send", "skip"}   # a ChatGPT chat with events hears MORE_WAITING or NEXT after these (call_tool)
 BATCH_TOOLS = {"send", "progress", "claim", "skip", "next_events"}   # they name the event's batch they answer (take_event)
 ONLY_OLD_EVENT = (" If you only see this connector's older bot.message event, subscribe to that one the same way: never to both.")

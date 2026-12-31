@@ -18,6 +18,45 @@ class TestChatGPTPieces(unittest.TestCase):
         self.assertIn("Just tell your agent: `Set up ", guides.build(guides.BOTS_PARTS, layered=True))
 
 
+class TestAChatThatLoopsIsToldToGoOn(setups.OwnBot, unittest.TestCase):
+    """Seen in December 2026: most loops ended right after "sent" or NO ACTIONS. The chat ended its turn, and nothing else
+    wakes it. So each of these answers says what's next."""
+    AGENT = "chatgpt"
+    GO_ON = '\nKEEP_LISTENING: when nothing is left to answer, call next_events with {"bot": "@bot3001"} again now.'
+
+    def use(self, tool, **a):
+        out, err = self.ucall(CODEX_UA, tool, **a); self.assertFalse(err, out); return out
+    def sets_up(self, **more):
+        self.dm(OWNER, "/start claim_" + CLAIM); return next(l for l in self.use("router_setup", session_id="k7f3qz", **more).split("\n") if l.startswith("LISTEN: "))
+    def asks(self): return self.use("next_events", bot="@bot3001", wait_s=1)
+
+    def test_after_nothing_new_a_reply_and_a_skip(self):
+        self.sets_up(app="codex"); self.assertTrue(self.asks().startswith("NO ACTIONS" + self.GO_ON))
+        self.dm(OWNER, "PLUM-1"); got = self.asks(); self.assertIn("PLUM-1", got); self.assertNotIn("KEEP_LISTENING", got)   # first it answers
+        self.assertNotIn("KEEP_LISTENING", self.use("progress", bot="@bot3001", chat=str(OWNER), text="On it"))   # still at work
+        self.assertIn(self.GO_ON, self.use("send", bot="@bot3001", chat=str(OWNER), text="Here"))
+        self.dm(OWNER, "PLUM-2"); self.assertIn("PLUM-2", self.asks()); self.assertIn(self.GO_ON, self.use("skip", bot="@bot3001", chat=str(OWNER)))
+
+    def test_a_chat_that_events_wake_is_told_to_end_its_turn(self):
+        self.sets_up()
+        with mock.patch.object(self.app.EVENTS, "has", lambda bot: True):
+            for out in (self.asks(), self.use("skip", bot="@bot3001", chat=str(OWNER))): self.assertNotIn("KEEP_LISTENING", out)
+
+    def test_dots_never_loops(self):
+        self.dm(OWNER, "/start claim_" + CLAIM); self.ucall(DOT_UA, "router_setup", session_id="dot", name="Pip")
+        out = self.ucall(DOT_UA, "next_events", bot="@bot3001")[0]; self.assertIn("NOT_SUBSCRIBED", out); self.assertNotIn("KEEP_LISTENING", out)
+
+    def test_a_codex_thread_is_told_to_loop_first(self):
+        """It has no tool to subscribe with, and "you may end your turn" was in its way."""
+        listen = self.sets_up(app="codex"); self.assertTrue(listen.startswith("LISTEN: start the loop now"), listen)
+        self.assertLess(listen.index("don't end your turn"), listen.index("Only if you have a tool that subscribes"))
+        self.assertIn('prompt: "New messages to @bot3001 arrived.', listen)   # one that can subscribe still learns how
+
+    def test_a_work_chat_subscribes_first(self):
+        listen = self.sets_up(); self.assertTrue(listen.startswith("LISTEN: this connector has an event, bot.inbox. Subscribe to it now"), listen)
+        self.assertLess(listen.index("you may end your turn"), listen.index("run the loop instead: call next_events"))
+
+
 class TestChatGPT(setups.OwnBot, unittest.TestCase):
     AGENT = "chatgpt"
 

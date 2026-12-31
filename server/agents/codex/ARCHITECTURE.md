@@ -24,7 +24,7 @@ flowchart TB
 
 **Sessions.** ChatGPT opens a new MCP session for every tool call, so the server can't tell its chats apart by session: the thread passes an id as `session_id` to `router_setup`, stored as `chatgpt:<id>` (`chatgpt_session` in `server/app.py`).
 
-**Nothing wakes the thread.** ChatGPT has no hooks, no background commands and no channels for Codex, so the thread must hold the loop inside its own turn: call `next_events`, handle the ANSWER block, call it again at once. While its turn runs, the bot answers; when the turn ends, it doesn't. The guide in `next_events`' description (`Loop (Codex)` in `server/connector/guides.py`) tells it never to end the turn.
+**Nothing wakes the thread.** ChatGPT has no hooks, no background commands and no channels for Codex, so the thread must hold the loop inside its own turn: call `next_events`, handle the ANSWER block, call it again at once. While its turn runs, the bot answers; when the turn ends, it doesn't. The guide in `next_events`' description (`Loop (Codex)` in `server/connector/guides.py`) tells it never to end the turn. ChatGPT lists that guide once, at sign-in, and it's far above in a long turn, so two answers say it too: `router_setup`'s LISTEN line starts with the loop, and `send`, `skip` and `NO ACTIONS` end with `KEEP_LISTENING` (`call_tool` in `server/bot.py`): call `next_events` again now. In December 2026 most loops ended right after one of these answers, some within minutes, and one ran for 15 hours, so it's no fixed time limit.
 
 **Waits.** ChatGPT ends a connector call after about 120 s, so each `next_events` call waits up to `CLOUD_CHATGPT_WAIT` (default 90 s), with no `CHECK_TIMEOUT`. Each call counts as listening for the watchdog.
 
@@ -50,11 +50,12 @@ sequenceDiagram
         alt new events
             S-->>T: ANSWER block
             T->>S: send · progress · skip
+            S-->>T: sent, KEEP_LISTENING
         else time's up
-            S-->>T: NO ACTIONS
+            S-->>T: NO ACTIONS, KEEP_LISTENING
         end
     end
-    Note over T,S: when ChatGPT ends the turn, the calls stop: the watchdog tells the owner to send "continue"
+    Note over T,S: when the turn ends, the calls stop: the watchdog tells the owner to send "continue"
 ```
 
 ## Session model
@@ -97,5 +98,5 @@ With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is n
 
 ## Limits
 
-- **The bot answers only while the thread's turn runs.** A long turn is fine, but ChatGPT ends it eventually: in a test, a ChatGPT chat looped about 2 hours (165 calls) before ChatGPT ended the turn on its own. The owner gets the watchdog's DM once messages wait, and "continue" in that thread restarts it.
+- **The bot answers only while the thread's turn runs.** A turn can be long (one looped for 15 hours, in 606 calls), but it can also end after minutes, although nobody stopped it. The owner gets the watchdog's DM once messages wait, and "continue" in that thread restarts it.
 - **Models.** Use a model that keeps tool-calling in a long turn. Tests used GPT-6.2 Sol.
