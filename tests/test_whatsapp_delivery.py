@@ -13,7 +13,13 @@ class TestDelivery(setups.WebServer, unittest.TestCase):
         self.ENV = {"WHATSAPP_API_BASE": self.wa.base, "CLOUD_KEY_SECRET": "a-test-secret-of-32-characters!!", "RELAY_TIME_SCALE": "0.01"}
         super().setUp(); self.key = self.wa.agent(777, name="Ann"); self.router = Routine(); self.addCleanup(self.router.shutdown)
         self.t = self.app.start_whatsapp_bot("wa777", keys=[self.key]); self.t.R.router.setup("session_A")
-        self.wa.say(self.key, "first"); _until(lambda: self.t.owner())
+        self.wa.say(self.key, "first"); _until(self.first_is_in)   # not only its owner, whom the bot has a moment earlier: it would reach the routine of grok()
+
+    def first_is_in(self):
+        """Whether the agent has "first"."""
+        try:
+            with open(self.t.R.tools.INBOX, encoding="utf-8") as f: return '"first"' in f.read()
+        except FileNotFoundError: return False
 
     def grok(self, t=None):
         """The bot is a Grok Bot's: each message is posted to its routine."""
@@ -56,6 +62,10 @@ class TestDelivery(setups.WebServer, unittest.TestCase):
     def test_commands_are_answered_meanwhile(self):
         self.grok(); self.fault(); self.says("one"); _until(lambda: self.tried()); self.says("/help")
         _until(lambda: any("_Commands_" in m["text"]["body"] for m in self.wa.sent(self.key) if m.get("type") == "text")); self.works_again("one")
+
+    def test_help_has_the_way_to_support(self):
+        self.t.support_fn = lambda: "manager_bot"; self.grok(); self.says("/help")
+        _until(lambda: any(m["text"]["body"].endswith("💬 I need help: https://t.me/manager_bot?start=help_wa777") for m in self.wa.sent(self.key) if m.get("type") == "text"))
 
     def test_new_and_stop_also_drop_what_waits(self):
         for cmd in ("/new", "/stop"):

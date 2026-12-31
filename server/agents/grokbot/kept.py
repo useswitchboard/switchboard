@@ -71,6 +71,7 @@ class Kept:
         """The bot's event sink. An event that wakes no routine is handled as always, and one that ends a chat's work takes what's kept of it along."""
         if not wakes(d):
             if isinstance(d, dict): self._over(d)
+            if isinstance(d, dict) and (ends := self._ends(d)): self.g.quiet.over(ends)
             if self.g.old: self._save()   # no thread does it
             return self.g.P.deliver(d, u)
         with self._lock:
@@ -82,7 +83,10 @@ class Kept:
             if self.g.old: self._save()
             return events.Waits("it waits with the ones before it")
         hook = self._hook()
-        try: return self.g.P.deliver(d, u)
+        try:
+            out = self.g.P.deliver(d, u)
+            if out is not True: self.g.quiet.came(d)   # True: it was answered here
+            return out
         except sink.NotYet as e:
             with self._lock: self._keep([d], u=u); self._later()
             return events.Waits(str(e))
@@ -255,6 +259,7 @@ class Kept:
                 self._unsaved = True
             for x in part: self.R.events.observe("handled" if told else "emitted", x["d"], {"message": {"message_id": x.get("m")}})
             if told: continue
+            for d in still: self.g.quiet.came(d)
             asks = next((self.R.state.resolve(router.key_of(d)) for d in still if replies.counted(d)), None)
             if asks and (self.R.replies.stopped_at(asks) or 0) < t0: self.R.messenger.mark_typing(*asks.split(":", 1))   # now it is being answered
             self.t.log(f"grokbot: {len(part)} kept message{'s' * (len(part) > 1)} sent to the routine")
