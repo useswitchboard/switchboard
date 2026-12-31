@@ -17,18 +17,19 @@ as a Muse's are (server/agents/muse/__init__.py identity). Without a picture the
 
 State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at"},
 "pending": {"router": key}, "v": VERSION, "update_sent": bool, "check": {"code", "at", "tries"}, "own": bool, "new": [chat keys],
-"long": the owner's note about messages that are too long, "refused" and "kept": kept.py}.
+"long": the owner's note about messages that are too long, "refused" and "kept": kept.py, "waits", "silent" and "silent_at": quiet.py}.
 
 Whose memory (sink.py has both ways): a bot starts with the history we keep. After each setup we send the routine a check that
 its run hands over to the Bot's own conversation, which answers it with skip and the code that set_router_webhook gave it: a run
 doesn't know that code, so it can't answer for it (check, t_skip). From then on that conversation answers the bot, with its own
 memory ("own"), and we keep no history. So a routine that can't hand over never makes a bot silent.
 """
-import hashlib, hmac, json, os, secrets, threading, time, urllib.parse
+import hashlib, hmac, json, os, re, secrets, threading, time, urllib.parse
 
 from server.agents import avatar
 from server.agents.grokbot import sink
 from server.agents.grokbot.kept import Kept
+from server.agents.grokbot.quiet import KEYS as QUIET_KEYS, Quiet
 from server.agents.grokbot.sink import GROK_FILE
 from server.connector import guides, prompts, router
 from server.storage import state
@@ -90,7 +91,8 @@ class Grok:
         P._post = self._logged_post(P._post)
         self.P = P
         self.old = False   # its routine is from before one routine answered every chat (start)
-        self.kept = Kept(self)
+        self.kept, self.quiet = Kept(self), Quiet(self)
+        self.problem = None  # why its setup stopped, in the Bot's words (setup_problem), until it goes on
         self.upload = None   # (token, expires): the picture link the identity tool gave out
 
     def _logged_post(self, post):
@@ -233,7 +235,7 @@ class Grok:
 
     # ------------------------------------------------------------ tools
     def t_webhook_key(self):
-        key = "sbk_" + secrets.token_urlsafe(32)
+        key = "sbk_" + secrets.token_urlsafe(32); self.problem = None
         with _lock, self._edit() as g:
             g.setdefault("pending", {})["router"] = key
         return (f"KEY {key}\nUse this as the webhook secret (signing key) of your Switchboard routine, then call "
@@ -241,13 +243,13 @@ class Grok:
                 "Never print this key, post it in a chat, or save it anywhere else.")
 
     def t_set_router_webhook(self, url):
-        url = check_url(url)
+        url = check_url(url); self.problem = None
         with _lock, self._edit() as g:
             key = (g.get("pending") or {}).pop("router", None) or (g.get("router") or {}).get("key")
             if not key: raise ValueError("call webhook_key first, and create the routine with that key")
             g["router"] = {"url": url, "key": key, "at": int(time.time())}
             g["v"] = VERSION; held = g.pop("held_from", None)
-            for k in ("update_sent", "own", "check", "new", "told", "refused"): g.pop(k, None)   # this routine has to show that it hands over
+            for k in ("update_sent", "own", "check", "new", "told", "refused", *QUIET_KEYS): g.pop(k, None)   # this routine has to show that it hands over
             g["check"] = {"code": secrets.token_hex(4), "at": int(time.time()), "tries": 0}   # already now: what's kept goes out before it's sent (too_long)
         self.t.grokbuild.stand_down()   # a Grok Build chat that ran this bot until now
         self.answers_for("Grok Bot")
@@ -260,12 +262,19 @@ class Grok:
         return (f"ok: the bot's messages now wake that routine. Remember this code: {code}. In about a minute, a check from the routine reaches this "
                 "conversation and asks for it: do what it says, and write nothing about it")
 
+    def t_setup_problem(self, said):
+        """The Bot can't go on with the setup, and only it sees why. Its words go to the log, without a key or an address in them."""
+        self.problem = re.sub(r"sbk_[\w-]+|https?://\S+", "…", " ".join(str(said).split()))[:300]
+        self.t.log(f"grokbot: its setup can't go on: {self.problem}")
+        return ("noted. Now tell the person here, in one or two short lines: the bot can't answer yet, what stopped you, and what they "
+                "can do about it. After that, they send you the setup link again.")
+
     def stand_down(self):
         """A Grok Build chat runs this bot now: its messages wait in the inbox for that chat, and wake no routine."""
         if not self.active(): return
         self.kept.to_inbox()
         self._reads_all()
-        with _lock, self._edit() as g: [g.pop(k, None) for k in ("router", "held_from", "own", "check", "new")]
+        with _lock, self._edit() as g: [g.pop(k, None) for k in ("router", "held_from", "own", "check", "new", *QUIET_KEYS)]
         with self.R.state.editing(self.R.state.ROUTER) as r: r.pop("webhook", None)
         self.P.WEBHOOK = self.P.SECRET = None; self.old = False
         self.use_memory()
@@ -315,7 +324,7 @@ class Grok:
 
     def funcs(self):
         return {"webhook_key": self.t_webhook_key, "set_router_webhook": self.t_set_router_webhook, "prompt": self.t_prompt,
-                "identity": self.t_identity, "skip": self.t_skip}
+                "setup_problem": self.t_setup_problem, "identity": self.t_identity, "skip": self.t_skip}
 
 
 def on_white(data):
@@ -349,6 +358,10 @@ TOOLS = [
     {"name": "set_router_webhook", "description": "The Switchboard routine's webhook URL, after creating it with the key "
      "from webhook_key. From then on every message to the bot wakes that routine.",
      "inputSchema": dict(_S(url=_str), required=["url"])},
+    {"name": "setup_problem", "description": "Only when you can't go on with the setup, also after you corrected what an error names: "
+     "says why, so the person can be helped. Returns what to tell them.",
+     "inputSchema": dict(_S(said={"type": "string", "description": "Which step you couldn't do, and what your app or the person said, "
+                                  "in their own words, in a sentence or two. Never the key or a URL."}), required=["said"])},
 ]
 
 # `bots` and `add_bot` (server/connector/bot_tools.py), described for Grok Bot: what to do with their results is in the setup prompt.
@@ -366,7 +379,7 @@ _W, _O, _R = (False, False), (False, True), (True, False)   # write, overwrite, 
 for _t in TOOLS:
     _title, (_ro, _dst) = {
         "prompt": ("Get a Switchboard prompt", _R), "webhook_key": ("Issue a webhook signing key", _W),
-        "set_router_webhook": ("Set the routine's webhook", _O),
+        "set_router_webhook": ("Set the routine's webhook", _O), "setup_problem": ("Say why the setup can't go on", _W),
         "identity": ("Set the bot's name and picture", _O)}[_t["name"]]
     _t["title"] = _title
     _t["annotations"] = {"title": _title, "readOnlyHint": _ro, "destructiveHint": _dst, "openWorldHint": False}   # all within the user's own bot

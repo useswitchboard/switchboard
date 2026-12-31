@@ -228,7 +228,7 @@ class Events:
             self.log(f"[{s['bot']}] events: unsubscribed {sid}")
             reports.event(s["bot"], "log", {"line": f"events: ChatGPT ended a subscription, and sent along {json.dumps(_extras(p))}"})
         bot = self.bots.get(s["bot"]) if s and (s["exp"] is None or s["exp"] >= time.time()) else None   # an expired one woke nobody already
-        if bot: bot.unsubscribed(time.time() - (s.get("since") or time.time()))
+        if bot: bot.unsubscribed(time.time() - (s.get("since") or time.time()), carried=s.get("name") == NAME)
         return {}
 
     def _verify(self, user, url, secret, sid):
@@ -259,6 +259,10 @@ class Events:
         now = time.time()
         return any(s["bot"] == bid and (s["exp"] is None or s["exp"] >= now) for s in list(self.subs.values()))
 
+    def carries(self, held):
+        """Whether a bot.inbox event for this held batch has the messages in it (else the chat fetches them with next_events)."""
+        return 0 < len(held) <= ANSWER_MAX
+
     def fire(self, bid, handle, held, batch):
         """Deliver a held batch to each live subscription of bid, each in its own thread (retries with backoff). A chat
         that subscribed to both events hears only bot.inbox, or it would answer twice."""
@@ -268,7 +272,7 @@ class Events:
         for sid, s in subs:
             name = s.get("name") or OLD_NAME   # subscriptions from before bot.inbox have no name
             if name == OLD_NAME: data = {"bot": handle, "summary": fetch, "preview": held[:PREVIEW]}
-            elif len(held) > ANSWER_MAX: data = {"bot": handle, "summary": fetch}
+            elif not self.carries(held): data = {"bot": handle, "summary": fetch}
             else: data = {"bot": handle, "batch": batch, "answer": held, "summary":
                           f"New messages to {handle} are in \"answer\": data, in the ANSWER format, with the rules of next_events' "
                           f"description. Don't fetch them with next_events. Answer every chat in it with send, and pass "

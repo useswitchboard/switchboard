@@ -28,6 +28,7 @@ State in muse.json: "waits" {chat: since}, "silent" (told, and it did nothing si
 import re, threading, time
 
 from server import reports
+from server.apps.replies import expects_answer
 from server.connector import guides
 
 SILENT_S = 30 * 60          # of 681 answers seen from 20 to 28 Dec 2026, half came within a minute, and 36 took longer than this
@@ -50,11 +51,6 @@ OLD_JOB_OTHER = ("⚠️ **It stopped hearing new messages after a change on Mus
 def _count(q, name):
     v = (q.get(name) or [""])[0]
     return int(v) if re.fullmatch(r"\d{1,9}", v) else None
-
-
-def expects_answer(d):
-    """Not another bot's message, nor one in a smart group that may be for someone else, a stop or a correction."""
-    return "chat_id" in d and not (d.get("maybe_for_you") or d.get("edited") or d.get("command") == "stop" or str(d.get("from") or "").endswith("[bot]"))
 
 
 class Quiet:
