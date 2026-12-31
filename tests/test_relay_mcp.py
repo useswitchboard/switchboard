@@ -446,8 +446,8 @@ class TestShare(Base):
         texts = self.joined()
         hi = next(t for t in texts if t.startswith("👋 Hi!"))
         self.assertTrue(hi.startswith("👋 Hi! To talk to me, reply to me or use /send.\n\nTry it: /send@testbot hi"), hi)
-        owner = next(t for t in texts if t.startswith("⚠️ My privacy mode is on"))
-        self.assertIn("“Fam”", owner); self.assertIn("/setprivacy → @testbot → Disable", owner)
+        (owner,) = [t for t in texts if "My privacy mode is on" in t]; self.assertTrue(owner.startswith("✅ You added me to “Fam”.\n\n⚠️ "), owner); self.assertEqual(len(texts), 2)
+        self.assertIn("/setprivacy → @testbot → Disable", owner)
 
     def test_privacy_mode_off_or_admin_gets_the_plain_welcome(self):
         for me, status in (({"can_read_all_group_messages": True}, "member"), ({"can_read_all_group_messages": False}, "administrator")):
