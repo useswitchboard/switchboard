@@ -1295,6 +1295,12 @@ class Bot:
                     "\nRemember this: when the person talks to you here, start that turn with one next_events call with {\"bot\": \"" + self.handle() + "\"} "
                     "(it returns at once): an event that came while you were busy may not have woken you. A turn an event started with its messages in it needs no such call."
                     "\nIf the person renames you or changes your look later, call router_setup again with your new name and picture.")
+        if kind == "codex" and R.router.config_().get("chatgpt_app") == "codex":   # a Codex thread: no event wakes it, so its goal does
+            return (head + "\nGOAL: the person started this chat to have the bot answered until they say stop here. Set exactly that as this "
+                    "chat's goal now, without asking: \"Answer " + self.handle() + " until the person tells me to stop in this chat\". "
+                    "It's never complete while they haven't said so, also when no messages come. Then run the loop (Loop (Codex)): call "
+                    "next_events with {\"bot\": \"" + self.handle() + "\"}, handle what it returns, and call it again. This chat has no way "
+                    "to subscribe to events, so don't look for one. If you can't set a goal, run the loop anyway.")
         if kind == "codex" and EVENTS:   # events wake a Codex chat: no loop that holds its turn
             head += ("\nLISTEN: this connector has an event, " + events_name() + ". Subscribe to it now, without asking (it's how the bot "
                      "listens, which the person asked for), with the trigger {\"bot\": \"" + self.handle() + "\"} and this prompt: "
