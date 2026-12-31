@@ -3,7 +3,7 @@ do, nothing shows "typing" meanwhile, and a message that the app sends again cou
 import json, sys, threading, time, unittest
 
 from inside import Routine, wait_for
-from setups import FRIEND, GROUP, GROUP_CHAT, OWNER, REPLY, GrokBot
+from setups import BOT, FRIEND, GROUP, GROUP_CHAT, OWNER, REPLY, GrokBot
 from unittest import mock
 
 PASTE = "again\n"   # the end of what the owner is told to paste
