@@ -1249,6 +1249,7 @@ class Bot:
             self.handed = None
             if refused: return refused
         out = self._call_tool(name, args, ping, platform)
+        if platform == "grokbot": self.grok.quiet.did(name)
         if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
                 and platform not in GROK_PLATFORMS:
             out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
@@ -1399,6 +1400,9 @@ class Bot:
             try: self.muse.quiet.tick()
             except Exception:
                 self.log("muse's silence check failed:", traceback.format_exc(limit=2))
+            try: self.grok.quiet.tick()
+            except Exception:
+                self.log("grok bot's silence check failed:", traceback.format_exc(limit=2))
             try: self._housekeeping()
             except Exception:
                 self.log("housekeeping failed:", traceback.format_exc(limit=2))

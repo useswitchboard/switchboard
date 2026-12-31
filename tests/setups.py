@@ -4,9 +4,13 @@ import io, json, os, shutil, subprocess, sys, tempfile, threading, time
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
 
-from inside import FakeH, FakeTG, OpenCall, _mcp, _until, load_app
+from fake_telegram import reply_text
+from inside import FakeH, FakeTG, OpenCall, Routine, _mcp, _until, load_app, wait_for
 
 BOT, OWNER = "3001", 50
+FRIEND, GROUP = 77, -1009   # someone else, and a group of theirs
+GROUP_CHAT = {"id": GROUP, "type": "group", "title": "Team"}
+REPLY = {"reply_to_message": {"message_id": 1, "date": 1, "chat": {"id": GROUP}, "from": {"id": 3001, "is_bot": True, "username": "bot3001"}}}   # to the bot, in that group
 
 
 class RotatingTG(FakeTG):
@@ -182,6 +186,47 @@ class OwnBot:
         t = self.app.BOTS[BOT]
         self.assertEqual(t.owner(), str(OWNER)); self.assertTrue(t.ready())
         return t
+
+
+class GrokBot(OwnBot):
+    """A server of one's own whose bot a Grok Bot answers: its routine is a fake one (inside.Routine)."""
+    AGENT, ENV = "grokbot", {"RELAY_DIRECT_ALLOW_HTTP": "1", "RELAY_TIME_SCALE": "0.02"}
+
+    def setUp(self):
+        super().setUp(); self.routine = Routine(); self.addCleanup(self.routine.shutdown)
+        self.dm(OWNER, "/start claim_" + CLAIM); self.t = self.app.BOTS[BOT]; self.set_routine()
+        self.lines = []; log = self.t._log; self.t._log = lambda *a: (self.lines.append(" ".join(map(str, a))), log(*a))
+
+    def set_routine(self):
+        """And its check has come (Grok.check): it's a wake of its own."""
+        n = len(self.routine.checks); self.call("webhook_key"); self.assertIn("ok", self.call("set_router_webhook", url=self.routine.url))
+        wait_for(lambda: len(self.routine.checks) > n, "the check"); time.sleep(0.05)
+
+    def update(self, text, uid=OWNER, chat=None, **more):
+        """One update as Telegram has it: the same one again is the same update."""
+        self.n += 1
+        return {"update_id": self.n, "message": {"message_id": self.n, "date": int(time.time()), "text": text, "chat": chat or {"id": uid, "type": "private"},
+                                                 "from": {"id": uid, "first_name": "U"}, **more}}
+
+    def takes(self, *a, **k): return self.t.take_update(self.update(*a, **k))
+
+    def open(self, chat=OWNER):
+        """How many messages the bot counts as waiting for their answer."""
+        try:
+            with open(f"{self.t.dir}/typing/{chat}") as f: return int(f.read())
+        except FileNotFoundError: return 0
+
+    def said(self, chat=OWNER): return [reply_text(m) for m in self.tg.by(BOT, "reply") if str(m["chat_id"]) == str(chat)]
+    def notes(self, chat=OWNER): return [m for m in self.said(chat) if "right now, so I can't" in m]
+    def got(self, text): return [b for _, b in self.routine.posts if text in b.decode()]
+    def woken(self, text): return sum(any(l.startswith("EVENT ") and json.loads(l[6:])["text"] == text for l in json.loads(b)["answer"].splitlines()) for _, b in self.routine.posts)
+    def kept(self): return [x["d"]["text"] for x in self.t.grok._load().get("kept", [])]
+    def typing(self): return len(self.tg.by(BOT, "sendChatAction")) + len(self.tg.by(BOT, "sendMessageDraft"))
+    def works(self): self.routine.status = 200; self.routine.posts.clear()
+
+    def quiet(self):
+        """Nothing shows "typing" or "Thinking…" from now on, also when a minute passes."""
+        time.sleep(0.2); n = self.typing(); self.t.R.messenger._REFRESHED.clear(); time.sleep(0.6); self.assertEqual(self.typing(), n)
 
 
 class MuseBot(OwnBot):
