@@ -6,7 +6,7 @@ the chat answers in its first call; the reply tools pass the batch back, which i
 bot.message, for chats that subscribed before bot.inbox, only has a preview: the chat fetches the messages with
 next_events. Either way the batch is held until it's picked up, and sent again after REWAKE_S. Subscriptions are kept in _cloud/events.json (persisted, so they outlive a restart), keyed by the spec's
 identity: who subscribed, the callback URL, the event name and its arguments."""
-import base64, hashlib, hmac, ipaddress, json, os, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, hmac, ipaddress, json, os, re, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 from server import reports
@@ -86,6 +86,34 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
+# What ChatGPT sends along is reported by its shape, for finding out why it ends a subscription or runs nothing. It could hold
+# somebody's message, address or a key, so a value is only kept where it names a state, and only when it looks like one.
+_STATES = {"status", "state", "reason", "cause", "code", "error", "type", "result"}
+_STATE = re.compile(r"[A-Za-z]{1,24}([_.-][A-Za-z]{1,24}){0,5}")
+_FIELD = re.compile(r"[A-Za-z_][A-Za-z_./-]{0,39}")   # no digits: a name with some may be an id
+
+def shape(v, field="", depth=3):
+    """v with its fields' names, and instead of most values only what they are: {"status": "paused", "note": "text (12)"}."""
+    if v is None or isinstance(v, bool): return v
+    if isinstance(v, dict):
+        return {k if _FIELD.fullmatch(k) else "?": shape(x, k, depth - 1) for k, x in list(v.items())[:20]} if depth else "object"
+    if isinstance(v, list): return [shape(x, field, depth - 1) for x in v[:3]] if depth else "list"
+    if isinstance(v, (int, float)): return v if field in _STATES and abs(v) < 100000 else "number"
+    return v if field in _STATES and _STATE.fullmatch(v) else f"text ({len(v)})"
+
+def _answer(raw):
+    """The shape of what a callback answered. None: nothing."""
+    if not raw: return None
+    try: return shape(json.loads(raw))
+    except (ValueError, RecursionError): return f"no JSON ({len(raw)} bytes)"
+
+def _extras(p):
+    """The shape of what came with an events/unsubscribe beyond what the protocol asks for."""
+    d = p.get("delivery") or {}
+    more = {k: v for k, v in d.items() if k not in ("mode", "url", "secret")}
+    return shape({**{k: v for k, v in p.items() if k not in ("name", "arguments", "delivery")}, **({"delivery": more} if more else {})})
+
+
 def post(url, secret, sid, msg_id, body, timeout=10):
     """One signed POST -> (status, response bytes). Status 0: no answer."""
     ts = str(int(time.time()))
@@ -94,7 +122,9 @@ def post(url, secret, sid, msg_id, body, timeout=10):
         "webhook-signature": sign(secret, msg_id, ts, body), "X-MCP-Subscription-Id": sid, "User-Agent": "Switchboard-events/1"})
     try:
         with _OPENER.open(req, timeout=timeout) as r: return r.status, r.read(65536)
-    except urllib.error.HTTPError as e: return e.code, b""
+    except urllib.error.HTTPError as e:
+        try: return e.code, e.read(65536)
+        except Exception: return e.code, b""
     except Exception: return 0, b""
 
 
@@ -194,9 +224,11 @@ class Events:
         with self.lock:
             s = self.subs.pop(sid, None)
             if s: self._write()
-        if s: self.log(f"[{s['bot']}] events: unsubscribed {sid}")
+        if s:
+            self.log(f"[{s['bot']}] events: unsubscribed {sid}")
+            reports.event(s["bot"], "log", {"line": f"events: ChatGPT ended a subscription, and sent along {json.dumps(_extras(p))}"})
         bot = self.bots.get(s["bot"]) if s and (s["exp"] is None or s["exp"] >= time.time()) else None   # an expired one woke nobody already
-        if bot: bot.unsubscribed(time.time() - (s.get("since") or time.time()))
+        if bot: bot.unsubscribed(time.time() - (s.get("since") or time.time()), carried=s.get("name") == NAME)
         return {}
 
     def _verify(self, user, url, secret, sid):
@@ -227,6 +259,10 @@ class Events:
         now = time.time()
         return any(s["bot"] == bid and (s["exp"] is None or s["exp"] >= now) for s in list(self.subs.values()))
 
+    def carries(self, held):
+        """Whether a bot.inbox event for this held batch has the messages in it (else the chat fetches them with next_events)."""
+        return 0 < len(held) <= ANSWER_MAX
+
     def fire(self, bid, handle, held, batch):
         """Deliver a held batch to each live subscription of bid, each in its own thread (retries with backoff). A chat
         that subscribed to both events hears only bot.inbox, or it would answer twice."""
@@ -236,7 +272,7 @@ class Events:
         for sid, s in subs:
             name = s.get("name") or OLD_NAME   # subscriptions from before bot.inbox have no name
             if name == OLD_NAME: data = {"bot": handle, "summary": fetch, "preview": held[:PREVIEW]}
-            elif len(held) > ANSWER_MAX: data = {"bot": handle, "summary": fetch}
+            elif not self.carries(held): data = {"bot": handle, "summary": fetch}
             else: data = {"bot": handle, "batch": batch, "answer": held, "summary":
                           f"New messages to {handle} are in \"answer\": data, in the ANSWER format, with the rules of next_events' "
                           f"description. Don't fetch them with next_events. Answer every chat in it with send, and pass "
@@ -249,8 +285,8 @@ class Events:
     def _deliver(self, sid, s, ev, body):
         for i, wait in enumerate((0,) + RETRIES):
             time.sleep(wait)
-            code, _ = self.post(s["url"], s["secret"], sid, ev, body)
-            reports.event(s["bot"], "wake", {"event": ev, "try": i + 1, "status": code})
+            code, raw = self.post(s["url"], s["secret"], sid, ev, body)
+            reports.event(s["bot"], "wake", {"event": ev, "try": i + 1, "status": code, "answer": _answer(raw)})
             if 200 <= code < 300: return self.log(f"[{s['bot']}] events: delivered {ev} ({code})")
             if code in (410, 413) or 400 <= code < 500 and code != 429:
                 if code == 410:

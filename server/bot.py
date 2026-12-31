@@ -11,7 +11,7 @@ import urllib.parse, urllib.request
 from server import bigfiles, reports
 from server.connector import guides
 from server.connector.router import CHATGPT_SESSION, session_where
-from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
+from server.agents.grokbot import AWAY_OTHERS, MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
 from server.agents.antigravity import Antigravity
 from server.agents.grokbuild import GrokBuild
 from server.agents.muse import Muse
@@ -80,6 +80,11 @@ DUET_WAKER_NOTE = ("⏳ Almost there: go back to your Claude Duet chat and tap S
                    "I'll message you here when I'm ready.")
 DUET_STOPPED_NOTE = ("⚠️ Claude Duet's waker stopped, so Duet doesn't see new messages by itself. To start it again, tell Claude "
                      "Duet: restart Switchboard. Then tap Start on the waker card it shows.\n\nYour messages here are kept until then.")
+# To the owner, in their own chat with the bot, when somebody writes to it in a group later in the same outage. The group hears
+# nothing: nobody else there can do something about it
+DUET_GROUP_NOTE = ("⚠️ {who} wrote to me in “{title}”, but Claude Duet's waker isn't running.\n\n"
+                   "To start it, tell Claude Duet:\n```\nrestart Switchboard\n```\n"
+                   "Then tap Start on the card it shows. I'm keeping the messages until then.")
 DUET_MISSED_NOTE = ("⚠️ Claude Duet didn't pick up new messages to this bot.\n\n"
                     "To have them answered, open your Claude Duet chat and send: check Switchboard. If its waker (the Claude Code "
                     "session) asks for approval, choose Always allow.\n\nYour messages here are kept until then.")
@@ -100,6 +105,13 @@ DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this b
 DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subscription to them was ended in ChatGPT.\n\n"
                   "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                   "Your messages here are kept until then. I'll message you here when I'm ready.")
+# And it was ended DOT_CUT_OFTEN times in a row with messages in it that Dots never picked up: one more would end the same way,
+# so its owner is asked what ChatGPT shows, and to tell our support. The last line is a button on Telegram (with_code in its api.py).
+DOT_CUT_OFTEN = 2
+DOT_KEEPS_ENDING_NOTE = ("⚠️ Dots keeps disconnecting from this bot. Your messages here are kept.\n\n"
+                         "👉 In ChatGPT, open Scheduled (chatgpt.com/scheduled) and find this bot's task. Is it paused, and what does it say there?\n\n"
+                         "Tell us what you see, and we'll help:\n\n"
+                         "💬 I need help: <support>")
 
 
 def _alerted(r):
@@ -112,6 +124,7 @@ def _alerted(r):
 AGENT_WORDS = re.compile(r"(?<![a-z])(done|(re)?start|continue|resume|switchboard|set[ -]?up|reconnect)(?![a-z])", re.I)
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
+GROUP_AWAY_EVERY = 3600   # the owner hears that somebody wrote in a group meanwhile at most this often, counted from any note there
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 # After the agent's name in the bots tool. It says what to do, not only what is: a Grok Bot asked to set up again often follows
@@ -211,7 +224,7 @@ class Bot:
         self.on_ready = None       # called once, the first time the agent finishes setting up (see became_ready)
         self.came_at = None        # when its last update came, before anything was done with it
         self.on_setup = lambda t, step: None   # the start sets it: a Muse's setup finished a step ("started", "identity", "ready")
-        self.on_silent = self.on_usage = None   # the start sets them: a Muse doesn't answer, or nears its usage limit (server/agents/muse/quiet.py)
+        self.on_silent = self.on_usage = None   # the start sets them: a Muse or a Grok Bot doesn't answer, or a Muse nears its usage limit (server/agents/muse/quiet.py, server/agents/grokbot/quiet.py). on_silent returns whether the owner was asked
         self.keep_state = lambda: None   # called when a change must outlive a crash; the start says how (app.py: to the database)
         self.agent_seen = 0        # when the agent last called one of our tools (so it's at work: no setup nudge)
         self.waiting = set()       # DMs told "connecting…" before the agent was set up: told here when it's ready
@@ -221,7 +234,7 @@ class Bot:
         self.public = ""           # this server's public URL (start)
         self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
-        self.tell_through = lambda t, text: False   # the app sets it: tell the owner another way, when they never opened this bot's chat (tell_owner). Returns whether it went
+        self.tell_through = lambda t, text: False   # the app sets it: tell the owner another way, when they never opened this bot's chat (tell_owner). text is the bot's own words: it says whose they are. Returns whether it went
         self.agent_fn = lambda: None   # the app sets it: the agent that was connected to this bot, asked when it starts
         self.extra_tools = lambda platform, agent, app: []   # the app sets it: tools listed after the bot's own (tools())
         self.extra_args = {}       # the app sets it: arguments each of the bot's own tools also takes, {name: its schema}
@@ -290,21 +303,32 @@ class Bot:
         """Whether Dots waits for a subscription because the one it had was ended, not because it never made one."""
         return self.waiting_for_events() and bool(self.R.state.read_json(READY_FILE, {}).get("events_ended"))
 
-    def _not_subscribed_note(self): return (DOT_ENDED_NOTE if self._events_ended() else DOT_NOT_SUBSCRIBED_NOTE).replace("<event>", events_name()).replace("<bot>", self.handle())
+    def _keeps_ending(self):
+        """Whether Dots' subscription was ended again and again, each time with messages in it that Dots never picked up (_subscribe_tick counts).
+        Never on a server without a support: there, all we know is how to subscribe again."""
+        return bool(self.support_link()) and self._events_ended() and self.R.state.read_json(READY_FILE, {}).get("events_cut", 0) >= DOT_CUT_OFTEN
+
+    def _not_subscribed_note(self):
+        note = DOT_KEEPS_ENDING_NOTE if self._keeps_ending() else DOT_ENDED_NOTE if self._events_ended() else DOT_NOT_SUBSCRIBED_NOTE
+        return note.replace("<event>", events_name()).replace("<bot>", self.handle()).replace("<support>", str(self.support_link()))
 
     def subscribed(self):
         """A chat subscribed to this bot's messages (mcp_events.py), which waits for our answer: what we say goes out beside it."""
         if self.waiting_for_events(): threading.Thread(target=self.now_listening, daemon=True).start()
 
-    def unsubscribed(self, lasted=0):
+    def unsubscribed(self, lasted=0, carried=False):
         """ChatGPT ended a subscription to this bot's messages (mcp_events.py), which lasted so many seconds. When it was Dots' last one, nothing wakes Dots any more:
         it waits for a new one as after its setup (waiting_for_events), so nothing shows "typing" from now on, and the owner is told
         once if none comes within DOT_GONE_S. Another ChatGPT chat may loop from here on: it gets the time a loop has. A bot
-        that was picked again in a sign-in waits for its setup, which says what's missing."""
+        that was picked again in a sign-in waits for its setup, which says what's missing. carried: its events had the messages in them, so
+        Dots names the batch when it picks one up (take_event): one that still waits was never picked up."""
         if self.events_on() or not self.chatgpt_kind() or self.reconnecting(): return
         self._report_subscription("ended", lasted)
         if self.chatgpt_kind() != "dot": self.last_poll = max(self.last_poll or 0.0, self.waker_poll); return
-        with self.R.state.editing(READY_FILE) as r: r["events_pending"] = int(time.time()); r["events_ended"] = True
+        unheard = carried and EVENTS.carries(self._held_answer())
+        with self.R.state.editing(READY_FILE) as r:
+            r["events_pending"] = int(time.time()); r["events_ended"] = True
+            r["events_unheard"] = unheard
         if self.events_on(): return self.now_listening()   # a new one came this very moment
         threading.Thread(target=self._ended_tick, daemon=True).start()
 
@@ -325,11 +349,13 @@ class Bot:
             if EVENTS and not EVENTS.has(self.id): return   # ended again before we got here
             since = r.pop("events_pending", None)
             if not since: return
-            ended = r.pop("events_ended", None)
+            ended = r.pop("events_ended", None); r.pop("events_unheard", None)
             if r.pop("events_told", None): r.pop("notified", None)   # they heard that it isn't ready: they hear that it is
             new = not r.get("notified")
         if new:   # "I'm ready" says it's back
             with st.editing(st.ROUTER) as r: [r.pop(k, None) for k in ("down_alerted", "back_pending", "alert_held")]
+        # what the last subscription brought and nobody picked up goes out again with this one, and gets its own time (_overdue)
+        with st.editing(st.ROUTER) as r: r.pop("wake_missed", None)
         if ended: self._report_subscription("back", time.time() - since)
         self.log("dot: subscribed to its messages"); self.became_ready(); self.keep_state()
 
@@ -338,9 +364,23 @@ class Bot:
         Bot's routine doesn't take messages, or while the agent hasn't picked up what it was woken for, or None. While there is something to tell, nothing shows "typing"."""
         if note := self.grok.away_note(chat): return note
         if self.waiting_for_events():
+            if self._events_ended() and self._not_the_owners(chat): return AWAY_OTHERS
             return self._not_subscribed_note() if self._events_ended() or self._subscribe_late() else DOT_STARTING_NOTE
         if self.no_waker(): return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
-        return self.missed_note() if self.wake_missed() else None
+        if not self.wake_missed(): return None
+        if not self.duet() and self._not_the_owners(chat): return AWAY_OTHERS
+        return self.missed_note()
+
+    def _not_the_owners(self, chat):
+        """Whether chat is known, and isn't the owner's own: nobody there can do what the owner's notes say."""
+        return chat is not None and str(chat) != (self.R.state.owner_chat() or str(chat))
+
+    def group_away_due(self):
+        """Whether to remind the owner that somebody wrote in a group while no waker runs, counting it as done: at most once in
+        GROUP_AWAY_EVERY. The watchdog's alert comes first: a waker that's only late, after a deploy say, isn't an outage yet.
+        Not while Duet itself is calling, as its owner wrote to it: then it does read the messages."""
+        if not self.no_waker() or time.time() - self.duet_call < WAKER_LIVE_S: return False
+        return (self.wake_missed() or _alerted(self.R.router.config_())) and self.away_due(self.R.state.owner_chat(), GROUP_AWAY_EVERY)
 
     def missed_note(self):
         if self.duet(): return DUET_MISSED_NOTE
@@ -373,6 +413,10 @@ class Bot:
         return (bool(told) and (self.duet() or str(r.get("session_id")).startswith(CHATGPT_SESSION))
                 and _batch_of(self._read_held()) == told)
 
+    def support_link(self):
+        """Where the owner gets help with this bot: a chat with who runs the server, which hears which bot it is. None when it takes no support messages."""
+        name = self.support_fn(); return f"https://t.me/{name}?start=help_{self.id}" if name else None
+
     def still_setting_up(self):
         """What the owner is told when they write again before the setup is done: the message isn't kept, and where to look."""
         agent = self.agent
@@ -382,9 +426,10 @@ class Bot:
         elif agent == "Claude": check = "Check Claude: if it's waiting for you, say: done."
         else: check = f"Check {agent}: the setup may be waiting for you there."
         support = self.support_fn()
+        where = "tap the button below." if self.APP == "telegram" else f"write to @{support} on Telegram for support."   # the button is on the message (handler.support_button)
         return (f"⏳ Setup is still in progress, so I didn't get your message. {check}\n\n"
                 "Send it again once I say I'm ready."
-                + (f" If something is wrong, write to @{support} on Telegram for support." if support else ""))
+                + (f" If something is wrong, {where}" if support else ""))
 
     def in_its_app(self, text):
         """What to answer the owner when they write the bot the words that a note gave them for their agent (AGENT_WORDS anywhere in
@@ -414,12 +459,12 @@ class Bot:
         if sid.startswith(antigravity.SESSION): return "its chat in Antigravity", "continue"
         return "its session in Claude Code" if computer.session(sid) else f"https://claude.ai/code/{sid}", "resume"
 
-    def away_due(self, chat):
-        """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent. Not while Dots may only be replacing its
+    def away_due(self, chat, every=AWAY_EVERY):
+        """Whether to send this chat the away note now (once in so many seconds), counting it as sent. Not while Dots may only be replacing its
         subscription (DOT_GONE_S)."""
         if self._events_ended() and not self._subscribe_late(): return False
         with self.gen_lock:
-            if time.time() - self.away_told.get(str(chat), 0) < AWAY_EVERY: return False
+            if time.time() - self.away_told.get(str(chat), 0) < every: return False
             self.away_told[str(chat)] = time.time(); return True
 
     def all_handed(self, key):
@@ -451,23 +496,59 @@ class Bot:
         when they never opened it. Never raises. Returns a Told. (Telegram's is in its handler.py.)"""
         raise NotImplementedError
 
+    def tell_owner_instead(self, text, before, **more):
+        """tell_owner, for the next word on something they were told about: it takes the place of that message (before: its id, or
+        None), where the app can do that. (Telegram's is in its handler.py.)"""
+        return self.tell_owner(text, **more)
+
+    def retell_owner(self, text, note=None, anew=False, over=False):
+        """tell_owner_instead, for a problem that goes on, or comes back: at most once a day. Returns the note, for the next
+        time. (Telegram's is in its handler.py.)"""
+        raise NotImplementedError
+
+    def change_told(self, message, text):
+        """Change what the owner was told, and notify nobody. Only Telegram can, and only there a notice has an id."""
+
     def _through(self, text):
         """tell_through, for tell_owner: whether it went. One that breaks is no way."""
         try: return bool(self.tell_through(self, text))
         except Exception as e: self.log("telling the owner another way failed:", type(e).__name__, str(e)[:200]); return False
 
-    def _alert(self, text):
-        """Tell the owner that the agent stopped (tell_owner). When they never opened the bot's chat and there's no other way,
-        it's kept until they do (held_alert). Never tried again by itself. Returns what became of it, for the log."""
-        st = self.R.state; told = self.tell_owner(text)
+    def _alert(self, text, over=False):
+        """Tell the owner that the agent stopped, or (over) that it's back. It's one message in their chat: each takes the place of the
+        one before, also of an earlier outage's. When they never opened the bot's chat and there's no other way, it's kept until they
+        do (held_alert). Never tried again by itself. Returns what became of it, for the log."""
+        st = self.R.state; told = self.tell_owner_instead(text, self.R.router.config_().get("alert_msg"))
         if told.error: self.log("watchdog alert failed:", type(told.error).__name__, str(told.error)[:200])   # e.g. a revoked WhatsApp key
         kept = not told and self.R.config.never_opened(told.error)
         if told.way != "bot": self.away_told.pop(st.owner_chat(), None)   # that chat was told nothing yet (away_due)
         with st.editing(st.ROUTER) as w:
             w.pop("alert_held", None)   # an earlier outage's
             if kept: w["alert_held"] = text
+            self._alert_there(w, told, over)
         return ("owner alerted (once)" if told.way == "bot" else "owner alerted another way (once): they never opened the bot" if told else
                 "owner not alerted: kept until they open the bot" if kept else "owner not alerted")
+
+    @staticmethod
+    def _alert_there(r, told, over=False):
+        """Note which message in the owner's chat is the alert (r: the router's state), and whether it still says that the agent stopped."""
+        if told.way == "bot" and told.id: r["alert_msg"] = told.id; r["alert_open"] = not over
+
+    def _alert_ends(self):
+        """An outage whose end isn't news to its owner: the agent takes the messages again, so they get their answers, or it stops many
+        times a day. Its alert says that it's over, and nobody is notified. (For the others, _watchdog_tick says that it's back.)"""
+        r = self.R.router.config_()
+        if not r.get("alert_open") or r.get("computer_told") or r.get("down_alerted") or r.get("back_pending"): return
+        if self.reconnecting() or self.away_note() or r.get("session_id") and self.went_silent(): return   # a routine (Grok Bot) never calls
+        with self.R.state.editing(self.R.state.ROUTER) as w:
+            if not w.pop("alert_open", None): return
+        self.change_told(r["alert_msg"], self._back()); self.keep_state(); self.log("the owner's alert says that it's over")
+
+    def _back(self):
+        sid = str(self.R.router.config_().get("session_id"))
+        who = ("Claude Duet" if self.duet() else "Grok Build" if sid.startswith(grokbuild.SESSION) else "Antigravity" if sid.startswith(antigravity.SESSION) else
+               self.chatgpt_name() if sid.startswith(CHATGPT_SESSION) else "Grok Bot" if self.agent == "Grok Bot" else "Your Claude agent")
+        return f"✅ {who} is back and listening again."
 
     def held_alert(self):
         """The alert that waits for the owner to open the bot's chat, taken out of the state: it's told once. None when there
@@ -615,7 +696,7 @@ class Bot:
         self.waiting.clear()   # before the flag: a DM right after it must stay noted, or it's told twice
         with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w.pop("back_pending", None)
         with st.editing(READY_FILE) as r:
-            for k in ("notified", "events_pending", "events_ended", "events_told"): r.pop(k, None)
+            for k in ("notified", "events_pending", "events_ended", "events_told", "events_cut"): r.pop(k, None)
             r["reconnecting"] = int(time.time())
         self.log("reconnecting: waiting for the new router's setup")
 
@@ -696,7 +777,7 @@ class Bot:
             return self._next_events(ping, 2) + ("\nNOT_SUBSCRIBED: nothing wakes you when messages to " + self.handle() +
                 " arrive. Subscribe to this connector's " + events_name() + " event with {\"bot\": \"" + self.handle() + "\"} now.")
         if chatgpt:
-            return self._next_events(ping, min(int(wait_s or CHATGPT_WAIT), CHATGPT_WAIT))
+            return self._next_events(ping, min(int(wait_s or CHATGPT_WAIT), CHATGPT_WAIT), again=True)
         self._where(runs_in)
         # Its app ended the last call, and it called again before our next ping found that out (seen 2026-12-27: every wait was cut)
         sid, (since, whose) = self.R.router.config_().get("session_id"), self.open_call
@@ -717,7 +798,7 @@ class Bot:
         return out + DUET_NO_WAKER.replace("<bot>", self.handle()) if out == "NO ACTIONS" and self.no_waker() else out
 
     def _next_events(self, ping, wait_s, ping_every=PING, again=False):
-        """again: hand over once more what the agent did nothing about (not for ChatGPT, whose events keep their own books)."""
+        """again: hand over once more what the agent did nothing about (not for a chat that events wake: they keep their own books)."""
         W = self.W
         with self.gen_lock:
             self.gen += 1; me = self.gen
@@ -755,7 +836,7 @@ class Bot:
 
     def _unseen_batch(self):
         """What the agent was handed and did nothing about, with everything that came since, or None. A call that ends in sleep
-        (a closed laptop) or with the network looks open from here for minutes, so its answer goes nowhere. An agent that got
+        (a closed laptop, a closed app) or with the network looks open from here for minutes, so its answer goes nowhere. An agent that got
         it makes a call about it (send, skip, fetch_image…) before it asks for more. More than once: the first call after the
         sleep can be a dead one too (seen 2026-12-28). At most HAND_AGAIN times, for an agent that has it and does nothing."""
         u = self.unseen
@@ -804,7 +885,7 @@ class Bot:
         self.in_hand = True; reports.handed(self.id)
         if again:
             told = self.unseen["again"] if self.unseen else 0
-            self.unseen = {"text": text, "chats": chats, "again": told} if not chats or self._wants_answer(chats) else None
+            self.unseen = {"text": text, "chats": chats, "again": told, "at": time.time()} if not chats or self._wants_answer(chats) else None
         return text
 
     def sent_together(self, chat):
@@ -892,6 +973,8 @@ class Bot:
         return instead: the batch was already handled, by next_events or by an earlier event for it; or, for a call that
         ends the answer (answering), more messages came while the chat was waking, so it answers them all together."""
         batch = str(batch).strip(); key = batch.split("-")[0]
+        if self.R.state.read_json(READY_FILE, {}).get("events_cut"):   # an event woke it after all (_keeps_ending)
+            with self.R.state.editing(READY_FILE) as r: r.pop("events_cut", None)
         with self.inbox_lock:
             text = self._read_held()
             if text and _batch_of(text) == key:
@@ -989,6 +1072,10 @@ class Bot:
         listening (the watchdog)."""
         if not (EVENTS and EVENTS.has(self.id)) or not self.chatgpt_kind(): return
         now = self.waker_poll = time.time()
+        # handed to the chat that looped before this one subscribed, and no call came about it. Not at once: it may be answering
+        if (lost := self.unseen) and now - lost["at"] >= REWAKE_S:
+            text = self._unseen_batch(); self.unseen = None   # from here on it's an event's, sent again until it's picked up
+            if text: self.wake_at = 0.0; self.woken = (_batch_of(text), now); self._hold(text)   # goes out below, now. woken first, as below
         held = self._held_answer()
         if not held: self.new_listener = False   # nothing waits for it: what comes next goes to it anyway
         if held:
@@ -1144,7 +1231,9 @@ class Bot:
             self.last_poll = 0.0; self.watch = {"since": time.time()}
             with R.state.editing(R.state.ROUTER) as r:
                 for k in ("back_pending", "down_alerted", "computer_told"): r.pop(k, None)
-            with R.state.editing(READY_FILE) as r: r.pop("events_told", None)   # the chat before was told of, not this one
+            with R.state.editing(READY_FILE) as r:
+                r.pop("events_told", None)   # the chat before was told of, not this one
+                if current != sid: r.pop("events_cut", None)
         self.in_hand = False   # what an earlier chat had to answer isn't this one's
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
@@ -1249,6 +1338,7 @@ class Bot:
             self.handed = None
             if refused: return refused
         out = self._call_tool(name, args, ping, platform)
+        if platform == "grokbot": self.grok.quiet.did(name)
         if name == "router_setup" and isinstance(out, str) and out.startswith(("RUNNING ", "ALREADY_RUNNING ")) \
                 and platform not in GROK_PLATFORMS:
             out += "\n" + guides.app_rules(self.app())   # the bot's app: the one thing next_events' guide leaves out
@@ -1396,9 +1486,15 @@ class Bot:
             try: self._watchdog_tick()
             except Exception:
                 self.log("watchdog failed:", traceback.format_exc(limit=2))
+            try: self._alert_ends()
+            except Exception:
+                self.log("ending the alert failed:", traceback.format_exc(limit=2))
             try: self.muse.quiet.tick()
             except Exception:
                 self.log("muse's silence check failed:", traceback.format_exc(limit=2))
+            try: self.grok.quiet.tick()
+            except Exception:
+                self.log("grok bot's silence check failed:", traceback.format_exc(limit=2))
             try: self._housekeeping()
             except Exception:
                 self.log("housekeeping failed:", traceback.format_exc(limit=2))
@@ -1475,6 +1571,7 @@ class Bot:
         with self.R.state.editing(READY_FILE) as w:
             if not w.get("events_pending") or w.get("events_told"): return   # it subscribed this very moment, or _ended_tick was first
             w["events_told"] = int(time.time())   # kept, so a restart doesn't say it again
+            if w.pop("events_unheard", None): w["events_cut"] = w.get("events_cut", 0) + 1   # here: one that's only replaced doesn't count
             ended, since = w.get("events_ended"), w["events_pending"]
         if ended: self._report_subscription("told", time.time() - since)
         told = self._alert(self._not_subscribed_note())
@@ -1533,13 +1630,13 @@ class Bot:
                         f"Open https://claude.ai/code/{sid}\n\n"
                         "• If it's asking for permission, allow it. To be asked less often, choose Auto in the mode menu next to the message box.\n"
                         "• If not, send: resume")
+            self.away_told[st.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
             told = self._alert(text)
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = not never   # "I'm ready" follows a first start
             self.keep_state()
             self.log("watchdog:", "Duet's waker never started," if never else "router down,", told)
         elif not down and r.get("back_pending") and back:   # a real poll, not just a fresh start after a deploy
-            who = "Claude Duet" if self.duet() else "Grok Build" if str(sid).startswith(grokbuild.SESSION) else (self.chatgpt_name() if str(sid).startswith(CHATGPT_SESSION) else "Your Claude agent")
-            if not r.get("alert_held"): self._alert(f"✅ {who} is back and listening again.")   # they never heard that it stopped
+            if not r.get("alert_held"): self._alert(self._back(), over=True)   # else they never heard that it stopped
             with st.editing(st.ROUTER) as w:
                 for k in ("back_pending", "down_alerted", "alert_held"): w.pop(k, None)   # its next outage is told too
             self.keep_state(); self.log("watchdog: router back")

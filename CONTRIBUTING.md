@@ -46,6 +46,8 @@ A test file never imports from another one. What they share is in modules withou
 
 `tests/test_sign_in_apart.py` keeps this so: it fails when a test file imports another one. The hosted service's own tests use these modules too, from its private repo, so some of what's in them looks unused here.
 
+Before a test moves its clock or checks a result, it waits until the server has done the step before. A test fails only sometimes? Add a delay to the step you suspect, on `main` too: that shows whether your change causes it.
+
 Did you move code, or split a file? Then also check that nothing got lost on the way. A test that runs a line doesn't always check it, so this deletes the server's statements one at a time, in a temporary copy, and runs the tests that go there:
 
 ```sh
@@ -79,6 +81,10 @@ The long guides inside the tools' descriptions have a record of their own, `test
 ### The hosted service's code came back
 
 What only the hosted service needs isn't in this repo. `tests/test_border.py` fails when there is a `server/hosted/`, when something imports it, or when the server's code names PostHog, Neon or Render. `tests/data/border.json` lists the places that still do. There are none, so don't add one: let the start (`server/selfhosted/start.py`) hand the core what it needs, as a function or a value.
+
+### A text an agent reads got longer
+
+An agent reads all of a prompt, a setup page or a guide every time, and the longer the text is, the more of it gets missed. `tests/data/agent_texts.json` holds a limit in words for each of them, and `tests/test_agent_texts.py` fails when one is over its limit. So first try to say the new part in fewer words, or take out something older that isn't needed any more. If the text is worth its new length, raise its number in the same pull request, and say why in the description. The test also asks for the number of a new text, and for a lower one after a cut.
 
 ## Licence
 

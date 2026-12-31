@@ -248,7 +248,7 @@ class TestTheOwner(setups.OwnBot, unittest.TestCase):
         """The bot tells its owner itself, also when they claimed it before the server's last start."""
         self.dm(OWNER, CLAIMS); self.app.stop_bot(BOT); self.app.accounts.start_bots()
         self.call("router_setup", session_id="session_A")
-        self.assertIn("I'm ready", self.answers()[-1]["text"]); self.assertEqual(self.answers()[-1]["chat_id"], str(OWNER))
+        last = self.tg.by(BOT, "sendMessage")[-1]; self.assertIn("I'm ready", last["text"]); self.assertEqual(last["chat_id"], str(OWNER))
 
 
 class TestReports(setups.OwnBot, unittest.TestCase):

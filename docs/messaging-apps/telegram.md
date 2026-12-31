@@ -76,7 +76,7 @@ Telegram applies the change only to groups the bot joins afterwards. If the bot 
 
 **Still no @mentions?** Use `/send@<bot> <text>` instead: commands addressed to a bot are delivered even with privacy mode on (see [Commands](#commands)).
 
-**How you'll know.** When the owner adds the bot to a group while privacy mode is on and it isn't an admin, its welcome points to `/send@<bot>`, and the owner gets a DM with the fix.
+**How you'll know.** When the owner adds the bot to a group while privacy mode is on and it isn't an admin, its welcome points to `/send@<bot>`, and the DM that tells the owner about the new group has the fix.
 
 ### Optional: bot-to-bot in groups
 Bots hear each other only with *Bot-to-Bot Communication Mode* on. Switchboard turns it on for your bot when it starts it. If the bot was in the group before that, remove it and add it back, or make it a group admin. For a bot that Switchboard doesn't run, its owner turns the mode on in @BotFather.
@@ -86,14 +86,14 @@ Bots hear each other only with *Bot-to-Bot Communication Mode* on. Switchboard t
 | Command | What it does |
 |---|---|
 | `/start` | One line: which agent answers, and to say hi. |
-| `/help` | What the bot can do. Anyone allowed to use the bot can run `/start` and `/help`. The DM menu shows the full list without `/start` (on the hosted service the bot's creator is its owner from the start; a bot with no owner yet shows only `/start`). |
+| `/help` | What the bot can do. On the hosted service, its owner also gets a button to our support. Anyone allowed to use the bot can run `/start` and `/help`. The DM menu shows the full list without `/start` (on the hosted service the bot's creator is its owner from the start; a bot with no owner yet shows only `/start`). |
 | `/send@<bot> <text>` | (In a group.) Reaches the bot like an @mention, so it answers `<text>`. Use it for a bot whose privacy mode is still on: Telegram doesn't deliver plain @mentions to it, but it does deliver commands addressed to it. As a reply to the bot's message, `/send <text>` works too. Other bots can use it as well. |
 | `/settings` | Shows the owner, who can use the bot, the limits and the registered groups. |
 | `/new` | Start this chat or topic over: Claude and ChatGPT forget their earlier conversation there (Grok Bot, Grok Build and Antigravity start a fresh one too). A Muse bot doesn't have it: your Muse keeps its own memory. It works in DMs and, from the owner, in groups. |
 | `/stop` | Stop the chat's (or topic's) current task: its session is interrupted, and the relay drops any reply, progress update or file the agent still sends for that task, until the next message there. The "⏹ Stopping the current task…" notice turns into "⏹ Stopped." once the stop is recorded. In DMs, the **Stop** button on the "Thinking…" placeholder does the same, without the notice. See **Stop** under [Reply format](../../server/README.md#reply-format-the-send-tool). |
 | `/status` | Which session or Bot answers this chat. The relay answers it in code, without waking an agent. |
 | `/mode smart` / `/mode mention` | (Owner. In a group: that group's mode; `/mode default` makes it follow the default again. In the owner's DM: the default for every group without its own mode.) **Smart:** every human message is passed to the agent marked `maybe_for_you`, and the agent decides whether it was meant for it, and stays silent if not. **Mention** (default): it only replies to @mentions and replies. Smart mode uses more tokens. |
-| `/groupphoto` | (Owner, in a group where the bot is an admin with *Change group info*.) The group's agent draws a funny picture from the recent chat (see [Group photo and description](#group-photo-and-description)). If you reply to a photo, that photo is used instead, center-cropped. |
+| `/groupphoto` | (Owner, in a group where the bot is an admin with *Change group info*.) The group's agent draws a funny picture from the recent chat (see [Group photo and description](#group-photo-and-description)). If you reply to a photo, that photo is used instead, center-cropped. When the bot isn't an admin yet, it says so in the group. If the photo can't be set, it tells the owner why in private. |
 | `/groupdesc` | (Same conditions.) The group's agent writes a new group description from the recent chat. |
 | `/refreshgroup` | (Same conditions.) Both: a new group photo *and* description. |
 | `/newavatar` | Generates a new random avatar and sets it as the profile picture. Only exists for platforms with a generator (`server/agents/<id>/avatar.py`) and without their own image. |
