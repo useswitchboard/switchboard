@@ -45,7 +45,7 @@ Only if it happens, or if the person stops Dots right after `router_setup` (serv
 4. Send the bot a marker and a question, and wait 7 minutes. Pass: no "typing", no "Still working…", no "stopped listening" and no "is back". A message more than a minute after the note gets the same note once more.
 5. Send Dots exactly the words the bot gave: one tap on them copies them. Pass: `events: subscribed bot.inbox` in the log, then "I'm ready" once, and the message from step 4 is answered without sending it again.
 6. Tell Dots: `Unsubscribe from @<bot>'s bot.inbox event and subscribe to it again right away.` Pass, if the log has the new `events: subscribed` within 10 s of `events: unsubscribed`: the bot says nothing about it. Record how long it took.
-7. When ChatGPT keeps ending it: send the bot a marker and end the subscription before Dots picks it up (as in step 2), have Dots subscribe again, and do both once more. Pass: the second time, the bot says that ChatGPT keeps ending it, and to start a Codex thread. Do what it says. Pass: Codex answers what waited.
+7. On the hosted service, when ChatGPT keeps ending it: send the bot a marker and end the subscription before Dots picks it up (as in step 2), have Dots subscribe again, and do both once more. Pass: the second time, the bot says that ChatGPT keeps disconnecting Dots, and to write `/support` to the manager bot. One tap copies it.
 
 ## S2b. Wake reliability
 

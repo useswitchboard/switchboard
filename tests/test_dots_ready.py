@@ -10,7 +10,7 @@ from setups import BOT, DOT_UA, OWNER
 
 READY, STARTING, MISSING = "🟢 I'm ready. ", "⏳ Almost there: Dots is starting to listen", "⚠️ Dots is connected, but new messages to this bot don't reach it yet"
 ENDED = "⚠️ Dots no longer gets new messages to this bot"
-KEEPS = "⚠️ ChatGPT keeps ending Dots' subscription to this bot's messages"
+KEEPS = "⚠️ ChatGPT keeps disconnecting Dots from this bot"
 SUBSCRIBE = {"name": "bot.inbox", "delivery": {"mode": "webhook", "url": "https://8.8.8.8/a", "secret": "whsec_" + "MDEy" * 8}}
 
 
@@ -146,6 +146,8 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         self.ends(); self.later(11); self.assertEqual(len(self.said(ENDED)), 3)   # it ended again: that's news
 
     # ------------------------------------------------------------ it ends again and again
+    def has_support(self): self.t.support_fn = lambda: "helper_bot"   # as the hosted service sets it
+
     def cut(self, n=1):
         """ChatGPT ends it n times: each time seconds after an event it took, that Dots never picked up. Dots is told to subscribe in between."""
         for _ in range(n):
@@ -154,22 +156,26 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
             T.wait_for(lambda: len(self.events) > n, "the event"); self.tg.calls.clear(); self.ends(); self.later(11)
 
     def test_a_subscription_that_keeps_being_ended(self):
-        """The second time, the owner hears that one more won't help, and what does: a Codex thread. Everywhere where they'd hear to subscribe."""
-        self.sets_up(); self.subscribes(); self.cut(); self.assertEqual(len(self.said(ENDED)), 1); self.assertEqual(self.said(KEEPS), [])
-        self.cut(); said = self.said(); self.assertEqual(len(said), 1); self.assertTrue(said[0].startswith(KEEPS)); self.assertNotIn("Subscribe to", said[0]); self.assertIn(f"choose @bot{BOT}.", said[0]); self.assertEqual(self.copied(KEEPS), ["Start Switchboard"])
+        """The second time, the owner is asked to write to the support. Everywhere where they'd hear to subscribe."""
+        self.has_support(); self.sets_up(); self.subscribes(); self.cut(); self.assertEqual(len(self.said(ENDED)), 1); self.assertEqual(self.said(KEEPS), [])
+        self.cut(); said = self.said(); self.assertEqual(len(said), 1); self.assertTrue(said[0].startswith(KEEPS)); self.assertNotIn("Subscribe to", said[0]); self.assertIn("Open @helper_bot in Telegram", said[0]); self.assertEqual(self.copied(KEEPS), ["/support"])
         self.assertEqual(self.t.status(), "Dots connected, ⚠️ it no longer gets new messages"); self.assertEqual(os.listdir(self.t.R.config.TYP), [])   # no "typing"
-        self.t = self.restart(); self.later(400); self.assertEqual(self.said(), said)   # once, also after a restart
+        self.t = self.restart(); self.has_support(); self.later(400); self.assertEqual(self.said(), said)   # once, also after a restart
         self.clock.ahead += 61; self.dm(OWNER, "PLUM-10"); self.assertEqual(self.said(), said * 2)
-        n = len(self.tg.calls); self.dm(OWNER, "/start"); self.assertIn("ChatGPT keeps ending", str(self.tg.calls[n:]))
-        self.dm(OWNER, "Start Switchboard"); self.assertIn("👉 I can't do that from here. Open ChatGPT, start a new Codex thread, and send: Start Switchboard", [m["text"] for m in self.tg.by(BOT, "sendMessage")])
+        n = len(self.tg.calls); self.dm(OWNER, "/start"); self.assertIn("ChatGPT keeps disconnecting Dots", str(self.tg.calls[n:]))
         self.cut(); self.assertEqual(len(self.said(KEEPS)), 1)   # they had Dots subscribe all the same
         self.sets_up(); self.subscribes(); self.cut(); self.assertEqual(len(self.said(KEEPS)), 1)   # set up again by the same Dots: that didn't help either
         self.t.t_router_setup("chatgpt:k7", agent="codex", app="codex", take_over=True); self.assertIsNone(self.t.away_note()); self.assertIn("PLUM-9", self.use("next_events"))   # Codex takes what waited
         self.t.t_router_setup("chatgpt:dot", agent="dot", take_over=True); self.subscribes(); self.cut(); self.assertEqual((len(self.said(ENDED)), self.said(KEEPS)), (1, []))   # moved back: it starts over
 
+    def test_a_server_without_a_support(self):
+        """Your own server: there's nobody to write to, so it goes on saying how to subscribe again."""
+        self.sets_up(); self.subscribes()
+        for _ in range(3): self.cut(); self.assertEqual((len(self.said(ENDED)), self.said(KEEPS)), (1, [])); self.assertEqual(self.copied(ENDED), [self.WORDS])
+
     def test_only_the_owner_hears_that_it_ended(self):
         """In their own chat. A group hears nothing, and someone the owner let in only that the owner has to fix it."""
-        self.sets_up(); self.subscribes(); a = self.t.R.access.load(); a["allowFrom"].append("77"); self.t.R.access.save(a)
+        self.has_support(); self.sets_up(); self.subscribes(); a = self.t.R.access.load(); a["allowFrom"].append("77"); self.t.R.access.save(a)
         others = lambda: [(m["chat_id"], m["text"]) for m in self.tg.by(BOT, "sendMessage") if m["chat_id"] != str(OWNER)]
         for start in (ENDED, KEEPS):
             self.cut(); self.assertEqual(len(self.said(start)), 1); self.clock.ahead += 61
@@ -181,7 +187,7 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
     def test_what_does_not_count_as_ended_again(self):
         """Dots picked up an event in between, nothing waited for it, it only replaced its subscription, or its connection is a new one."""
         def once(): self.assertEqual((len(self.said(ENDED)), self.said(KEEPS)), (1, []))
-        self.sets_up(); self.subscribes(); self.cut(); once(); self.subscribes(); self.t.take_event(self.t._new_batch(self.t._held_answer())); self.assertFalse(self.t._held_answer()); self.cut(); once()
+        self.has_support(); self.sets_up(); self.subscribes(); self.cut(); once(); self.subscribes(); self.t.take_event(self.t._new_batch(self.t._held_answer())); self.assertFalse(self.t._held_answer()); self.cut(); once()
         self.subscribes(); self.use("next_events"); self.tg.calls.clear(); self.ends(); self.later(11); once()   # nothing waited
         self.subscribes(); self.dm(OWNER, "PLUM-11"); self.t.event_tick(); self.tg.calls.clear()
         self.ends(); self.subscribes(); self.later(100); self.assertEqual(self.said(ENDED, KEEPS), []); self.assertEqual(self.ready_file().get("events_cut"), 1)   # replaced
@@ -189,11 +195,11 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
 
     def test_messages_read_when_the_person_writes_to_dots(self):
         """"continue" has Dots fetch what waited (next_events). That doesn't say that an event ever woke it, so the next end counts."""
-        self.sets_up(); self.subscribes(); self.cut(); self.use("next_events"); self.cut(); self.assertEqual(len(self.said(KEEPS)), 1)
+        self.has_support(); self.sets_up(); self.subscribes(); self.cut(); self.use("next_events"); self.cut(); self.assertEqual(len(self.said(KEEPS)), 1)
 
     def test_an_event_without_the_messages(self):
         """bot.message, or a long block: Dots fetches them with next_events, so nothing says whether the event woke it. The usual words."""
-        old = {"name": "bot.message"}; self.sets_up()
+        old = {"name": "bot.message"}; self.has_support(); self.sets_up()
         for _ in range(3): self.subscribes(**old); self.clock.ahead += 61; self.dm(OWNER, "PLUM-12"); self.t.event_tick(); self.tg.calls.clear(); self.ends(**old); self.later(11); self.assertEqual((len(self.said(ENDED)), self.said(KEEPS)), (1, []))
         with mock.patch.object(sys.modules["server.connector.mcp_events"], "ANSWER_MAX", 10):
             for _ in range(3): self.subscribes(); self.tg.calls.clear(); self.ends(); self.later(11); self.assertEqual((len(self.said(ENDED)), self.said(KEEPS)), (1, []))

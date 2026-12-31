@@ -100,13 +100,12 @@ DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this b
 DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subscription to them was ended in ChatGPT.\n\n"
                   "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                   "Your messages here are kept until then. I'll message you here when I'm ready.")
-# And it was ended DOT_CUT_OFTEN times in a row with messages in it that Dots never picked up: one more subscription would end the same way
+# And it was ended DOT_CUT_OFTEN times in a row with messages in it that Dots never picked up: one more would end the same way. We don't know why
+# ChatGPT does that and can't make it happen ourselves, so its owner is asked to talk to our support.
 DOT_CUT_OFTEN = 2
-DOT_KEEPS_ENDING_NOTE = ("⚠️ ChatGPT keeps ending Dots' subscription to this bot's messages before Dots picks them up. Subscribing again "
-                         "probably won't help.\n\n"
-                         "To have them answered, start a new Codex thread in ChatGPT and send:\n```\nStart Switchboard\n```\n\n"
-                         "If you're asked which bot, choose <bot>. Codex answers only while its task runs. When it stops, send it: continue\n\n"
-                         "Your messages here are kept until then.")
+DOT_KEEPS_ENDING_NOTE = ("⚠️ ChatGPT keeps disconnecting Dots from this bot, and we want to find out why.\n\n"
+                         "👉 Open @<support> in Telegram and send:\n```\n/support\n```\n\n"
+                         "Your messages here are kept.")
 
 
 def _alerted(r):
@@ -298,12 +297,13 @@ class Bot:
         return self.waiting_for_events() and bool(self.R.state.read_json(READY_FILE, {}).get("events_ended"))
 
     def _keeps_ending(self):
-        """Whether Dots' subscription was ended again and again, each time with messages in it that Dots never picked up (_subscribe_tick counts)."""
-        return self._events_ended() and self.R.state.read_json(READY_FILE, {}).get("events_cut", 0) >= DOT_CUT_OFTEN
+        """Whether Dots' subscription was ended again and again, each time with messages in it that Dots never picked up (_subscribe_tick counts).
+        Never on a server without a support: there, all we know is how to subscribe again."""
+        return bool(self.support_fn()) and self._events_ended() and self.R.state.read_json(READY_FILE, {}).get("events_cut", 0) >= DOT_CUT_OFTEN
 
     def _not_subscribed_note(self):
         note = DOT_KEEPS_ENDING_NOTE if self._keeps_ending() else DOT_ENDED_NOTE if self._events_ended() else DOT_NOT_SUBSCRIBED_NOTE
-        return note.replace("<event>", events_name()).replace("<bot>", self.handle())
+        return note.replace("<event>", events_name()).replace("<bot>", self.handle()).replace("<support>", str(self.support_fn()))
 
     def subscribed(self):
         """A chat subscribed to this bot's messages (mcp_events.py), which waits for our answer: what we say goes out beside it."""
@@ -357,12 +357,16 @@ class Bot:
         Bot's routine doesn't take messages, or while the agent hasn't picked up what it was woken for, or None. While there is something to tell, nothing shows "typing"."""
         if note := self.grok.away_note(chat): return note
         if self.waiting_for_events():
-            if self._events_ended() and chat is not None and str(chat) != (self.R.state.owner_chat() or str(chat)): return AWAY_OTHERS   # only its owner can do something
+            if self._events_ended() and self._not_the_owners(chat): return AWAY_OTHERS
             return self._not_subscribed_note() if self._events_ended() or self._subscribe_late() else DOT_STARTING_NOTE
         if self.no_waker(): return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
         if not self.wake_missed(): return None
-        if not self.duet() and chat is not None and str(chat) != (self.R.state.owner_chat() or str(chat)): return AWAY_OTHERS   # only its owner can do something
+        if not self.duet() and self._not_the_owners(chat): return AWAY_OTHERS
         return self.missed_note()
+
+    def _not_the_owners(self, chat):
+        """Whether chat is known, and isn't the owner's own: nobody there can do what the owner's notes say."""
+        return chat is not None and str(chat) != (self.R.state.owner_chat() or str(chat))
 
     def missed_note(self):
         if self.duet(): return DUET_MISSED_NOTE
@@ -422,7 +426,6 @@ class Bot:
         if not self.ready() or self.reconnecting():
             if self.connect_note: return None   # its last step is in a terminal
             return (work, "Start Switchboard") if self.agent in CHATGPT_AGENTS else (claude, "done") if self.agent in ("Claude", "Claude Duet") else None
-        if self._keeps_ending(): return "ChatGPT, start a new Codex thread,", "Start Switchboard"
         if self.waiting_for_events(): return None   # it takes the whole line that the note has
         r = self.R.router.config_()
         if not r.get("session_id"): return self.muse.quiet.set_up_again()   # Grok Bot, a Muse: no session that words could bring back
