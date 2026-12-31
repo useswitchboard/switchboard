@@ -82,6 +82,10 @@ The long guides inside the tools' descriptions have a record of their own, `test
 
 What only the hosted service needs isn't in this repo. `tests/test_border.py` fails when there is a `server/hosted/`, when something imports it, or when the server's code names PostHog, Neon or Render. `tests/data/border.json` lists the places that still do. There are none, so don't add one: let the start (`server/selfhosted/start.py`) hand the core what it needs, as a function or a value.
 
+### A text an agent reads got longer
+
+An agent reads all of a prompt, a setup page or a guide every time, and the longer the text is, the more of it gets missed. `tests/data/agent_texts.json` holds a limit in words for each of them, and `tests/test_agent_texts.py` fails when one is over its limit. So first try to say the new part in fewer words, or take out something older that isn't needed any more. If the text is worth its new length, raise its number in the same pull request, and say why in the description. The test also asks for the number of a new text, and for a lower one after a cut.
+
 ## Licence
 
 By contributing, you agree that your contributions are licensed under the [GNU Affero General Public License v3.0](LICENSE), and you sign the [Contributor License Agreement](CLA.md) once: a bot asks on your first pull request. If an AI agent wrote your commits, you sign for them as the person who opens the pull request. The Switchboard name and logo are covered by the [trademark policy](TRADEMARK.md), and [NOTICE](NOTICE) lists the copyright holder and the third-party files.
