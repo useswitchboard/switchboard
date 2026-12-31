@@ -196,6 +196,17 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         with self.app.EVENTS.lock: self.app.EVENTS.subs.clear()   # as the older version left it
         self.t = self.restart(); self.later(361); self.assertEqual(self.said(ENDED), []); self.assertEqual(len(self.said()), 1); self.assertIn("Dots stopped listening", self.said()[0])
 
+    def test_what_waited_gets_new_time_with_a_new_subscription(self):
+        """The owner was told that Dots didn't pick up a message, and then its subscription ended. After "I'm ready" the same message goes out
+        again: only if Dots doesn't pick it up this time either, they hear that again."""
+        missed = "⚠️ Dots didn't pick up new messages"; self.runs(); self.later(151); self.assertEqual(len(self.said(missed)), 1); self.assertFalse(self.typing())
+        for n in (1, 2):
+            self.ends(); self.later(11); self.clock.ahead += 60; self.tg.calls.clear(); self.subscribes(); self.assertEqual(len(self.said()), 1); self.assertEqual(len(self.said(READY)), 1)
+            self.t.event_tick(); T.wait_for(lambda: len(self.events) == n + 1, "the event with what waited"); self.assertIn("PLUM-5", self.events[-1])
+            self.clock.ahead += 5; self.dm(OWNER, f"PLUM-6{n}"); self.assertEqual(len(self.said()), 1); self.assertTrue(self.typing()); self.assertEqual(self.t.status(), "Dots listening 🟢")
+            self.later(140); self.assertEqual(self.said(missed), []); self.later(11); self.assertEqual(len(self.said(missed)), 1); self.assertFalse(self.typing())
+        self.t = self.restart(); self.later(400); self.assertEqual(len(self.said(missed)), 1)   # once
+
     def test_set_up_again_after_the_end(self):
         """Dots has the time a setup has, and then it's the setup's last step that is missing."""
         self.runs(); self.ends(); self.sets_up(); self.later(50); self.assertEqual(self.said(), []); self.later(11); self.assertEqual(len(self.said(MISSING)), 1); self.assertEqual(len(self.said()), 1)

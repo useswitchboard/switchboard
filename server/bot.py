@@ -330,6 +330,8 @@ class Bot:
             new = not r.get("notified")
         if new:   # "I'm ready" says it's back
             with st.editing(st.ROUTER) as r: [r.pop(k, None) for k in ("down_alerted", "back_pending", "alert_held")]
+        # what the last subscription brought and nobody picked up goes out again with this one, and gets its own time (_overdue)
+        with st.editing(st.ROUTER) as r: r.pop("wake_missed", None)
         if ended: self._report_subscription("back", time.time() - since)
         self.log("dot: subscribed to its messages"); self.became_ready(); self.keep_state()
 
