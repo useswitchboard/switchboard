@@ -550,3 +550,7 @@ class TelegramBot(Bot):
     def tell_owner(self, text, other=None, markdown=False, **extra):
         owner = self.owner() or self.creator_fn()
         return self.R.handler.tell_owner(str(owner), text, other, markdown, **extra) if owner else Told()
+
+    def retell_owner(self, text, note=None, anew=False, over=False):
+        owner = self.owner() or self.creator_fn()
+        return self.R.handler.retell_owner(str(owner), text, note, anew, over) if owner else note

@@ -128,6 +128,14 @@ def mode_tapped(R, cq):
     if ok and cm.get("message_id"): R.handler.mark_chosen(cm, done + " Change it with /mode.")
 
 
+def _failed(R, m, text):
+    """An owner's command didn't work: they hear it in their own chat with the bot, also when they sent it in a group. Not for
+    what an admin of the group can do, such as a missing permission: that's said there."""
+    a = R.access.load(); chat = m["chat"]
+    owner = chat["id"] if chat["type"] == "private" else a.get("owner") or (a.get("allowFrom") or [None])[0]
+    if owner: R.handler.tell_owner(owner, text)
+
+
 def owner_command(R, m, text):
     """Owner-only DM commands handled by the relay itself. Returns True if handled."""
     cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
@@ -161,7 +169,7 @@ def owner_command(R, m, text):
         if m["chat"]["type"] == "private":
             R.handler.send(chat, "Use this inside a group where I'm an admin."); return True
         if not R.messenger.can_change_info(chat):
-            R.handler.send(chat, "I need to be a group **admin** with the *Change group info* permission for that."); return True
+            R.handler.send(chat, "⚠️ I can't change this group's photo or description. An admin here has to make me an admin first, with the “Change group info” permission."); return True
         th = m.get("message_thread_id") if m.get("is_topic_message") else None
         R.messenger.clear_stopped(f"{chat}:{th}" if th else str(chat))   # a new request: an earlier /stop no longer drops the result
         if cmd == "/groupphoto":
@@ -177,7 +185,7 @@ def owner_command(R, m, text):
             try:
                 R.messenger.set_group_photo(chat, data)
                 R.handler.send(chat, "🖼️ New group photo set (square).")
-            except Exception as e: R.handler.send(chat, f"Couldn't set the group photo: {str(e)[:120]}")
+            except Exception as e: _failed(R, m, f"⚠️ Couldn't set the group photo of “{m['chat'].get('title') or 'your group'}”: {str(e)[:120]}")
             return True
         # /groupdesc, /refreshgroup: the chat's agent writes it from recent context; the router applies it
         ev = {"command": "groupupdate" if cmd == "/refreshgroup" else "groupdesc", "chat_id": chat, "from": m["from"].get("first_name", ""), "group": m["chat"].get("title")}
@@ -221,7 +229,7 @@ def owner_command(R, m, text):
             if data:
                 try: R.messenger.upload("sendPhoto", "photo", "avatar.png", data, chat_id=m["chat"]["id"], caption="🎲 New profile picture set!")
                 except Exception: R.handler.send(m["chat"]["id"], "🎲 New profile picture set!")
-            else: R.handler.send(m["chat"]["id"], "Couldn't set a new profile picture, sorry.")
+            else: _failed(R, m, "⚠️ Couldn't set a new profile picture, sorry.")
         return True
     return False
 
@@ -355,6 +363,24 @@ def tell_owner_instead(R, owner, text, before, **more):
         try: R.messenger.call("deleteMessage", chat_id=owner, message_id=before)
         except Exception as e: print(f"the note before it stays: {type(e).__name__}", file=sys.stderr, flush=True)
     return told
+
+
+RETELL_S = 86400   # how long before an owner hears about the same problem again
+
+def retell_owner(R, owner, text, note=None, anew=False, over=False):
+    """A notice about a problem that goes on: the owner has one message about it. note: what this returned the last time for the
+    same problem, which the caller keeps. It comes again after RETELL_S, or at once when anew, in place of the one before. over:
+    the problem is solved, so its note changes to say that, and nobody is notified. One that went another way (tell_owner) has
+    no id: it can't change. Returns the note, {"at", "id"}."""
+    note = note or {}; mid = note.get("id")
+    if over:
+        try:
+            if mid: R.messenger.call("editMessageText", chat_id=owner, message_id=mid, **with_code(text), link_preview_options=json.dumps({"is_disabled": True}))
+        except Exception as e: print(f"a notice to the owner didn't change: {R.config.describe(e)}", file=sys.stderr, flush=True)
+        return note
+    if not anew and time.time() - note.get("at", 0) < RETELL_S: return note
+    told = R.handler.tell_owner_instead(owner, text, mid)
+    return {"at": int(time.time()), "id": told.id or mid}
 
 
 def privacy_notice_owner(R, title):
