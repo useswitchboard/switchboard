@@ -1,6 +1,6 @@
 """Dots is set up in two steps: router_setup, then a subscription to the bot's messages. Only the second lets a message wake it, and
 some Dots never do it. So "I'm ready" waits for it, and the owner hears what's missing when it doesn't come."""
-import json, os, sys, time, types, unittest
+import json, os, sys, threading, time, types, unittest
 from unittest import mock
 
 import inside as T
@@ -32,7 +32,10 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
     def use(self, tool, **a): return self.ucall(DOT_UA, tool, **a)[0]
     def sets_up(self): self.assertTrue(self.use("router_setup", session_id="dot").startswith(("RUNNING ", "ALREADY_RUNNING ")))
     def subscribes(self, **more): r = self.mcp("events/subscribe", {**SUBSCRIBE, "arguments": {"bot": "@bot" + BOT}, **more}); self.assertIn("result", r); self.settle()
-    def settle(self): time.sleep(0.3)   # what now_listening says goes out beside the answer
+    def settle(self):
+        """What now_listening says goes out beside the answer, on a thread of its own: until it's done, however slow this machine is."""
+        for x in threading.enumerate():
+            if "(now_listening)" in x.name: x.join(20)
     def said(self, *starts): return [m["text"] for m in self.tg.by(BOT, "sendMessage") if m["chat_id"] == str(OWNER) and m["text"].startswith(starts or ("🟢", "⚠️", "✅", "⏳"))]
     WORDS = f"Subscribe to Switchboard's bot.inbox event for @bot{BOT}"
     def copied(self, what=MISSING):
