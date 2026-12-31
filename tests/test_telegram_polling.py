@@ -33,6 +33,7 @@ class TestTelegramPolling(setups.OwnBot, unittest.TestCase):
 
     def set_up(self):
         self.dm(OWNER, "/start claim_" + CLAIM); t = self.app.BOTS[BOT]; wait_for(t.owner, "the owner")
+        wait_for(lambda: any("Almost there" in p["text"] for p in self.tg.by(BOT, "sendMessage")), "the answer to /start")   # one set up before it gets none
         self.call("router_setup", session_id="session_A"); return t
 
     def got(self, t):
