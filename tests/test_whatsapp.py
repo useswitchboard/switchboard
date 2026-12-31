@@ -258,7 +258,7 @@ class TestRelay(Base):
         self.assertIn("isn't available on WhatsApp", self.wa.wait_sent(self.key, n + 2)[-1]["text"]["body"])
         self.wa.say(self.key, "/help")
         time.sleep(0.5)
-        self.assertIn("/new", self.texts()[-1])
+        self.assertIn("/new", self.texts()[-1]); self.assertNotIn("I need help", self.texts()[-1])   # your own server has no support chat
 
     def test_edit_react_and_group_tools_say_what_whatsapp_cant_do(self):
         p = self.started()

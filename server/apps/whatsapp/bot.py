@@ -43,6 +43,7 @@ class WhatsAppBot(Bot):
         self.H.INTERCEPT = self._intercept
         self.H.AGENT = lambda: self.own_name() or self.agent   # named in the /start reply
         self.H.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
+        self.H.SUPPORT = self.support_link
         self.H.STILL_OPEN = self.still_open   # a reply answers every message the agent was handed: typing stops
         self.H.COMING_IN = self.update_lock
         self.on_code = None      # set by the app: (tenant, agent, user, code) -> agent name if a sign-in took it, else None
