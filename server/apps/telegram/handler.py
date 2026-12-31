@@ -129,8 +129,8 @@ def mode_tapped(R, cq):
 
 
 def _failed(R, m, text):
-    """An owner's command didn't work: they hear it in their own chat with the bot, also when they sent it in a group. The others
-    there can do nothing about it."""
+    """An owner's command didn't work: they hear it in their own chat with the bot, also when they sent it in a group. What somebody
+    there can do something about is said there too, by the caller."""
     a = R.access.load(); chat = m["chat"]
     owner = chat["id"] if chat["type"] == "private" else a.get("owner") or (a.get("allowFrom") or [None])[0]
     if owner: R.handler.tell_owner(owner, text)
@@ -169,8 +169,9 @@ def owner_command(R, m, text):
         if m["chat"]["type"] == "private":
             R.handler.send(chat, "Use this inside a group where I'm an admin."); return True
         if not R.messenger.can_change_info(chat):
-            _failed(R, m, f"⚠️ I can't change the photo or description of “{m['chat'].get('title') or 'your group'}” yet: I need to be an admin there, with the "
-                          f"“Change group info” permission.\n\nOnce I am, send this there again:\n```\n{text.split()[0]}\n```"); return True
+            R.handler.send(chat, "⚠️ I can't change this group's photo or description. An admin here has to make me an admin first, with the “Change group info” permission.")
+            _failed(R, m, f"⚠️ I can't change the photo or description of “{m['chat'].get('title') or 'your group'}” yet. Make me an admin there with the "
+                          f"“Change group info” permission, then send this there again:\n```\n{text.split()[0]}\n```"); return True
         th = m.get("message_thread_id") if m.get("is_topic_message") else None
         R.messenger.clear_stopped(f"{chat}:{th}" if th else str(chat))   # a new request: an earlier /stop no longer drops the result
         if cmd == "/groupphoto":
@@ -355,19 +356,20 @@ def tell_owner(R, owner, text, other=None, markdown=False, **extra):
         return Told("other" if went else None, error=e)
 
 
-RETELL_S = 86400   # how long an owner's note about the same problem only changes, before it comes again
+RETELL_S = 86400   # how long before an owner hears about the same problem again
 
 def retell_owner(R, owner, text, note=None, anew=False, over=False):
-    """A notice about a problem that goes on: the owner has one message about it, which changes. note: what this returned the
-    last time for the same problem, which the caller keeps. Nobody is notified of a change, so with news after RETELL_S, or for
-    one to be sent anew, a new one takes its place at the end of the chat. over: the problem is solved, so its note says that,
-    and nobody is told anew. One that went another way (tell_owner) has no id: it can't change. Returns the note, {"at", "id"}."""
+    """A notice about a problem that goes on: the owner has one message about it. note: what this returned the last time for the
+    same problem, which the caller keeps. It comes again after RETELL_S, or at once when anew, in place of the one before. over:
+    the problem is solved, so its note changes to say that, and nobody is notified. One that went another way (tell_owner) has
+    no id: it can't change. Returns the note, {"at", "id"}."""
     note = note or {}; mid = note.get("id")
-    if over or not anew and time.time() - note.get("at", 0) < RETELL_S:
+    if over:
         try:
             if mid: R.messenger.call("editMessageText", chat_id=owner, message_id=mid, **with_code(text), link_preview_options=json.dumps({"is_disabled": True}))
         except Exception as e: print(f"a notice to the owner didn't change: {R.config.describe(e)}", file=sys.stderr, flush=True)
         return note
+    if not anew and time.time() - note.get("at", 0) < RETELL_S: return note
     told = R.handler.tell_owner(owner, text)
     if told.way == "bot" and mid:   # the one before goes only once this one is there
         try: R.messenger.call("deleteMessage", chat_id=owner, message_id=mid)
