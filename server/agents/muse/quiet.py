@@ -20,7 +20,7 @@ unasked for long: unasked for GONE_S means that the job isn't doing its work. Wh
 isn't known here.
 
 A bot from before that job waited (Muse.old_job) is the one case with a known reason and a known fix: its hooks are paused, and
-setup, run again, gives it today's job. Its owner is told that, once per bot, as soon as someone has waited GONE_S with the bell unasked
+setup, run again by its owner, gives it today's job. Its owner is told that, once per bot, as soon as someone has waited GONE_S with the bell unasked
 (_old_job). That takes the place of the question after SILENT_S.
 
 State in muse.json: "waits" {chat: since}, "silent" (told, and it did nothing since), "silent_at", "silent_where", "usage_told" (which period), "off_at"

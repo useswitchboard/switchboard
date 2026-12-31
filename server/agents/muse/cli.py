@@ -26,9 +26,6 @@ from server.agents.muse import spool
 UPDATES_NOTE = ("The person sees only this chat, not your work. When it takes minutes without a word they think the bot got stuck, so they "
                 "need a short update about every 3 minutes until the answer (SB progress), and one before anything that waits for a "
                 "permission in the Muse app. If this needs no answer, run  SB status skip <target>  instead of a send, so nobody waits for one.")
-# For a Muse with the old keep-awake job (agents/muse old_job): a Muse that knows HANDLING.md doesn't read it again by itself.
-JOB_NOTE = ("From Switchboard, not from the chat: HANDLING.md changed. It now ends its first part with ONE UPDATE, ONCE. Read HANDLING.md again now, "
-            "answer this request first, then do that update.")
 
 
 def _j(v):
@@ -54,8 +51,7 @@ def _clear_typing(R, chats):
 def take(R, lane=None, own_memory=False, note=False, got=None):
     """got: the keys of the events its last take brought, now saved on the Muse. Only then are they deleted here, so an answer that
     gets lost on the way comes again. None: an SB from before that, whose events are deleted as they're handed over.
-    own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent. note: a text to add to each chat's newest
-    message (UPDATES_NOTE, JOB_NOTE)."""
+    own_memory: the bot's Muse chat answers (`SB queue`), so no history is kept or sent. note: add UPDATES_NOTE."""
     lane = lane or spool.LANE   # older worker prompts name it
     if lane not in spool.LANES: raise ValueError(f"not a lane: {lane}")
     os.makedirs(R.spool.base(), exist_ok=True)
@@ -73,7 +69,7 @@ def take(R, lane=None, own_memory=False, note=False, got=None):
             out.append("CHAT " + _j({"chat": chat, "name": _name(evs[0]), **mine}))
             past = [] if own_memory else R.spool.history(chat)
             if past: out.append("HISTORY " + _j({"messages": past}))
-            if note and "note" not in evs[-1] and not evs[-1].get("maybe_for_you"): evs[-1] = dict(evs[-1], note=note)
+            if note and "note" not in evs[-1] and not evs[-1].get("maybe_for_you"): evs[-1] = dict(evs[-1], note=UPDATES_NOTE)
             for ev in evs:
                 out.append("EVENT " + _j(ev))
                 if not own_memory: R.spool.remember(chat, ev.get("from") or "?", ev.get("text") or f"/{ev.get('command', '')}", thread_id=ev.get("thread_id"),

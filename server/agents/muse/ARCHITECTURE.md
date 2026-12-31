@@ -145,8 +145,9 @@ The server can't see the job, only that the hook asks the bell. When it didn't f
 
 A bot set up before the job waited has the 5-minute job, which Muse no longer saves or runs in full, so its hooks pause. The server can't see the job. It keeps which job setup gave each bot (`"job"` in `muse.json`, `JOB` in `__init__.py`): `SB hooks` notes today's, and a bot without that note counts as one from before.
 
-- **A bot that still gets a message changes the job by itself.** Its `HANDLING.md` gets one more part ([prompts/keep_awake_update.md](prompts/keep_awake_update.md)): after the request is answered, the Muse chat changes the job and runs `SB status job ok`, or `SB status job failed` when Muse wouldn't save it. Every `SB` passes on what follows `status`, so this needs no newer `SB`. Either answer takes the part out of `HANDLING.md` again, and both are reported (`reports.muse_job`).
-- **A bot that hears nothing tells its owner, once.** When someone has waited 10 minutes and the hook didn't ask the bell for as long, the bot tells its owner to paste the setup line in its Muse chat again (`quiet.py` `_old_job`), in their chat with the bot or the way `tell_through` gives. Setup, run again, updates the job and notes it. This takes the place of the question after 30 minutes without an answer, which is theirs again a day later.
+**Only its owner can change the job,** by running setup again in the bot's Muse chat. The server can't have the Muse do it. Tried on a real Muse on 31 December 2026: with the update written into `HANDLING.md`, the Muse answered two messages and left the job as it was. With a note on the message that pointed to it, the Muse wrote in its Muse chat that the note "didn't pass a safety check", and ignored it.
+
+**So the bot tells its owner, once.** When someone has waited 10 minutes and the hook didn't ask the bell for as long, the bot tells its owner to paste the setup line in its Muse chat again (`quiet.py` `_old_job`), in their chat with the bot or the way `tell_through` gives. This takes the place of the question after 30 minutes without an answer, which is theirs again a day later. Setup, run again, updates the job, and `SB hooks` notes it. Both steps are reported (`reports.muse_job`: `told`, `updated`).
 
 ## After the computer is replaced
 
@@ -197,5 +198,3 @@ With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is n
 | [prompts/cloud_setup.md](prompts/cloud_setup.md) | the page `/setup-muse.md`, which `/setup.md` links Muse to (`server/app.py` fills in the server's address). A self-hosted server's is [own_setup.md](prompts/own_setup.md), with a key in place of the sign-in; both include the `setup_*.md` files |
 | [prompts/relay.md](prompts/relay.md) | the relay hook's worker prompt (`SB queue`, then its summary) |
 | [prompts/handling.md](prompts/handling.md) | `HANDLING.md`: how the bot's Muse chat answers each request |
-| [prompts/keep_awake_job.md](prompts/keep_awake_job.md) | the scheduled job, as setup's step 8 and the update below both give it |
-| [prompts/keep_awake_update.md](prompts/keep_awake_update.md) | the part of `HANDLING.md` that only a bot with the old job gets ([above](#bots-from-before-the-job-waited)) |
