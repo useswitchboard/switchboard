@@ -100,6 +100,14 @@ DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this b
 DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subscription to them was ended in ChatGPT.\n\n"
                   "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                   "Your messages here are kept until then. I'll message you here when I'm ready.")
+
+
+def _alerted(r):
+    """Whether the owner was told that this session stopped (r: the router's state). Never without a session: Grok Bot and a Muse
+    have none, and nothing was told about them here."""
+    return bool(r.get("session_id")) and r.get("down_alerted") == r.get("session_id")
+
+
 # The words our notes give the owner to send to their agent, in its own app. Some send them to the bot, where they do nothing (in_its_app)
 AGENT_WORDS = re.compile(r"(?<![a-z])(done|(re)?start|continue|resume|switchboard|set[ -]?up|reconnect)(?![a-z])", re.I)
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
@@ -393,10 +401,12 @@ class Bot:
             if self.connect_note: return None   # its last step is in a terminal
             return (work, "Start Switchboard") if self.agent in CHATGPT_AGENTS else (claude, "done") if self.agent in ("Claude", "Claude Duet") else None
         if self.waiting_for_events(): return None   # it takes the whole line that the note has
+        r = self.R.router.config_()
+        if not r.get("session_id"): return None   # Grok Bot, a Muse: no session that words could bring back
         if self.no_waker(): return duet, "restart Switchboard"
-        missed, r = self.wake_missed(), self.R.router.config_(); sid = str(r.get("session_id"))
+        missed, sid = self.wake_missed(), str(r.get("session_id"))
         if not missed:
-            told = r.get("down_alerted") == r.get("session_id") or r.get("computer_told")
+            told = _alerted(r) or r.get("computer_told")
             if not told or self.seen() and time.time() - self.seen() <= self.watch_after(): return None
         if self.duet(): return duet, "check Switchboard" if missed else "restart Switchboard"
         if sid.startswith(CHATGPT_SESSION): return f"{self.chatgpt_where()} in ChatGPT", "continue"
@@ -469,7 +479,7 @@ class Bot:
         if not text or self.reconnecting(): return None
         listens = not self.went_silent()
         told = r.get("computer_told") and (on_computer(r.get("session_id")) or not listens)   # _quiet_alert
-        true = told or self.wake_missed() or self.waiting_for_events() or bool(self.grok.away_note()) or (r.get("down_alerted") == r.get("session_id") and not listens)
+        true = told or self.wake_missed() or self.waiting_for_events() or bool(self.grok.away_note()) or (_alerted(r) and not listens)
         return text if true else None
 
     def _clear_activity(self):
