@@ -46,6 +46,8 @@ A test file never imports from another one. What they share is in modules withou
 
 `tests/test_sign_in_apart.py` keeps this so: it fails when a test file imports another one. The hosted service's own tests use these modules too, from its private repo, so some of what's in them looks unused here.
 
+Before a test moves its clock or checks a result, it waits until the server has done the step before. A test fails only sometimes? Add a delay to the step you suspect, on `main` too: that shows whether your change causes it.
+
 Did you move code, or split a file? Then also check that nothing got lost on the way. A test that runs a line doesn't always check it, so this deletes the server's statements one at a time, in a temporary copy, and runs the tests that go there:
 
 ```sh
