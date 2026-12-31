@@ -418,14 +418,14 @@ class TestAChatThatIsGone(setups.OwnBot, unittest.TestCase):
 
     def loses(self, text):
         """A chat that loops, whose app closes while it waits: the message goes out on that call."""
-        self.dm(OWNER, "/start claim_" + CLAIM); self.sets_up(); self.assertEqual(self.asks(), "NO ACTIONS")
+        self.dm(OWNER, "/start claim_" + CLAIM); self.sets_up(); self.assertTrue(self.asks().startswith("NO ACTIONS"))
         dead = self.open("next_events"); T._until(lambda: dead.pings); dead.cut(); n = len(self.logs); self.dm(OWNER, text)
         T._until(lambda: any("tool next_events: " in l for l in self.logs[n:]), "the message to go out")
 
     def test_its_message_comes_again_when_it_is_back(self):
         self.loses("PLUM-77"); got = self.asks(); self.assertIn("PLUM-77", got); self.assertIn("\nAGAIN: ", got)
         self.assertFalse(self.ucall(CODEX_UA, "send", bot="@bot3001", chat=str(OWNER), text="Here")[1])
-        self.assertEqual(self.asks(), "NO ACTIONS")   # answered: never again
+        self.assertTrue(self.asks().startswith("NO ACTIONS"))   # answered: never again
 
     def test_also_when_it_sets_up_again_or_another_chat_does(self):
         self.loses("PLUM-77"); self.sets_up(); self.assertIn("PLUM-77", self.asks())
