@@ -179,20 +179,19 @@ class TestGrokBot(setups.OwnBot, unittest.TestCase):
 
         router.shutdown()
 
-    def test_it_says_why_the_routine_cant_be_created(self):
-        """Only the Bot sees that its app won't save the routine. Its words are logged, without the key or an address."""
+    def test_it_says_why_the_setup_cant_go_on(self):
+        """Only the Bot sees what its app, or the person, refused. Its words are logged, without the key or an address."""
         self.dm(OWNER, "/start claim_" + CLAIM); t = self.app.BOTS[BOT]; lines = []
         self.assertIn("setup_problem", self.ucall(None, "prompt", name="setup")[0])
         key = self.ucall(None, "webhook_key")[0].split()[1]
         with unittest.mock.patch.object(t, "log", lambda *p: lines.append(" ".join(map(str, p)))):
-            out, err = self.ucall(None, "setup_problem", reason="plan", said=f"Routines are not available\nwith your plan ({key}, https://grok.test/x?a=1) " + "x" * 400)
-        self.assertFalse(err, out); self.assertIn("tell the person", out); self.assertEqual(t.grok.problem, "plan")
-        (line,) = [l for l in lines if "won't save the routine" in l]
-        self.assertIn("(plan): Routines are not available with your plan (…", line); self.assertNotIn(key, line); self.assertNotIn("grok.test", line); self.assertLess(len(line), 400)
-        self.assertTrue(self.ucall(None, "setup_problem", reason="made-up", said="x")[1]); self.assertEqual(t.grok.problem, "plan")
+            out, err = self.ucall(None, "setup_problem", said=f"The routine: denied\nin the app ({key}, https://grok.test/x?a=1) " + "x" * 400)
+        self.assertFalse(err, out); self.assertIn("tell the person", out); self.assertIn("The routine: denied in the app (…", t.grok.problem)
+        (line,) = [l for l in lines if "setup can't go on" in l]
+        self.assertIn("go on: The routine: denied in the app (…", line); self.assertNotIn(key, line); self.assertNotIn("grok.test", line); self.assertLess(len(line), 400)
         # it goes on: the reason is over
         self.ucall(None, "webhook_key"); self.assertIsNone(t.grok.problem)
-        self.ucall(None, "setup_problem", reason="other", said="x"); router = Routine(); self.addCleanup(router.shutdown)
+        self.ucall(None, "setup_problem", said="x"); router = Routine(); self.addCleanup(router.shutdown)
         self.assertFalse(self.ucall(None, "set_router_webhook", url=router.url)[1]); self.assertIsNone(t.grok.problem)
 
 

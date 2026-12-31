@@ -36,8 +36,6 @@ from server.storage import state
 # Where routine webhooks may point: Grok Bot's routine URLs are https://api2.cursor.sh/automations/webhook/<id>.
 HOSTS = tuple(h.strip().lower() for h in os.environ.get("CLOUD_WEBHOOK_HOSTS", "cursor.sh,cursor.com").split(",") if h.strip())
 PROMPTS = {"setup": "grokbot/cloud_setup", "routine": "grokbot/cloud_routine"}
-# Why the app won't save the routine, as the Bot tells it (setup_problem): only the Bot sees what its app says.
-PROBLEMS = ("plan", "declined", "other")   # the plan has no routines; the person said no when the app asked; anything else
 VERSION = 2   # 2: one routine answers every chat (the ANSWER block). A routine set up before that gets the owner a DM
 UPDATE = ("🔄 **Switchboard update: one step needed**\n\n"
           "Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + "\n```\n"
@@ -93,7 +91,7 @@ class Grok:
         self.P = P
         self.old = False   # its routine is from before one routine answered every chat (start)
         self.kept = Kept(self)
-        self.problem = None  # why its setup stopped (PROBLEMS), until it goes on
+        self.problem = None  # why its setup stopped, in the Bot's words (setup_problem), until it goes on
         self.upload = None   # (token, expires): the picture link the identity tool gave out
 
     def _logged_post(self, post):
@@ -263,13 +261,11 @@ class Grok:
         return (f"ok: the bot's messages now wake that routine. Remember this code: {code}. In about a minute, a check from the routine reaches this "
                 "conversation and asks for it: do what it says, and write nothing about it")
 
-    def t_setup_problem(self, reason, said):
-        """The app won't save the routine, so the setup stops here. Its words go to the log, without a key or an address in them."""
-        if reason not in PROBLEMS: raise ValueError(f"unknown reason {reason!r}: one of {', '.join(PROBLEMS)}")
-        said = re.sub(r"sbk_[\w-]+|https?://\S+", "…", " ".join(str(said).split()))
-        self.problem = reason
-        self.t.log(f"grokbot: the app won't save the routine ({reason}): {said[:300]}")
-        return ("noted. Now tell the person here, in one or two short lines: the bot can't answer yet, what this app said, and what they "
+    def t_setup_problem(self, said):
+        """The Bot can't go on with the setup, and only it sees why. Its words go to the log, without a key or an address in them."""
+        self.problem = re.sub(r"sbk_[\w-]+|https?://\S+", "…", " ".join(str(said).split()))[:300]
+        self.t.log(f"grokbot: its setup can't go on: {self.problem}")
+        return ("noted. Now tell the person here, in one or two short lines: the bot can't answer yet, what stopped you, and what they "
                 "can do about it. After that, they send you the setup link again.")
 
     def stand_down(self):
@@ -361,12 +357,10 @@ TOOLS = [
     {"name": "set_router_webhook", "description": "The Switchboard routine's webhook URL, after creating it with the key "
      "from webhook_key. From then on every message to the bot wakes that routine.",
      "inputSchema": dict(_S(url=_str), required=["url"])},
-    {"name": "setup_problem", "description": "Only when your app won't let you create or update the Switchboard routine, also after "
-     "you corrected what its error names: says why, so the person can be helped. Returns what to tell them.",
-     "inputSchema": dict(_S(reason={"type": "string", "enum": list(PROBLEMS), "description": "plan: the person's plan doesn't include "
-                                    "routines. declined: they said no when the app asked them. other: anything else."},
-                            said={"type": "string", "description": "What the app said, in its own words, in a sentence or two. "
-                                  "Never the key or a URL."}), required=["reason", "said"])},
+    {"name": "setup_problem", "description": "Only when you can't go on with the setup, also after you corrected what an error names: "
+     "says why, so the person can be helped. Returns what to tell them.",
+     "inputSchema": dict(_S(said={"type": "string", "description": "Which step you couldn't do, and what your app or the person said, "
+                                  "in their own words, in a sentence or two. Never the key or a URL."}), required=["said"])},
 ]
 
 # `bots` and `add_bot` (server/connector/bot_tools.py), described for Grok Bot: what to do with their results is in the setup prompt.
@@ -384,7 +378,7 @@ _W, _O, _R = (False, False), (False, True), (True, False)   # write, overwrite, 
 for _t in TOOLS:
     _title, (_ro, _dst) = {
         "prompt": ("Get a Switchboard prompt", _R), "webhook_key": ("Issue a webhook signing key", _W),
-        "set_router_webhook": ("Set the routine's webhook", _O), "setup_problem": ("Say why the routine can't be created", _W),
+        "set_router_webhook": ("Set the routine's webhook", _O), "setup_problem": ("Say why the setup can't go on", _W),
         "identity": ("Set the bot's name and picture", _O)}[_t["name"]]
     _t["title"] = _title
     _t["annotations"] = {"title": _title, "readOnlyHint": _ro, "destructiveHint": _dst, "openWorldHint": False}   # all within the user's own bot

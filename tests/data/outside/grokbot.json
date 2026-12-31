@@ -530,22 +530,13 @@
   },
   "setup_problem": {
    "name": "setup_problem",
-   "description": "Only when your app won't let you create or update the Switchboard routine, also after you corrected what its error names: says why, so the person can be helped. Returns what to tell them.",
+   "description": "Only when you can't go on with the setup, also after you corrected what an error names: says why, so the person can be helped. Returns what to tell them.",
    "inputSchema": {
     "type": "object",
     "properties": {
-     "reason": {
-      "type": "string",
-      "enum": [
-       "plan",
-       "declined",
-       "other"
-      ],
-      "description": "plan: the person's plan doesn't include routines. declined: they said no when the app asked them. other: anything else."
-     },
      "said": {
       "type": "string",
-      "description": "What the app said, in its own words, in a sentence or two. Never the key or a URL."
+      "description": "Which step you couldn't do, and what your app or the person said, in their own words, in a sentence or two. Never the key or a URL."
      },
      "bot": {
       "type": "string",
@@ -557,13 +548,12 @@
      }
     },
     "required": [
-     "reason",
      "said"
     ]
    },
-   "title": "Say why the routine can't be created",
+   "title": "Say why the setup can't go on",
    "annotations": {
-    "title": "Say why the routine can't be created",
+    "title": "Say why the setup can't go on",
     "readOnlyHint": false,
     "destructiveHint": false,
     "openWorldHint": false
@@ -700,9 +690,10 @@
    "2. Give the bot your name and picture: call Switchboard identity with \"name\": your own name, as the Grok Bot app shows it for this Bot. It returns UPLOAD <link>: save your own avatar (the picture the app shows for you) as a PNG file on your computer, and upload it with the curl command it gives. If you can't get your picture or the upload fails, go on: the bot keeps Grok Bot's mark. Never post the link in chat.",
    "3. Call Switchboard webhook_key. It returns the signing key for the routine.",
    "4. Create a webhook routine named \"Switchboard BOT\". Use that key as its webhook secret: don't generate another one. The signature header is \"Authorization\" (exactly as webhook_key says), never a header you pick. Its prompt is the text Switchboard prompt returns for name \"routine\" (with \"bot\": BOT). It must deliver to this chat (deliverTo: [\"app_chat\"], also when you update it), never to no one: the routine hands each new message over to you here with WakeParent, as \"New messages for BOT\", and a routine that delivers to no one can't. Then you answer it as that text says, with Switchboard send: this conversation is the memory of the bot's chats. If that routine, or an older \"Switchboard router\" routine of yours, already exists, update it instead of creating another: set its secret to the new key and replace its prompt.",
-   "   If your app still won't save the routine after you corrected what its error names, stop the setup: call Switchboard setup_problem with why and what the app said, then tell me, as it says.",
    "5. Call Switchboard set_router_webhook with the routine's webhook URL. Never print the key or the URL in chat.",
-   "6. When it's running, tell me in one short line, like \"✅ The bot is up and running. Let's start it: message BOT in Telegram.\" Don't list the setup checks."
+   "6. When it's running, tell me in one short line, like \"✅ The bot is up and running. Let's start it: message BOT in Telegram.\" Don't list the setup checks.",
+   "",
+   "If you can't do one of these steps (the picture aside), because I said no to it or because your app still refuses it after you corrected what its error names, stop the setup: call Switchboard setup_problem with which step it is and what was said, then tell me, as it says."
   ],
   "routine": [
    "You answer the Telegram bot @bot4003. One bot is one agent: you answer every chat of it yourself, the owner's DM, every group and every forum topic. A webhook wakes you for each new message, sent by Switchboard Cloud and signed with the key this routine was created with (the platform checks it). Switchboard already handled the commands (/new, /stop, /status) and the group's comings and goings in code.",

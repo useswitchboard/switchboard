@@ -266,7 +266,7 @@ def send_classic(R, chat, text, extra, parse_mode="HTML", markdown=False, once=l
         else: ids.append(once(lambda: R.messenger.call("sendMessage", chat_id=chat, text=c, **ex)))
     return ids
 
-def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True, again=None):
+def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True, again=None, markup=None):
     """Send a reply (Markdown/HTML + BUTTONS/APPROVAL/EFFECT/FILE directives). Returns the sent message ids.
     reply_to: quote this message id. parse_mode: None = Rich Markdown with HTML fallback (default);
     "HTML"/"MarkdownV2" = classic only; "none" = plain text.
@@ -277,12 +277,13 @@ def send(R, chat, text, reply_to=None, parse_mode=None, claim_pending=True, agai
     An agent reply that can't reach Telegram (no network, nothing of it sent) waits in the bot's outbox and goes out
     when Telegram answers again (flush_outbox); send raises Queued to say so. One that Telegram didn't confirm
     twice may have arrived: it counts as sent, the rest of it still goes out, and send raises Unconfirmed to say so.
-    again: see _once; for an agent's reply by default, also when it comes from the outbox."""
+    again: see _once; for an agent's reply by default, also when it comes from the outbox.
+    markup: the relay's own buttons as Telegram's JSON, for one that opens a link (BUTTONS can't)."""
     at = time.time(); chat = str(chat); th_override = None; orig = text
     if ":" in chat: chat, th_override = chat.split(":", 1)
     text, files = extract_files(text)
     text = normalize(text, markdown=not parse_mode)   # literal \n -> newline; "a • b • c" -> a list
-    btns = None; eff = None; lines = text.rstrip("\n").split("\n")
+    btns = markup; eff = None; lines = text.rstrip("\n").split("\n")
     for k, ln in enumerate(lines):
         if ln.startswith("EFFECT:"):
             eff = EFFECTS.get(ln[7:].strip()); del lines[k]; text = "\n".join(lines); break

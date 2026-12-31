@@ -108,6 +108,11 @@ def help_text(R):
     return "\n".join(l for l in HELP_TEXT.split("\n") if not (l.startswith("- /new:") and R.handler.NO_NEW()))
 
 
+def support_button(R):
+    """The button to the people who run the server, for a message in the owner's own chat with the bot. None where they take no support messages."""
+    link = R.handler.SUPPORT(); return link and json.dumps({"inline_keyboard": [[{"text": "💬 I need help", "url": link}]]})
+
+
 def start_text(agent):
     """/start: one short line naming the agent (/help lists the commands)."""
     return f"🟢 {agent or 'Your agent'} is listening: say hi!"
@@ -193,8 +198,9 @@ def owner_command(R, m, text):
         if ctx: ev["context"] = ctx
         R.events.emit(ev, {}); R.handler.send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
     if cmd in ("/help", "/start"):
-        R.handler.send(m["chat"]["id"], help_text(R) if cmd == "/help" else
-                       (R.handler.AWAY_NOTE(m["chat"]["id"]) or start_text(R.handler.AGENT()))); return True
+        if cmd == "/help": R.handler.send(m["chat"]["id"], help_text(R), markup=support_button(R) if str(m["chat"]["id"]) == str(R.access.load().get("owner")) else None)   # in their own chat: a group, or someone the owner let in, has nothing to do with it
+        else: R.handler.send(m["chat"]["id"], R.handler.AWAY_NOTE(m["chat"]["id"]) or start_text(R.handler.AGENT()))
+        return True
     if cmd == "/settings":
         a = R.access.load()
         R.handler.send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
@@ -898,6 +904,7 @@ def per_bot(R):
         "GROUP_AWAY": lambda uid, name, title: None,   # somebody addressed the bot in a group: tell its owner when nothing hands the agent its messages
         "TELL_THROUGH": lambda text: False,   # tell the owner another way, when they never opened the bot's chat (tell_owner): the bot sets it
         "STILL_OPEN": lambda key, n, at: n - 1,   # how many of a chat's n open messages a reply started at `at` (None: skip) leaves open: the bot sets it
+        "SUPPORT": lambda: None,   # the link to the server's support for this bot, or None: the bot sets it
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
         "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration
         "COMMANDS_WAIT": [0.0],   # until when Telegram asked us not to send command menus (a 429's retry_after)
