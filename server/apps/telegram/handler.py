@@ -354,6 +354,17 @@ def tell_owner(R, owner, text, other=None, markdown=False, **extra):
         return Told("other" if went else None, error=e)
 
 
+def tell_owner_instead(R, owner, text, before, **more):
+    """tell_owner, for a problem they were told about before: this takes the place of that message (before: its id, or None), so
+    one problem stays one message in their chat. A new message, as an edit notifies nobody. The one before goes only once this
+    one is there, and stays when Telegram doesn't delete it (it's older than 48 hours). Returns a Told."""
+    told = R.handler.tell_owner(owner, text, **more)
+    if told.way == "bot" and before:
+        try: R.messenger.call("deleteMessage", chat_id=owner, message_id=before)
+        except Exception as e: print(f"the note before it stays: {type(e).__name__}", file=sys.stderr, flush=True)
+    return told
+
+
 RETELL_S = 86400   # how long before an owner hears about the same problem again
 
 def retell_owner(R, owner, text, note=None, anew=False, over=False):
@@ -368,10 +379,7 @@ def retell_owner(R, owner, text, note=None, anew=False, over=False):
         except Exception as e: print(f"a notice to the owner didn't change: {R.config.describe(e)}", file=sys.stderr, flush=True)
         return note
     if not anew and time.time() - note.get("at", 0) < RETELL_S: return note
-    told = R.handler.tell_owner(owner, text)
-    if told.way == "bot" and mid:   # the one before goes only once this one is there
-        try: R.messenger.call("deleteMessage", chat_id=owner, message_id=mid)
-        except Exception as e: print(f"the note before it stays: {R.config.describe(e)}", file=sys.stderr, flush=True)   # Telegram deletes none that is older than 48 hours
+    told = R.handler.tell_owner_instead(owner, text, mid)
     return {"at": int(time.time()), "id": told.id or mid}
 
 
@@ -722,6 +730,7 @@ def handle(R, u, released=False):
             _put_bots(d, acc, cid)
             if not edited: R.handler._note_part(m, cid, uid, t, goes_on)   # before the delivery, which can fail
             R.events.emit(d, u)
+            if human_ok and not edited: R.handler.GROUP_AWAY(uid, m["from"].get("first_name"), m["chat"].get("title"))
         return
     name = m["from"].get("first_name", "") + (" @" + m["from"]["username"] if m["from"].get("username") else "")
     text = msg_text(m, "[non-text message]")
@@ -886,6 +895,7 @@ def per_bot(R):
         "CLAIMER": lambda: None,
         "AGENT": lambda: None,   # the agent's name for /start ("Codex", "Claude Duet"…): Switchboard Cloud sets it   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
         "AWAY_NOTE": lambda chat=None: None,   # what to say (to the owner, or in this chat) while nothing hands the agent its messages (Claude Duet without its waker), else None
+        "GROUP_AWAY": lambda uid, name, title: None,   # somebody addressed the bot in a group: tell its owner when nothing hands the agent its messages
         "TELL_THROUGH": lambda text: False,   # tell the owner another way, when they never opened the bot's chat (tell_owner): the bot sets it
         "STILL_OPEN": lambda key, n, at: n - 1,   # how many of a chat's n open messages a reply started at `at` (None: skip) leaves open: the bot sets it
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
