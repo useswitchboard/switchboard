@@ -72,6 +72,7 @@ class TelegramBot(Bot):
         self.R.handler.STILL_OPEN = self.still_open   # a reply answers every message the agent was handed: typing stops
         self.R.handler.TELL_THROUGH = self._through   # for a notice to an owner who never opened its chat (handler.py tell_owner)
         self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
+        self.R.handler.GROUP_AWAY_NOTE = self.group_away_note   # and a group hears it when somebody addresses the bot there
 
     def _load_relay(self, state_dir):
         return load_relay(self.id, self._token, state_dir)

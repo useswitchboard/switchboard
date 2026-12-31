@@ -80,6 +80,10 @@ DUET_WAKER_NOTE = ("⏳ Almost there: go back to your Claude Duet chat and tap S
                    "I'll message you here when I'm ready.")
 DUET_STOPPED_NOTE = ("⚠️ Claude Duet's waker stopped, so Duet doesn't see new messages by itself. To start it again, tell Claude "
                      "Duet: restart Switchboard. Then tap Start on the waker card it shows.\n\nYour messages here are kept until then.")
+# In a group, to whoever tagged the bot: its owner may be somebody else, or never look at the bot's own chat
+DUET_GROUP_NOTE = ("⚠️ I don't see new messages right now, because the Claude Code session that wakes me isn't running.\n\n"
+                   "To start it again, my owner tells Claude Duet:\n```\nrestart Switchboard\n```\n"
+                   "Then they tap Start on the waker card it shows. Messages to me are kept until then.")
 DUET_MISSED_NOTE = ("⚠️ Claude Duet didn't pick up new messages to this bot.\n\n"
                     "To have them answered, open your Claude Duet chat and send: check Switchboard. If its waker (the Claude Code "
                     "session) asks for approval, choose Always allow.\n\nYour messages here are kept until then.")
@@ -112,6 +116,7 @@ def _alerted(r):
 AGENT_WORDS = re.compile(r"(?<![a-z])(done|(re)?start|continue|resume|switchboard|set[ -]?up|reconnect)(?![a-z])", re.I)
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
+GROUP_AWAY_EVERY = 3600   # the same for a group, where everyone reads the note
 LEGACY_FILE = "legacy_update.json"   # Claude Duet: set up with the waker, or its owner was asked to set up again
 WAKER_FILE = "duet_waker.json"   # Claude Duet's waker: its MCP_TOOL_TIMEOUT and Duet's project id
 # After the agent's name in the bots tool. It says what to do, not only what is: a Grok Bot asked to set up again often follows
@@ -342,6 +347,12 @@ class Bot:
         if self.no_waker(): return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
         return self.missed_note() if self.wake_missed() else None
 
+    def group_away_note(self, key):
+        """What to answer whoever addressed the bot in this group or topic while no waker runs, or None: at most once in
+        GROUP_AWAY_EVERY. Not while Duet itself is calling, as its owner wrote to it: then it does read the messages."""
+        if not self.no_waker() or time.time() - self.duet_call < WAKER_LIVE_S or not self.away_due(key, GROUP_AWAY_EVERY): return None
+        self.log("the agent isn't getting messages: said so in a group"); return DUET_GROUP_NOTE
+
     def missed_note(self):
         if self.duet(): return DUET_MISSED_NOTE
         return (f"⚠️ {self.chatgpt_name()} didn't pick up new messages to this bot.\n\n"
@@ -414,12 +425,12 @@ class Bot:
         if sid.startswith(antigravity.SESSION): return "its chat in Antigravity", "continue"
         return "its session in Claude Code" if computer.session(sid) else f"https://claude.ai/code/{sid}", "resume"
 
-    def away_due(self, chat):
-        """Whether to send this chat the away note now (AWAY_EVERY), counting it as sent. Not while Dots may only be replacing its
+    def away_due(self, chat, every=AWAY_EVERY):
+        """Whether to send this chat the away note now (once in so many seconds), counting it as sent. Not while Dots may only be replacing its
         subscription (DOT_GONE_S)."""
         if self._events_ended() and not self._subscribe_late(): return False
         with self.gen_lock:
-            if time.time() - self.away_told.get(str(chat), 0) < AWAY_EVERY: return False
+            if time.time() - self.away_told.get(str(chat), 0) < every: return False
             self.away_told[str(chat)] = time.time(); return True
 
     def all_handed(self, key):
