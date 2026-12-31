@@ -165,6 +165,17 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         self.t.t_router_setup("chatgpt:k7", agent="codex", app="codex", take_over=True); self.assertIsNone(self.t.away_note()); self.assertIn("PLUM-9", self.use("next_events"))   # Codex takes what waited
         self.t.t_router_setup("chatgpt:dot", agent="dot", take_over=True); self.subscribes(); self.cut(); self.assertEqual((len(self.said(ENDED)), self.said(KEEPS)), (1, []))   # moved back: it starts over
 
+    def test_only_the_owner_hears_that_it_ended(self):
+        """In their own chat. A group hears nothing, and someone the owner let in only that the owner has to fix it."""
+        self.sets_up(); self.subscribes(); a = self.t.R.access.load(); a["allowFrom"].append("77"); self.t.R.access.save(a)
+        others = lambda: [(m["chat_id"], m["text"]) for m in self.tg.by(BOT, "sendMessage") if m["chat_id"] != str(OWNER)]
+        for start in (ENDED, KEEPS):
+            self.cut(); self.assertEqual(len(self.said(start)), 1); self.clock.ahead += 61
+            for uid in (OWNER, 77): [self.dm(uid, x, id=-57, type="group", title="Fam") for x in ("@bot3001 hi", "/start@bot3001", "Start Switchboard")]
+            self.assertEqual([p for _, _, p in self.tg.calls if str(p.get("chat_id")) == "-57" and "⚠️" in str(p)], [])   # whatever it is sent with
+            self.assertEqual(others(), []); [self.dm(77, x) for x in ("hi", "/start")]
+            self.assertEqual(len(others()), 2); [self.assertTrue(c == "77" and x.startswith("⏳ I can't answer right now: my owner has to fix")) for c, x in others()]
+
     def test_what_does_not_count_as_ended_again(self):
         """Dots picked up an event in between, nothing waited for it, it only replaced its subscription, or its connection is a new one."""
         def once(): self.assertEqual((len(self.said(ENDED)), self.said(KEEPS)), (1, []))

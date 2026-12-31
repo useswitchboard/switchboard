@@ -11,7 +11,7 @@ import urllib.parse, urllib.request
 from server import bigfiles, reports
 from server.connector import guides
 from server.connector.router import CHATGPT_SESSION, session_where
-from server.agents.grokbot import MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
+from server.agents.grokbot import AWAY_OTHERS, MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
 from server.agents.antigravity import Antigravity
 from server.agents.grokbuild import GrokBuild
 from server.agents.muse import Muse
@@ -355,6 +355,7 @@ class Bot:
         Bot's routine doesn't take messages, or while the agent hasn't picked up what it was woken for, or None. While there is something to tell, nothing shows "typing"."""
         if note := self.grok.away_note(chat): return note
         if self.waiting_for_events():
+            if self._events_ended() and chat is not None and str(chat) != (self.R.state.owner_chat() or str(chat)): return AWAY_OTHERS   # only its owner can do something
             return self._not_subscribed_note() if self._events_ended() or self._subscribe_late() else DOT_STARTING_NOTE
         if self.no_waker(): return DUET_WAKER_NOTE if self.waiting_for_waker() else DUET_STOPPED_NOTE
         return self.missed_note() if self.wake_missed() else None
