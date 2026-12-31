@@ -20,6 +20,7 @@ def chatgpt(events):
         if b.get("type") == "verification": return 200, json.dumps({"challenge": b["challenge"]}).encode()
         events.append(b["data"]["answer"]); return 200, b""
     return post
+BACK = "🟢 I was disconnected, and now I'm connected again. All good."
 
 
 class TestDotsReady(setups.OwnBot, unittest.TestCase):
@@ -40,6 +41,7 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         m = [m for m in self.tg.by(BOT, "sendMessage") if what in m.get("text", "")][-1]; raw = m["text"].encode("utf-16-le")
         self.assertNotIn("```", m["text"]); ents = json.loads(m["entities"]); self.assertEqual({e["type"] for e in ents}, {"pre"})
         return [raw[2 * e["offset"]:2 * (e["offset"] + e["length"])].decode("utf-16-le") for e in ents]
+    def back(self): T.wait_for(lambda: self.owner_sees(BACK), "the note to say that it's back")
     def later(self, s):
         self.clock.ahead += s
         for _ in range(2): self.t._watchdog_tick()
@@ -62,7 +64,7 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         with self.app.EVENTS.lock: self.app.EVENTS.subs.clear()   # it ran out, and nobody said so: from now on it can stop
         self.later(4000); self.assertIn("Dots stopped listening", self.said()[-1]); n = len(self.said())
         self.use("next_events"); self.t._watchdog_tick(); self.assertEqual(len(self.said()), n)   # that call doesn't let a message wake it: not back
-        self.subscribes(); self.t.event_tick(); self.t._watchdog_tick(); self.assertEqual(self.said()[n:], ["✅ Dots is back and listening again."])
+        self.subscribes(); self.t.event_tick(); self.t._watchdog_tick(); self.assertEqual(len(self.said()), n); self.assertEqual(self.owner_sees("⚠️ Dots stopped"), []); self.back()
 
     def test_what_is_written_before_it_subscribed(self):
         """Each says that Dots isn't listening yet, nothing shows "typing", and the messages go out as an event once it subscribes."""
@@ -137,10 +139,11 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         self.assertEqual(os.listdir(self.t.R.config.TYP), []); self.dm(OWNER, "PLUM-7"); self.assertEqual(self.said(), said)   # just told
         self.later(61); self.dm(OWNER, "PLUM-8"); self.assertEqual(self.said(), said * 2); self.assertFalse(self.typing())
         self.later(4000); self.assertEqual(self.said(), said * 2); self.assertEqual(len(self.events), 1)
-        self.subscribes(); self.assertEqual(self.said()[2:], [READY + "Dots is listening: say hi!"]); self.assertEqual(self.t.status(), "Dots listening 🟢")
+        self.subscribes(); self.back(); self.assertEqual(self.said()[2:], []); self.assertEqual(self.t.status(), "Dots listening 🟢")
         T.wait_for(lambda: len(self.events) > 1, "the event with what waited"); self.assertIn("PLUM-5", self.events[1]); self.later(100)
-        waits = self.use("next_events"); [self.assertIn(x, waits) for x in ("PLUM-5", "PLUM-6", "PLUM-7", "PLUM-8")]; self.assertEqual(len(self.said()), 3)
-        self.ends(); self.later(11); self.assertEqual(len(self.said(ENDED)), 3)   # it ended again: that's news
+        waits = self.use("next_events"); [self.assertIn(x, waits) for x in ("PLUM-5", "PLUM-6", "PLUM-7", "PLUM-8")]; self.assertEqual(len(self.said()), 2)
+        self.ends(); self.later(11); self.assertEqual(len(self.said(ENDED)), 2); self.assertEqual(self.owner_sees(BACK), [])   # it ended again, and Dots wrote nothing in between
+        self.subscribes(); self.back(); self.use("send", chat=str(OWNER), text="hi"); self.ends(); self.later(11); self.assertEqual(len(self.said(ENDED)), 3); self.assertEqual(len(self.owner_sees(BACK)), 1)
 
     def test_what_is_reported_about_it(self):
         """How long it lasted, that the owner was told, and that it's back. One that is only replaced has no "told", another subscription that goes on
@@ -159,7 +162,7 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         self.runs()
         with mock.patch.object(sys.modules["server.bot"], "DOT_GONE_S", 0.5):
             self.ends(); self.assertEqual(self.said(), []); T.wait_for(lambda: self.said(ENDED), "the note"); self.later(400); self.assertEqual(len(self.said()), 1)
-            self.subscribes(); self.assertEqual(len(self.said(READY)), 1); self.tg.calls.clear()
+            self.subscribes(); self.back(); self.assertEqual(self.said(READY), []); self.tg.calls.clear()
             self.ends(); self.t.reconnect(); time.sleep(0.8); self.assertEqual(self.said(), [])   # picked again meanwhile: its setup says what's missing
 
     def test_a_subscription_that_is_only_replaced(self):
@@ -186,13 +189,13 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         """Before the owner was told: they hear it from the next server, once. A new subscription counts there too."""
         self.runs(); self.ends(); self.t = self.restart(); self.later(5); self.assertEqual(self.said(), []); self.assertFalse(self.typing())
         self.later(6); self.assertEqual(len(self.said(ENDED)), 1); self.t = self.restart(); self.later(400); self.assertEqual(len(self.said()), 1)
-        self.subscribes(); self.assertEqual(len(self.said(READY)), 1)
+        self.subscribes(); self.back(); self.assertEqual(self.said(READY), [])
 
     def test_a_bot_from_before_whose_subscription_ends(self):
         """Set up by an older version: the same. One that had lost its subscription before the upgrade is told as before."""
         with mock.patch.object(sys.modules["server.bot"], "EVENTS", None): self.sets_up()
         self.subscribes(); self.t = self.restart(); self.tg.calls.clear(); self.later(100); self.assertEqual(self.said(), [])
-        self.ends(); self.later(11); self.assertEqual(len(self.said(ENDED)), 1); self.subscribes(); self.assertEqual(len(self.said(READY)), 1); self.tg.calls.clear()
+        self.ends(); self.later(11); self.assertEqual(len(self.said(ENDED)), 1); self.subscribes(); self.back(); self.use("send", chat=str(OWNER), text="hi"); self.tg.calls.clear()
         with self.app.EVENTS.lock: self.app.EVENTS.subs.clear()   # as the older version left it
         self.t = self.restart(); self.later(361); self.assertEqual(self.said(ENDED), []); self.assertEqual(len(self.said()), 1); self.assertIn("Dots stopped listening", self.said()[0])
 
@@ -251,7 +254,7 @@ class TestDotsReadyOnWhatsApp(setups.WebServer, unittest.TestCase):
         t.event_tick(); T.wait_for(lambda: self.events, "the event with what waited"); self.assertIn("PLUM-4", self.events[0])
         self.app.EVENTS.unsubscribe({"user": "50"}, {**SUBSCRIBE, "arguments": {"bot": "wa777"}}); self.wa.say(self.key, "PLUM-5"); time.sleep(0.5); t._watchdog_tick(); self.assertEqual(self.said(ENDED), [])
         clock.ahead += 11; t._watchdog_tick(); t._watchdog_tick(); self.assertEqual(len(self.said(ENDED)), 1); self.assertIn("```", self.said(ENDED)[0])
-        self.app.EVENTS.subscribe({"user": "50", "id": "g", "bots": ["wa777"]}, {**SUBSCRIBE, "arguments": {"bot": "wa777"}}); T.wait_for(lambda: len(self.said(READY)) == 2, "the bot to say it's ready again")
+        self.app.EVENTS.subscribe({"user": "50", "id": "g", "bots": ["wa777"]}, {**SUBSCRIBE, "arguments": {"bot": "wa777"}}); T.wait_for(lambda: self.said(BACK), "the bot to say it's back"); self.assertEqual(len(self.said(READY)), 1)   # WhatsApp edits nothing
 
 
 if __name__ == "__main__":

@@ -3,13 +3,16 @@ it how it is, and a Muse that waits for its owner's permission, or is out of usa
 
 What it goes by:
 * came() and did(): since when each chat waits. A reply ends that chat's wait, and so does "skip": no answer is needed. Anything a Muse does in a chat, a progress update
-  too, shows it's alive, and every wait starts again.
+  too, shows it's alive, and every wait starts again. A wait that its owner was asked about ends then: a message that a Muse left
+  unanswered, though it's at work again, is no reason to ask a second time.
 * heard(): what the bot's hook script says with each bell request (sb.py hook_script), with no AI: how many request files wait
   unopened (pending) and unfinished (processing), how old the oldest is, and the share of the usage limit that is used. Counts
   only. A script from before this change says nothing: the bell request itself still shows that the computer is on.
 
 tick() runs every 30 s. It tells the start, which tells the owner (Bot.on_silent, Bot.on_usage). On a server that sets neither,
-nobody is told. Told once per silence, at most once in TOLD_EVERY, and once per usage period.
+nobody is told. The usage limit is told once per usage period. The question why a Muse is silent is an alert like every other
+(server/outage.py): one message, which says so when the Muse is back (its computer asks the bell again, or it did something in a
+chat) and when it's silent again. A new message comes only after the Muse wrote in a chat, and at most once in TOLD_EVERY.
 
 Every change of where the messages are is reported too, while someone waits (reports.muse_state): that's how we learn where they get
 stuck, also when nobody asks for help.
@@ -21,13 +24,14 @@ isn't known here.
 
 A bot from before that job waited (Muse.old_job) is the one case with a known reason and a known fix: its hooks are paused, and
 setup, run again by its owner, gives it today's job (one that still hears messages changes the job by itself, Muse.asks_for_job). Its owner is told that, once per bot, as soon as someone has waited GONE_S with the bell unasked
-(_old_job). That takes the place of the question after SILENT_S.
+(_old_job). That takes the place of the question after SILENT_S, until the Muse does something in a chat or is set up again ("job_open").
 
-State in muse.json: "waits" {chat: since}, "silent" (told, and it did nothing since), "silent_at", "silent_where", "usage_told" (which period), "off_at"
+State in muse.json: "waits" {chat: since}, "silent" (its owner was asked, and it did nothing since), "silent_at" (the last new question), "asked_at" (the last
+one, also when the message was only edited), "silent_where", "usage_told" (which period), "off_at"
 (since when its computer is off, once that was reported), "job_told" (its owner was told to run setup again)."""
 import re, threading, time
 
-from server import reports
+from server import outage, reports
 from server.connector import guides
 
 SILENT_S = 30 * 60          # of 681 answers seen from 20 to 28 Dec 2026, half came within a minute, and 36 took longer than this
@@ -52,6 +56,9 @@ def _count(q, name):
     return int(v) if re.fullmatch(r"\d{1,9}", v) else None
 
 
+def _asked(m): return m.get("asked_at") or m.get("silent_at") or 0
+
+
 def expects_answer(d):
     """Not another bot's message, nor one in a smart group that may be for someone else, a stop or a correction."""
     return "chat_id" in d and not (d.get("maybe_for_you") or d.get("edited") or d.get("command") == "stop" or str(d.get("from") or "").endswith("[bot]"))
@@ -70,17 +77,25 @@ class Quiet:
     def came(self, d):
         chat = str(d.get("chat_id"))
         if d.get("command") == "stop": return self._change(lambda m: m.get("waits", {}).pop(chat, None))
-        if expects_answer(d) and self.m.ready(): self._change(lambda m: m.setdefault("waits", {}).setdefault(chat, int(time.time())))
+        if not expects_answer(d) or not self.m.ready(): return
+        def change(m):
+            w = m.setdefault("waits", {})
+            if m.get("silent") and w.get(chat, 0) <= _asked(m): w.pop(chat, None)   # asked about already: this message is a new wait
+            w.setdefault(chat, int(time.time()))
+        self._change(change)
 
     def did(self, cmd, args):
         if cmd == "take": self.took_at = time.time()
         if cmd not in ACTS or not args: return
-        if not self.m._state().get("waits") and not self.m._state().get("silent"): return
+        if not any(self.m._state().get(k) for k in ("waits", "silent", "job_open")): return
         chat = self._chat(args[0])
         def change(m):
-            w = m.get("waits") or {}
-            if cmd in ANSWERS and w.pop(chat, None): self.ended = "no answer needed" if cmd == "skip" else "answered"
-            m["waits"] = {c: int(time.time()) for c in w}; m.pop("silent", None)
+            w = m.get("waits") or {}; m.pop("job_open", None)
+            here = [c for c in w if self._chat(c) == chat]   # a group's may be under the id it had before it became a supergroup
+            if m.pop("silent", None): w = {c: at for c, at in w.items() if at > _asked(m) or c in here}
+            if cmd in ANSWERS and here:
+                self.ended = "no answer needed" if cmd == "skip" else "answered"; w = {c: at for c, at in w.items() if c not in here}
+            m["waits"] = {c: int(time.time()) for c in w}
         self._change(change)
 
     def _change(self, f):
@@ -110,14 +125,32 @@ class Quiet:
         if not self.m.ready() or now - t.watch["since"] < OFF_S: return   # just started: its computer had no time to ask the bell
         self._report(); self._computer(t, now); self._old_job(t, now)
         if t.on_usage: self._usage(t)
-        st = self.m._state(); waits = st.get("waits") or {}
-        if not t.on_silent or not waits or now - min(waits.values()) < SILENT_S: return
-        where = self.where()
-        if where == "finished": return self._change(lambda m: m.pop("waits", None))   # it's done with them, and chose not to answer
-        if st.get("silent") or now - st.get("silent_at", 0) < TOLD_EVERY: return
-        self._change(lambda m: m.update(silent=True, silent_at=int(now), silent_where=where))   # first, so that nothing that fails tells it again
-        t.keep_state(); t.log(f"muse: silent for {int(now - min(waits.values())) // 60} min, {len(waits)} chat(s) wait: {where}")
-        t.on_silent(t, where)
+        if t.on_silent: self._silence(t, now)
+
+    def _silence(self, t, now):
+        """Ask the owner what they see in Muse, or bring what they were asked up to date (server/outage.py)."""
+        out, st = t.outage, self.m._state(); waits = st.get("waits") or {}
+        quiet_s = now - min(waits.values(), default=now); due = now - st.get("silent_at", 0) >= TOLD_EVERY
+        done = quiet_s >= SILENT_S and self.where() == "finished"
+        if done: self._change(lambda m: [m.pop(k, None) for k in ("waits", "silent")])   # it's done with them, and chose not to answer
+        if out.down:
+            connected = st.get("silent_where") == "computer_off" and self.bell_at > max(out.at, now - OFF_S)
+            if done or not st.get("silent"): out.back(outage.ANSWERS)
+            elif connected: out.back()
+            if not out.down: t.log("muse: the owner's message says that it's back")
+            if not out.hushed or not due: return
+        if done or not waits or st.get("job_open"): return
+        if st.get("silent"):   # asked, and it did nothing since: only when it was good in between, and isn't any more
+            off = now - max(self.bell_at, t.watch["since"]) >= GONE_S
+            if not out.told or not out.down and not off and now - out.at < SILENT_S: return
+        elif quiet_s < SILENT_S or not due and not out.told: return
+        where, new = self.where(), due or out.repeats
+        def change(m):
+            m.update(silent=True, silent_where=where, asked_at=int(now))
+            if due: m["silent_at"] = int(now)
+        self._change(change)   # first, so that nothing that fails tells it again
+        t.keep_state(); t.log(f"muse: silent for {int(quiet_s) // 60} min, {len(waits)} chat(s) wait: {where}")
+        t.on_silent(t, where, new)
 
     def _report(self):
         waits, used = self.m._state().get("waits") or {}, self.said.get("used")
@@ -146,14 +179,14 @@ class Quiet:
 
     def _old_job(self, t, now):
         """A bot with the old job, someone waits, and its computer hasn't asked the bell: its owner is told how to fix it. Once per bot,
-        also when the notice can't be sent (they blocked the bot): the question after SILENT_S is theirs again a day later.
+        also when the notice can't be sent (they blocked the bot). The question after SILENT_S isn't asked on top ("job_open").
         Nobody has to wait when its owner was asked that question before ("silent_at"): they know it didn't answer, and may have given
         up on it, so no new message would come to tell them the fix."""
         st = self.m._state(); waits = st.get("waits") or {}
         if not self.m.old_job() or st.get("job_told") or not t.owner(): return
         waited = bool(waits) and now - min(waits.values()) >= GONE_S
         if not (waited or st.get("silent_at")) or now - max(self.bell_at, t.watch["since"]) < GONE_S: return
-        self._change(lambda m: m.update(job_told=int(now), silent_at=int(now)))   # first, so that nothing that fails tells it again
+        self._change(lambda m: m.update(job_told=int(now), job_open=True, silent_at=int(now)))   # first, so that nothing that fails tells it again
         told = t.tell_owner(OLD_JOB.format(setup=guides.SETUP_LINK), other=OLD_JOB_OTHER.format(setup=guides.SETUP_LINK), markdown=True)
         t.keep_state(); t.log(f"muse: it has the old keep-awake job and {f'{len(waits)} chat(s) wait' if waited else 'its owner was asked before why it is silent'}: its owner {'was' if told else 'could not be'} told to run setup again")
         reports.muse_job(t.owner(), t.id, "told", bool(told))

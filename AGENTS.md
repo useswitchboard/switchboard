@@ -31,6 +31,11 @@ After moving code between files, also run `python3 tests/lost_code.py <the serve
 - Keep the server dependency-free: Python standard library only.
 - Never put a bot token, a WhatsApp agent key, `access.json`, `routes.json`, chat IDs or other personal data in code, tests, docs or screenshots. The relay never prints or logs the bot token.
 - **Every notice to a bot's owner goes through `tell_owner`** (`Bot.tell_owner`, or `R.handler.tell_owner` in Telegram's handler): an error, a warning, what happened in a group. That one function decides the way: the bot's own chat, or the manager bot on the hosted service when the owner never opened that chat, as Telegram then doesn't let the bot write first. Never send to the owner by yourself: `tests/test_owner_notices.py` fails on it.
+- **An alert that the agent stopped is one message per outage**, for every agent and every reason. It goes through `Bot.outage` (`server/outage.py`, `Bot._alert`), never straight to `tell_owner`:
+  - The bot itself says it, in the first person where the text is new ("I haven't answered…"), so its owner sees which bot it is.
+  - It's told anew only when the agent wrote in a chat since the last one, or was set up again. What goes on in the background, such as a computer that connects, makes no new message.
+  - When it's no longer true, that same message is edited to a 🟢 one, and edited again when the agent stops again. So a new alert also needs what ends it (`Bot._back_tick`, or `Quiet._silence` for a Muse).
+  - A question in it keeps its buttons through those edits, until the owner answers it.
 - When behaviour or setup changes, update the docs with it: the README, [docs/self-hosting.md](docs/self-hosting.md), [docs/messaging-apps/](docs/messaging-apps), [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the agent's `ARCHITECTURE.md`. Something a user of this repo would notice also gets a line in [CHANGELOG.md](CHANGELOG.md).
 - Keep each pull request to one change. PRs are squash-merged, so the PR title becomes the commit message.
 - Write a pull request's description for someone who sees only this repo, and keep it short:

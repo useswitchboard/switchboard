@@ -91,8 +91,29 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
         t = self.closed(); d = {"chat_id": "-55", "group": "Fam", "text": "x"}
         t.grok.too_long(d); t.grok.too_long(d); self.assertEqual(len(self.went), 1); self.assertIn("I couldn't read a message in", self.went[0])   # once a day
 
+# Who tells the owner something without server/outage.py, each with why that's no alert that the agent stopped
+NO_OUTAGE = {
+    ("server/outage.py", "tell"): "the one that decides", ("server/outage.py", "back"): "the one that decides",
+    ("server/agents/grokbot/__init__.py", "start"): "an update that its owner makes, once",
+    ("server/agents/grokbot/__init__.py", "too_long"): "one message it can't read",
+    ("server/agents/muse/quiet.py", "_old_job"): "what to paste to repair it, once per bot, after the question went unanswered",
+    ("server/apps/telegram/bot.py", "_app_reply"): "it answers their message", ("server/apps/telegram/bot.py", "tell_owner"): "it is tell_owner",
+    ("server/apps/telegram/bot.py", "waker_note"): "a step of the setup",
+    ("server/apps/telegram/handler.py", "_welcome"): "a group", ("server/apps/telegram/handler.py", "on_membership"): "a group",
+    ("server/apps/telegram/handler.py", "alert_tapped"): "it answers their tap",
+    ("server/bot.py", "_legacy_update"): "an update that its owner makes, once",
+}
+
 
 class TestEveryNoticeHasAnotherWay(unittest.TestCase):
+    def test_an_alert_that_the_agent_stopped_goes_through_outage(self):
+        found = set()
+        for path in sorted((ROOT / "server").rglob("*.py")):
+            for f in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(f, ast.FunctionDef) and any(isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "tell_owner" for n in ast.walk(f)): found.add((path.relative_to(ROOT).as_posix(), f.name))
+        self.assertEqual(found - set(NO_OUTAGE), set(), "that the agent stopped is for Bot.outage to tell (AGENTS.md, Rules). If this is something else, say in NO_OUTAGE what")
+        self.assertEqual(set(NO_OUTAGE) - found, set(), "no longer needed in NO_OUTAGE")
+
     def test_who_sends_to_the_owner(self):
         found = set()
         for path in sorted((ROOT / "server").rglob("*.py")):

@@ -36,6 +36,8 @@ class FakeTG(ThreadingHTTPServer):
         for b, m, p in list(self.calls):
             if b == str(bot) and p.get("chat_id") == str(chat) and m in ("sendMessage", "editMessageText"):
                 out[self.mids[id(p)] if m == "sendMessage" else int(p["message_id"])] = p
+            elif b == str(bot) and p.get("chat_id") == str(chat) and m == "editMessageReplyMarkup" and int(p["message_id"]) in out:
+                out[int(p["message_id"])] = {**out[int(p["message_id"])], "reply_markup": p.get("reply_markup") or '{"inline_keyboard": []}'}
             elif b == str(bot) and p.get("chat_id") == str(chat) and m == "deleteMessage": out.pop(int(p["message_id"]), None)
         return out
 

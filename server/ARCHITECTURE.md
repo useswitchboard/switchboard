@@ -119,11 +119,25 @@ The session answers with the reply tools (`send`, `progress`, `skip`, `claim`) b
 
 ## Watchdog
 
-A session's long poll dies with its container. When a bot has had no `next_events` call for 6 minutes (`CLOUD_WATCHDOG_S`), the bot DMs its owner once with a link to the session and how to restart it, and again when it's back. Events wait on the server meanwhile.
+A session's long poll dies with its container. When a bot has had no `next_events` call for 6 minutes (`CLOUD_WATCHDOG_S`), the bot DMs its owner once with a link to the session and how to restart it. When it's back, that message says so. Events wait on the server meanwhile.
 
-Some chats stop as a matter of course: Grok Build or Antigravity on a computer that sleeps, and a ChatGPT chat that loops in its turn (a Codex thread, or a Work chat that didn't subscribe to events), which ChatGPT ends sooner or later. Their owner is told only when messages wait (or such a Grok Build or Antigravity chat took one and stopped, as at a permission card), once until the chat is back, at most once in 6 hours, and never that it's back (`_quiet_alert` in `bot.py`).
+### One message per outage
 
-In Telegram a bot can't write first to someone who never opened its chat, and an owner may only use it in a group. The alert then goes the way the start gives the bot (`tell_through`). With no such way, or when that fails too, it's kept (`alert_held` in `router.json`) and told once the owner opens the bot, if it's still true. The log says which of these happened, and "owner alerted" only when it was delivered. An owner who blocked the bot isn't told another way.
+Every alert that the agent stopped goes through `outage.py`, whatever the agent and the reason: a session that stopped listening, a wake that ChatGPT or Claude Duet missed, a subscription that Dots lost, a Grok Bot routine that refuses messages, a computer that sleeps, a Muse that doesn't answer (`agents/muse/quiet.py`). They all follow the same rules:
+
+- The first alert is a new message. Another one follows only when the agent wrote in a chat since (`send`, `progress`, `react`, `edit`), or was set up again. Until then the same message is edited, which makes no sound.
+- When the agent gets its messages again, the message turns into "🟢 I was disconnected, and now I'm connected again. All good." (`Bot._back_tick`, every 30 s). When it stops again, it turns back.
+- Some alerts come at most once in a while (6 hours, a day). Sooner than that, only the last message is edited, and the new one follows when its time comes, if it's still true.
+- An alert can ask a question with buttons (a Muse's does, on the hosted service). They stay through the edits until the owner answers. The taps come back to the bot (`relay:alert:<key>`, `alert_tapped` in `apps/telegram/handler.py`) and go to `Bot.on_alert_answer`: the agent never hears of them.
+- Where nothing can be edited (WhatsApp, or a message the owner deleted), the next one is new, but not the same alert again while the last one still stands. There, only "stopped listening" is followed by a message that it's back.
+
+`outage.json` keeps where that message is and what it says, so a restart goes on with it.
+
+### Who hears what
+
+Some chats stop as a matter of course: Grok Build or Antigravity on a computer that sleeps, and a ChatGPT chat that loops in its turn (a Codex thread, or a Work chat that didn't subscribe to events), which ChatGPT ends sooner or later. Their owner is told only when messages wait (or such a Grok Build or Antigravity chat took one and stopped, as at a permission card), once until the chat is back, and with a new message at most once in 6 hours (`_quiet_alert` in `bot.py`).
+
+In Telegram a bot can't write first to someone who never opened its chat, and an owner may only use it in a group. The alert then goes the way the start gives the bot (`tell_through`, which can also edit what it sent). With no such way, or when that fails too, it's kept (`alert_held` in `router.json`) and told once the owner opens the bot, if it's still true. The log says which of these happened, and "owner alerted" only when it was delivered. An owner who blocked the bot isn't told another way.
 
 Every notice to the owner goes through one function, `tell_owner` (`apps/telegram/handler.py`; each bot has it too), which decides between the bot's chat and the other way. Besides the alert these are: added to a group or removed from one, someone else tried to add it, privacy mode, channels, Claude Duet's waker, and the notes of Claude Duet and Grok Bot that they need an update. These aren't kept when there's no other way. The question how to reply in groups is left out there, since only the bot itself gets the taps on its buttons.
 

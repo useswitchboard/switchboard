@@ -33,6 +33,7 @@ import hashlib, json, os, re, secrets, shutil, tempfile, threading, time
 from server import bigfiles, reports
 from server.connector import guides, prompts
 from server.agents.muse import cli, quiet, sink, spool
+from server.outage import WRITES
 
 MUSE_FILE = "muse.json"
 NO_NEW = "There's no /new here: your Muse keeps its own memory. To stop what I'm doing, send /stop."
@@ -176,6 +177,7 @@ class Muse:
         if cmd == "take" and rules is not None and self.asks_for_job():
             out["reread"] = True   # the summary says that HANDLING.md has a new step (sb.py)
             if (out.get("out") or "").strip() != "NOTHING": self._asked_for_job()
+        if cmd in WRITES: self.t.outage.next_is_new()
         self.quiet.did(cmd, args)
         if cmd in SAVE_NOW: self.t.keep_state()
         return out
@@ -228,9 +230,9 @@ class Muse:
         if cmd == "hooks":
             with self.R.state.editing(MUSE_FILE) as m:
                 old = bool(m.get("hooks_at")) and m.get("job") != JOB
-                m["hooks_at"] = int(time.time()); m["job"] = JOB; [m.pop(k, None) for k in ("job_failed", "job_asks", "job_asked_at")]   # setup's next step adds today's job
+                m["hooks_at"] = int(time.time()); m["job"] = JOB; [m.pop(k, None) for k in ("job_failed", "job_asks", "job_asked_at", "job_open")]   # setup's next step adds today's job
             if old: self.t.log("muse: set up again, with today's keep-awake job"); reports.muse_job(self.t.owner(), self.t.id, "updated", None)
-            self._setup_step("ready")
+            self.t.outage.next_is_new(); self._setup_step("ready")
             told = bool(self.t.became_ready())   # the bot already told its creator it's ready: no "/start" to ask for
             return dict(self.files(), identity=bool(self._state().get("identity_at")), told=told)
         if cmd == "job" and n == 1 and args[0] in ("ok", "failed"):   # its answer to the one more step in HANDLING.md

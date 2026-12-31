@@ -71,6 +71,7 @@ class TelegramBot(Bot):
         self.R.handler.AGENT = lambda: self.own_name() or (DUET if self.duet() else self.agent)   # named in the /start reply
         self.R.handler.STILL_OPEN = self.still_open   # a reply answers every message the agent was handed: typing stops
         self.R.handler.TELL_THROUGH = self._through   # for a notice to an owner who never opened its chat (handler.py tell_owner)
+        self.R.handler.ALERT_ANSWERED = self._alert_answered
         self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
 
     def _load_relay(self, state_dir):
@@ -278,6 +279,7 @@ class TelegramBot(Bot):
             if r.get("notified"): return bool(r.get("told_creator"))
             r["notified"] = int(time.time())
         self.log("agent set up: bot is ready")
+        self.outage.next_is_new()
         told = set()   # said by the bot itself: to who wrote to it while connecting, and to its creator
         creator = self.creator_fn()
         for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
@@ -422,7 +424,7 @@ class TelegramBot(Bot):
         text = self.held_alert()
         if not text or said: return
         self.away_due(self.owner())   # counts as this chat's note
-        if self.tell_owner(text): self.log("the owner opened the bot: told what they couldn't be told before")
+        if self.outage.tell(text): self.log("the owner opened the bot: told what they couldn't be told before")
 
     def _app_reply(self, u):
         """The owner sent the bot the words that a note gave them for their agent: say where to send them, every time.
@@ -535,6 +537,9 @@ class TelegramBot(Bot):
         uid = self.owner() or self.creator_fn()
         return [(str(uid), "Owner")] if uid else []
 
-    def tell_owner(self, text, other=None, markdown=False, **extra):
+    def tell_owner(self, text, other=None, markdown=False, buttons=None, **extra):
         owner = self.owner() or self.creator_fn()
-        return self.R.handler.tell_owner(str(owner), text, other, markdown, **extra) if owner else Told()
+        return self.R.handler.tell_owner(str(owner), text, other, markdown, buttons, **extra) if owner else Told()
+
+    def edit_notice(self, way, message, text, buttons=None):
+        return self.R.handler.edit_notice(str(self.owner() or self.creator_fn()), way, message, text, buttons)

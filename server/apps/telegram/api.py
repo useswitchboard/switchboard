@@ -49,9 +49,9 @@ def _refused(e):
 #   no_network   nothing was sent (server/config.py)
 
 def refused(e):
-    return isinstance(e, urllib.error.HTTPError) and 400 <= e.code < 500 and e.code != 429 and not _not_modified(e)
+    return isinstance(e, urllib.error.HTTPError) and 400 <= e.code < 500 and e.code != 429 and not not_modified(e)
 
-def _not_modified(e): return "message is not modified" in (getattr(e, "description", "") or "")
+def not_modified(e): return "message is not modified" in (getattr(e, "description", "") or "")
 
 def maybe_sent(e):
     if isinstance(e, urllib.error.HTTPError): return e.code >= 500

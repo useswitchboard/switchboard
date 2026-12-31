@@ -328,8 +328,8 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         self.assertIn("hi", self.call("next_events", wait_s=5)); self.call("skip", chat=str(U)); self.assertEqual(self.call("next_events", wait_s=1), "NO ACTIONS")
 
     def test_the_owner_hears_that_the_waker_never_started_once_and_no_false_back(self):
-        t = self.set_up(); alerts = lambda: [x[:32] for x in self.said(("⚠️", "✅", "🟢"))]
-        never, stopped, back = "⚠️ Claude Duet's waker hasn't started"[:32], "⚠️ Claude Duet stopped listening"[:32], "✅ Claude Duet is back and listening again."[:32]
+        t = self.set_up(); alerts = lambda: [x[:32] for x in self.owner_sees("⚠️", "🟢")]
+        never, stopped, back = "⚠️ Claude Duet's waker hasn't started"[:32], "⚠️ Claude Duet stopped listening"[:32], "🟢 I was disconnected, and now I'm connected again."[:32]
         silent = lambda: (setattr(t, "last_poll", 0.0), self.waker_stopped(t, 9000), t._watchdog_tick())
         silent(); silent(); self.assertEqual(alerts(), [never])
         self.call("next_events", mcp_tool_timeout="60000", wait_s=1); t._watchdog_tick()   # Duet reads, as the person wrote to it
@@ -339,7 +339,7 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         silent(); silent(); self.assertEqual(alerts()[2:], [stopped])   # it did run: its outage is told as one
         self.assertIn("Then tap Start on the waker card", self.said("⚠️ Claude Duet stopped")[0])
         self.call("next_events", mcp_tool_timeout="60000", wait_s=1); t._watchdog_tick(); self.assertEqual(alerts()[2:], [stopped])
-        self.waker_calls(); t._watchdog_tick(); self.assertEqual(alerts()[2:], [stopped, back])
+        self.waker_calls(); t._watchdog_tick(); self.assertEqual(alerts()[2:], [back])
 
     def test_picked_again_its_new_waker_gets_time_to_start_and_is_watched(self):
         """Every Duet chat sets up as "duet": signed in again, the old waker's silence isn't the new one's."""
@@ -354,8 +354,8 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         t = self.set_up()
         with t.R.state.editing(t.R.state.ROUTER) as r: r.update(down_alerted="duet", back_pending=True)   # as that server left it
         self.call("next_events", mcp_tool_timeout="60000", wait_s=1); t._watchdog_tick()
-        self.assertEqual(self.said("✅"), [])
-        self.waker_calls(); T._until(lambda: self.said("🟢 I'm ready")); t._watchdog_tick(); self.assertEqual(self.said("✅"), [])
+        self.assertEqual(self.owner_sees("🟢 I was"), [])
+        self.waker_calls(); T._until(lambda: self.said("🟢 I'm ready")); t._watchdog_tick(); self.assertEqual(self.owner_sees("🟢 I was"), [])
 
     def test_a_duet_from_before_the_waker_is_left_as_it_was(self):
         t = self.set_up()   # it loops on next_events itself: its own calls are listening
@@ -364,7 +364,7 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         self.assertFalse(t.no_waker()); t.last_poll = time.time() - 9000; t._watchdog_tick()
         self.assertTrue(self.said("⚠️ Claude Duet stopped listening")[0].endswith("tell Claude Duet: restart Switchboard"))
         self.assertEqual(self.call("next_events", mcp_tool_timeout="60000", wait_s=1), "NO ACTIONS")
-        t._watchdog_tick(); self.assertEqual(self.said("✅"), ["✅ Claude Duet is back and listening again."])
+        t._watchdog_tick(); self.assertEqual(self.owner_sees("⚠️", "🟢 I was"), ["🟢 I was disconnected, and now I'm connected again. All good."])
         self.writes(1, "hello"); self.assertGreater(self.typing(), 0)
 
     def test_joining_a_group_without_a_waker_doesnt_claim_to_be_ready(self):

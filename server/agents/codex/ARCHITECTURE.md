@@ -28,7 +28,7 @@ flowchart TB
 
 **Waits.** ChatGPT ends a connector call after about 120 s, so each `next_events` call waits up to `CLOUD_CHATGPT_WAIT` (default 90 s), with no `CHECK_TIMEOUT`. Each call counts as listening for the watchdog.
 
-**When the loop stops.** The watchdog DMs the owner when no `next_events` call has come for `CLOUD_WATCHDOG_S` and messages wait, at most once in 6 hours, and never says that it's back: "Codex stopped listening, so messages to this bot aren't answered right now", with how to restart it (open the bot's Codex thread in ChatGPT and send "continue").
+**When the loop stops.** The watchdog DMs the owner when no `next_events` call has come for `CLOUD_WATCHDOG_S` and messages wait, with a new message at most once in 6 hours ([one message](../../ARCHITECTURE.md#one-message-per-outage) per outage, which says when it's back): "Codex stopped listening, so messages to this bot aren't answered right now", with how to restart it (open the bot's Codex thread in ChatGPT and send "continue").
 
 | Component | Where it runs | Role |
 |---|---|---|

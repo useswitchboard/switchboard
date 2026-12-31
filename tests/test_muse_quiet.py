@@ -13,15 +13,18 @@ class Quiet(setups.MuseBot):
     def setUp(self):
         super().setUp()
         self.t.watch["since"] = 0; self.told, self.usage = [], []
-        self.t.on_silent = lambda t, where: self.told.append(where)
+        def ask(t, where, new):
+            if not t.outage.tell("⏳ I haven't answered.", other="⏳ It hasn't answered.", ask="What did you find?", buttons=[[("🟢 All fine", "ok")]], new=new).edited: self.told.append(where)
+        self.t.on_silent = ask
         self.t.on_usage = lambda t, used, resets: self.usage.append((used, resets))
 
     def later(self, s):
         """Time passes: everything that was noted is s older."""
         with self.t.R.state.editing(quiet.MUSE_FILE) as m:
             m["waits"] = {c: at - s for c, at in (m.get("waits") or {}).items()}
-            for k in ("silent_at",):
+            for k in ("silent_at", "asked_at"):
                 if k in m: m[k] -= s
+        if self.t.outage.told: self.t.outage._save(at=self.t.outage.at - s)
 
     def waits(self): return set(self.m._state().get("waits") or {})
     def bell(self, **q): self.m.quiet.heard({k: [str(v)] for k, v in q.items()})
@@ -45,6 +48,52 @@ class TestSilence(Quiet, unittest.TestCase):
         self.assertEqual(silence(), ["collected"]); self.m.command("send", [str(OWNER)], "back")
         self.assertEqual(silence(), []); self.m.command("send", [str(OWNER)], "back"); self.later(quiet.TOLD_EVERY)
         self.assertEqual(silence(), ["collected"])
+
+    # ------------------------------------------------------------ one message per outage (server/outage.py)
+    ASK, BACK, ANSWERS = "⏳ I haven't answered.\n\nWhat did you find?", "🟢 I was disconnected, and now I'm connected again. All good.\n\nWhat did you find?", "🟢 I'm answering again. All good.\n\nWhat did you find?"
+    def shows(self): return self.owner_sees("⏳ I haven't", "🟢 I was", "🟢 I'm answering")
+    def off(self, s): self.m.quiet.bell_at = time.time() - s; return self.look()
+    def group(self, text, chat=GROUP): self.arrives(message={"message_id": 41, "date": int(time.time()), "chat": chat, "from": {"id": OWNER, "first_name": "Ann"}, "text": "@bot3001 " + text})
+
+    def test_its_message_says_when_the_computer_is_back_and_when_it_is_off_again(self):
+        """Days of a computer that comes and goes, and a Muse that writes nothing: one message, always as it is now, with its buttons."""
+        self.dm(OWNER, "hello"); self.later(1900); self.assertEqual(self.off(1900), ["computer_off"]); self.assertEqual(self.shows(), [self.ASK])
+        for day in range(3):
+            self.later(quiet.TOLD_EVERY); self.assertEqual(self.off(9999), []); self.assertEqual(self.shows(), [self.ASK])
+            self.bell(); self.assertEqual(self.look(), []); self.assertEqual(self.shows(), [self.BACK]); self.assertIn("relay:alert:ok", self.tg.by(BOT, "editMessageText")[-1]["reply_markup"])
+            self.assertEqual(self.off(590), []); self.assertEqual(self.shows(), [self.BACK]); self.assertEqual(self.off(601), []); self.assertEqual(self.shows(), [self.ASK])
+        self.bell(); self.look(); self.later(29 * 60); self.bell(); self.look(); self.assertEqual(self.shows(), [self.BACK])
+        self.later(61); self.bell(); self.assertEqual(self.look(), []); self.assertEqual(self.shows(), [self.ASK])   # its computer is on, and it still doesn't answer
+
+    def test_its_message_says_when_it_answers_and_a_new_silence_is_a_new_message(self):
+        self.dm(OWNER, "hello"); self.take(); self.after(1801); self.m.command("send", [str(OWNER)], "hi"); self.look(); self.assertEqual(self.shows(), [self.ANSWERS])
+        self.dm(OWNER, "and?"); self.take(); self.assertEqual(self.after(1801), []); self.assertEqual(self.shows(), [self.ASK])   # the same day: that one is edited
+        self.assertEqual(self.after(quiet.TOLD_EVERY - 1900), []); self.assertEqual(self.after(200), ["collected"]); self.assertEqual(self.shows(), ["🟢 I was disconnected, and now I'm connected again. All good.", self.ASK])
+
+    def test_a_message_it_never_answered_is_asked_about_once(self):
+        """It works on in other chats: days later that old message is no reason to ask again. A new one in the same chat is."""
+        self.dm(OWNER, "hello"); self.take(); self.assertEqual(self.after(1801), ["collected"])
+        for _ in range(3):
+            self.group("hi"); self.m.command("send", ["-100555"], "hi"); self.assertEqual(self.waits(), set())
+            self.assertEqual(self.after(quiet.TOLD_EVERY + 9), []); self.assertEqual(self.shows(), [self.ANSWERS])
+        self.dm(OWNER, "still there?"); self.assertEqual(self.after(1801), ["not_collected"]); self.later(quiet.TOLD_EVERY + 9)
+        self.dm(OWNER, "hello??"); self.m.command("send", ["-100555"], "hi"); self.assertEqual(self.waits(), {str(OWNER)}); self.look(); self.assertEqual(self.after(1801), ["not_collected"])
+
+    def test_a_group_that_became_a_supergroup_meanwhile(self):
+        """Its wait began under the old id, and the answer goes to the new one."""
+        self.group("hello", dict(GROUP, id=-555, type="group")); self.assertEqual(self.waits(), {"-555"})
+        self.t.R.state.migrate_chat("-555", "-100555"); self.m.command("send", ["-100555"], "hi"); self.assertEqual(self.waits(), set())
+
+    def test_stop_from_the_owner_is_no_sign_of_life(self):
+        self.dm(OWNER, "hello"); self.later(1900); self.off(1900); self.dm(OWNER, "/stop"); self.assertEqual(self.waits(), set()); self.off(1900); self.assertEqual(self.shows(), [self.ASK])
+        self.bell(); self.look(); self.assertEqual(self.shows(), [self.BACK]); self.off(1900); self.assertEqual(self.shows(), [self.BACK])   # nobody waits
+
+    def test_an_older_version_asked(self):
+        """There is no message to edit: nothing more is said until it did something."""
+        self.dm(OWNER, "hello"); self.later(9999); now = int(time.time())
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.update(silent=True, silent_at=now - 5000, silent_where="computer_off")
+        self.assertEqual(self.off(9999), []); self.bell(); self.assertEqual(self.look(), []); self.assertEqual(self.shows(), [])
+        self.group("hi"); self.m.command("send", ["-100555"], "hi"); self.assertEqual(self.waits(), set()); self.assertEqual(self.after(quiet.TOLD_EVERY), [])
 
     def test_what_expects_no_answer(self):
         says = lambda **kw: self.arrives(message=dict({"message_id": 40, "date": int(time.time()), "chat": GROUP, "from": {"id": OWNER, "first_name": "Ann"}}, **kw))
@@ -136,7 +185,8 @@ class TestSilence(Quiet, unittest.TestCase):
         self.m.quiet.bell_at = time.time(); self.assertIsNone(self.t.in_its_app("set up"))   # its computer asks again: the message is the Muse's
         self.m.quiet.bell_at = time.time() - 9999
         self.later(3600); self.assertEqual(off(9999), []); self.assertEqual(texts(), after); self.assertEqual(len(said), 1)
-        self.later(quiet.TOLD_EVERY); self.assertEqual(off(9999), ["computer_off"]); self.assertEqual(len(said), 1)   # a day later the question is theirs again
+        self.later(quiet.TOLD_EVERY); self.assertEqual(off(9999), []); self.assertEqual(texts(), after)   # nor a day later: it did nothing since
+        self.bell(); self.m.command("progress", [str(OWNER)], "on it"); self.later(quiet.TOLD_EVERY); self.assertEqual(off(9999), ["computer_off"]); self.assertEqual(len(said), 1)
         self.m.command("hooks", []); self.assertFalse(self.m.old_job()); self.assertEqual(said[1:], [(str(OWNER), self.t.id, "updated", None)])   # setup, run again
         self.m.command("hooks", []); self.assertEqual(len(said), 2)
 

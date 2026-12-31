@@ -152,8 +152,8 @@ class TestGrokBuild(setups.OwnBot, unittest.TestCase):
         out = self.call("listen", chat_id="bc-1")
         self.assertTrue(out.startswith("LIVE_ELSEWHERE")); self.assertIn("a Grok Build chat on your computer", out)
 
-        # the computer sleeps: the owner hears of it only once messages wait, once, and not that it's back
-        alerts = lambda: [m["text"] for m in self.tg.by(BOT, "sendMessage") if "It runs on your computer" in m["text"] or "listening again" in m["text"]]
+        # the computer sleeps: the owner hears of it only once messages wait, once
+        alerts = lambda: [m["text"] for m in self.tg.by(BOT, "sendMessage") if "It runs on your computer" in m["text"]]
         def asleep(): self.t.last_poll = time.time() - 3600; self.t.watch = {"since": 0}; self.t._watchdog_tick()
         p.kill(); p.communicate(); time.sleep(1.5)   # its last request to the bell still counts as listening until it ends (1 s here)
         def next_day():
@@ -163,9 +163,12 @@ class TestGrokBuild(setups.OwnBot, unittest.TestCase):
         next_day(); asleep(); self.assertEqual(len(alerts()), 1)   # the same messages still wait: said once
         with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r["computer_alerted"] = time.time()
         self.assertIn("anyone?", self.call("messages")); self.t.last_poll = time.time(); self.t._watchdog_tick()
-        self.dm(OWNER, "again?"); wait_for(self.t.batch_waits, "the message"); asleep(); asleep(); self.assertEqual(len(alerts()), 1)
-        kept = []; self.t.keep_state = lambda: kept.append(1); typing = lambda: os.listdir(self.t.R.config.TYP); self.assertEqual(typing(), [str(OWNER)])
-        next_day(); asleep(); self.assertEqual(len(alerts()), 2); self.assertEqual((typing(), kept), ([], [1]))   # it isn't on it, and a restart knows what was said
+        shown = lambda: self.owner_sees("⚠️ Messages to this bot", "🟢 I was disconnected")
+        self.t._watchdog_tick(); (now,) = shown(); self.assertTrue(now.startswith("🟢")); self.call("send", chat=str(OWNER), text="hi")
+        self.dm(OWNER, "again?"); wait_for(self.t.batch_waits, "the message"); typing = lambda: os.listdir(self.t.R.config.TYP); self.assertEqual(typing(), [str(OWNER)])
+        kept = []; self.t.keep_state = lambda: kept.append(1); asleep(); asleep(); self.assertEqual(len(alerts()), 1)   # too soon for another: the first one says it
+        (now,) = shown(); self.assertTrue(now.startswith("⚠️")); self.assertEqual(typing(), []); self.assertTrue(kept); kept.clear()   # it isn't on it, and a restart knows what was said
+        next_day(); asleep(); self.assertEqual(len(alerts()), 2); self.assertEqual([x[:2] for x in shown()], ["🟢 ", "⚠️"]); self.assertTrue(kept)
         self.assertIn("again?", self.call("messages")); self.dm(OWNER, "and now?"); wait_for(self.t.batch_waits, "the message"); asleep(); self.assertEqual(len(alerts()), 2)
         out, _ = self.listen(chat_id="bc-1")   # and it can move to the cloud
         self.assertIn("subscribe_timer", out); self.assertNotIn("full_network", out); self.assertNotIn("WAKE 5", out)

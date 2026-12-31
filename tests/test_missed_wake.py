@@ -38,7 +38,7 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
 
     def alerts(self, chat=U):
         said = [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(chat)]
-        return [next((a for a in (self.MISSED, self.STOPPED) if x.startswith(a)), x) for x in said if x.startswith(("⚠️", "✅ Claude"))]
+        return [next((a for a in (self.MISSED, self.STOPPED) if x.startswith(a)), x) for x in said if x.startswith(("⚠️", "🟢 I was"))]
 
     def typing(self, chat=U):
         """Whether the chat shows "typing" now."""
@@ -179,7 +179,7 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
         t = self.duet(); self.dm(U, "first"); self.wake()
         with t.R.state.editing(t.R.state.ROUTER) as r: r.update(down_alerted="duet", back_pending=True)
         self.restart(); self.assertEqual(self.after(400), [])
-        self.wake(); self.assertEqual(self.after(0), ["✅ Claude Duet is back and listening again."])
+        self.wake(); self.assertEqual(self.after(0), ["🟢 I was disconnected, and now I'm connected again. All good."])
         self.assertEqual(self.after(95)[1:], [self.MISSED])   # the waker is back, and Duet still doesn't take them: that's news
 
     def test_an_agent_that_takes_the_bot_over_inherits_none_of_it(self):

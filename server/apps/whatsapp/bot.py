@@ -258,6 +258,7 @@ class WhatsAppBot(Bot):
             if r.get("notified"): return
             r["notified"] = int(time.time()); r.setdefault("first_dm", 0)
         self.log("agent set up: ready"); told = set()
+        self.outage.next_is_new()
         chats = set(self.waiting) or ({st.owner_chat()} - {""})
         for chat in chats:
             try: self.H.say(chat, f"🟢 I'm ready. {self.H.AGENT() or 'Your agent'} is listening: say hi!"); told.add(chat)
@@ -267,7 +268,7 @@ class WhatsAppBot(Bot):
             try: self.on_ready(self, told)
             except Exception: self.log("on_ready failed:", traceback.format_exc(limit=2))
 
-    def tell_owner(self, text, other=None, markdown=False, **extra):
+    def tell_owner(self, text, other=None, markdown=False, buttons=None, **extra):
         """In the agent's chat. There's no other way here, and none is needed: its owner is who wrote to it first."""
         chat = self.R.state.owner_chat()
         if not chat: return Told()

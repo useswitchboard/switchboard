@@ -1,10 +1,12 @@
-"""The bot's owner hears when nobody listens, and when somebody does again: once per outage, not after a restart, and never of
-a session that was replaced."""
+"""The bot's owner hears when nobody listens: one message per outage, which says so when somebody listens again and when nobody does
+once more (server/outage.py, test_outage.py). Not after a restart."""
 import os, time, unittest, urllib.error
 
 import setups
 from server.apps.replies import Told  # noqa: E402
 from setups import BOT, OWNER
+
+BACK, IT_IS_BACK = "🟢 I was disconnected, and now I'm connected again. All good.", "🟢 It was disconnected, and now it's connected again. All good."
 
 
 class TestWatchdog(setups.OwnBot, unittest.TestCase):
@@ -24,30 +26,32 @@ class TestWatchdog(setups.OwnBot, unittest.TestCase):
         self.assertTrue(self.bot_says()[-1].startswith("⚠️"))
         t.last_poll = 0.0; t.watch = {"since": time.time()}   # a deploy: nothing has polled this server yet
         t._watchdog_tick()
-        self.assertFalse(self.bot_says()[-1].startswith("✅"), self.bot_says()[-1])
+        self.assertEqual(self.owner_sees(BACK), [])
         t.last_poll = time.time(); t._watchdog_tick()           # the router really polls
-        self.assertEqual(self.bot_says()[-1], "✅ Your Claude agent is back and listening again.")
+        self.assertEqual(self.owner_sees(BACK, "⚠️"), [BACK])
 
     def test_each_outage_is_told(self):
-        """Once per outage, not once per session: back, then down again, the owner hears it again."""
+        """Once per outage, not once per session: back, then down again, its message says it again. A new one follows once the agent wrote."""
         t = self.set_up_day_one()
-        def alerts(): return ["down" if m.startswith("⚠️") else "back" for m in self.bot_says() if m.startswith(("⚠️", "✅"))]
+        def alerts(): return ["down" if m.startswith("⚠️") else "back" for m in self.owner_sees("⚠️", BACK)]
         t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(alerts(), ["down"])   # one outage: told once
         t.last_poll = time.time(); t._watchdog_tick()
-        self.assertEqual(alerts()[-1], "back"); t._watchdog_tick(); self.assertEqual(alerts(), ["down", "back"])   # told once too
+        self.assertEqual(alerts(), ["back"]); edits = len(self.tg.by(BOT, "editMessageText")); t._watchdog_tick(); self.assertEqual(len(self.tg.by(BOT, "editMessageText")), edits)
         t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
-        self.assertEqual(alerts(), ["down", "back", "down"])   # the same session down again: told again
+        self.assertEqual(alerts(), ["down"]); t.last_poll = time.time(); t._watchdog_tick(); self.assertEqual(alerts(), ["back"])   # all of it in one message
+        self.call("send", chat=str(OWNER), text="hello"); t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
+        self.assertEqual(alerts(), ["back", "down"])
 
     def test_told_down_and_replaced_there_is_no_back(self):
         """The router that stopped never comes back: another one took over. The new one isn't down before its first poll
-        either, however long the server has been up."""
+        either, however long the server has been up. The message about the old one says that all is good again."""
         t = self.set_up_day_one()
         def gone(): t.last_poll = time.time() - 3600; t.watch = {"since": time.time() - 3600}; t._watchdog_tick()
         gone(); before = self.bot_says(); self.assertTrue(before[-1].startswith("⚠️"))
         self.call("router_setup", session_id="session_B"); t._watchdog_tick()
-        self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"); t._watchdog_tick()
-        self.assertFalse([m for m in self.bot_says()[len(before):] if m.startswith(("⚠️", "✅"))])
+        for _ in range(3): self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"); t._watchdog_tick()
+        self.assertFalse([m for m in self.bot_says()[len(before):] if m.startswith(("⚠️", BACK))]); self.assertEqual(self.owner_sees("⚠️", BACK), [BACK])
 
     def test_the_bot_stops_typing_once_nobody_listens(self):
         """Nothing works on the message any more, so the chat doesn't go on showing that something does."""
@@ -80,7 +84,7 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
 
     def shut(self): self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Bad Request: chat not found"
     def opens(self, text="/start"): self.tg.refuse = (); self.tg.calls.clear(); self.dm(OWNER, text); return self.told()
-    def told(self): return [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(OWNER) and p["text"].startswith(("⚠️", "✅"))]
+    def told(self): return [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(OWNER) and p["text"].startswith(("⚠️", BACK))]
     def down(self, t): t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
     def back(self, t): t.last_poll = time.time(); t._watchdog_tick(); t._watchdog_tick()
     def says(self, words): return sum(words in l for l in self.logs)
@@ -89,7 +93,7 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
         t, went = self.never_opened(other=True)
         self.down(t); self.assertEqual(len(went), 1); self.assertTrue(went[0].startswith(self.DOWN))
         self.assertEqual(self.says("router down, owner alerted another way (once)"), 1); self.assertEqual(self.says("owner alerted (once)"), 0)
-        self.back(t); self.assertEqual(went[1:], ["✅ Your Claude agent is back and listening again."])
+        self.back(t); self.assertEqual(went[1:], [IT_IS_BACK])   # that way gave no id, so it can't be edited there
         self.down(t); self.assertEqual(len(went), 3)   # the next outage too
         self.assertEqual(self.opens(), [])   # they know already
 
@@ -101,7 +105,7 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
                 t.last_poll = 0.0; t.watch = {"since": time.time()}   # a deploy in between
                 told = self.opens(); self.assertEqual(len(told), 1); self.assertTrue(told[0].startswith(self.DOWN))
                 self.assertEqual(self.opens("hello"), [])   # once
-                self.back(t); self.assertEqual(self.told(), ["✅ Your Claude agent is back and listening again."])
+                self.back(t); self.assertEqual(self.told(), []); self.assertEqual([p["text"] for p in self.tg.by(BOT, "editMessageText")], [BACK])
                 self.tearDown(); self.doCleanups(); self.setUp()
 
     def test_another_way_that_breaks_is_no_way(self):
@@ -138,29 +142,32 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
 
 class TestChatThatLoopsInItsTurn(setups.OwnBot, unittest.TestCase):
     """A Codex thread, or a Work chat no event wakes, listens until ChatGPT ends its turn: many times a day. The owner hears it
-    only when messages wait, once until it's back, at most once in 6 hours, and never that it's back."""
+    only when messages wait, once until it's back, and with a new message at most once in 6 hours."""
     def loops(self, agent="codex", app="codex"):
         t = self.set_up(); self.assertTrue(t.t_router_setup("chatgpt:k7", agent=agent, app=app, take_over=True).startswith("RUNNING")); self.takes(t); return t
 
     def takes(self, t): out = t._next_events(lambda: None, 1); t._watchdog_tick(); return out
     def stops(self, t): t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
-    def told(self): return [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(OWNER) and p["text"].startswith(("⚠️", "✅"))]
+    def told(self): return [p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(OWNER) and p["text"].startswith(("⚠️", "🟢 I was"))]
+    def wrote(self, t): self.call("send", chat=str(OWNER), text="hello")
     def hours_pass(self, t, h):
         with t.R.state.editing(t.R.state.ROUTER) as r: r["computer_alerted"] -= h * 3600
 
-    def test_only_when_messages_wait_and_never_back(self):
+    def test_only_when_messages_wait(self):
         t = self.loops(); self.stops(t); self.assertEqual(self.told(), [])
         self.dm(OWNER, "anyone?"); self.stops(t); self.assertEqual(len(self.told()), 1)
         self.assertTrue(self.told()[0].startswith("⚠️ Codex stopped listening")); self.assertTrue(self.told()[0].endswith("open the bot's Codex thread in ChatGPT and send: continue"))
-        self.assertIn("anyone?", self.takes(t)); self.assertEqual(len(self.told()), 1)   # nothing was lost, and no "back"
+        self.assertIn("anyone?", self.takes(t)); self.assertEqual(len(self.told()), 1); self.assertEqual(self.owner_sees("⚠️", BACK), [BACK])   # nothing was lost
 
     def test_at_most_once_in_six_hours(self):
         t = self.loops()
-        for i in range(5): self.dm(OWNER, f"m{i}"); self.stops(t); self.assertIn(f"m{i}", self.takes(t))
-        self.assertEqual(len(self.told()), 1)
+        for i in range(5): self.dm(OWNER, f"m{i}"); self.stops(t); self.assertEqual(len(self.owner_sees("⚠️")), 1); self.assertIn(f"m{i}", self.takes(t)); self.wrote(t)
+        self.assertEqual(len(self.told()), 1); self.assertEqual(self.owner_sees("⚠️", BACK), [BACK])   # sooner, that one message is edited
         self.dm(OWNER, "later"); self.hours_pass(t, 5); self.stops(t); self.assertEqual(len(self.told()), 1)
         self.hours_pass(t, 1.1); self.stops(t); self.assertEqual(len(self.told()), 2)
         self.hours_pass(t, 7); self.stops(t); self.assertEqual(len(self.told()), 2)   # the same outage: told already
+        self.takes(t); self.dm(OWNER, "more"); self.hours_pass(t, 7); self.stops(t); self.assertEqual(len(self.told()), 2)   # and it wrote nothing in between
+        self.assertEqual(len(self.owner_sees("⚠️")), 1)
 
     def test_a_restart_does_not_tell_it_again(self):
         t = self.loops(); self.dm(OWNER, "hi"); self.stops(t); self.hours_pass(t, 7)
@@ -183,7 +190,7 @@ class TestChatThatLoopsInItsTurn(setups.OwnBot, unittest.TestCase):
         group = lambda text: self.dm(OWNER, "@bot3001 " + text, id=-57, type="group", title="Fam")
         t.tell_through = lambda t_, text: (went.append(text), True)[1]
         for i in range(3): group(f"g{i}"); self.stops(t); self.takes(t)
-        self.assertEqual(len(went), 1)
+        self.assertEqual(len(went), 1); t.outage.next_is_new()
         t.tell_through = lambda t_, text: False; self.hours_pass(t, 7); group("g4"); self.stops(t)
         self.tg.refuse = (); self.tg.calls.clear(); self.dm(OWNER, "/start"); self.assertEqual(len(self.told()), 1)
 
