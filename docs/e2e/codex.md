@@ -33,6 +33,7 @@ In ChatGPT's Plugins, remove custom MCP servers that point at the test server (o
 1. In ChatGPT's Codex section, open a new thread (it runs on a cloud machine with a `/workspace` shell) and send only: `Start Switchboard`. Move the S1 bot there from the manager bot's menu.
 2. Pass: the thread calls `router_setup` with `app: "codex"`, says it can't subscribe, and loops on `next_events`; the bot is renamed Codex, with the Codex mark; the Work chat's subscription ends (server log: `events: moved to another chat`).
 3. DM the bot a marker and a question. Pass: answered within 2 min, and only the Codex thread answers.
+4. Pass: within about 3 minutes of the setup, the bot says once "💡 Good to know: I answer only while my chat in ChatGPT is running…". It never says it for the Work chat of S1, which subscribed.
 
 ## S5
 

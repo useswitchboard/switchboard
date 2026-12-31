@@ -3,6 +3,7 @@ never asks it for MCP_TOOL_TIMEOUT, and events wake it."""
 import base64, hashlib, json, os, re, sys, threading, time, unittest
 from unittest import mock
 
+import inside as T
 import setups
 from inside import _post, wait_for
 from server.connector import guides
@@ -16,6 +17,37 @@ class TestChatGPTPieces(unittest.TestCase):
         self.assertIn("Loop (Codex)", answer); self.assertIn("Loop (Dots)", answer)
         self.assertIn("keep the loop going after an answer or NO ACTIONS", answer)
         self.assertIn("Just tell your agent: `Set up ", guides.build(guides.BOTS_PARTS, layered=True))
+
+
+class TestAChatThatLoops(setups.OwnBot, unittest.TestCase):
+    """A ChatGPT chat that didn't subscribe answers only while its turn runs: its owner hears so once, when it had its time to subscribe."""
+    AGENT, NOTE = "chatgpt", "💡 Good to know: I answer only while my chat in ChatGPT is running"
+
+    def loaded(self): self.clock = T.Clock(sys.modules[self.app.Bot.__module__])
+    def asks(self): return self.ucall(CODEX_UA, "next_events", bot="@bot3001", wait_s=1)[0]
+    def sets_up(self, sid="k7f3qz", **more): self.assertIn("RUNNING ", self.ucall(CODEX_UA, "router_setup", session_id=sid, **more)[0])
+    def told(self): return [p for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == str(OWNER) and p["text"].startswith("💡")]
+    def later(self, s): self.clock.ahead += s; self.asks()
+
+    def test_its_owner_is_told_once(self):
+        self.dm(OWNER, "/start claim_" + CLAIM); self.sets_up(app="codex"); self.asks(); self.later(50); self.assertEqual(self.told(), [])
+        self.later(11); self.assertEqual(len(self.told()), 1); note = self.told()[0]
+        self.assertTrue(note["text"].startswith(self.NOTE)); self.assertIn("open the bot's Codex thread in ChatGPT and send:\ncontinue\n", note["text"])
+        raw = note["text"].encode("utf-16-le")
+        self.assertEqual([raw[2 * e["offset"]:2 * (e["offset"] + e["length"])].decode("utf-16-le") for e in json.loads(note["entities"])], ["continue", "Start Switchboard"])
+        self.sets_up(app="codex"); self.later(100); self.restart(); self.later(100)
+        self.sets_up("q7m4xk", take_over=True); self.later(100); self.assertEqual(len(self.told()), 1)
+
+    def test_a_chat_that_subscribed_is_not_told(self):
+        self.dm(OWNER, "/start claim_" + CLAIM); self.sets_up()
+        with mock.patch.object(self.app.EVENTS, "has", lambda bot: True): self.later(100)
+        self.assertEqual(self.told(), [])
+        self.later(100); self.assertEqual(len(self.told()), 1)   # its subscription ended, and it loops: now it's true
+
+    def test_a_chat_set_up_before_is_not_told(self):
+        self.dm(OWNER, "/start claim_" + CLAIM); self.sets_up(); t = self.app.BOTS[BOT]
+        with t.R.state.editing(sys.modules["server.bot"].READY_FILE) as r: r.pop("loop_since")   # as the version before left it
+        self.later(100); self.sets_up(); self.later(100); self.assertEqual(self.told(), [])
 
 
 class TestChatGPT(setups.OwnBot, unittest.TestCase):

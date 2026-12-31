@@ -43,7 +43,7 @@ flowchart TB
 
 **ChatGPT caches a connector's tools.** After a server change, open Settings → Plugins → the connector → Settings → **Refresh tools**.
 
-**Waits.** ChatGPT ends a connector call after about 120 s, whether or not the server sends SSE pings (the call fails with "MCP request timed out"). There's no `MCP_TOOL_TIMEOUT` to ask about, so a ChatGPT token never gets `CHECK_TIMEOUT`: a `next_events` call that waits (a chat that isn't subscribed) waits up to `CLOUD_CHATGPT_WAIT` (default 90 s).
+**Waits.** ChatGPT ends a connector call after about 120 s, whether or not the server sends SSE pings (the call fails with "MCP request timed out"). There's no `MCP_TOOL_TIMEOUT` to ask about, so a ChatGPT token never gets `CHECK_TIMEOUT`: a `next_events` call that waits (a chat that isn't subscribed) waits up to `CLOUD_CHATGPT_WAIT` (default 90 s). The owner of a new chat that loops is told once that the bot answers only while the chat runs ([Codex](../codex/ARCHITECTURE.md)).
 
 **Sessions.** ChatGPT opens a new MCP session (`Mcp-Session-Id`) for every tool call, so the server can't tell its chats apart by session. A ChatGPT chat makes up one id for itself and passes it as `session_id` to `router_setup` and `bots`; the server stores it as `chatgpt:<id>` (`chatgpt_session` in `server/app.py`). The person sees "a ChatGPT chat (<id>)" where a Claude session shows its claude.ai/code link.
 

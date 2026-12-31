@@ -96,6 +96,11 @@ DOT_STARTING_NOTE = "⏳ Almost there: Dots is starting to listen for messages t
 DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this bot don't reach it yet: it skipped the last step of the setup.\n\n"
                            "To finish it, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                            "Your messages here are kept until then. I'll message you here when I'm ready.")
+# A ChatGPT chat that couldn't subscribe: it listens only in its own turn, which ChatGPT ends sooner or later (loops_in_turn)
+LOOP_NOTE = ("💡 Good to know: I answer only while my chat in ChatGPT is running, and it stops after a while. If I don't answer, "
+             "open <where> in ChatGPT and send:\n```\ncontinue\n```\n\n"
+             "For answers at any time, new messages have to wake the chat. Dots can do that, and so can a new Work chat on "
+             "chatgpt.com where ChatGPT offers it. Open one of them and send:\n```\nStart Switchboard\n```")
 # It was subscribed, and ChatGPT ended that: at Dots' own wish, its person's or ChatGPT's (we can't tell)
 DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subscription to them was ended in ChatGPT.\n\n"
                   "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
@@ -680,6 +685,7 @@ class Bot:
     def next_events(self, ping, wait_s=None, mcp_tool_timeout=None, chatgpt=False, runs_in=None, sign_in=None):
         """Block until events need the session, then return its ANSWER block. A newer call supersedes an older one.
         ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
+        if chatgpt: self._loop_note()
         if chatgpt and sign_in and self.events_on() and EVENTS.only_other_sign_ins(self.id, sign_in):
             # the connector was connected again, and the chat goes on as before: Dots says it listens, and nothing wakes it
             return ("ROUTER_NOT_SET_UP: this connector was connected again, so your listener from before doesn't wake you any "
@@ -1184,6 +1190,7 @@ class Bot:
         else:
             with R.state.editing(READY_FILE) as r:
                 for k in ("waker_pending", "events_pending", "events_ended", "events_told"): r.pop(k, None)
+                if kind == "codex" and EVENTS and current != sid: r["loop_since"] = int(time.time())   # from here on it may subscribe (_loop_note)
             self.became_ready()
         pend = (self.R.access.load().get("name_pending") or [None, 0])
         if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
@@ -1444,6 +1451,18 @@ class Bot:
         """A ChatGPT chat no event wakes (a Codex thread, or a Work chat that didn't subscribe): it listens only while its turn
         runs, and ChatGPT ends every turn sooner or later. Dots always has events, so without them something is wrong."""
         return str(sid).startswith(CHATGPT_SESSION) and self.chatgpt_kind() != "dot" and not self.events_on()
+
+    def _loop_note(self):
+        """A new ChatGPT chat had its time to subscribe, and loops instead: tell the owner, once per bot, that it answers only while that
+        chat runs (LOOP_NOTE). Not for a chat set up before this note existed: its owner knows by now."""
+        r = self.R.state.read_json(READY_FILE, {})
+        if not r.get("loop_since") or r.get("loop_told") or time.time() - r["loop_since"] < DOT_SUBSCRIBE_S: return
+        if not self.loops_in_turn(self.R.router.config_().get("session_id")): return
+        with self.R.state.editing(READY_FILE) as w:
+            if w.get("loop_told"): return
+            w["loop_told"] = int(time.time())   # kept, so a restart or its next chat doesn't say it again
+        told = self.tell_owner(LOOP_NOTE.replace("<where>", self.chatgpt_where()))
+        self.keep_state(); self.log("a chat that loops in its turn: owner " + ("told" if told else "not told"))
 
     def _chatgpt_stopped(self):
         who, where = ((self.chatgpt_name(), f"open {self.chatgpt_where()} in ChatGPT") if self.chatgpt_kind() else

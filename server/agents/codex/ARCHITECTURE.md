@@ -30,6 +30,8 @@ flowchart TB
 
 **When the loop stops.** The watchdog DMs the owner when no `next_events` call has come for `CLOUD_WATCHDOG_S` and messages wait, at most once in 6 hours, and never says that it's back: "Codex stopped listening, so messages to this bot aren't answered right now", with how to restart it (open the bot's Codex thread in ChatGPT and send "continue").
 
+**The owner hears it at the start.** When a new chat still loops `DOT_SUBSCRIBE_S` after its `router_setup`, the owner is told, once per bot, that the bot answers only while that chat runs, how to restart it, and where a chat can be woken (`LOOP_NOTE` in `server/bot.py`). A chat that subscribed is never told, and neither is one set up before this note existed.
+
 | Component | Where it runs | Role |
 |---|---|---|
 | `server/bot.py` | the server | `router_setup` with `app: "codex"` names the bot Codex (`chatgpt_name`); `next_events(chatgpt=True)` waits up to `CHATGPT_WAIT`; the watchdog's DM says how to restart the thread. |
