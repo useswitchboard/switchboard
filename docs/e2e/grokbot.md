@@ -44,7 +44,7 @@ Use a test bot. The user pauses its routine "Switchboard @<bot>" in the Grok Bot
 
 Use a test bot whose Grok account has no usage left, with on-demand usage off. If there's none, tell the Bot in the Grok Bot app not to answer or call anything for its next message.
 
-1. Send a message in the DM and wait 31 minutes. Pass: one ⏳ note says that Grok Bot hasn't answered for 30 minutes and where to see its usage, and the log says "silent for 30 min".
+1. Send a message in the DM and wait 31 minutes. Pass: one ⏳ message says that it hasn't answered for 30 minutes: from the manager bot, with buttons, on the hosted service, and from the bot itself on a server of your own. On the hosted service, tap "😅 I'm not sure", follow the guide and tap what you found: the same message changes each time. And the log says "silent for 30 min".
 2. Send another message and wait 31 minutes. Pass: no second note.
 3. Let Grok Bot answer again, and send a message. Pass: it's answered. Record whether the messages from before are answered too, and how often.
 

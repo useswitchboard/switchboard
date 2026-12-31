@@ -26,7 +26,7 @@ class TestQuiet(GrokBot, unittest.TestCase):
     def test_the_owner_hears_it_once(self):
         self.assertEqual(self.takes("first"), 200); self.assertEqual(self.woken("first"), 1)
         self.pass_(29); self.assertEqual(self.told(), [])
-        self.pass_(2); self.assertEqual(len(self.told()), 1); self.assertIn("Settings → Usage", self.told()[0]); self.assertIn("send your message again", self.told()[0])
+        self.pass_(2); self.assertEqual(len(self.told()), 1); self.assertIn("Settings → Usage", self.told()[0])
         self.takes("are you there?"); self.pass_(60 * 30); self.assertEqual(len(self.told()), 1)   # the same silence, also a day later
         self.assertTrue(any("silent for" in l and "was told" in l for l in self.lines))
 
@@ -62,6 +62,12 @@ class TestQuiet(GrokBot, unittest.TestCase):
         for d in ({"maybe_for_you": True}, {"from": "x [bot]"}, {"command": "status"}, {"edited": True}, {"text": "[reaction] 👍"}):
             with self.subTest(d): q.came({"chat_id": GROUP, "from": "M", "text": "hi", **d}); self.assertEqual(self.waits(), {})
         self.takes("/status"); self.assertEqual(self.waits(), {})
+
+    def test_the_start_asks_the_owner(self):
+        """It has a better way (Bot.on_silent): then the bot says nothing itself, unless that way fails."""
+        asked, went = [], [True]; self.t.on_silent = lambda t, where: asked.append((t, where)) or went[0]
+        self.takes("first"); self.pass_(31); self.assertEqual((asked, self.told()), ([(self.t, None)], []))
+        went[0] = False; self.call("send", chat=str(OWNER), text="back"); self.pass_(60 * 24); self.takes("second"); self.pass_(31); self.assertEqual((len(asked), len(self.told())), (2, 1))
 
     def test_one_who_waits_in_a_group(self):
         """The owner hears it, not the group."""

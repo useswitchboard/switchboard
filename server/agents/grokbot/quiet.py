@@ -5,8 +5,9 @@ nothing fails here, and Grok Bot can't say so itself.
 came(): since when each chat waits for an answer to a message that Grok Bot took. did(): any call of its tools shows it's alive. A reply or
 skip ends every wait, as one conversation answers all chats; any other call, such as a progress update, starts the time again.
 
-tick() runs every 30 s with the bot's other checks, and asks Grok Bot nothing. After SILENT_S the owner is told, once per silence and at
-most once in TOLD_EVERY. A routine that refuses messages has a note of its own (kept.py).
+tick() runs every 30 s with the bot's other checks, and asks Grok Bot nothing. After SILENT_S the owner hears it, once per silence and at
+most once in TOLD_EVERY: the start asks them what happened (Bot.on_silent, as for a Muse), and one that can't tells them SILENT. A routine
+that refuses messages has a note of its own (kept.py).
 
 State, in grok.json: "waits" {chat key: since}, "silent" (told, and it did nothing since), "silent_at" (when)."""
 import threading, time
@@ -17,9 +18,8 @@ from server.config import TIME_SCALE
 SILENT_S, TOLD_EVERY = 30 * 60, 24 * 3600   # as for a Muse (server/agents/muse/quiet.py)
 ANSWERS = ("send", "skip", "react", "set_group_description")
 KEYS = ("waits", "silent", "silent_at")
-SILENT = ("⏳ Grok Bot got a message to this bot, and hasn't answered for 30 minutes.\n\n"
-          "It may still be working on a long task, or your Grok usage ran out. To check, open the Grok Bot app and go to Settings → Usage.\n\n"
-          "If it ran out, send your message again once you have usage.")
+SILENT = ("⏳ Grok Bot hasn't answered for 30 minutes.\n\n"
+          "It may be out of usage, or still working. To check, open the Grok Bot app and go to Settings → Usage.")
 
 
 class Quiet:
@@ -52,6 +52,6 @@ class Quiet:
         g, now = self.g._load(), time.time(); waits = g.get("waits")
         if not waits or g.get("silent") or now - min(waits.values()) < SILENT_S * TIME_SCALE or now - g.get("silent_at", 0) < TOLD_EVERY * TIME_SCALE: return
         self._change(lambda g: g.update(silent=True, silent_at=int(now)))   # first, so that nothing that fails tells it again
-        told = self.t.tell_owner(SILENT)
+        told = self.t.on_silent and self.t.on_silent(self.t, None) or self.t.tell_owner(SILENT)
         self.t.keep_state()
         self.t.log(f"grokbot: silent for {int(now - min(waits.values())) // 60} min, {len(waits)} chat(s) wait: its owner {'was' if told else 'could not be'} told")

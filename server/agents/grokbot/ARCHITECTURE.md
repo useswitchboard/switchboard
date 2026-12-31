@@ -83,8 +83,8 @@ The log has what Grok said about a refusal (`grokbot: wake failed after …`), s
 The routine says "ok" to a wake also when no one works on it after that, such as when the owner's Grok usage ran out. No call fails, and Grok Bot can't say so itself. `quiet.py` notices it from the calls of its tools:
 
 - **Who waits:** per chat, since when a message that Grok Bot took has no answer. Not one from another bot, a smart group's "maybe for you", a command, a reaction or a correction. `send`, `skip`, `react` and `set_group_description` end every wait, as one conversation answers all chats. Any other call, such as `progress`, starts the half hour again. `/stop`, `/new` and leaving a group end that chat's wait.
-- **After 30 minutes the owner is told**, wherever the message was, that it may be a long task or that their usage ran out, and where to look. Once per silence, and at most once a day. In a group nothing is said.
-- **It's not sent again.** We can't see whether Grok Bot still has the message, and a second wake could bring a second answer. So the note asks the owner to send it again once they have usage.
+- **After 30 minutes the owner hears it**, in private, wherever the message was. The server calls `Bot.on_silent`, as for a Muse: the hosted service asks them what happened, with buttons. A server of your own, and WhatsApp, has the bot say in the owner's chat that Grok Bot may be out of usage or still working, and where to look. Once per silence, and at most once a day. In a group nothing is said.
+- **It's not sent again.** We can't see whether Grok Bot still has the message, and a second wake could bring a second answer.
 
 It's checked every 30 seconds with the bot's other checks, from `grok.json` alone: Grok Bot is asked nothing. A restart keeps it. While the routine refuses messages, only the note above is sent. The log says `grokbot: silent for 30 min, …`.
 
