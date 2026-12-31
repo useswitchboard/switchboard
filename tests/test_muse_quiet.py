@@ -152,16 +152,16 @@ class TestSilence(Quiet, unittest.TestCase):
         with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job_told"); m["job"] = self.m._state().get("job") or 2
         self.m.command("hooks", []); self.assertEqual(len(off(9999)), 1)   # with today's job there is nothing to fix
 
-    def test_another_bot_says_it_about_this_one_when_its_owner_never_opened_it(self):
+    def test_another_bot_passes_its_words_on_when_its_owner_never_opened_it(self):
         went = []; self.t.tell_through = lambda t, text: (went.append(text), True)[1]
         with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
         self.dm(OWNER, "hello"); self.later(700); self.m.quiet.bell_at = time.time() - 700
         self.tg.refuse, self.tg.refuse_why = {"sendMessage", "sendRichMessage"}, "Bad Request: chat not found"
         try: self.look()
         finally: self.tg.refuse = ()
-        self.assertEqual(went, ["⚠️ It stopped hearing new messages after a change on Muse's side\n\n"
-                                "Update it and it works again. Paste this in the Muse chat you set it up in:\nSet up https://cloud.test/setup.md again\n\n"
-                                "It takes about a minute. Messages sent meanwhile are kept, and it answers them right after."])
+        self.assertEqual(went, ["⚠️ I stopped hearing new messages after a change on Muse's side\n\n"
+                                "Update me and it works again. Paste this in the Muse chat you set me up in:\nSet up https://cloud.test/setup.md again\n\n"
+                                "It takes about a minute. Messages sent meanwhile are kept, and I'll answer them right after."])
 
     def test_a_server_that_just_started_doesnt_call_a_computer_off(self):
         self.t.watch["since"] = time.time() - 590; self.look(); self.assertNotIn("off_at", self.m._state())

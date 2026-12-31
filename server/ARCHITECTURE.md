@@ -181,7 +181,7 @@ The web server knows the connector's address as `/mcp`. The self-hosted start's 
 | Its agent (`agent_fn`) | `AUTH.agent_of` | The one named at setup |
 | What it says until its agent is set up (`connect_note`) | Nothing: the bot's own words, which send the person back to the agent they signed in from | To do the setup command's last step, which is where the person comes from |
 | What to do once it's ready (`on_ready`) | `AUTH.step`, and `AUTH.tell` when the bot couldn't tell its owner itself | Nothing: the bot tells its owner itself |
-| Another way to tell its owner something, when they never opened the bot's chat (`tell_through`) | The manager bot, naming the bot | None: an alert that the agent stopped is kept until they open the bot |
+| Another way to tell its owner something, when they never opened the bot's chat (`tell_through`) | The manager bot, which passes the bot's words on as its message | None: an alert that the agent stopped is kept until they open the bot |
 | WhatsApp: codes, `/unlink`, the owner's first message | `check_code`, `approve_code`, `ident`, `linked`, `unlink`, `wa_owner_known`, `step` | None: the bot already works without them |
 
 Two things need no question. Every bot gets the `bots` and `add_bot` tools (`extra_tools`) and the `bot` argument (`extra_args`) from the web server, on both kinds of server. And one setting, `TELEGRAM`, says how its Telegram messages arrive: `webhook`, or `poll` on a server with no public address (`apps/telegram/poll.py`).
