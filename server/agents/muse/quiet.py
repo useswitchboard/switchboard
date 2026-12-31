@@ -14,24 +14,37 @@ nobody is told. Told once per silence, at most once in TOLD_EVERY, and once per 
 Every change of where the messages are is reported too, while someone waits (reports.muse_state): that's how we learn where they get
 stuck, also when nobody asks for help.
 
-So is a computer that went off and stayed off, whether or not someone waits (reports.muse_computer). Setup adds a job that runs every 5
-minutes and turns the computer on (ARCHITECTURE.md, "Keeping the computer on"). Nothing here can see that job, but with it running the computer is never off for
-long: off for GONE_S means that two runs in a row didn't come. Why not (never added, stopped, or no usage left to run it) isn't known here.
+So is a computer that went off and stayed off, whether or not someone waits (reports.muse_computer). Setup adds a job that keeps the
+Muse's hooks running (ARCHITECTURE.md, "Keeping the computer on"). Nothing here can see that job, but with it running the bell is never
+unasked for long: unasked for GONE_S means that the job isn't doing its work. Why not (never added, stopped, or no usage left to run it)
+isn't known here.
+
+A bot from before that job waited (Muse.old_job) is the one case with a known reason and a known fix: its hooks are paused, and
+setup, run again by its owner, gives it today's job (one that still hears messages changes the job by itself, Muse.asks_for_job). Its owner is told that, once per bot, as soon as someone has waited GONE_S with the bell unasked
+(_old_job). That takes the place of the question after SILENT_S.
 
 State in muse.json: "waits" {chat: since}, "silent" (told, and it did nothing since), "silent_at", "silent_where", "usage_told" (which period), "off_at"
-(since when its computer is off, once that was reported)."""
+(since when its computer is off, once that was reported), "job_told" (its owner was told to run setup again)."""
 import re, threading, time
 
 from server import reports
+from server.connector import guides
 
 SILENT_S = 30 * 60          # of 681 answers seen from 20 to 28 Dec 2026, half came within a minute, and 36 took longer than this
 TOLD_EVERY = 24 * 3600
 OFF_S = 120                 # its hook asks the bell every 5 s: this long without it, and the computer is off
-GONE_S = 2 * 300            # its job turns the computer on every 5 minutes: two runs in a row didn't come
+GONE_S = 600                # with its job running the hooks never pause: this long without the bell, and the job isn't doing its work
 USAGE_WARN = 90             # percent
 ACTS = ("skip", "send", "send-file", "progress", "claim", "react", "edit", "group-photo", "group-desc")
 ANSWERS = ("skip", "send", "send-file", "react", "group-photo", "group-desc")
 MUSE_FILE = "muse.json"
+OLD_JOB = ("⚠️ **I stopped hearing new messages: Muse now pauses me when its app is closed**\n\n"
+           "Update me and it works again. Paste this in the Muse chat you set me up in:\n```\nSet up {setup} again\n```\n"
+           "It takes about a minute. Messages sent meanwhile are kept, and I'll answer them right after.")
+# The same, when another bot says it about this one, to an owner who never opened its chat (tell_owner's other way)
+OLD_JOB_OTHER = ("⚠️ **It stopped hearing new messages: Muse now pauses it when the Muse app is closed**\n\n"
+                 "Update it and it works again. Paste this in the Muse chat you set it up in:\n```\nSet up {setup} again\n```\n"
+                 "It takes about a minute. Messages sent meanwhile are kept, and it answers them right after.")
 
 
 def _count(q, name):
@@ -95,7 +108,7 @@ class Quiet:
     def tick(self):
         t, now = self.m.t, time.time()
         if not self.m.ready() or now - t.watch["since"] < OFF_S: return   # just started: its computer had no time to ask the bell
-        self._report(); self._computer(t, now)
+        self._report(); self._computer(t, now); self._old_job(t, now)
         if t.on_usage: self._usage(t)
         st = self.m._state(); waits = st.get("waits") or {}
         if not t.on_silent or not waits or now - min(waits.values()) < SILENT_S: return
@@ -130,6 +143,27 @@ class Quiet:
         t.keep_state(); t.log(f"muse: its computer is off for {int(s) // 60} min" if off_at else f"muse: its computer is on again after {int(s) // 60} min")
         st = self.m._state()
         reports.muse_computer(t.owner(), t.id, step, int(s), len(st.get("waits") or {}), int(now - st["hooks_at"]), self.said.get("used"))
+
+    def _old_job(self, t, now):
+        """A bot with the old job, someone waits, and its computer hasn't asked the bell: its owner is told how to fix it. Once per bot,
+        also when the notice can't be sent (they blocked the bot): the question after SILENT_S is theirs again a day later.
+        Nobody has to wait when its owner was asked that question before ("silent_at"): they know it didn't answer, and may have given
+        up on it, so no new message would come to tell them the fix."""
+        st = self.m._state(); waits = st.get("waits") or {}
+        if not self.m.old_job() or st.get("job_told") or not t.owner(): return
+        waited = bool(waits) and now - min(waits.values()) >= GONE_S
+        if not (waited or st.get("silent_at")) or now - max(self.bell_at, t.watch["since"]) < GONE_S: return
+        self._change(lambda m: m.update(job_told=int(now), silent_at=int(now)))   # first, so that nothing that fails tells it again
+        told = t.tell_owner(OLD_JOB.format(setup=guides.SETUP_LINK), other=OLD_JOB_OTHER.format(setup=guides.SETUP_LINK), markdown=True)
+        t.keep_state(); t.log(f"muse: it has the old keep-awake job and {f'{len(waits)} chat(s) wait' if waited else 'its owner was asked before why it is silent'}: its owner {'was' if told else 'could not be'} told to run setup again")
+        reports.muse_job(t.owner(), t.id, "told", bool(told))
+
+    def set_up_again(self):
+        """(where, the words) for an owner who was told to run setup again and pastes that line to the bot (Bot.in_its_app). None once
+        its computer asks the bell again: then the message is the Muse's."""
+        if not self.m.old_job() or not self.m._state().get("job_told"): return None
+        if time.time() - max(self.bell_at, self.m.t.watch["since"]) < GONE_S: return None
+        return "the Muse app, go to the chat you set me up in,", f"Set up {guides.SETUP_LINK} again"
 
     def _usage(self, t):
         used, period = self.said.get("used"), self.said.get("resets") or f"week {int(time.time() // (7 * 86400))}"

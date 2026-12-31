@@ -402,7 +402,7 @@ class Bot:
             return (work, "Start Switchboard") if self.agent in CHATGPT_AGENTS else (claude, "done") if self.agent in ("Claude", "Claude Duet") else None
         if self.waiting_for_events(): return None   # it takes the whole line that the note has
         r = self.R.router.config_()
-        if not r.get("session_id"): return None   # Grok Bot, a Muse: no session that words could bring back
+        if not r.get("session_id"): return self.muse.quiet.set_up_again()   # Grok Bot, a Muse: no session that words could bring back
         if self.no_waker(): return duet, "restart Switchboard"
         missed, sid = self.wake_missed(), str(r.get("session_id"))
         if not missed:

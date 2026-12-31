@@ -22,12 +22,15 @@ answers and remembers nothing, so the cloud still keeps and sends each chat's re
 
 When a Muse goes quiet while someone waits, or nears its usage limit, quiet.py notices and tells the start (Bot.on_silent, on_usage).
 
-State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell", "on", "hooks_at", "own_memory", and quiet.py's};
+A bot set up before its keep-awake job waited (JOB) changes that job by itself, with a message it answers, or its owner is told to run
+setup again (ARCHITECTURE.md, "Bots from before the job waited").
+
+State, in the tenant's state dir (saved with the rest of it): muse.json = {"bell", "on", "hooks_at", "own_memory", "job", "job_failed", "job_asks", and quiet.py's};
 the spool under muse/.
 """
 import hashlib, json, os, re, secrets, shutil, tempfile, threading, time
 
-from server import bigfiles
+from server import bigfiles, reports
 from server.connector import guides, prompts
 from server.agents.muse import cli, quiet, sink, spool
 
@@ -37,11 +40,15 @@ STILL_WAITING = 300   # wake again when events have waited this long since the l
 HOLD = 15             # the bell waits this long for an event before it says silent (the hook's curl gives up at 20 s)
 HELD_RETRY = 60       # a wake answered after a wait may reach nobody (the computer went down meanwhile): sooner again
 MAX_UPLOAD = 20 * 1024 * 1024
+JOB = 2               # which keep-awake job setup adds (prompts/keep_awake_job.md). 1, and bots from before this was noted: every 5 minutes, which Muse
+                      # stopped saving on 29 December 2026. 2: every 15 minutes, and it waits 14
+JOB_ASKS = 4          # so many messages ask a Muse chat with the old job to change it. The first may go out with an SB from before the line
+                      # that says so, and a Muse chat that did the step once doesn't do it again
 # Commands whose change a restart must not lose (setup done, a chat dropped, the bot's name and picture): kept (Bot.keep_state)
 # before they return, like the routing tools (server/bot.py SAVE_NOW). The rest keep the throttled save.
-SAVE_NOW = {"hooks", "forget", "identity"}
+SAVE_NOW = {"hooks", "forget", "identity", "job"}
 # every command _command has: a report of one that failed names it (server/app.py muse_call)
-COMMANDS = {"take", "refresh", "hooks", "status", "forget", "send", "progress", "skip", "claim", "react", "edit", "group-desc", "fetch-image", "fetch-file",
+COMMANDS = {"take", "refresh", "hooks", "status", "job", "forget", "send", "progress", "skip", "claim", "react", "edit", "group-desc", "fetch-image", "fetch-file",
             "group-photo", "send-file", "identity"}
 
 
@@ -160,18 +167,39 @@ class Muse:
         got: with a take, what the last one brought and is saved (cli.py take).
         rules: the id of the texts this Muse has (files), with a take. None: its SB is from before they were kept up to date."""
         if cmd == "status" and len(args or []) == 2 and args[0] == "skip": cmd, args = "skip", args[1:]   # an SB from before "skip" passes this on (cli.py UPDATES_NOTE)
+        if cmd == "status" and len(args or []) == 2 and args[0] == "job": cmd, args = "job", args[1:]   # every SB passes on what follows status
         if cmd == "take": self.set_own_memory(bool(own_memory))
         out = self._command(cmd, args, stdin, upload, note=own_memory and rules is None, got=got)
         if cmd == "take" and rules is not None: out["rules"] = self.files()["rules"]
+        if cmd == "take" and rules is not None and self.asks_for_job():
+            out["reread"] = True   # the summary says that HANDLING.md has a new step (sb.py)
+            if (out.get("out") or "").strip() != "NOTHING": self._asked_for_job()
         self.quiet.did(cmd, args)
         if cmd in SAVE_NOW: self.t.keep_state()
         return out
 
+    def old_job(self):
+        """Set up before the job waited, so its hooks may be paused: nothing here can see the job itself."""
+        return self.ready() and self._state().get("job") != JOB
+
+    def asks_for_job(self):
+        """HANDLING.md asks its Muse chat to change the job: it has the old one, hasn't answered that Muse wouldn't save today's, and
+        wasn't asked JOB_ASKS times without an answer."""
+        st = self._state(); return bool(st.get("hooks_at")) and st.get("job") != JOB and not st.get("job_failed") and st.get("job_asks", 0) < JOB_ASKS
+
+    def _asked_for_job(self):
+        """One more message went to its Muse chat with the step. After JOB_ASKS of them without an answer the step goes: reading the file
+        again with every message costs its owner usage."""
+        with self.R.state.editing(MUSE_FILE) as m: m["job_asks"] = n = m.get("job_asks", 0) + 1
+        if n < JOB_ASKS: return
+        self.t.log(f"muse: asked {n} times to change its keep-awake job, without an answer"); reports.muse_job(self.t.owner(), self.t.id, "ignored", None)
+
     def files(self):
-        """What `SB hooks` writes on the Muse for this bot, and `SB refresh` writes again when "rules", its id, has changed."""
+        """What `SB hooks` writes on the Muse for this bot, and `SB refresh` writes again when "rules", its id, has changed.
+        A bot with the old job is asked there, once, to change it: its answer (SB status job …) takes that step out again."""
         slug = re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
         v = {"BOT": "@" + str(self.t.username or self.t.id), "DIR": f"~/switchboard-cloud/requests/{slug}",
-             "SETUP": guides.SETUP_LINK}
+             "SETUP": guides.SETUP_LINK, "KEEP_AWAKE": "\n" + prompts.render("muse/keep_awake_update") if self.asks_for_job() else ""}
         texts = {k: prompts.render("muse/" + k, **v) for k in ("relay", "handling")}
         return {"bell": self.bell, "lane": self.S.LANE, "hook": "switchboard-" + slug, "requests": slug, "prompts": texts,
                 "rules": hashlib.sha256(json.dumps(texts, sort_keys=True).encode()).hexdigest()[:16]}
@@ -187,10 +215,21 @@ class Muse:
         if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None, own_memory=self.own_memory, note=note, got=got)}
         if cmd == "refresh" and n == 0: return self.files()
         if cmd == "hooks":
-            with self.R.state.editing(MUSE_FILE) as m: m["hooks_at"] = int(time.time())
+            with self.R.state.editing(MUSE_FILE) as m:
+                old = bool(m.get("hooks_at")) and m.get("job") != JOB
+                m["hooks_at"] = int(time.time()); m["job"] = JOB; m.pop("job_failed", None); m.pop("job_asks", None)   # setup's next step adds today's job
+            if old: self.t.log("muse: set up again, with today's keep-awake job"); reports.muse_job(self.t.owner(), self.t.id, "updated", None)
             self._setup_step("ready")
             told = bool(self.t.became_ready())   # the bot already told its creator it's ready: no "/start" to ask for
             return dict(self.files(), identity=bool(self._state().get("identity_at")), told=told)
+        if cmd == "job" and n == 1 and args[0] in ("ok", "failed"):   # its answer to the one more step in HANDLING.md
+            ok = args[0] == "ok"
+            with self.R.state.editing(MUSE_FILE) as m:
+                if ok: m["job"] = JOB; m.pop("job_failed", None); m.pop("job_asks", None)
+                elif m.get("job") != JOB: m["job_failed"] = int(time.time())
+            self.t.log(f"muse: its keep-awake job {'waits now' if ok else 'could not be changed'}")
+            reports.muse_job(self.t.owner(), self.t.id, args[0], None)
+            return {"out": "noted"}
         if cmd == "status":
             self._setup_step("started")   # setup's first command for this bot (a worker runs it too, long after)
             return {"out": "BOT " + json.dumps({"username": self.t.username}) + f"\n{len(S.pending(S.LANE))} waiting"}

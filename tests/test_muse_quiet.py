@@ -4,7 +4,7 @@ import hashlib, json, os, subprocess, sys, tempfile, time, unittest, unittest.mo
 
 import setups
 from server.agents.muse import cli, quiet
-from setups import OWNER
+from setups import BOT, OWNER
 
 GROUP = {"id": -100555, "type": "supergroup", "title": "Team"}
 
@@ -117,6 +117,52 @@ class TestSilence(Quiet, unittest.TestCase):
         restart(); self.assertEqual(look(), ["off"])
         self.bell(); self.assertEqual(look(), ["off", "back"]); self.assertAlmostEqual(said[1][1], 700, delta=5)
 
+    def test_a_bot_with_the_old_job_tells_its_owner_to_run_setup_again_once(self):
+        """Its hooks are paused, and only setup gives it today's job. Told when someone has waited 10 minutes with the bell unasked, once per bot,
+        and the question after half an hour isn't asked on top."""
+        said = []; listener = type("L", (), {"muse_job": staticmethod(lambda owner, bot, step, ok: said.append((str(owner), bot, step, ok)))})
+        reports = sys.modules[type(self.m.quiet).__module__].reports; was = reports._listeners; reports.listen(listener); self.addCleanup(reports.listen, *was)
+        texts = lambda: [json.dumps(p, ensure_ascii=False) for p in self.tg.by(BOT, "reply") + self.tg.by(BOT, "sendMessage")]
+        def off(s): self.m.quiet.bell_at = time.time() - s; return self.look()
+        self.dm(OWNER, "hello"); self.later(700); before = texts(); off(700); self.assertEqual(texts(), before)   # set up today: it has today's job
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        self.assertTrue(self.m.old_job()); self.later(-200); off(700); self.assertEqual(texts(), before)   # nobody has waited that long
+        self.later(200); off(100); self.assertEqual(texts(), before)   # its computer asks the bell: the message is on its way
+        self.assertEqual(off(601), []); (new,) = [t for t in texts() if t not in before]
+        self.assertIn("Set up https://cloud.test/setup.md again", new); self.assertIn("I stopped hearing new messages", new)
+        self.assertEqual(said, [(str(OWNER), self.t.id, "told", True)]); after = texts()
+        there = "👉 I can't do that from here. Open the Muse app, go to the chat you set me up in, and send: Set up https://cloud.test/setup.md again"
+        self.assertEqual(self.t.in_its_app("Set up https://cloud.test/setup.md again"), there)   # the line, pasted to the bot
+        self.m.quiet.bell_at = time.time(); self.assertIsNone(self.t.in_its_app("set up"))   # its computer asks again: the message is the Muse's
+        self.m.quiet.bell_at = time.time() - 9999
+        self.later(3600); self.assertEqual(off(9999), []); self.assertEqual(texts(), after); self.assertEqual(len(said), 1)
+        self.later(quiet.TOLD_EVERY); self.assertEqual(off(9999), ["computer_off"]); self.assertEqual(len(said), 1)   # a day later the question is theirs again
+        self.m.command("hooks", []); self.assertFalse(self.m.old_job()); self.assertEqual(said[1:], [(str(OWNER), self.t.id, "updated", None)])   # setup, run again
+        self.m.command("hooks", []); self.assertEqual(len(said), 2)
+
+    def test_an_owner_who_was_asked_why_it_is_silent_is_told_without_a_new_message(self):
+        """They know it didn't answer and may have given up on it: nobody has to write to it again."""
+        texts = lambda: [json.dumps(p, ensure_ascii=False) for p in self.tg.by(BOT, "reply") + self.tg.by(BOT, "sendMessage")]
+        def off(s): self.m.quiet.bell_at = time.time() - s; self.look(); return [t for t in texts() if "I stopped hearing new messages" in t]
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        self.assertEqual(self.waits(), set()); self.assertEqual(off(700), [])   # never asked, and nobody waits: nothing to tell
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m["silent_at"] = int(time.time()) - 86400 * 2
+        self.assertEqual(off(100), [])   # its computer asks the bell
+        self.assertEqual(len(off(601)), 1); self.assertEqual(len(off(9999)), 1)   # once
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job_told"); m["job"] = self.m._state().get("job") or 2
+        self.m.command("hooks", []); self.assertEqual(len(off(9999)), 1)   # with today's job there is nothing to fix
+
+    def test_another_bot_says_it_about_this_one_when_its_owner_never_opened_it(self):
+        went = []; self.t.tell_through = lambda t, text: (went.append(text), True)[1]
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        self.dm(OWNER, "hello"); self.later(700); self.m.quiet.bell_at = time.time() - 700
+        self.tg.refuse, self.tg.refuse_why = {"sendMessage", "sendRichMessage"}, "Bad Request: chat not found"
+        try: self.look()
+        finally: self.tg.refuse = ()
+        self.assertEqual(went, ["⚠️ It stopped hearing new messages: Muse now pauses it when the Muse app is closed\n\n"
+                                "Update it and it works again. Paste this in the Muse chat you set it up in:\nSet up https://cloud.test/setup.md again\n\n"
+                                "It takes about a minute. Messages sent meanwhile are kept, and it answers them right after."])
+
     def test_a_server_that_just_started_doesnt_call_a_computer_off(self):
         self.t.watch["since"] = time.time() - 590; self.look(); self.assertNotIn("off_at", self.m._state())
         self.t.watch["since"] = time.time() - 601; self.look(); self.assertAlmostEqual(self.m._state()["off_at"], time.time() - 601, delta=3)
@@ -167,6 +213,31 @@ class TestFilesOnTheMuse(setups.OnTheMuse, Quiet, unittest.TestCase):
         real = self.m.files; self.m.files = lambda: dict(real(), rules="new", prompts={"relay": "r", "handling": "the new rules"})
         self.dm(OWNER, "3"); self.assertIn("TELEGRAM REQUESTS WAITING", self.run_sb("@bot3001", "queue"))
         self.assertEqual(self.read("HANDLING.md"), "the new rules\n"); self.assertTrue(self.read("rules").startswith("new.")); self.assertIn("SB progress", before)
+
+    def test_a_bot_with_the_old_job_changes_it_with_its_next_message(self):
+        """HANDLING.md gets one more step, and the wake line says so: a Muse chat that knows its rules doesn't read them again by itself.
+        Its answer goes through `status`, which every SB passes on, and takes the step out again."""
+        new, step = "has a new step since you last read it: read the file again first.", "5. One more thing, once"
+        self.assertNotIn(new, self.event()); self.assertNotIn(step, self.read("HANDLING.md"))   # set up today: setup added today's job
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        said = []; listener = type("L", (), {"muse_job": staticmethod(lambda owner, bot, step, ok: said.append((step, ok)))})
+        reports = sys.modules[type(self.m.quiet).__module__].reports; was = reports._listeners; reports.listen(listener); self.addCleanup(reports.listen, *was)
+        out, text = self.event(), self.read("HANDLING.md")
+        self.assertTrue(out.splitlines()[0].startswith("TELEGRAM REQUESTS WAITING")); self.assertIn(new, out.splitlines()[0])
+        for part in (step, "about 200 scheduled runs a day", '"id": "switchboard-keep-awake"', '"every": "15m"', "sleep 840", "SB status job ok"): self.assertIn(part, text)
+        self.assertNotIn("{{", text); self.assertLess(text.index("4. Move the file"), text.index(step)); self.assertLess(text.index(step), text.index("This chat stays quiet"))
+        self.assertIn(new, self.event())   # until it answers
+        self.assertEqual(self.run_sb("@bot3001", "status", "job", "ok"), "noted"); self.assertFalse(self.m.old_job()); self.assertEqual(said, [("ok", None)])
+        self.assertNotIn(new, self.event()); self.assertNotIn(step, self.read("HANDLING.md"))
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        self.assertIn(new, self.event()); self.assertIn(step, self.read("HANDLING.md"))
+        self.assertEqual(self.run_sb("@bot3001", "status", "job", "failed"), "noted")   # Muse wouldn't save it: not asked with every message
+        self.assertNotIn(new, self.event()); self.assertNotIn(step, self.read("HANDLING.md")); self.assertTrue(self.m.old_job())
+        self.m.command("hooks", []); self.assertFalse(self.m.old_job()); self.assertNotIn("job_failed", self.m._state())   # setup, run again
+        with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
+        del said[:]; asked = [new in self.event() for _ in range(6)]   # a Muse chat that doesn't answer isn't asked with every message for good
+        self.assertEqual(asked, [True] * 4 + [False] * 2); self.assertEqual(said, [("ignored", None)]); self.assertNotIn(step, self.read("HANDLING.md"))
+        self.assertTrue(self.m.old_job())   # its owner is still told when it stops hearing messages
 
     def test_a_newer_program_replaces_the_old_one(self):
         with open(self.sb, "a") as f: f.write("\n# older\n")

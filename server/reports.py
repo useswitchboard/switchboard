@@ -108,6 +108,12 @@ def muse_computer(owner, bot_id, step, seconds, waiting, setup_age_s, used):
     set up last (setup adds that job, since 23 December 2026). used: percent of the Muse's usage limit when it was last on, or None."""
     _tell("muse_computer", owner, bot_id, step, seconds, waiting, setup_age_s, used)
 
+def muse_job(owner, bot_id, step, ok):
+    """A Muse bot from before its keep-awake job waited (agents/muse JOB). step: "ok", its Muse chat changed the job by itself; "failed",
+    Muse wouldn't save it; "ignored", it was asked JOB_ASKS times and didn't answer; "told", its owner was told to run setup again (ok: whether that notice went, None for the other steps);
+    "updated", they did, and setup gave it today's job."""
+    _tell("muse_job", owner, bot_id, step, ok)
+
 def subscription(owner, bot_id, agent, step, seconds):
     """A ChatGPT chat's (Dots', a Work chat's) subscription to its bot's messages. step: "ended": ChatGPT ended the bot's last one,
     after so many seconds. "told": Dots made no new one, so its owner was told, so long after that. "back": it made one after
