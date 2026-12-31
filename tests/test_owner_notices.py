@@ -139,6 +139,17 @@ class TestEveryNoticeHasAnotherWay(unittest.TestCase):
         self.assertEqual(found - set(FINE), set(), "sends to the owner by itself: use tell_owner (AGENTS.md, Rules), or say in FINE why it needn't")
         self.assertEqual(set(FINE) - found, set(), "no longer needed in FINE")
 
+    def test_a_second_wording_is_only_for_a_text_with_buttons(self):
+        """The other way passes the bot's words on and says whose they are, so a notice needs one wording. Only a text that asks
+        for a tap has another one (other), as the taps reach the bot alone."""
+        found = set()
+        for path in sorted((ROOT / "server").rglob("*.py")):
+            for c in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not (isinstance(c, ast.Call) and getattr(c.func, "attr", getattr(c.func, "id", "")) in ("tell_owner", "tell_owner_instead")): continue
+                given = {k.arg for k in c.keywords}
+                if "other" in given and "reply_markup" not in given: found.add((path.relative_to(ROOT).as_posix(), c.lineno))
+        self.assertEqual(found, set(), "a second wording (other=) without buttons: write the notice once, as the bot says it")
+
     def names(self, f):
         return {n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else n.arg for n in ast.walk(f) if isinstance(n, (ast.Name, ast.Attribute, ast.arg))}
 

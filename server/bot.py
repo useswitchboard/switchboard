@@ -234,7 +234,7 @@ class Bot:
         self.public = ""           # this server's public URL (start)
         self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
-        self.tell_through = lambda t, text: False   # the app sets it: tell the owner another way, when they never opened this bot's chat (tell_owner). Returns whether it went
+        self.tell_through = lambda t, text: False   # the app sets it: tell the owner another way, when they never opened this bot's chat (tell_owner). text is the bot's own words: it says whose they are. Returns whether it went
         self.agent_fn = lambda: None   # the app sets it: the agent that was connected to this bot, asked when it starts
         self.extra_tools = lambda platform, agent, app: []   # the app sets it: tools listed after the bot's own (tools())
         self.extra_args = {}       # the app sets it: arguments each of the bot's own tools also takes, {name: its schema}

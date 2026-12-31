@@ -358,7 +358,8 @@ def tell_owner(R, owner, text, other=None, markdown=False, **extra):
     """Every notice to the owner on Telegram, and the one place that decides its way: their chat with the bot, or, when they
     never opened it, TELL_THROUGH (the manager bot, on the hosted server). Someone who blocked the bot is left alone.
     markdown: the text is Markdown, not a plain notice. extra: more for sendMessage, such as buttons. Only the bot gets the
-    taps on those, so other is what to say another way instead of a text that asks for one. Never raises. Returns a Told."""
+    taps on those, so other is what to say another way instead of a text that asks for one. It's for nothing else: a notice
+    is the bot's own words ("I") either way, and the other way says whose they are. Never raises. Returns a Told."""
     try:
         if markdown: return Told("bot", (R.handler.send(owner, text) or [None])[0])
         p = with_code(text)
