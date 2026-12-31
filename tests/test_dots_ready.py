@@ -207,6 +207,15 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
             self.later(140); self.assertEqual(self.said(missed), []); self.later(11); self.assertEqual(len(self.said(missed)), 1); self.assertFalse(self.typing())
         self.t = self.restart(); self.later(400); self.assertEqual(len(self.said(missed)), 1)   # once
 
+    def test_only_the_owner_hears_that_it_was_missed(self):
+        """In their own chat. A group hears nothing, and someone the owner let in only that the owner has to fix it."""
+        self.runs(); a = self.t.R.access.load(); a["allowFrom"].append("77"); self.t.R.access.save(a); self.later(151); self.assertEqual(len(self.said("⚠️ Dots didn't pick up")), 1)
+        others = lambda: [(m["chat_id"], m["text"]) for m in self.tg.by(BOT, "sendMessage") if m["chat_id"] != str(OWNER)]
+        for uid in (OWNER, 77): [self.dm(uid, x, id=-57, type="group", title="Fam") for x in ("@bot3001 hi", "/start@bot3001")]
+        self.assertEqual([p for _, _, p in self.tg.calls if str(p.get("chat_id")) == "-57" and "⚠️" in str(p)], [])   # whatever it is sent with
+        self.assertEqual(others(), []); [self.dm(77, x) for x in ("hi", "/start")]
+        self.assertEqual(len(others()), 2); [self.assertTrue(c == "77" and x.startswith("⏳ I can't answer right now: my owner has to fix")) for c, x in others()]
+
     def test_set_up_again_after_the_end(self):
         """Dots has the time a setup has, and then it's the setup's last step that is missing."""
         self.runs(); self.ends(); self.sets_up(); self.later(50); self.assertEqual(self.said(), []); self.later(11); self.assertEqual(len(self.said(MISSING)), 1); self.assertEqual(len(self.said()), 1)
