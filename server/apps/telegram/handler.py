@@ -129,8 +129,8 @@ def mode_tapped(R, cq):
 
 
 def _failed(R, m, text):
-    """An owner's command didn't work: they hear it in their own chat with the bot, also when they sent it in a group. What somebody
-    there can do something about is said there too, by the caller."""
+    """An owner's command didn't work: they hear it in their own chat with the bot, also when they sent it in a group. Not for
+    what an admin of the group can do, such as a missing permission: that's said there."""
     a = R.access.load(); chat = m["chat"]
     owner = chat["id"] if chat["type"] == "private" else a.get("owner") or (a.get("allowFrom") or [None])[0]
     if owner: R.handler.tell_owner(owner, text)
@@ -169,9 +169,7 @@ def owner_command(R, m, text):
         if m["chat"]["type"] == "private":
             R.handler.send(chat, "Use this inside a group where I'm an admin."); return True
         if not R.messenger.can_change_info(chat):
-            R.handler.send(chat, "⚠️ I can't change this group's photo or description. An admin here has to make me an admin first, with the “Change group info” permission.")
-            _failed(R, m, f"⚠️ I can't change the photo or description of “{m['chat'].get('title') or 'your group'}” yet. Make me an admin there with the "
-                          f"“Change group info” permission, then send this there again:\n```\n{text.split()[0]}\n```"); return True
+            R.handler.send(chat, "⚠️ I can't change this group's photo or description. An admin here has to make me an admin first, with the “Change group info” permission."); return True
         th = m.get("message_thread_id") if m.get("is_topic_message") else None
         R.messenger.clear_stopped(f"{chat}:{th}" if th else str(chat))   # a new request: an earlier /stop no longer drops the result
         if cmd == "/groupphoto":

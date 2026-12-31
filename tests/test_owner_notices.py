@@ -91,8 +91,7 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
             self.tg.calls.clear(); self.dm(OWNER, text, **chat); return [(p["chat_id"], p["text"]) for p in self.tg.by(BOT, "sendMessage")]
         fam, me = {"id": -55, "type": "group", "title": "Fam"}, str(OWNER)
         for cmd in ("/groupphoto", "/groupdesc", "/refreshgroup"):
-            (there, text), (chat, how) = said(cmd, **fam); self.assertEqual((there, chat), ("-55", me)); self.assertIn("An admin here has to make me an admin first", text)   # they can do it
-            self.assertIn("“Fam”", how); self.assertIn("Make me an admin there", how); self.assertTrue(how.endswith("\n" + cmd))
+            ((there, text),) = said(cmd, **fam); self.assertEqual(there, "-55"); self.assertIn("An admin here has to make me an admin first", text)   # they can do it, and the owner has no special power there
         self.assertEqual(said("/newavatar", **fam), [(me, "⚠️ Couldn't set a new profile picture, sorry.")])
         self.assertEqual(said("/newavatar"), [(me, "⚠️ Couldn't set a new profile picture, sorry.")])   # and in their own chat, there
         may[0] = True; self.tg.calls.clear()
