@@ -1,6 +1,6 @@
 """Dots is set up in two steps: router_setup, then a subscription to the bot's messages. Only the second lets a message wake it, and
 some Dots never do it. So "I'm ready" waits for it, and the owner hears what's missing when it doesn't come."""
-import json, os, sys, time, types, unittest
+import json, os, sys, threading, time, types, unittest
 from unittest import mock
 
 import inside as T
@@ -32,7 +32,9 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
     def use(self, tool, **a): return self.ucall(DOT_UA, tool, **a)[0]
     def sets_up(self): self.assertTrue(self.use("router_setup", session_id="dot").startswith(("RUNNING ", "ALREADY_RUNNING ")))
     def subscribes(self, **more): r = self.mcp("events/subscribe", {**SUBSCRIBE, "arguments": {"bot": "@bot" + BOT}, **more}); self.assertIn("result", r); self.settle()
-    def settle(self): time.sleep(0.3)   # what now_listening says goes out beside the answer
+    def settle(self):
+        """What now_listening says goes out beside the answer, on a thread that a busy machine can start late."""
+        time.sleep(0.3); T.wait_for(lambda: not any("(now_listening)" in t.name for t in threading.enumerate()), "what it says when Dots subscribes")
     def said(self, *starts): return [m["text"] for m in self.tg.by(BOT, "sendMessage") if m["chat_id"] == str(OWNER) and m["text"].startswith(starts or ("🟢", "⚠️", "✅", "⏳"))]
     WORDS = f"Subscribe to Switchboard's bot.inbox event for @bot{BOT}"
     def copied(self, what=MISSING):
@@ -195,6 +197,26 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         self.ends(); self.later(11); self.assertEqual(len(self.said(ENDED)), 1); self.subscribes(); self.assertEqual(len(self.said(READY)), 1); self.tg.calls.clear()
         with self.app.EVENTS.lock: self.app.EVENTS.subs.clear()   # as the older version left it
         self.t = self.restart(); self.later(361); self.assertEqual(self.said(ENDED), []); self.assertEqual(len(self.said()), 1); self.assertIn("Dots stopped listening", self.said()[0])
+
+    def test_what_waited_gets_new_time_with_a_new_subscription(self):
+        """The owner was told that Dots didn't pick up a message, and then its subscription ended. After "I'm ready" the same message goes out
+        again: only if Dots doesn't pick it up this time either, they hear that again."""
+        missed = "⚠️ Dots didn't pick up new messages"; self.runs(); self.later(151); self.assertEqual(len(self.said(missed)), 1); self.assertFalse(self.typing())
+        for n in (1, 2):
+            self.ends(); self.later(11); self.clock.ahead += 60; self.tg.calls.clear(); self.subscribes(); self.assertEqual(len(self.said()), 1); self.assertEqual(len(self.said(READY)), 1)
+            self.t.event_tick(); T.wait_for(lambda: len(self.events) == n + 1, "the event with what waited"); self.assertIn("PLUM-5", self.events[-1])
+            self.clock.ahead += 5; self.dm(OWNER, f"PLUM-6{n}"); self.assertEqual(len(self.said()), 1); self.assertTrue(self.typing()); self.assertEqual(self.t.status(), "Dots listening 🟢")
+            self.later(140); self.assertEqual(self.said(missed), []); self.later(11); self.assertEqual(len(self.said(missed)), 1); self.assertFalse(self.typing())
+        self.t = self.restart(); self.later(400); self.assertEqual(len(self.said(missed)), 1)   # once
+
+    def test_only_the_owner_hears_that_it_was_missed(self):
+        """In their own chat. A group hears nothing, and someone the owner let in only that the owner has to fix it."""
+        self.runs(); a = self.t.R.access.load(); a["allowFrom"].append("77"); self.t.R.access.save(a); self.later(151); self.assertEqual(len(self.said("⚠️ Dots didn't pick up")), 1)
+        others = lambda: [(m["chat_id"], m["text"]) for m in self.tg.by(BOT, "sendMessage") if m["chat_id"] != str(OWNER)]
+        for uid in (OWNER, 77): [self.dm(uid, x, id=-57, type="group", title="Fam") for x in ("@bot3001 hi", "/start@bot3001")]
+        self.assertEqual([p for _, _, p in self.tg.calls if str(p.get("chat_id")) == "-57" and "⚠️" in str(p)], [])   # whatever it is sent with
+        self.assertEqual(others(), []); [self.dm(77, x) for x in ("hi", "/start")]
+        self.assertEqual(len(others()), 2); [self.assertTrue(c == "77" and x.startswith("⏳ I can't answer right now: my owner has to fix")) for c, x in others()]
 
     def test_set_up_again_after_the_end(self):
         """Dots has the time a setup has, and then it's the setup's last step that is missing."""
