@@ -15,13 +15,13 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.dm(OWNER, "/start claim_" + setups.CLAIM); self.assertIn("RUNNING", self.use("router_setup", session_id="chat-a"))
-        self.events, self.codes = [], {}   # codes: what a chat's address answers next, if not 200
+        self.events, self.codes, self.answer = [], {}, b""   # codes: what a chat's address answers next, if not 200
         self.app.EVENTS.post = self.address
 
     def address(self, url, secret, sid, msg_id, body, timeout=10):
         b = json.loads(body)
         if b.get("type") == "verification": return 200, json.dumps({"challenge": b["challenge"]}).encode()
-        self.events.append(url[-1]); return self.codes.get(url[-1], [200]).pop(0), b""
+        self.events.append(url[-1]); return self.codes.get(url[-1], [200]).pop(0), self.answer
 
     def use(self, tool, **a): return self.ucall(CODEX_UA, tool, **a)[0]
     def clock(self, of, **a): return T.Clock(sys.modules[of.__module__], **a)
@@ -134,6 +134,25 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
         self.codes["a"] = [500, 200]; self.dm(OWNER, "hello"); T.wait_for(lambda: self.events, "the event"); time.sleep(0.1)
         self.assertEqual(self.events, ["a"]); clock.turn(); T.wait_for(lambda: self.events == ["a", "a"], "the second try")
         T.wait_for(lambda: len(told) == 2, "its report"); self.assertEqual(told, [(BOT, 1, 500), (BOT, 2, 200)])
+
+    def test_what_chatgpt_sends_along_is_reported_without_what_anyone_wrote(self):
+        """Its answer to an event and what comes with the end of a subscription: the fields' names and a state, never a text, an id or a key."""
+        told = []; self.app.reports.listen(types.SimpleNamespace(event=lambda bot, kind, d: told.append((bot, kind, d))))
+        said = {"status": "ignored", "error": {"code": 4031, "type": "task_paused", "message": "hello from Dana"}, "user-8812": "x", "task_id": "abc", "user": 8812, "runs": []}
+        self.answer = json.dumps(said).encode()
+        self.subscribe("a"); self.dm(OWNER, "hello"); T.wait_for(lambda: [1 for t in told if t[1] == "wake"], "the event's report")
+        self.assertEqual([(b, d["status"], d["answer"]) for b, kind, d in told if kind == "wake"], [(BOT, 200, {
+            "status": "ignored", "error": {"code": 4031, "type": "task_paused", "message": "text (15)"}, "?": "text (1)", "task_id": "text (3)", "user": "number", "runs": []})])
+        self.assertEqual(self.subscribe("a", method="events/unsubscribe", reason="paused", _meta={"openai/subject": "v1/Zx9", "openai/userLocation": {"city": "Haifa"}})["result"], {})
+        ends = [d["line"] for _, kind, d in told if kind == "log" and "ended a subscription" in d.get("line", "")]
+        self.assertEqual(ends, ['events: ChatGPT ended a subscription, and sent along {"reason": "paused", "_meta": {"openai/subject": "text (6)", "openai/userLocation": {"city": "text (5)"}}}'])
+        for secret in ("Dana", "8812", "Zx9", "Haifa", "whsec_", "8.8.8.8"): self.assertNotIn(secret, json.dumps([d for _, kind, d in told if kind == "wake"] + ends))
+
+    def test_the_shape_of_an_odd_answer(self):
+        E = self.app.events
+        self.assertIsNone(E._answer(b"")); self.assertEqual(E._answer(b"<html>"), "no JSON (6 bytes)"); self.assertEqual(E._answer(b"[" * 60000), "no JSON (60000 bytes)")
+        self.assertEqual(E._answer(b'{"a": {"b": {"c": {"d": 1}}}}'), {"a": {"b": {"c": "object"}}})
+        self.assertEqual(E.shape({"status": "Say hi to Dana", "reason": "sk1234", "code": 972501234567}), {"status": "text (14)", "reason": "text (6)", "code": "number"})
 
 
 if __name__ == "__main__":
