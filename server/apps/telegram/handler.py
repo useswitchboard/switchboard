@@ -4,7 +4,7 @@ import hashlib, html, json, os, random, re, string, sys, threading, time, urllib
 
 from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
-from server.apps.telegram.api import file_info, image_file_id, msg_text, refused, square_image, with_code
+from server.apps.telegram.api import file_info, image_file_id, LINK_BUTTON, msg_text, refused, square_image, with_code
 from server.apps import replies, share
 from server.apps.format import md_to_plain
 from server.apps.replies import Told
@@ -198,8 +198,10 @@ def owner_command(R, m, text):
         if ctx: ev["context"] = ctx
         R.events.emit(ev, {}); R.handler.send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
     if cmd in ("/help", "/start"):
-        if cmd == "/help": R.handler.send(m["chat"]["id"], help_text(R), markup=support_button(R) if str(m["chat"]["id"]) == str(R.access.load().get("owner")) else None)   # in their own chat: a group, or someone the owner let in, has nothing to do with it
-        else: R.handler.send(m["chat"]["id"], R.handler.AWAY_NOTE(m["chat"]["id"]) or start_text(R.handler.AGENT()))
+        if cmd == "/help": R.handler.send(m["chat"]["id"], help_text(R), markup=support_button(R) if str(m["chat"]["id"]) == str(R.access.load().get("owner")) else None); return True   # in their own chat: a group, or someone the owner let in, has nothing to do with it
+        away = R.handler.AWAY_NOTE(m["chat"]["id"])
+        if away and "reply_markup" in with_code(away): R.handler.tell_owner(str(m["chat"]["id"]), away)   # it has a button (only the owner gets that one)
+        else: R.handler.send(m["chat"]["id"], away or start_text(R.handler.AGENT()))
         return True
     if cmd == "/settings":
         a = R.access.load()
@@ -347,6 +349,11 @@ def privacy_on(R):
     return None if v is None else not v
 
 
+def _through_text(text):
+    """A notice as plain text, for the manager bot: a button in it is its link."""
+    return "\n\n".join([with_code(text)["text"], *(f"{name}: {url}" for name, url in LINK_BUTTON.findall(text))])
+
+
 def tell_owner(R, owner, text, other=None, markdown=False, **extra):
     """Every notice to the owner on Telegram, and the one place that decides its way: their chat with the bot, or, when they
     never opened it, TELL_THROUGH (the manager bot, on the hosted server). Someone who blocked the bot is left alone.
@@ -354,9 +361,11 @@ def tell_owner(R, owner, text, other=None, markdown=False, **extra):
     taps on those, so other is what to say another way instead of a text that asks for one. Never raises. Returns a Told."""
     try:
         if markdown: return Told("bot", (R.handler.send(owner, text) or [None])[0])
-        return Told("bot", R.messenger.call("sendMessage", chat_id=owner, **with_code(text), link_preview_options=json.dumps({"is_disabled": True}), **extra)["result"]["message_id"])
+        p = with_code(text)
+        if "reply_markup" in p and "reply_markup" in extra: extra["reply_markup"] = json.dumps({"inline_keyboard": [r for m in (extra, p) for r in json.loads(m["reply_markup"])["inline_keyboard"]]})
+        return Told("bot", R.messenger.call("sendMessage", chat_id=owner, link_preview_options=json.dumps({"is_disabled": True}), **{**p, **extra})["result"]["message_id"])
     except Exception as e:
-        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(md_to_plain(other or text) if markdown else with_code(other or text)["text"])
+        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(md_to_plain(other or text) if markdown else _through_text(other or text))
         return Told("other" if went else None, error=e)
 
 
