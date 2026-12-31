@@ -189,10 +189,12 @@ class TestFilesOnTheMuse(setups.OnTheMuse, Quiet, unittest.TestCase):
         """HANDLING.md asks its Muse chat, once. The answer goes through `status`, which every SB passes on, and takes that part out again."""
         self.assertNotIn("ONE UPDATE", self.read("HANDLING.md"))   # set up today: setup added today's job
         with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
-        self.event(); text = self.read("HANDLING.md")
+        self.event(); text = self.read("HANDLING.md"); (f,) = os.listdir(os.path.join(self.d, "pending"))
+        self.assertEqual(json.loads(self.read("pending", f))["events"][-1]["note"], cli.JOB_NOTE)   # a Muse that knows its rules doesn't read them again by itself
         for part in ("ONE UPDATE, ONCE", '"id": "switchboard-keep-awake"', '"every": "15m"', "sleep 840", "SB status job ok"): self.assertIn(part, text)
         self.assertNotIn("{{", text); self.assertEqual(self.run_sb("@bot3001", "status", "job", "ok"), "noted"); self.assertFalse(self.m.old_job())
         self.dm(OWNER, "2"); self.run_sb("@bot3001", "queue"); self.assertNotIn("ONE UPDATE", self.read("HANDLING.md"))
+        self.assertNotIn("note", json.loads(self.read("pending", max(os.listdir(os.path.join(self.d, "pending")))))["events"][-1])
         with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
         self.dm(OWNER, "3"); self.run_sb("@bot3001", "queue"); self.assertIn("ONE UPDATE", self.read("HANDLING.md"))
         self.assertEqual(self.run_sb("@bot3001", "status", "job", "failed"), "noted")   # Muse wouldn't save it: not asked with every message

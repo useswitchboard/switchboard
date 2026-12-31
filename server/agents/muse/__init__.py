@@ -167,7 +167,8 @@ class Muse:
         if cmd == "status" and len(args or []) == 2 and args[0] == "skip": cmd, args = "skip", args[1:]   # an SB from before "skip" passes this on (cli.py UPDATES_NOTE)
         if cmd == "status" and len(args or []) == 2 and args[0] == "job": cmd, args = "job", args[1:]   # every SB passes on what follows status
         if cmd == "take": self.set_own_memory(bool(own_memory))
-        out = self._command(cmd, args, stdin, upload, note=own_memory and rules is None, got=got)
+        note = cli.UPDATES_NOTE if own_memory and rules is None else cli.JOB_NOTE if own_memory and self.asks_for_job() else None
+        out = self._command(cmd, args, stdin, upload, note=note, got=got)
         if cmd == "take" and rules is not None: out["rules"] = self.files()["rules"]
         self.quiet.did(cmd, args)
         if cmd in SAVE_NOW: self.t.keep_state()
@@ -177,14 +178,17 @@ class Muse:
         """Set up before the job waited, so its hooks may be paused: nothing here can see the job itself."""
         return self.ready() and self._state().get("job") != JOB
 
+    def asks_for_job(self):
+        """HANDLING.md asks its Muse chat to change the job: it has the old one, and hasn't answered that Muse wouldn't save today's."""
+        st = self._state(); return bool(st.get("hooks_at")) and st.get("job") != JOB and not st.get("job_failed")
+
     def files(self):
         """What `SB hooks` writes on the Muse for this bot, and `SB refresh` writes again when "rules", its id, has changed.
         A bot with the old job is asked there, once, to change it: its answer (SB status job …) takes that part out again."""
         slug = re.sub(r"[^a-z0-9_-]", "", str(self.t.username or self.t.id).lower())[:50]
-        st = self._state()
         v = {"BOT": "@" + str(self.t.username or self.t.id), "DIR": f"~/switchboard-cloud/requests/{slug}",
              "SETUP": guides.SETUP_LINK,
-             "KEEP_AWAKE": prompts.render("muse/keep_awake_update") if st.get("hooks_at") and st.get("job") != JOB and not st.get("job_failed") else ""}
+             "KEEP_AWAKE": prompts.render("muse/keep_awake_update") if self.asks_for_job() else ""}
         texts = {k: prompts.render("muse/" + k, **v) for k in ("relay", "handling")}
         return {"bell": self.bell, "lane": self.S.LANE, "hook": "switchboard-" + slug, "requests": slug, "prompts": texts,
                 "rules": hashlib.sha256(json.dumps(texts, sort_keys=True).encode()).hexdigest()[:16]}
@@ -194,7 +198,7 @@ class Muse:
         try: self.t.on_setup(self.t, step)
         except Exception as e: self.t.log(f"muse: couldn't show setup's progress: {type(e).__name__}")
 
-    def _command(self, cmd, args, stdin="", upload=None, note=False, got=None):
+    def _command(self, cmd, args, stdin="", upload=None, note=None, got=None):
         C, S, s, R = self.C, self.S, self.t.rs, self.R
         args = [str(a) for a in (args or [])]; stdin = stdin or ""; n = len(args)
         if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None, own_memory=self.own_memory, note=note, got=got)}
