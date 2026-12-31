@@ -100,10 +100,10 @@ DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this b
 DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subscription to them was ended in ChatGPT.\n\n"
                   "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                   "Your messages here are kept until then. I'll message you here when I'm ready.")
-# And it was ended DOT_CUT_OFTEN times in a row with messages in it that Dots never picked up: one more would end the same way. We don't know why
-# ChatGPT does that and can't make it happen ourselves, so its owner is asked to talk to our support.
+# And it was ended DOT_CUT_OFTEN times in a row with messages in it that Dots never picked up: one more would end the same way,
+# so its owner is sent to our support.
 DOT_CUT_OFTEN = 2
-DOT_KEEPS_ENDING_NOTE = ("⚠️ ChatGPT keeps disconnecting Dots from this bot, and we want to find out why.\n\n"
+DOT_KEEPS_ENDING_NOTE = ("⚠️ ChatGPT keeps disconnecting Dots from this bot. We're here to help.\n\n"
                          "👉 Open @<support> in Telegram and send:\n```\n/support\n```\n\n"
                          "Your messages here are kept.")
 

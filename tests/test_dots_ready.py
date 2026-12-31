@@ -158,7 +158,7 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
     def test_a_subscription_that_keeps_being_ended(self):
         """The second time, the owner is asked to write to the support. Everywhere where they'd hear to subscribe."""
         self.has_support(); self.sets_up(); self.subscribes(); self.cut(); self.assertEqual(len(self.said(ENDED)), 1); self.assertEqual(self.said(KEEPS), [])
-        self.cut(); said = self.said(); self.assertEqual(len(said), 1); self.assertTrue(said[0].startswith(KEEPS)); self.assertNotIn("Subscribe to", said[0]); self.assertIn("Open @helper_bot in Telegram", said[0]); self.assertEqual(self.copied(KEEPS), ["/support"])
+        self.cut(); said = self.said(); self.assertEqual(len(said), 1); self.assertTrue(said[0].startswith(KEEPS)); self.assertNotIn("Subscribe to", said[0]); self.assertIn("We're here to help.\n\n👉 Open @helper_bot in Telegram", said[0]); self.assertEqual(self.copied(KEEPS), ["/support"])
         self.assertEqual(self.t.status(), "Dots connected, ⚠️ it no longer gets new messages"); self.assertEqual(os.listdir(self.t.R.config.TYP), [])   # no "typing"
         self.t = self.restart(); self.has_support(); self.later(400); self.assertEqual(self.said(), said)   # once, also after a restart
         self.clock.ahead += 61; self.dm(OWNER, "PLUM-10"); self.assertEqual(self.said(), said * 2)
