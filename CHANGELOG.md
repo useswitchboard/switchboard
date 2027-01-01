@@ -4,6 +4,7 @@ What you'd notice as a user of this repo, newest first. It starts with the open 
 
 ## December 2026: the open source version
 
+- **No more "stopped listening" and "is back" every few minutes from a bot that Claude Code runs in the cloud.** A session that isn't waiting for messages wakes itself with a 5-minute alarm, and is back a little over 6 minutes after its last look. The bot said that it had stopped after exactly 6. Now it says so after 10 minutes.
 - **A Grok Bot bot tells you when Grok Bot goes silent.** Grok Bot can take a message and then do nothing with it, such as when your Grok usage ran out, and nothing told you why no answer came. Now, after 30 minutes without a sign of life, its owner hears it in private: that Grok Bot may be out of usage or still working, and where to look. On the hosted service the manager bot asks what happened, with buttons. Once per silence, and at most once a day.
 - **`/help` has a button to support, on the hosted service.** The owner of a bot sees "💬 I need help" under it in their own chat with the bot, and it opens a chat with us that knows which bot it is about. A bot that isn't set up yet has the button too, under its answer to anything you write. On WhatsApp it's a link.
 - **When Grok Bot can't go on with the setup, it says why.** Some of its steps need your approval in its own app, or that app can refuse one. Now Grok Bot stops there, tells you in its chat which step it was and what you can do about it, and the server's log has it too.
