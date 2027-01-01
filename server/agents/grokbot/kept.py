@@ -168,12 +168,13 @@ class Kept:
         with self.g._edit() as g: g.setdefault("refused", int(time.time()))
 
     def _tell(self, d=None):
-        """The routine began to refuse: the owner is told once, and so is someone else whose message it was, in a chat of their own."""
+        """The routine began to refuse: the owner is told (Bot._alert), and so is who wrote the message in a chat of their own. That's the
+        owner too when the alert was no new message: what they just wrote gets an answer."""
         owner = self.R.state.owner_chat()
         self.t.away_told[owner] = time.time()   # it's that chat's note too (away_due)
         self.t.log("grokbot: the routine refuses messages: they wait.", self.t._alert(self.g.away_note()))
         key = router.key_of(d) if d else owner
-        if d and not d.get("group") and key != owner and self.t.away_due(key): self._tell_sender(key)
+        if d and not d.get("group") and self.t.away_due(key): self._tell_sender(key)
         self.t.keep_state()
 
     def _tell_sender(self, key):

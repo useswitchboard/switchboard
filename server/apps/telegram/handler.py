@@ -4,7 +4,7 @@ import hashlib, html, json, os, random, re, string, sys, threading, time, urllib
 
 from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
-from server.apps.telegram.api import file_info, image_file_id, LINK_BUTTON, msg_text, refused, square_image, with_code
+from server.apps.telegram.api import file_info, image_file_id, LINK_BUTTON, msg_text, not_modified, refused, square_image, with_code
 from server.apps import replies, share
 from server.apps.format import md_to_plain
 from server.apps.replies import Told
@@ -131,6 +131,24 @@ def mode_tapped(R, cq):
     try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], text=done if ok else "Only the owner can choose this.")
     except Exception: pass
     if ok and cm.get("message_id"): R.handler.mark_chosen(cm, done + " Change it with /mode.")
+
+
+ALERT_TAP = "relay:alert:"   # the same for the question in an alert to the owner (server/outage.py), before the answer's key
+
+
+def _rows(buttons):
+    """rows of (label, key), as an alert's buttons"""
+    return [[{"text": label, "callback_data": ALERT_TAP + key} for label, key in row] for row in buttons or []]
+
+
+def alert_tapped(R, cq):
+    """The owner answered the question in an alert (tell_owner's buttons): that message says from then on what it means (Outage.tapped)."""
+    cm = cq.get("message") or {}; ok = str(cq["from"]["id"]) in R.access.load().get("allowFrom", []) and (cm.get("chat") or {}).get("type") == "private"
+    try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], **({} if ok else {"text": "Only the owner can choose this."}))
+    except Exception: pass
+    if not ok or not cm.get("message_id") or R.handler.ALERT_ANSWERED(cq["data"][len(ALERT_TAP):], cm["message_id"]) is not None: return
+    try: R.messenger.call("editMessageReplyMarkup", chat_id=cm["chat"]["id"], message_id=cm["message_id"])   # an alert that another one took the place of
+    except Exception as e: print(f"an old alert's buttons stay: {R.config.describe(e)}", file=sys.stderr, flush=True)
 
 
 def _failed(R, m, text):
@@ -354,20 +372,34 @@ def _through_text(text):
     return "\n\n".join([with_code(text)["text"], *(f"{name}: {url}" for name, url in LINK_BUTTON.findall(text))])
 
 
-def tell_owner(R, owner, text, other=None, markdown=False, **extra):
+def _notice(text, buttons=None, **extra):
+    """A notice as Telegram's sendMessage and editMessageText take it. Its own buttons come after those in extra, or buttons, rows of (label, key)."""
+    p = {**with_code(text), "link_preview_options": json.dumps({"is_disabled": True})}
+    rows = _rows(buttons) + [r for m in (extra, p) if "reply_markup" in m for r in json.loads(m["reply_markup"])["inline_keyboard"]]
+    return {**p, **extra, **({"reply_markup": json.dumps({"inline_keyboard": rows})} if rows else {})}
+
+
+def tell_owner(R, owner, text, other=None, markdown=False, buttons=None, **extra):
     """Every notice to the owner on Telegram, and the one place that decides its way: their chat with the bot, or, when they
     never opened it, TELL_THROUGH (the manager bot, on the hosted server). Someone who blocked the bot is left alone.
-    markdown: the text is Markdown, not a plain notice. extra: more for sendMessage, such as buttons. Only the bot gets the
-    taps on those, so other is what to say another way instead of a text that asks for one. It's for nothing else: a notice
-    is the bot's own words ("I") either way, and the other way says whose they are. Never raises. Returns a Told."""
+    markdown: the text is Markdown, not a plain notice. buttons: rows of (label, key), which work either way (alert_tapped).
+    extra: more for sendMessage, such as other buttons. Only the bot gets the taps on those, so other is what to say another way
+    instead of a text that asks for one. It's for nothing else: a notice is the bot's own words ("I") either way, and the other
+    way says whose they are. Never raises. Returns a Told."""
     try:
         if markdown: return Told("bot", (R.handler.send(owner, text) or [None])[0])
-        p = with_code(text)
-        if "reply_markup" in p and "reply_markup" in extra: extra["reply_markup"] = json.dumps({"inline_keyboard": [r for m in (extra, p) for r in json.loads(m["reply_markup"])["inline_keyboard"]]})
-        return Told("bot", R.messenger.call("sendMessage", chat_id=owner, link_preview_options=json.dumps({"is_disabled": True}), **{**p, **extra})["result"]["message_id"])
+        return Told("bot", R.messenger.call("sendMessage", chat_id=owner, **_notice(text, buttons, **extra))["result"]["message_id"])
     except Exception as e:
-        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(md_to_plain(other or text) if markdown else _through_text(other or text))
-        return Told("other" if went else None, error=e)
+        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(md_to_plain(other or text) if markdown else _through_text(other or text), **({"buttons": buttons} if buttons else {}))
+        return Told("other" if went else None, went if went and went is not True else None, error=e)
+
+
+def edit_notice(R, owner, way, message, text, buttons=None):
+    """Edit what tell_owner sent (its Told's way and id), which notifies nobody. True, False (it can't be edited any more), or None (not now)."""
+    if way != "bot": return R.handler.TELL_THROUGH(_through_text(text), edit=message, **({"buttons": buttons} if buttons else {}))
+    try: R.messenger.call("editMessageText", chat_id=owner, message_id=message, **_notice(text, buttons))
+    except Exception as e: return True if not_modified(e) else False if refused(e) else None
+    return True
 
 
 def tell_owner_instead(R, owner, text, before, **more):
@@ -380,9 +412,10 @@ def tell_owner_instead(R, owner, text, before, **more):
 
 
 def take_back(R, chat, message):
-    """Delete a message of ours that a newer one took the place of. It stays when Telegram doesn't delete it (it's older than 48 hours)."""
-    try: R.messenger.call("deleteMessage", chat_id=chat, message_id=message)
-    except Exception as e: print(f"the note before it stays: {R.config.describe(e)}", file=sys.stderr, flush=True)
+    """Delete a message of ours that a newer one took the place of. It stays when Telegram doesn't delete it (it's older than 48 hours).
+    Returns whether it's gone."""
+    try: R.messenger.call("deleteMessage", chat_id=chat, message_id=message); return True
+    except Exception as e: print(f"the note before it stays: {R.config.describe(e)}", file=sys.stderr, flush=True); return False
 
 
 RETELL_S = 86400   # how long before an owner hears about the same problem again
@@ -605,6 +638,7 @@ def handle(R, u, released=False):
     cq = u.get("callback_query")
     if cq:
         if cq.get("data", "").startswith(MODE_TAP): mode_tapped(R, cq); return
+        if cq.get("data", "").startswith(ALERT_TAP): alert_tapped(R, cq); return
         cm = cq.get("message") or {}; data = cq.get("data", ""); acc = R.access.load()
         tapper = str(cq["from"]["id"]); is_owner = tapper in acc.get("allowFrom", []) or tapper in [str(x) for x in acc.get("coowners", [])]
         approval = data.startswith("!")          # owner-only approval button
@@ -916,7 +950,8 @@ def per_bot(R):
         "AGENT": lambda: None,   # the agent's name for /start ("Codex", "Claude Duet"…): Switchboard Cloud sets it   # who may claim a fresh bot: anyone (None), or only this user id (Switchboard Cloud: the bot's creator)
         "AWAY_NOTE": lambda chat=None: None,   # what to say (to the owner, or in this chat) while nothing hands the agent its messages (Claude Duet without its waker), else None
         "GROUP_AWAY": lambda uid, name, title: None,   # somebody addressed the bot in a group: tell its owner when nothing hands the agent its messages
-        "TELL_THROUGH": lambda text: False,   # tell the owner another way, when they never opened the bot's chat (tell_owner): the bot sets it
+        "TELL_THROUGH": lambda text, **more: False,   # tell the owner another way, when they never opened the bot's chat (tell_owner): the bot sets it
+        "ALERT_ANSWERED": lambda key, message: None,   # the owner tapped a button in an alert: Outage.tapped (alert_tapped). The bot sets it
         "STILL_OPEN": lambda key, n, at: n - 1,   # how many of a chat's n open messages a reply started at `at` (None: skip) leaves open: the bot sets it
         "SUPPORT": lambda: None,   # the link to the server's support for this bot, or None: the bot sets it
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)

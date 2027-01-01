@@ -93,7 +93,7 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
 
     def test_messages_nobody_picks_up_are_told_once(self):
         """However often their event is sent again, and after a restart too. A new message then gets the same note at once, instead
-        of "typing". Once ChatGPT took them, the next ones it misses are told again."""
+        of "typing". Once ChatGPT took them and answered, the next ones it misses are told again."""
         self.subscribe("a"); self.look(); self.dm(OWNER, "hello"); T.wait_for(lambda: self.events, "the event")
         t = self.app.BOTS[BOT]; clock = self.clock(self.app.Bot)
         def typing():
@@ -109,7 +109,7 @@ class TestSubscriptions(setups.OwnBot, unittest.TestCase):
         self.dm(OWNER, "anyone?"); self.dm(OWNER, "hm"); self.assertEqual(notes(), 2); self.assertFalse(typing())   # at most once a minute
         t = self.restart(); self.look(); later(160); later(301); later(160); self.assertEqual(notes(), 2)
         self.assertIn("hello", self.use("next_events")); self.assertIsNone(t.away_note()); self.assertTrue(typing())
-        self.assertIn("anyone?", self.use("next_events")); self.assertIn("NO ACTIONS", self.use("next_events")); n = len(self.events)   # idle again
+        self.assertIn("anyone?", self.use("next_events")); self.use("send", chat=str(OWNER), text="here"); self.assertIn("NO ACTIONS", self.use("next_events")); n = len(self.events)   # idle again
         self.dm(OWNER, "and now?"); T.wait_for(lambda: len(self.events) > n, "the next event"); self.assertTrue(typing())
         later(160); later(160); self.assertEqual(notes(), 3)
 

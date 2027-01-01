@@ -229,7 +229,8 @@ class TestListening(setups.OwnBot, unittest.TestCase):
     def test_the_owner_hears_when_nobody_listens_and_a_restart_doesnt_say_it_again(self):
         t = self.claude(); told = lambda: "down_alerted" in t.R.state.read_json(t.R.state.ROUTER, {})
         self.clock.ahead += 601; self.clock.turn(); self.said("⚠️ Your Claude agent stopped listening"); T._until(told, "the alert to be saved")
-        self.call("next_events", wait_s=1); self.clock.turn(); self.said("✅ Your Claude agent is back"); T._until(lambda: not told(), "that, too")
+        self.call("next_events", wait_s=1); self.clock.turn(); T._until(lambda: not told(), "that, too")
+        self.assertEqual(self.owner_sees("🟢 I was disconnected", "⚠️"), ["🟢 I was disconnected, and now I'm connected again. All good."])
 
     def test_the_owner_hears_when_duet_stopped(self):
         self.duet(); self.call("wake_duet")

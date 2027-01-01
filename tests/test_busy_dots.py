@@ -92,14 +92,15 @@ class TestBusyDots(setups.OwnBot, unittest.TestCase):
 
     def test_a_turn_that_ended_without_asking_for_more(self):
         """send or skip was its last call. The server can't tell that from a long task: 15 minutes from that call, and after
-        them a missed event is told in time again."""
+        them a missed event is told in time again. After a skip nobody saw it write, so the owner's last message says it (server/outage.py)."""
         for n, last in enumerate(("send", "skip")):
             if not n: self.listening()
             batch = self.event(f"first {n}"); self.answers(batch=batch) if last == "send" else self.use("skip", chat=str(U), batch=batch)
-            self.held(f"second {n}"); self.assertEqual(self.after(890), 2 * n); self.assertEqual(self.after(20), 2 * n + 1)
+            down = lambda: self.app.BOTS[BOT].outage.down
+            self.held(f"second {n}"); self.assertEqual(self.after(890), 2 * n); self.assertFalse(down()); self.assertEqual(self.after(20), n + 1); self.assertTrue(down())
             self.takes(f"second {n}"); self.answers(); self.clock.ahead += 3600
-            self.held(f"third {n}"); self.assertEqual(self.after(145), 2 * n + 1); self.assertEqual(self.after(10), 2 * n + 2)
-            self.takes(f"third {n}"); self.hears_no_actions()
+            self.held(f"third {n}"); self.assertEqual(self.after(145), n + 1); self.assertEqual(self.after(10), n + 2)
+            self.takes(f"third {n}"); self.hears_no_actions(); self.app.BOTS[BOT]._watchdog_tick()
 
     def test_a_restart_in_a_long_task_is_no_alert_and_no_silence(self):
         """The server forgot what the chat was at, and sends the held batch again at once."""
@@ -142,12 +143,12 @@ class TestBusyWorkChat(TestBusyDots):
 
 class TestBusyDotsOnWhatsApp(setups.WebServer, unittest.TestCase):
     def setUp(self):
-        self.wa = FakeWhatsApp(hold=0.3); self.addCleanup(self.wa.shutdown)
+        self.wa = FakeWhatsApp(hold=2); self.addCleanup(self.wa.shutdown)
         self.ENV = {"WHATSAPP_API_BASE": self.wa.base, "CLOUD_KEY_SECRET": "a-test-secret-of-32-characters!!"}
         super().setUp(); self.key = self.wa.agent(777, name="Ann")
 
     def test_a_busy_chat_is_not_reported_and_a_silent_one_is(self):
-        """And no note comes before the alert."""
+        """And no note comes before the alert. WhatsApp can't edit it, so it comes again only after Dots wrote."""
         clock = T.Clock(sys.modules[self.app.Bot.__module__], by_hand=30); t = self.app.start_whatsapp_bot("wa777", keys=[self.key])
         call = lambda tool, **a: t.call_tool(tool, a, lambda: None, "chatgpt")
         said = lambda: len([b for b in self.wa.sent(self.key) if b.get("type") == "text" and "Dots didn't pick up new messages" in b["text"]["body"]])
@@ -160,7 +161,8 @@ class TestBusyDotsOnWhatsApp(setups.WebServer, unittest.TestCase):
         def after(s): clock.ahead += s; t.event_tick(); t._watchdog_tick(); return said()
         self.assertTrue(call("send", chat="777", text="on it", batch=event("a long task")).startswith("sent")); event("and this")
         self.assertEqual(after(160), 0); self.assertIsNone(t.away_note()); self.assertEqual(after(730), 0); self.assertEqual(after(20), 1); self.assertTrue(t.away_note())
-        self.assertIn("and this", call("next_events")); self.assertTrue(call("next_events").startswith("NO ACTIONS")); event("idle now"); self.assertEqual(after(155), 2)
+        self.assertIn("and this", call("next_events")); self.assertTrue(call("next_events").startswith("NO ACTIONS")); event("idle now"); self.assertEqual(after(155), 1)
+        self.assertIn("idle now", call("next_events")); self.assertTrue(call("send", chat="777", text="here").startswith("sent")); self.assertTrue(call("next_events").startswith("NO ACTIONS")); event("and now?"); self.assertEqual(after(155), 2)
 
 
 if __name__ == "__main__":
