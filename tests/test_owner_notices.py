@@ -16,6 +16,7 @@ OWNER_NAMES = {"owner", "creator", "creator_fn", "owner_chat"}
 FINE = {
     ("server/apps/telegram/bot.py", "became_ready"): "on_ready gets who was told, and the hosted side tells the creator",
     ("server/apps/telegram/bot.py", "setting_up_note"): "it tries until they open the chat, and the manager bot has just sent them there",
+    ("server/apps/telegram/bot.py", "tell_setting_up"): "the same, for a bot that is set up again: they hear it there when they write",
     ("server/apps/telegram/bot.py", "_not_ready_reply"): "it answers a message, so the chat is open",
     ("server/apps/telegram/handler.py", "tell_owner"): "the one function that decides the way",
     ("server/apps/telegram/handler.py", "_welcome"): "it sends to the group, and to the owner with tell_owner",
