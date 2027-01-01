@@ -17,7 +17,7 @@ The start here is server/selfhosted/start.py: `python3 -m server`. Run by itself
 The router's rules travel as the server instructions, so no repo, prompt paste or hook is needed.
 Stdlib only. Never prints a bot token.
 """
-import hashlib, json, os, re, secrets, socket, sys, threading, time, traceback, urllib.error, urllib.parse
+import hashlib, json, os, re, secrets, shutil, socket, sys, threading, time, traceback, urllib.error, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -44,11 +44,24 @@ BOTS_DIR = os.path.normpath(os.path.join(BASE, "bots"))
 
 
 def _bot_dir(bot_id):
-    """A tenant's state dir, bots/<id>: an id that would name anything else ("..", "a/b", "") is refused."""
+    """A tenant's state dir, bots/<id>: an id that would name anything else ("..", "a/b", "") is refused. When a bot with this id was
+    forgotten before, the next one's is another one, bots/<id>~ (_close_dir)."""
     d = os.path.normpath(os.path.join(BOTS_DIR, str(bot_id)))
     if not d.startswith(BOTS_DIR + os.sep) or os.path.dirname(d) != BOTS_DIR:
         raise ValueError(f"not a tenant id: {bot_id!r}")
+    while os.path.isfile(d): d += "~"
     return d
+
+
+def _close_dir(bot_id):
+    """Deletes a bot's state dir for good. A thread of the bot that is still busy, such as its setup, would make the dir again with its
+    next save, so a file takes its place: then nothing can be written there, whoever tries. The bot's next start gets a dir of its own."""
+    d = _bot_dir(bot_id)
+    while os.path.isdir(d):
+        gone = f"{d}.gone-{time.time_ns()}"; os.rename(d, gone)   # away at once, and then deleted: nobody writes in it meanwhile
+        try: os.close(os.open(d, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError: pass   # such a thread was faster: again
+        shutil.rmtree(gone, ignore_errors=True)
 
 
 PUBLIC = os.environ.get("CLOUD_PUBLIC_URL", "").strip().rstrip("/")
@@ -149,9 +162,13 @@ def instructions(platform):
 
 # ---------------------------------------------------------------- bots
 
-def stop_bot(bot_id):
-    """Stop a bot, and leave what it saved."""
-    with _start_lock(bot_id), _bots_lock: t = BOTS.pop(bot_id, None)   # not while it starts: it would be put back
+def stop_bot(bot_id, forget=False):
+    """Stop a bot, and leave what it saved. forget: delete its state dir for good."""
+    with _start_lock(bot_id):   # not while it starts: it would be put back
+        with _bots_lock: t = BOTS.pop(bot_id, None)
+        try:
+            if forget: _close_dir(bot_id)
+        except (ValueError, OSError) as e: log(f"[{bot_id}] state dir not deleted:", e)
     if t: t.stop()
 
 

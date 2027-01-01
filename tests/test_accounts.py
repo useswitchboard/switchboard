@@ -1,11 +1,11 @@
 """What the web server (server/app.py) asks `accounts` and `saving`, with answers of this file's own instead of the hosted ones:
 the web server needs nothing else to know who calls, which bot a call is for, and what to keep."""
-import json, os, subprocess, sys, tempfile, unittest
+import json, os, subprocess, sys, tempfile, threading, time, unittest
 from http.client import HTTPConnection
 from unittest import mock
 
 import inside, setups
-from setups import BOT, OWNER
+from setups import _until, BOT, OWNER
 
 KEY = {"Authorization": "Bearer the-key", "Content-Type": "application/json"}
 ASKING = {"Accept": "text/html"}   # a person in a browser
@@ -68,6 +68,24 @@ class TestTheWebServer(setups.WebServer, unittest.TestCase):
         self.app.stop_bot(BOT); self.assertEqual((t.stopped, self.app.BOTS), (True, {})); self.assertTrue(self.tg.by(BOT, "deleteWebhook"))   # Telegram keeps what comes
         self.app.start_telegram_bot(BOT, lambda: f"{BOT}:made-up"); self.assertEqual(self.app.BOTS[BOT].owner(), str(OWNER))   # its state is still there
         self.app.bring_back(); self.assertEqual(self.accounts.starts, 1)   # which bots a server starts, it asks too
+
+    def test_a_forgotten_bot_leaves_nothing(self):
+        """Also when one of its threads goes on saving: nothing comes back, and the next bot with this id starts with a dir of its own."""
+        old = self.app.BOTS[BOT]; _until(lambda: not old.setup_done.is_alive()); where, saves = old.dir, 0
+        on, late = [True], [lambda: old.R.access.save({"owner": "made-up"}), lambda: old.R.state.write_json("x.json", {}), lambda: os.makedirs(old.R.config.TYP, exist_ok=True),
+                            lambda: open(old.R.tools.INBOX, "a").close(), lambda: old.R.messenger.mark_typing("1")]
+        def busy(save):
+            nonlocal saves
+            while on[0]:
+                try: save(); saves += 1
+                except OSError: pass
+        threads = [threading.Thread(target=busy, args=(s,), daemon=True) for s in late]; [x.start() for x in threads]; _until(lambda: saves > 200)
+        self.app.stop_bot(BOT, forget=True); self.assertTrue(old.stopped); self.assertFalse(os.path.isdir(where))
+        new = self.app.start_telegram_bot(BOT, f"{BOT}:made-up"); time.sleep(.3); on[0] = False; [x.join() for x in threads]
+        self.assertFalse(os.path.isdir(where)); self.assertNotEqual(new.dir, where); self.assertEqual(new.owner(), str(OWNER)); self.assertFalse(os.path.exists(new.R.state.path("x.json")))
+        self.assertEqual([d for d in os.listdir(os.path.dirname(where)) if ".gone-" in d], [])
+        self.app.stop_bot(BOT); self.assertEqual(self.app.start_telegram_bot(BOT, f"{BOT}:made-up").dir, new.dir)   # it stays this one's
+        self.app.stop_bot("../x", forget=True); self.assertTrue(os.path.isdir(new.dir))   # no id of a bot
 
     def test_a_bot_that_is_given_nothing(self):
         self.app.stop_bot(BOT)
