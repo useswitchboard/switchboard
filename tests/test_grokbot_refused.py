@@ -36,7 +36,7 @@ class TestRefused(GrokBot, unittest.TestCase):
 
     def test_a_setup_that_never_ends_is_told_after_a_while(self):
         """Past SETUP_S nothing says that a setup is still coming: the routine on record is asked, and the owner hears it if that one refuses."""
-        with mock.patch.object(sys.modules["server.agents.grokbot.kept"], "SETUP_S", 25):   # 0.5 s here
+        with mock.patch.object(sys.modules["server.agents.grokbot.kept"], "SETUP_S", 100):   # 1 to 2 s here: since when is kept in whole seconds
             self.t.reconnect(); self.routine.status = 401; self.takes("first"); self.assertEqual(self.notes(), [])
             wait_for(lambda: len(self.notes()) == 1, "the note"); self.assertEqual(self.kept(), ["first"])
         self.routine.shutdown(); self.routine = Routine(); self.set_routine(); wait_for(lambda: self.got("first"), "the message")
