@@ -166,7 +166,7 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
     def test_a_subscription_that_keeps_being_ended(self):
         """The second time, the owner is asked what ChatGPT shows, with a button to our support. Everywhere where they'd hear to subscribe."""
         self.has_support(); self.sets_up(); self.subscribes(); self.cut(); self.assertEqual(len(self.said(ENDED)), 1); self.assertEqual(self.said(KEEPS), [])
-        self.cut(); said = self.said(); self.assertEqual(len(said), 1); self.assertTrue(said[0].startswith(KEEPS)); self.assertNotIn("Subscribe to", said[0]); self.assertIn("open Scheduled (chatgpt.com/scheduled)", said[0]); self.assertTrue(said[0].endswith("Tell us what you see, and we'll help:")); self.assertEqual(self.buttons(), [[[HELP]]])
+        self.cut(); said = self.said(); self.assertEqual(len(said), 1); self.assertTrue(said[0].startswith(KEEPS)); self.assertNotIn("Subscribe to", said[0]); self.assertIn("open Scheduled (chatgpt.com/scheduled)", said[0]); self.assertTrue(said[0].endswith("\n\n💬 Tell us what you see, and we'll help.")); self.assertEqual(self.buttons(), [[[HELP]]])
         self.assertEqual(self.t.status(), "Dots connected, ⚠️ it no longer gets new messages"); self.assertEqual(os.listdir(self.t.R.config.TYP), [])   # no "typing"
         self.t = self.restart(); self.has_support(); self.later(400); self.assertEqual(self.said(), said)   # once, also after a restart
         self.clock.ahead += 61; self.dm(OWNER, "PLUM-10"); self.assertEqual(self.said(), said * 2)
@@ -177,13 +177,13 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         self.t.t_router_setup("chatgpt:dot", agent="dot", take_over=True); self.subscribes(); self.cut(); self.assertEqual((len(self.owner_sees(ENDED)), self.owner_sees(KEEPS)), (1, []))   # moved back: it starts over
 
     def test_the_button_everywhere_else(self):
-        """With the first group's question it goes under that one's buttons. To an owner who never opened the bot, it's a link in the text."""
+        """With the first group's question it goes under that one's buttons. Told another way (tell_through), it's a line that with_code makes a button of."""
         self.has_support(); self.sets_up(); self.subscribes(); self.cut(2); self.tg.calls.clear()
         self.t.R.handler._welcome("-57", "Fam", "Ann", str(OWNER), {}, admin=True); rows = self.buttons()[0]
         self.assertEqual(([b["text"] for b in rows[0]], rows[1:]), (["Mention 💬", "Smart 🧠"], [[HELP]])); self.assertNotIn("t.me/", self.tg.by(BOT, "sendMessage")[-1]["text"])
         told = []; self.t.tell_through = lambda t, text, **more: told.append(text) or True
         self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Bad Request: chat not found"; self.t.outage.next_is_new(); self.cut(); self.assertEqual(len(told), 1)
-        self.assertTrue(told[0].endswith(f"we'll help:\n\n💬 I need help: {HELP['url']}")); self.tg.refuse = ()
+        self.assertTrue(told[0].endswith(f"we'll help.\n\n💬 I need help: {HELP['url']}")); self.tg.refuse = ()
 
     def test_a_server_without_a_support(self):
         """Your own server: there's nobody to write to, so it goes on saying how to subscribe again."""
