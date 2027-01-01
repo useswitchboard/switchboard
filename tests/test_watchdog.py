@@ -39,6 +39,23 @@ class TestWatchdog(setups.OwnBot, unittest.TestCase):
         t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(alerts(), ["down", "back", "down"])   # the same session down again: told again
 
+    def test_a_session_on_its_alarm_is_not_an_outage(self):
+        """A session that ended its turn wakes from send_later over 6 minutes after its last call. The gaps are from a real one."""
+        t = self.set_up_day_one(); alerts = lambda: [m for m in self.bot_says() if m.startswith(("⚠️", "✅"))]
+        for gap in (369, 367, 367, 378, 379, 367, 357, 370):
+            t.last_poll = time.time() - gap; t._watchdog_tick()
+            t.last_poll = time.time(); t._watchdog_tick()
+        self.assertEqual(alerts(), [])
+        t.last_poll = time.time() - 590; t._watchdog_tick(); self.assertEqual(alerts(), [])
+        t.last_poll = time.time() - 601; t._watchdog_tick(); self.assertEqual(len(alerts()), 1)   # it really stopped
+
+    def test_only_claude_in_the_cloud_gets_the_longer_wait(self):
+        t = self.set_up_day_one(); t.last_poll = time.time() - 400
+        for sid, silent in (("session_A", False), ("chatgpt:k7", True), ("grokbuild:k7", True), ("claude-computer:k7", True)):
+            with self.subTest(sid=sid):
+                with t.R.state.editing(t.R.state.ROUTER) as r: r["session_id"] = sid
+                self.assertEqual(t.went_silent(), silent)
+
     def test_told_down_and_replaced_there_is_no_back(self):
         """The router that stopped never comes back: another one took over. The new one isn't down before its first poll
         either, however long the server has been up."""

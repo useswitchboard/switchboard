@@ -149,6 +149,8 @@ DOT_SUBSCRIBE_S = int(os.environ.get("CLOUD_DOT_SUBSCRIBE_S", "60"))   # Dots su
 DOT_GONE_S = int(os.environ.get("CLOUD_DOT_GONE_S", "10"))   # Dots' last subscription was ended: how long it has to make a new one (it may only replace it)
 DUET_MISSED_S = int(os.environ.get("CLOUD_DUET_MISSED_S", "90"))   # the same for Claude Duet (_overdue)
 WATCH_AFTER = int(os.environ.get("CLOUD_WATCHDOG_S", "360"))   # no next_events call for this long = router down
+# A Claude Code session in the cloud that ends its turn sets a 5-minute alarm (send_later): it calls again 6 to 6.5 minutes later (seen 2026-12-31)
+WATCH_AFTER_CLAUDE = int(os.environ.get("CLOUD_WATCHDOG_CLAUDE_S", "600"))   # so its owner hears only after this
 # Claude Duet's channel is replaced every few hours and wakes again from its hourly routine, so it may be away longer
 COMPUTER_QUIET_S = 6 * 3600   # a chat on the owner's computer, or one that loops in its ChatGPT turn: how long until the owner may be told again that it's away
 WATCH_AFTER_DUET = int(os.environ.get("CLOUD_WATCHDOG_DUET_S", "4500"))
@@ -1204,7 +1206,12 @@ class Bot:
         """Whether nobody has listened for so long that the owner should hear it. since: what counts when nobody has called yet. Claude
         Duet with a waker: only the waker's calls count, as Duet reads its messages by itself only when the person writes to it."""
         if self.uses_waker() and not self.waiting_for_waker(): return time.time() - (self.waker_poll or since) > WATCH_AFTER_WAKER
-        return time.time() - (self.seen() or since) > self.watch_after()
+        return time.time() - (self.seen() or since) > (WATCH_AFTER_CLAUDE if self.claude_in_cloud() else self.watch_after())
+
+    def claude_in_cloud(self):
+        """A Claude Code session in the cloud runs this bot: not Claude Duet, another agent's chat, or a session on a computer."""
+        sid = str(self.R.router.config_().get("session_id") or "")
+        return bool(sid) and not (self.duet() or on_computer(sid) or sid.startswith((CHATGPT_SESSION, grokbuild.SESSION)))
 
     def t_router_setup(self, session_id, agent=None, take_over=False, name=None, picture=None, app=None, sign_in=None):
         R = self.R
