@@ -121,8 +121,7 @@ def _alerted(r):
     return bool(r.get("session_id")) and r.get("down_alerted") == r.get("session_id")
 
 
-KEEP_ANSWERING_ASK = ("👉 Should I keep answering your bot until you tell me to stop? It uses some of your ChatGPT plan even when nobody writes: "
-                      "on Plus, about 4% of your weekly limit a day. If that's OK, say **yes**.")   # the same in server/agents/codex/SETUP.md
+KEEP_ANSWERING_ASK = "👉 Should I keep answering your bot until you tell me to stop? If so, say **yes**."   # the same in server/agents/codex/SETUP.md
 # The words our notes give the owner to send to their agent, in its own app. Some send them to the bot, where they do nothing (in_its_app)
 AGENT_WORDS = re.compile(r"(?<![a-z])(done|(re)?start|continue|keep answering|resume|switchboard|set[ -]?up|reconnect)(?![a-z])", re.I)
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often

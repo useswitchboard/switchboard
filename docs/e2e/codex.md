@@ -30,7 +30,7 @@ In ChatGPT's Plugins, remove custom MCP servers that point at the test server (o
 
 ## S1c. A Codex thread
 
-1. In ChatGPT's Codex section, open a new thread (it runs on a cloud machine with a `/workspace` shell) and send only: `Set up <server>/setup.md`. It asks whether to keep answering until told to stop, and what that uses of the plan: answer `yes`. Move the S1 bot there from the manager bot's menu.
+1. In ChatGPT's Codex section, open a new thread (it runs on a cloud machine with a `/workspace` shell) and send only: `Set up <server>/setup.md`. It asks whether to keep answering until told to stop: answer `yes`. Move the S1 bot there from the manager bot's menu.
 2. Pass: the thread calls `router_setup` with `app: "codex"`, says it can't subscribe, and loops on `next_events`; the bot is renamed Codex, with the Codex mark; the Work chat's subscription ends (server log: `events: moved to another chat`).
 3. DM the bot a marker and a question. Pass: answered within 2 min, and only the Codex thread answers.
 4. Leave it alone for 2 hours, then DM the bot again. Pass: it never stopped calling `next_events` (server log), and the second message is answered too.

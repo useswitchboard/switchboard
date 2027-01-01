@@ -26,7 +26,7 @@ flowchart TB
 
 **Nothing wakes the thread.** ChatGPT has no hooks, no background commands and no channels for Codex, so the thread must hold the loop inside its own turn: call `next_events`, handle the ANSWER block, call it again at once. While its turn runs, the bot answers; when the turn ends, it doesn't. The guide in `next_events`' description (`Loop (Codex)` in `server/connector/guides.py`) tells it never to end the turn.
 
-**It asks the person first.** The guide isn't enough: a thread set up with only the setup line ended its turn after 14 s, 2.5 min and 16.5 min. With a message of the person's own that asks it to go on, it kept its loop for over 2 hours, each time it was tried. So the setup page has the thread ask whether to keep answering until told to stop, with what that costs of the plan, and the person's "yes" is that message. `router_setup`'s `KEEP_ANSWERING` line says the same, for a thread that didn't read the page.
+**It asks the person first.** The guide isn't enough: a thread set up with only the setup line ended its turn after 14 s, 2.5 min and 16.5 min. With a message of the person's own that asks it to go on, it kept its loop for over 2 hours, each time it was tried. So the setup page has the thread ask whether to keep answering until told to stop, and the person's "yes" is that message. `router_setup`'s `KEEP_ANSWERING` line says the same, for a thread that didn't read the page.
 
 **Waits.** ChatGPT ends a connector call after about 120 s, so each `next_events` call waits up to `CLOUD_CHATGPT_WAIT` (default 90 s), with no `CHECK_TIMEOUT`. Each call counts as listening for the watchdog.
 
@@ -104,5 +104,4 @@ With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is n
 ## Limits
 
 - **The bot answers only while the thread's turn runs.** A long turn is fine, but ChatGPT ends it eventually: in a test, a ChatGPT chat looped about 2 hours (165 calls) before ChatGPT ended the turn on its own. The owner gets the watchdog's DM once messages wait, and "keep answering until I tell you to stop" in that thread restarts it.
-- **Listening uses the plan.** Each call of the loop is a step of the turn, also when nobody writes: on Plus, about 4% of the weekly limit a day for one quiet bot.
 - **Models.** Use a model that keeps tool-calling in a long turn. Tests used GPT-6.2 Sol.
