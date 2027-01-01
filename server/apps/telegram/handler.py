@@ -4,7 +4,7 @@ import hashlib, html, json, os, random, re, string, sys, threading, time, urllib
 
 from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
-from server.apps.telegram.api import file_info, image_file_id, msg_text, refused, square_image, with_code
+from server.apps.telegram.api import file_info, image_file_id, LINK_BUTTON, msg_text, refused, square_image, with_code
 from server.apps import replies, share
 from server.apps.format import md_to_plain
 from server.apps.replies import Told
@@ -108,6 +108,11 @@ def help_text(R):
     return "\n".join(l for l in HELP_TEXT.split("\n") if not (l.startswith("- /new:") and R.handler.NO_NEW()))
 
 
+def support_button(R):
+    """The button to the people who run the server, for a message in the owner's own chat with the bot. None where they take no support messages."""
+    link = R.handler.SUPPORT(); return link and json.dumps({"inline_keyboard": [[{"text": "💬 I need help", "url": link}]]})
+
+
 def start_text(agent):
     """/start: one short line naming the agent (/help lists the commands)."""
     return f"🟢 {agent or 'Your agent'} is listening: say hi!"
@@ -126,6 +131,14 @@ def mode_tapped(R, cq):
     try: R.messenger.call("answerCallbackQuery", callback_query_id=cq["id"], text=done if ok else "Only the owner can choose this.")
     except Exception: pass
     if ok and cm.get("message_id"): R.handler.mark_chosen(cm, done + " Change it with /mode.")
+
+
+def _failed(R, m, text):
+    """An owner's command didn't work: they hear it in their own chat with the bot, also when they sent it in a group. Not for
+    what an admin of the group can do, such as a missing permission: that's said there."""
+    a = R.access.load(); chat = m["chat"]
+    owner = chat["id"] if chat["type"] == "private" else a.get("owner") or (a.get("allowFrom") or [None])[0]
+    if owner: R.handler.tell_owner(owner, text)
 
 
 def owner_command(R, m, text):
@@ -161,7 +174,7 @@ def owner_command(R, m, text):
         if m["chat"]["type"] == "private":
             R.handler.send(chat, "Use this inside a group where I'm an admin."); return True
         if not R.messenger.can_change_info(chat):
-            R.handler.send(chat, "I need to be a group **admin** with the *Change group info* permission for that."); return True
+            R.handler.send(chat, "⚠️ I can't change this group's photo or description. An admin here has to make me an admin first, with the “Change group info” permission."); return True
         th = m.get("message_thread_id") if m.get("is_topic_message") else None
         R.messenger.clear_stopped(f"{chat}:{th}" if th else str(chat))   # a new request: an earlier /stop no longer drops the result
         if cmd == "/groupphoto":
@@ -177,7 +190,7 @@ def owner_command(R, m, text):
             try:
                 R.messenger.set_group_photo(chat, data)
                 R.handler.send(chat, "🖼️ New group photo set (square).")
-            except Exception as e: R.handler.send(chat, f"Couldn't set the group photo: {str(e)[:120]}")
+            except Exception as e: _failed(R, m, f"⚠️ Couldn't set the group photo of “{m['chat'].get('title') or 'your group'}”: {str(e)[:120]}")
             return True
         # /groupdesc, /refreshgroup: the chat's agent writes it from recent context; the router applies it
         ev = {"command": "groupupdate" if cmd == "/refreshgroup" else "groupdesc", "chat_id": chat, "from": m["from"].get("first_name", ""), "group": m["chat"].get("title")}
@@ -185,8 +198,11 @@ def owner_command(R, m, text):
         if ctx: ev["context"] = ctx
         R.events.emit(ev, {}); R.handler.send(chat, "🎨📝 Refreshing the group photo and description from the recent chat…" if cmd == "/refreshgroup" else "📝 Writing a new group description from the recent chat…"); return True
     if cmd in ("/help", "/start"):
-        R.handler.send(m["chat"]["id"], help_text(R) if cmd == "/help" else
-                       (R.handler.AWAY_NOTE(m["chat"]["id"]) or start_text(R.handler.AGENT()))); return True
+        if cmd == "/help": R.handler.send(m["chat"]["id"], help_text(R), markup=support_button(R) if str(m["chat"]["id"]) == str(R.access.load().get("owner")) else None); return True   # in their own chat: a group, or someone the owner let in, has nothing to do with it
+        away = R.handler.AWAY_NOTE(m["chat"]["id"])
+        if away and "reply_markup" in with_code(away): R.handler.tell_owner(str(m["chat"]["id"]), away)   # it has a button (only the owner gets that one)
+        else: R.handler.send(m["chat"]["id"], away or start_text(R.handler.AGENT()))
+        return True
     if cmd == "/settings":
         a = R.access.load()
         R.handler.send(m["chat"]["id"], "**Settings**\n\n" + "\n".join("- " + x for x in [
@@ -221,7 +237,7 @@ def owner_command(R, m, text):
             if data:
                 try: R.messenger.upload("sendPhoto", "photo", "avatar.png", data, chat_id=m["chat"]["id"], caption="🎲 New profile picture set!")
                 except Exception: R.handler.send(m["chat"]["id"], "🎲 New profile picture set!")
-            else: R.handler.send(m["chat"]["id"], "Couldn't set a new profile picture, sorry.")
+            else: _failed(R, m, "⚠️ Couldn't set a new profile picture, sorry.")
         return True
     return False
 
@@ -333,32 +349,61 @@ def privacy_on(R):
     return None if v is None else not v
 
 
+def _through_text(text):
+    """A notice as plain text, for the manager bot: a button in it is its link."""
+    return "\n\n".join([with_code(text)["text"], *(f"{name}: {url}" for name, url in LINK_BUTTON.findall(text))])
+
+
 def tell_owner(R, owner, text, other=None, markdown=False, **extra):
     """Every notice to the owner on Telegram, and the one place that decides its way: their chat with the bot, or, when they
     never opened it, TELL_THROUGH (the manager bot, on the hosted server). Someone who blocked the bot is left alone.
     markdown: the text is Markdown, not a plain notice. extra: more for sendMessage, such as buttons. Only the bot gets the
-    taps on those, so other is what to say another way instead of a text that asks for one. Never raises. Returns a Told."""
+    taps on those, so other is what to say another way instead of a text that asks for one. It's for nothing else: a notice
+    is the bot's own words ("I") either way, and the other way says whose they are. Never raises. Returns a Told."""
     try:
         if markdown: return Told("bot", (R.handler.send(owner, text) or [None])[0])
-        return Told("bot", R.messenger.call("sendMessage", chat_id=owner, **with_code(text), link_preview_options=json.dumps({"is_disabled": True}), **extra)["result"]["message_id"])
+        p = with_code(text)
+        if "reply_markup" in p and "reply_markup" in extra: extra["reply_markup"] = json.dumps({"inline_keyboard": [r for m in (extra, p) for r in json.loads(m["reply_markup"])["inline_keyboard"]]})
+        return Told("bot", R.messenger.call("sendMessage", chat_id=owner, link_preview_options=json.dumps({"is_disabled": True}), **{**p, **extra})["result"]["message_id"])
     except Exception as e:
-        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(md_to_plain(other or text) if markdown else with_code(other or text)["text"])
+        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(md_to_plain(other or text) if markdown else _through_text(other or text))
         return Told("other" if went else None, error=e)
 
 
 def tell_owner_instead(R, owner, text, before, **more):
     """tell_owner, for a problem they were told about before: this takes the place of that message (before: its id, or None), so
-    one problem stays one message in their chat. A new message, as an edit notifies nobody. The one before goes only once this
-    one is there, and stays when Telegram doesn't delete it (it's older than 48 hours). Returns a Told."""
+    one problem stays one message in their chat. A new message, as an edit notifies nobody, and it's at the bottom of the chat,
+    also when they wrote something in between. The one before goes only once this one is there. Returns a Told."""
     told = R.handler.tell_owner(owner, text, **more)
-    if told.way == "bot" and before:
-        try: R.messenger.call("deleteMessage", chat_id=owner, message_id=before)
-        except Exception as e: print(f"the note before it stays: {type(e).__name__}", file=sys.stderr, flush=True)
+    if told.way == "bot" and before: R.handler.take_back(owner, before)
     return told
 
 
-def privacy_notice_owner(R, title):
-    return (f"⚠️ My privacy mode is on, so I can't see @mentions in “{title}”, only /send@{R.handler.BOT} and replies to me.\n"
+def take_back(R, chat, message):
+    """Delete a message of ours that a newer one took the place of. It stays when Telegram doesn't delete it (it's older than 48 hours)."""
+    try: R.messenger.call("deleteMessage", chat_id=chat, message_id=message)
+    except Exception as e: print(f"the note before it stays: {R.config.describe(e)}", file=sys.stderr, flush=True)
+
+
+RETELL_S = 86400   # how long before an owner hears about the same problem again
+
+def retell_owner(R, owner, text, note=None, anew=False, over=False):
+    """A notice about a problem that goes on: the owner has one message about it. note: what this returned the last time for the
+    same problem, which the caller keeps. It comes again after RETELL_S, or at once when anew, in place of the one before. over:
+    the problem is solved, and that takes its place too. One that went another way (tell_owner) has no id: then nothing is said.
+    Returns the note, {"at", "id"}."""
+    note = note or {}; mid = note.get("id")
+    if over:
+        if mid: R.handler.tell_owner_instead(owner, text, mid)
+        return note
+    if not anew and time.time() - note.get("at", 0) < RETELL_S: return note
+    told = R.handler.tell_owner_instead(owner, text, mid)
+    return {"at": int(time.time()), "id": told.id or mid}
+
+
+def privacy_notice_owner(R):
+    """Under "You added me to …"."""
+    return (f"⚠️ My privacy mode is on, so there I only see /send@{R.handler.BOT} and replies to me. "
             f"To fix it: open @BotFather → /setprivacy → @{R.handler.BOT} → Disable, then remove me from the group and add me back.")
 
 
@@ -400,11 +445,12 @@ def _welcome(R, chat, title, wname, owner, u, admin=False):
     if owner:
         away = R.handler.AWAY_NOTE()
         offer = not hidden and _offers_mode(R, chat)   # with privacy mode on, smart mode wouldn't get the messages either
-        added = f"✅ You added me to “{title}”." + ("\n\n" + away if away else ""); plain = added + ("" if away else " I'm ready there.")
+        added = f"✅ You added me to “{title}”." + ("\n\n" + away if away else "")
+        plain = added + ("\n\n" + R.handler.privacy_notice_owner() if hidden else "" if away else " I'm ready there.")
         if offer: told = R.handler.tell_owner(owner, added + ("\n\n" if away else " ") + MODE_OFFER, other=plain, reply_markup=MODE_BUTTONS)
         else: told = R.handler.tell_owner(owner, plain)
         if told.way == "bot" and offer: a = R.access.load(); a["mode_offered"] = True; R.access.save(a)
-        sent += [(owner, m) for m in (told.id, hidden and R.handler.tell_owner(owner, R.handler.privacy_notice_owner(title)).id) if m]
+        if told.id: sent.append((owner, told.id))
     R.handler.WELCOMED[str(chat)] = sent
     R.events.emit({"group_added": chat, "group": title, "added_by": wname}, u)
 
@@ -872,6 +918,7 @@ def per_bot(R):
         "GROUP_AWAY": lambda uid, name, title: None,   # somebody addressed the bot in a group: tell its owner when nothing hands the agent its messages
         "TELL_THROUGH": lambda text: False,   # tell the owner another way, when they never opened the bot's chat (tell_owner): the bot sets it
         "STILL_OPEN": lambda key, n, at: n - 1,   # how many of a chat's n open messages a reply started at `at` (None: skip) leaves open: the bot sets it
+        "SUPPORT": lambda: None,   # the link to the server's support for this bot, or None: the bot sets it
         "NO_NEW": lambda: None,   # for a bot without /new: what to answer when someone types it (a Muse remembers by itself)
         "PENDING_JOINS": {},   # chat id -> (due time, welcome args): joins waiting JOIN_WAIT in case they were a migration
         "COMMANDS_WAIT": [0.0],   # until when Telegram asked us not to send command menus (a 429's retry_after)

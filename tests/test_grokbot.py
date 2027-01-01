@@ -1,6 +1,6 @@
 """Grok Bot as a bot's agent: its tools and prompts, the bot's name and picture, the server-issued routine keys, and signed
 wakes to fake routine webhooks."""
-import hashlib, hmac, json, os, re, time, types, unittest, urllib.error, urllib.parse
+import hashlib, hmac, json, os, re, time, types, unittest, unittest.mock, urllib.error, urllib.parse
 
 import setups
 from fake_telegram import reply_text
@@ -36,7 +36,7 @@ class TestGrokBot(setups.OwnBot, unittest.TestCase):
         tools = self.mcp("tools/list")["result"]["tools"]; names = {x["name"] for x in tools}
         self.assertTrue(all(x.get("title") and all(h in x["annotations"] for h in ("readOnlyHint", "destructiveHint", "openWorldHint")) for x in tools))
         self.assertEqual(names, {"send", "progress", "skip", "claim", "edit", "react", "fetch_image", "fetch_file",
-                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook", "identity", "bots", "add_bot",
+                                 "set_group_description", "prompt", "webhook_key", "set_router_webhook", "setup_problem", "identity", "bots", "add_bot",
                                  "listen", "messages"})   # the last two: Grok Build, on this same connector
         self.assertTrue(all("bot" in x["inputSchema"]["properties"] for x in tools if x["name"] not in ("bots", "add_bot")))
         # setup starts by picking this Bot's bot: the connector's one bot, free (no routine answers it yet)
@@ -178,6 +178,21 @@ class TestGrokBot(setups.OwnBot, unittest.TestCase):
         self.assertEqual(t.R.events.EMIT_SINK, t.grok.deliver)
 
         router.shutdown()
+
+    def test_it_says_why_the_setup_cant_go_on(self):
+        """Only the Bot sees what its app, or the person, refused. Its words are logged, without the key or an address."""
+        self.dm(OWNER, "/start claim_" + CLAIM); t = self.app.BOTS[BOT]; lines = []
+        self.assertIn("setup_problem", self.ucall(None, "prompt", name="setup")[0])
+        key = self.ucall(None, "webhook_key")[0].split()[1]
+        with unittest.mock.patch.object(t, "log", lambda *p: lines.append(" ".join(map(str, p)))):
+            out, err = self.ucall(None, "setup_problem", said=f"The routine: denied\nin the app ({key}, https://grok.test/x?a=1) " + "x" * 400)
+        self.assertFalse(err, out); self.assertIn("tell the person", out); self.assertIn("The routine: denied in the app (…", t.grok.problem)
+        (line,) = [l for l in lines if "setup can't go on" in l]
+        self.assertIn("go on: The routine: denied in the app (…", line); self.assertNotIn(key, line); self.assertNotIn("grok.test", line); self.assertLess(len(line), 400)
+        # it goes on: the reason is over
+        self.ucall(None, "webhook_key"); self.assertIsNone(t.grok.problem)
+        self.ucall(None, "setup_problem", said="x"); router = Routine(); self.addCleanup(router.shutdown)
+        self.assertFalse(self.ucall(None, "set_router_webhook", url=router.url)[1]); self.assertIsNone(t.grok.problem)
 
 
 class TestOwnMemory(setups.OwnBot, unittest.TestCase):
@@ -403,22 +418,33 @@ class TestOwnMemory(setups.OwnBot, unittest.TestCase):
 
     def test_a_message_too_long_for_the_old_version_asks_to_update(self):
         self.from_before(); posts, said = len(self.router.posts), lambda: [reply_text(m) for m in self.tg.by(BOT, "reply")]
-        long = "é" * 3900 + " FINISH"
-        n = len(said()); self.dm(OWNER, long); wait_for(lambda: len(said()) > n, "the notice")
-        self.assertIn("https://cloud.test/setup.md again", said()[-1]); self.assertIn("couldn't read your last message", said()[-1])
-        self.assertEqual(len(self.router.posts), posts)   # the run would answer without having seen all of it
-        # elsewhere: a short line there, and the owner is told how once a day
+        self.tg.calls.clear(); long = "é" * 3900 + " FINISH"
+        notes = lambda: [p for p in self.tg.by(BOT, "sendMessage") if "can't read long messages" in p["text"]]
+        changed, gone = (lambda: [p["text"] for p in self.tg.by(BOT, "editMessageText")]), lambda: [p["message_id"] for p in self.tg.by(BOT, "deleteMessage")]
+        self.dm(OWNER, long); wait_for(notes, "the notice"); (note,) = notes(); self.assertEqual(note["chat_id"], str(OWNER))
+        self.assertIn("\nSet up https://cloud.test/setup.md again\n", note["text"]); self.assertTrue(note["text"].endswith("It takes about a minute.")); self.assertIn("pre", note["entities"])
+        self.assertEqual((len(self.router.posts), self.t.R.replies._pending(str(OWNER))), (posts, 0))   # the run would answer without having seen all of it
+        # anywhere else, whoever wrote hears there what they can do, each time, and the owner has their one note
+        there = lambda: [(m["chat_id"], reply_text(m)) for m in self.tg.by(BOT, "reply") if "can't read messages this long" in reply_text(m)]
         ask = lambda **more: self.t.grok.deliver({"chat_id": "-1009", "group": "Team", "from": "Bo", "text": long, "message_id": 7, **more}, {"update_id": 9})
-        n = len(said()); ask(); ask(); ask(maybe_for_you=True)
-        new = self.tg.by(BOT, "reply")[n:]
-        self.assertEqual([m["chat_id"] for m in new], [str(OWNER), "-1009", "-1009"])
-        self.assertIn("in Team", reply_text(new[0])); self.assertNotIn("Set up", reply_text(new[1])); self.assertEqual(len(self.router.posts), posts)
+        ask(); ask(chat_id="77", group=None); ask(maybe_for_you=True); short = "⚠️ I can't read messages this long. Please send a shorter one."
+        self.assertEqual(there(), [("-1009", short), ("77", short)]); self.assertEqual((len(notes()), changed(), gone(), len(self.router.posts)), (1, [], [], posts))
+        # a day later the owner's comes again, in place of the old one
+        with self.t.grok._edit() as g: g["long"]["at"] -= 86401; old = str(g["long"]["id"])
+        ask(); self.assertEqual((len(notes()), gone()), (2, [old]))
+        # when the owner writes one in their own chat, it comes under that
+        self.dm(OWNER, long); wait_for(lambda: len(notes()) > 2, "the note again"); wait_for(lambda: len(gone()) == 2, "the old one gone")
+        # through Telegram, in a group: an answer to that message, also when it's the owner's
+        n = len(there()); self.dm(OWNER, "@bot3001 " + long, id=-1009, type="group", title="Team"); wait_for(lambda: len(there()) > n, "the answer there")
+        self.assertEqual((there()[-1], len(notes())), (("-1009", short), 3)); wait_for(lambda: self.t.R.replies._pending("-1009") == 0, "nothing left open there")
         # the next message that fits is answered again
         self.assertIn("my city is Lisbon", self.wake("my city is Lisbon")); self.assertLessEqual(self.last, 3900)
         # set up again: at once it works, before the check is answered too, and then it knows what was said
         self.again(prove=False); wake = self.wake("which city?"); self.assertLessEqual(self.last, 3900)
         self.assertTrue(wake.startswith("ANSWER\n")); self.assertIn("which city?", wake); self.assertIn("Lisbon", wake)
         self.assertEqual(self.ucall(None, "skip", chat="check:" + self.code)[1], False)
+        self.assertEqual(len(notes()), 3); self.assertNotIn("long", self.t.grok._load())
+        self.assertEqual([p["text"] for p in self.tg.chat(BOT, OWNER).values() if "long messages" in p["text"]], ["✅ I can read long messages now."]); self.assertEqual(changed(), [])   # in place of the note
         wake = self.wake("and now?"); self.assertTrue(wake.startswith("HAND OVER: ")); self.assertIn("Lisbon", wake); self.assertLessEqual(self.last, 3500)
 
 
