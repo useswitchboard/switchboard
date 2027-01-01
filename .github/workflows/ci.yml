@@ -1,9 +1,20 @@
 name: CI
 
+# Not when only docs change: docs.yml checks those. The last line that matches a file counts.
 on:
   push:
     branches: [main]
+    paths: &code
+      - "**"
+      - "!**.md"
+      - "!docs/**"
+      - "!LICENSE"
+      - "!NOTICE"
+      - "!.github/ISSUE_TEMPLATE/**"
+      - "server/**"   # the prompts and setup pages that agents read
+      - "tests/**"
   pull_request:
+    paths: *code
   workflow_dispatch:
 
 permissions:
