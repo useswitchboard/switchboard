@@ -1301,6 +1301,11 @@ class Bot:
                      "\"" + self.on_event() + "\" "
                      "Each event then starts a turn in this chat: no loop is needed, and you may end your turn. "
                      "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex))." + old + ONLY_OLD_EVENT)
+        if kind == "codex" and R.router.config_().get("chatgpt_app") == "codex":   # a Codex thread: its turn is all that answers the bot (SWI-135)
+            head += ("\nKEEP_ANSWERING: in this chat the bot is answered only while your turn runs. If the person already said here to keep answering until they "
+                     "tell you to stop, do that: start the loop now, and end your turn only when they say stop. If they didn't, ask them, as your whole message: "
+                     "\"👉 Should I keep answering " + self.handle() + " until you tell me to stop? If so, say: **keep answering until I tell you to stop**\", "
+                     "and start the loop when they say it.")
         if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
         if computer.session(sid): return head + ("\n" + computer.CARD + (computer.SAY_WHERE if R.router.config_().get("say_where") else "") if not again else "")

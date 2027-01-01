@@ -10,7 +10,7 @@
   > 2. Name: `{{CHAT_NAME}}` (if it's taken, any other name)
   > 3. Server URL: `{{CONNECTOR}}`
   > 4. Tick "I understand", tap **Create as a plugin**, and follow the steps there.
-  > 5. Come back here and say: **@{{CHAT_NAME}} installed** (in Dots: **done, start listening**)
+  > 5. Come back here and say: **@{{CHAT_NAME}} installed** (in a Codex thread: **installed, keep answering my bot until I tell you to stop**; in Dots: **done, start listening**)
 
 ## Connector, self-hosted
 - **ChatGPT** (a Work chat, a Codex thread, or Dots): send this as your whole message, with the name as inline code, and wait:
@@ -20,4 +20,4 @@
   > 3. Server URL: the address that `python3 -m server setup` printed
   > 4. Authentication: **No authentication**
   > 5. Tick "I understand", tap **Create as a plugin**, and follow the steps there.
-  > 6. Come back here and say: **@Switchboard Chat installed** (in Dots: **done, start listening**)
+  > 6. Come back here and say: **@Switchboard Chat installed** (in a Codex thread: **installed, keep answering my bot until I tell you to stop**; in Dots: **done, start listening**)
