@@ -701,7 +701,8 @@ class Bot:
         self.log("reconnecting: waiting for the new router's setup")
 
     def reconnecting(self):
-        return bool(self.R.state.read_json(READY_FILE, {}).get("reconnecting"))
+        """Since when, or a false value."""
+        return self.R.state.read_json(READY_FILE, {}).get("reconnecting")
 
     def reconnected(self):
         """The new router (or routine) is set up: the bot is no longer waiting for it."""

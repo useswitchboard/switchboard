@@ -23,6 +23,24 @@ class TestRefused(GrokBot, unittest.TestCase):
         self.t._alert_ends(); self.assertEqual([p["text"] for p in self.tg.by(BOT, "editMessageText")], ["✅ Grok Bot is back and listening again."])   # what they were told says so
         self.call("send", chat=str(OWNER), text="both"); self.assertEqual(self.open(), 0); self.assertEqual(len(self.notes()), 1); self.assertEqual(self.t.status(), "Grok Bot connected")
 
+    def test_a_message_during_a_new_setup_waits_for_it(self):
+        """The bot was picked again and its new routine is being set up: the old one refuses, as it did on 2027-01-01 (401). The owner hears
+        that the setup is under way, never that the Bot takes no messages, and the new routine gets the message."""
+        self.t.reconnect(); self.routine.status = 401
+        self.assertEqual(self.takes("first"), 200); time.sleep(0.3)
+        self.assertEqual((self.notes(), self.kept(), self.routine.posts), ([], ["first"], []))   # the old routine isn't even asked
+        self.assertEqual(sum("⏳ Reconnecting" in m for m in self.said()), 1); self.assertNotIn("refused", self.t.grok._load())
+        self.routine.shutdown(); self.routine = Routine(); self.set_routine()
+        wait_for(lambda: self.got("first"), "the message, at the new routine"); wait_for(lambda: not self.t.grok.kept.waiting, "nothing left")
+        self.assertEqual(self.notes(), [])
+
+    def test_a_setup_that_never_ends_is_told_after_a_while(self):
+        """Past SETUP_S nothing says that a setup is still coming: the routine on record is asked, and the owner hears it if that one refuses."""
+        with mock.patch.object(sys.modules["server.agents.grokbot.kept"], "SETUP_S", 25):   # 0.5 s here
+            self.t.reconnect(); self.routine.status = 401; self.takes("first"); self.assertEqual(self.notes(), [])
+            wait_for(lambda: len(self.notes()) == 1, "the note"); self.assertEqual(self.kept(), ["first"])
+        self.routine.shutdown(); self.routine = Routine(); self.set_routine(); wait_for(lambda: self.got("first"), "the message")
+
     def test_the_setup_finds_the_bot_whose_routine_is_gone(self):
         """The Bot has no routine of that name any more, so what `bots` says is how it knows which bot to set up again. Others still see it as taken."""
         line = lambda: json.loads(self.call("bots").split("BOT ", 1)[1])

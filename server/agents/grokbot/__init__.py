@@ -254,8 +254,8 @@ class Grok:
         self.t.grokbuild.stand_down()   # a Grok Build chat that ran this bot until now
         self.answers_for("Grok Bot")
         if held or self.kept.in_inbox(): self.kept.from_inbox()
+        self.t.reconnected()   # a sign-in that picked this bot again: its new routine is this one. Before what's kept goes out: it waited for this (kept.py)
         self._activate()   # and what was kept goes to the new routine
-        self.t.reconnected()   # a sign-in that picked this bot again: its new routine is this one
         self.t.log("grokbot: routine webhook set")
         self.t.became_ready()
         code = self.check()
