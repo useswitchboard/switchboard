@@ -367,9 +367,11 @@ def privacy_on(R):
     return None if v is None else not v
 
 
-def _through_text(text):
-    """A notice as plain text, for the manager bot: a button in it is its link."""
-    return "\n\n".join([with_code(text)["text"], *(f"{name}: {url}" for name, url in LINK_BUTTON.findall(text))])
+def _through_text(text, markdown=False):
+    """A notice as plain text, for the manager bot: a button in it is its link, and only its code blocks keep their ``` lines, so that a
+    tap can copy them there too (code_only in api.py)."""
+    if markdown: return "".join(seg if k % 2 else md_to_plain(seg) for k, seg in enumerate(re.split(r"(```\n.*?\n```)", text, flags=re.S)))
+    return "\n\n".join([LINK_BUTTON.sub("", text), *(f"{name}: {url}" for name, url in LINK_BUTTON.findall(text))])
 
 
 def _notice(text, buttons=None, **extra):
@@ -390,7 +392,7 @@ def tell_owner(R, owner, text, other=None, markdown=False, buttons=None, **extra
         if markdown: return Told("bot", (R.handler.send(owner, text) or [None])[0])
         return Told("bot", R.messenger.call("sendMessage", chat_id=owner, **_notice(text, buttons, **extra))["result"]["message_id"])
     except Exception as e:
-        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(md_to_plain(other or text) if markdown else _through_text(other or text), **({"buttons": buttons} if buttons else {}))
+        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(_through_text(other or text, markdown), **({"buttons": buttons} if buttons else {}))
         return Told("other" if went else None, went if went and went is not True else None, error=e)
 
 

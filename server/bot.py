@@ -242,7 +242,8 @@ class Bot:
         self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
         # the app sets it: tell the owner another way, when they never opened this bot's chat (tell_owner). text is the bot's own words: it says
-        # whose they are. Returns whether it went, best as the message's id, for edit=<id> later: True, False (it can't be edited) or None (not now).
+        # whose they are. What a person copies from it is between ``` lines (code_only in server/apps/telegram/api.py makes that a code block).
+        # Returns whether it went, best as the message's id, for edit=<id> later: True, False (it can't be edited) or None (not now).
         # buttons: as in tell_owner; their taps go to self.outage.tapped
         self.tell_through = lambda t, text, buttons=None, edit=None: False
         self.agent_fn = lambda: None   # the app sets it: the agent that was connected to this bot, asked when it starts

@@ -78,7 +78,7 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
             try: os.remove(t.R.state.path("legacy_update.json"))
             except FileNotFoundError: pass
             t._legacy_update(); t._legacy_update()
-            self.assertEqual(len(self.went), 1); self.assertIn("Switchboard update: one step needed", self.went[0]); self.assertNotIn("**", self.went[0]); self.assertNotIn("`", self.went[0])
+            self.assertEqual(len(self.went), 1); self.assertIn("Switchboard update: one step needed", self.went[0]); self.assertNotIn("**", self.went[0]); self.assertIn("Paste this in #switchboard-router in Claude Duet:\n```\nSet up ", self.went[0])   # what to copy keeps its marks, and only that
             self.assertEqual(sum("owner asked to set up again" in l for l in self.logs), 1)   # once, for the one that went
             self.tearDown(); logs = self.logs; self.setUp(); self.logs[:] = logs
 
@@ -105,7 +105,7 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
         for goes, kept in ((True, True), (False, "unreachable")):
             t = self.closed(goes=goes)
             with t.grok._edit() as g: g.clear(); g.update(router={"url": "http://127.0.0.1:1/", "key": "k"}, v=1)
-            t.grok.start(); t.grok.start(); self.assertEqual(len(self.went), 1); self.assertIn("one step needed", self.went[0]); self.assertNotIn("```", self.went[0])
+            t.grok.start(); t.grok.start(); self.assertEqual(len(self.went), 1); self.assertIn("one step needed", self.went[0]); self.assertIn(":\n```\nSet up https://cloud.test/setup.md\n```\n", self.went[0])
             self.assertEqual(t.grok._load()["update_sent"], kept); self.tearDown(); self.setUp()
 
     def test_one_message_for_a_problem_that_goes_on(self):
