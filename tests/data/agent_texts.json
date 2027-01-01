@@ -19,7 +19,7 @@
  "server/agents/antigravity/prompts/cloud_start.md": 292,
  "server/agents/chatgpt/SETUP.md": 253,
  "server/agents/claude/SETUP.md": 462,
- "server/agents/codex/SETUP.md": 64,
+ "server/agents/codex/SETUP.md": 115,
  "server/agents/dot/SETUP.md": 51,
  "server/agents/duet/SETUP.md": 131,
  "server/agents/grokbot/SETUP.md": 143,
