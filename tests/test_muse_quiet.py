@@ -210,7 +210,7 @@ class TestSilence(Quiet, unittest.TestCase):
         try: self.look()
         finally: self.tg.refuse = ()
         self.assertEqual(went, ["⚠️ I stopped hearing new messages after a change on Muse's side\n\n"
-                                "Update me and it works again. Paste this in the Muse chat you set me up in:\nSet up https://cloud.test/setup.md again\n\n"
+                                "Update me and it works again. Paste this in the Muse chat you set me up in:\n```\nSet up https://cloud.test/setup.md again\n```\n"   # what to copy keeps its marks
                                 "It takes about a minute. Messages sent meanwhile are kept, and I'll answer them right after."])
 
     def test_a_server_that_just_started_doesnt_call_a_computer_off(self):

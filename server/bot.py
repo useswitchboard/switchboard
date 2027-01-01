@@ -111,7 +111,7 @@ DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subs
 DOT_CUT_OFTEN = 2
 DOT_KEEPS_ENDING_NOTE = ("⚠️ Dots keeps disconnecting from this bot. Your messages here are kept.\n\n"
                          "👉 In ChatGPT, open Scheduled (chatgpt.com/scheduled) and find this bot's task. Is it paused, and what does it say there?\n\n"
-                         "Tell us what you see, and we'll help:\n\n"
+                         "💬 Tell us what you see, and we'll help.\n\n"
                          "💬 I need help: <support>")
 
 
@@ -243,7 +243,9 @@ class Bot:
         self.muse = Muse(self)
         self.creator_fn = lambda: None   # the app sets it: who created this bot, before they write (Telegram's manager bot)
         # the app sets it: tell the owner another way, when they never opened this bot's chat (tell_owner). text is the bot's own words: it says
-        # whose they are. Returns whether it went, best as the message's id, for edit=<id> later: True, False (it can't be edited) or None (not now).
+        # whose they are. with_code in server/apps/telegram/api.py makes a message of it: what a person copies is between ``` lines, and a
+        # "💬 name: https://t.me/…" line is a button.
+        # Returns whether it went, best as the message's id, for edit=<id> later: True, False (it can't be edited) or None (not now).
         # buttons: as in tell_owner; their taps go to self.outage.tapped
         self.tell_through = lambda t, text, buttons=None, edit=None: False
         self.agent_fn = lambda: None   # the app sets it: the agent that was connected to this bot, asked when it starts

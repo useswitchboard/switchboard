@@ -1,0 +1,37 @@
+# The one test file that reads the docs (it compares them with the code), for a change that ci.yml leaves out.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths: &docs
+      - "**.md"
+      - "docs/**"
+      - "!server/**"   # ci.yml runs for these
+      - "!tests/**"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths: *docs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    name: Docs match the code
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: tests/requirements-dev.txt
+      - run: python -m pip install -r tests/requirements-dev.txt
+      - run: env -u TELEGRAM_BOT_TOKEN python tests/run.py test_codified

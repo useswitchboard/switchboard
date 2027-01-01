@@ -4,7 +4,7 @@ import hashlib, html, json, os, random, re, string, sys, threading, time, urllib
 
 from server.apps.access import PERSON, TWICE, cut, is_chatter
 from server.config import TIME_SCALE
-from server.apps.telegram.api import file_info, image_file_id, LINK_BUTTON, msg_text, not_modified, refused, square_image, with_code
+from server.apps.telegram.api import file_info, image_file_id, msg_text, not_modified, refused, square_image, with_code
 from server.apps import replies, share
 from server.apps.format import md_to_plain
 from server.apps.replies import Told
@@ -368,8 +368,8 @@ def privacy_on(R):
 
 
 def _through_text(text):
-    """A notice as plain text, for the manager bot: a button in it is its link."""
-    return "\n\n".join([with_code(text)["text"], *(f"{name}: {url}" for name, url in LINK_BUTTON.findall(text))])
+    """A Markdown notice as any other one, for the manager bot: only its code blocks keep their ``` lines (with_code in api.py)."""
+    return "".join(seg if k % 2 else md_to_plain(seg) for k, seg in enumerate(re.split(r"(```\n.*?\n```)", text, flags=re.S)))
 
 
 def _notice(text, buttons=None, **extra):
@@ -390,13 +390,13 @@ def tell_owner(R, owner, text, other=None, markdown=False, buttons=None, **extra
         if markdown: return Told("bot", (R.handler.send(owner, text) or [None])[0])
         return Told("bot", R.messenger.call("sendMessage", chat_id=owner, **_notice(text, buttons, **extra))["result"]["message_id"])
     except Exception as e:
-        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(md_to_plain(other or text) if markdown else _through_text(other or text), **({"buttons": buttons} if buttons else {}))
+        went = R.config.never_opened(e) and R.handler.TELL_THROUGH(_through_text(other or text) if markdown else other or text, **({"buttons": buttons} if buttons else {}))
         return Told("other" if went else None, went if went and went is not True else None, error=e)
 
 
 def edit_notice(R, owner, way, message, text, buttons=None):
     """Edit what tell_owner sent (its Told's way and id), which notifies nobody. True, False (it can't be edited any more), or None (not now)."""
-    if way != "bot": return R.handler.TELL_THROUGH(_through_text(text), edit=message, **({"buttons": buttons} if buttons else {}))
+    if way != "bot": return R.handler.TELL_THROUGH(text, edit=message, **({"buttons": buttons} if buttons else {}))
     try: R.messenger.call("editMessageText", chat_id=owner, message_id=message, **_notice(text, buttons))
     except Exception as e: return True if not_modified(e) else False if refused(e) else None
     return True
