@@ -44,6 +44,7 @@ UPDATE = ("🔄 **Switchboard update: one step needed**\n\n"
 REFUSED = ("⚠️ Grok Bot doesn't take new messages to this bot right now, so I can't answer.\n\n"
            "To fix it, paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
            "Your messages here are kept, and I'll answer them once it works again.")
+SETTING_UP = "⏳ Grok Bot is setting me up. It takes a minute or two, and then I'll answer this."   # to who writes while a new setup is under way (kept.py)
 AWAY_OTHERS = "⏳ I can't answer right now: my owner has to fix my connection first. Your message is kept, and I'll answer it after that."
 TOO_LONG = ("⚠️ I can't read long messages until you update me. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
             "It takes about a minute.")
@@ -164,6 +165,10 @@ class Grok:
     def deliver(self, d, u):
         self.check(again=True)
         return self.kept.deliver(d, u)
+
+    def setting_up_note(self):
+        """What to tell someone who writes while a new setup of this bot is under way, or None when no Grok Bot has it."""
+        return SETTING_UP if self.active() else None
 
     def away_note(self, chat=None):
         """What to tell the owner (chat: whoever writes there) while the routine doesn't take messages, or None (server/bot.py away_note)."""

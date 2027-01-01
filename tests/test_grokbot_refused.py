@@ -29,7 +29,7 @@ class TestRefused(GrokBot, unittest.TestCase):
         self.t.reconnect(); self.routine.status = 401
         self.assertEqual(self.takes("first"), 200); time.sleep(0.3)
         self.assertEqual((self.notes(), self.kept(), self.routine.posts), ([], ["first"], []))   # the old routine isn't even asked
-        self.assertEqual(sum("⏳ Reconnecting" in m for m in self.said()), 1); self.assertNotIn("refused", self.t.grok._load())
+        self.assertEqual([m for m in self.said() if "⏳" in m], ["⏳ Grok Bot is setting me up. It takes a minute or two, and then I'll answer this."]); self.assertNotIn("refused", self.t.grok._load())
         self.routine.shutdown(); self.routine = Routine(); self.set_routine()
         wait_for(lambda: self.got("first"), "the message, at the new routine"); wait_for(lambda: not self.t.grok.kept.waiting, "nothing left")
         self.assertEqual(self.notes(), [])

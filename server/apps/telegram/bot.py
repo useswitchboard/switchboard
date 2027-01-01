@@ -335,7 +335,8 @@ class TelegramBot(Bot):
         with self.gen_lock:   # webhooks run in parallel: check and note in one step
             if m["chat"]["id"] in self.waiting: return
             self.waiting.add(m["chat"]["id"])
-        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=(
+        # Grok Bot goes on with its setup by itself once the bot is picked: there is nothing for them to finish
+        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=self.grok.setting_up_note() or (
             f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in {self.agent or 'your agent'} "
             "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
         self._setup_told(m["chat"]["id"], r)
