@@ -27,12 +27,18 @@ class TestRefused(GrokBot, unittest.TestCase):
         """The bot was picked again and its new routine is being set up: the old one refuses, as it did on 2027-01-01 (401). The owner hears
         that the setup is under way, never that the Bot takes no messages, and the new routine gets the message."""
         self.t.reconnect(); self.routine.status = 401
-        self.assertEqual(self.takes("first"), 200); time.sleep(0.3)
+        self.assertEqual(self.said()[-1], "⏳ Grok Bot is setting me up. It takes a minute or two, and I'll message you here when I'm ready."); n = len(self.said())   # before they write
+        self.assertEqual(self.takes("first"), 200); time.sleep(0.3); self.assertEqual(len(self.said()), n)   # and not again
         self.assertEqual((self.notes(), self.kept(), self.routine.posts), ([], ["first"], []))   # the old routine isn't even asked
-        self.assertEqual(self.said().count("⏳ Grok Bot is setting me up. It takes a minute or two, and then I'll answer this."), 1); self.assertNotIn("refused", self.t.grok._load())
+        self.assertNotIn("refused", self.t.grok._load())
         self.routine.shutdown(); self.routine = Routine(); self.set_routine()
         wait_for(lambda: self.got("first"), "the message, at the new routine"); wait_for(lambda: not self.t.grok.kept.waiting, "nothing left")
-        self.assertEqual(self.notes(), [])
+        self.assertEqual(self.notes(), []); self.assertIn("🟢 I'm ready", self.said()[-1])
+
+    def test_someone_the_owner_let_in_hears_it_when_they_write(self):
+        a = self.t.R.access.load(); a["allowFrom"].append(str(FRIEND)); self.t.R.access.save(a)
+        self.t.reconnect(); self.takes("hi", uid=FRIEND); time.sleep(0.2)
+        self.assertEqual(self.said(FRIEND)[-1], "⏳ Grok Bot is setting me up. It takes a minute or two, and then I'll answer this.")
 
     def test_a_setup_that_never_ends_is_told_after_a_while(self):
         """Past SETUP_S nothing says that a setup is still coming: the routine on record is asked, and the owner hears it if that one refuses."""

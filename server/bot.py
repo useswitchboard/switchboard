@@ -692,6 +692,7 @@ class Bot:
             # webhook is set (grokbot t_set_router_webhook), the bots tool shows it free, so this Bot sets it up again
             with st.editing(READY_FILE) as r: r.pop("notified", None); r["reconnecting"] = int(time.time())
             self.log("reconnecting: waiting for the agent's setup")
+            self.tell_setting_up()
             return
         self.waiting.clear()   # before the flag: a DM right after it must stay noted, or it's told twice
         with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w.pop("back_pending", None)
@@ -699,6 +700,9 @@ class Bot:
             for k in ("notified", "events_pending", "events_ended", "events_told", "events_cut"): r.pop(k, None)
             r["reconnecting"] = int(time.time())
         self.log("reconnecting: waiting for the new router's setup")
+
+    def tell_setting_up(self):
+        """A new setup of the bot began, and its agent goes on with it by itself: the owner hears it in their chat with the bot, before they write. (Telegram's is in its bot.py.)"""
 
     def reconnecting(self):
         """Since when, or a false value."""

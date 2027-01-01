@@ -341,6 +341,17 @@ class TelegramBot(Bot):
             "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
         self._setup_told(m["chat"]["id"], r)
 
+    def tell_setting_up(self):
+        owner, note = self.owner() or self.creator_fn(), self.grok.setting_up_note(first=True)
+        if not owner or not note: return
+        owner = int(owner)
+        with self.gen_lock:
+            if owner in self.waiting: return
+            self.waiting.add(owner)   # told "I'm ready" once it is, and not told again when they write meanwhile
+        try: self._setup_told(owner, self.R.messenger.call("sendMessage", chat_id=owner, text=note))
+        except Exception as e:   # they never opened the bot: they hear it when they write
+            self.waiting.discard(owner); self.log(f"setting-up notice failed: {_tg_error(e)}")
+
     def _setup_told(self, chat, r):
         """This message (Telegram's answer to it, or its id) says how the setup goes in this chat. The one before it goes, and "I'm ready" takes
         its place. Not for an answer to something they wrote during the setup."""
