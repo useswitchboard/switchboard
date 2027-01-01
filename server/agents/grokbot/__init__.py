@@ -44,6 +44,8 @@ UPDATE = ("🔄 **Switchboard update: one step needed**\n\n"
 REFUSED = ("⚠️ Grok Bot doesn't take new messages to this bot right now, so I can't answer.\n\n"
            "To fix it, paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
            "Your messages here are kept, and I'll answer them once it works again.")
+SETTING_UP_FIRST = "⏳ Grok Bot is setting me up. It takes a minute or two, and I'll message you here when I'm ready."   # to the owner, as a new setup begins
+SETTING_UP = "⏳ Grok Bot is setting me up. It takes a minute or two, and then I'll answer this."   # to who writes while a new setup is under way (kept.py)
 AWAY_OTHERS = "⏳ I can't answer right now: my owner has to fix my connection first. Your message is kept, and I'll answer it after that."
 TOO_LONG = ("⚠️ I can't read long messages until you update me. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
             "It takes about a minute.")
@@ -165,6 +167,10 @@ class Grok:
         self.check(again=True)
         return self.kept.deliver(d, u)
 
+    def setting_up_note(self, first=False):
+        """What to tell someone who writes while a new setup of this bot is under way (first: the owner, as it begins), or None when no Grok Bot has it."""
+        return (SETTING_UP_FIRST if first else SETTING_UP) if self.active() else None
+
     def away_note(self, chat=None):
         """What to tell the owner (chat: whoever writes there) while the routine doesn't take messages, or None (server/bot.py away_note)."""
         if not (self.old or self.kept.refused) or self.R.events.EMIT_SINK not in (self.deliver, self.kept.deliver): return None   # or another agent has the bot
@@ -254,8 +260,8 @@ class Grok:
         self.t.grokbuild.stand_down()   # a Grok Build chat that ran this bot until now
         self.answers_for("Grok Bot")
         if held or self.kept.in_inbox(): self.kept.from_inbox()
+        self.t.reconnected()   # a sign-in that picked this bot again: its new routine is this one. Before what's kept goes out: it waited for this (kept.py)
         self._activate()   # and what was kept goes to the new routine
-        self.t.reconnected()   # a sign-in that picked this bot again: its new routine is this one
         self.t.log("grokbot: routine webhook set")
         self.t.became_ready()
         code = self.check()

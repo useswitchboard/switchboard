@@ -30,7 +30,7 @@ flowchart TB
 
 **A message on a dead call.** When the app closes or the computer sleeps, the open call looks alive to the server for a while, and a message can go out on it to nobody. So a batch no call came about (`send`, `progress`, `skip`…) is handed over again by the next `next_events`, twice at most, with a line that says so (`_unseen_batch` in `server/bot.py`), as for Claude. It also holds after a new `router_setup`, and for another chat that takes the bot over.
 
-**When the loop stops.** The watchdog DMs the owner when no `next_events` call has come for `CLOUD_WATCHDOG_S` and messages wait, at most once in 6 hours, and sends nothing new when it's back (on Telegram that message then changes to say so): "Codex stopped listening, so messages to this bot aren't answered right now", with how to restart it (open the bot's Codex thread in ChatGPT and send "continue").
+**When the loop stops.** The watchdog DMs the owner when no `next_events` call has come for `CLOUD_WATCHDOG_S` and messages wait, with a new message at most once in 6 hours ([one message](../../ARCHITECTURE.md#one-message-per-outage) per outage, which says when it's back): "Codex stopped listening, so messages to this bot aren't answered right now", with how to restart it (open the bot's Codex thread in ChatGPT and send "continue").
 
 | Component | Where it runs | Role |
 |---|---|---|

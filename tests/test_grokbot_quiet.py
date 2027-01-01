@@ -48,6 +48,14 @@ class TestQuiet(GrokBot, unittest.TestCase):
         self.takes("first"); self.pass_(25); self.call("progress", chat=str(OWNER), text="working"); self.pass_(25); self.assertEqual(self.told(), [])
         self.pass_(6); self.assertEqual(len(self.told()), 1)
 
+    def test_its_message_says_when_it_is_over(self):
+        """Quietly, and the same one says it when Grok Bot goes silent again without having written."""
+        sees = lambda: [m[:12] for m in self.owner_sees("⏳ Grok Bot", "🟢 I'm answering")]; quiet, over = "⏳ Grok Bot hasn't"[:12], "🟢 I'm answering again"[:12]
+        self.takes("first"); self.pass_(31); self.t._back_tick(); self.assertEqual(sees(), [quiet])   # its routine still says ok
+        self.call("skip", chat=str(OWNER)); self.t._back_tick(); self.assertEqual(sees(), [over])
+        self.takes("second"); self.pass_(31); self.assertEqual(sees(), [quiet]); self.assertEqual(len(self.told()), 1)
+        self.call("send", chat=str(OWNER), text="back"); self.t._back_tick(); self.pass_(60 * 24); self.takes("third"); self.pass_(31); self.assertEqual((sees(), len(self.told())), ([quiet], 2))
+
     def test_a_call_that_fails_answers_nothing(self):
         self.takes("first"); self.call("send", chat="12345", text="to nobody"); self.assertTrue(self.waits())
 
@@ -65,7 +73,7 @@ class TestQuiet(GrokBot, unittest.TestCase):
 
     def test_the_start_asks_the_owner(self):
         """It has a better way (Bot.on_silent): then the bot says nothing itself, unless that way fails."""
-        asked, went = [], [True]; self.t.on_silent = lambda t, where: asked.append((t, where)) or went[0]
+        asked, went = [], [True]; self.t.on_silent = lambda t, where, new: asked.append((t, where)) or went[0]
         self.takes("first"); self.pass_(31); self.assertEqual((asked, self.told()), ([(self.t, None)], []))
         went[0] = False; self.call("send", chat=str(OWNER), text="back"); self.pass_(60 * 24); self.takes("second"); self.pass_(31); self.assertEqual((len(asked), len(self.told())), (2, 1))
 
@@ -88,7 +96,7 @@ class TestQuiet(GrokBot, unittest.TestCase):
     def test_a_kept_message_waits_from_when_it_was_taken(self):
         self.routine.status = 400; self.takes("first"); self.assertEqual(self.waits(), {})
         self.works(); self.takes("second"); wait_for(lambda: not self.t.grok.kept.waiting, "nothing left"); self.assertEqual(list(self.waits()), [str(OWNER)])
-        self.pass_(31); self.assertEqual(len(self.told()), 1)
+        self.pass_(31); self.assertEqual(len(self.owner_sees("⏳ Grok Bot hasn't answered for 30 minutes")), 1); self.assertEqual(self.told(), [])   # it answered nobody since the last alert: that one says it
 
     def test_a_restart_keeps_since_when(self):
         self.takes("first"); self.pass_(20); self.t = self.restart(); self.pass_(11); self.assertEqual(len(self.told()), 1)
@@ -104,7 +112,7 @@ class TestQuiet(GrokBot, unittest.TestCase):
 
     def test_an_owner_who_never_opened_the_bot(self):
         """They hear it the other way (Bot.tell_owner)."""
-        went = []; self.t.tell_through = lambda t, text: went.append(text) or True
+        went = []; self.t.tell_through = lambda t, text, **more: went.append(text) or True
         self.tg.refuse, self.tg.refuse_why = {"sendMessage", "sendRichMessage"}, "Bad Request: chat not found"
         self.t.grok.quiet.came({"chat_id": GROUP, "from": "M", "text": "hi"}); self.pass_(31)
         self.assertEqual(len(went), 1); self.assertIn("hasn't answered for 30 minutes", went[0])

@@ -187,6 +187,7 @@ def per_bot(R):
 
 class Told:
     """What became of a notice to a bot's owner (tell_owner). True when it went. way: "bot" (in its own chat, as message id),
-    "other" (tell_through: the manager bot, on the hosted server) or None. error: why the bot itself couldn't say it."""
-    def __init__(self, way=None, id=None, error=None): self.way, self.id, self.error = way, id, error
+    "other" (tell_through: the manager bot, on the hosted server) or None. error: why the bot itself couldn't say it. edited: an earlier
+    message says it, and there's no new one (server/outage.py)."""
+    def __init__(self, way=None, id=None, error=None, edited=False): self.way, self.id, self.error, self.edited = way, id, error, edited
     def __bool__(self): return self.way is not None

@@ -8,7 +8,9 @@ A refusal isn't always for good: a routine that refused for two hours took the s
 2026-12-25). So the kept messages are tried again when a new one comes, and after a while that gets longer (FIRST_S to MOST_S). It
 can also be one message that Grok refuses, and not the routine: the others go past it. Only a later message that gets through shows that,
 so only then the refusal counts, and it's given up after GIVE_UP of them, at least FIRST_S apart. While nothing gets through, all is
-kept: after GIVE_UP tries that's an outage, which the owner hears of. A message that is too long until the new setup's check is answered waits for that (sink.NotYet), with the rest of its chat.
+kept: after GIVE_UP tries that's an outage, which the owner hears of. While a new setup of the bot is under way (its sign-in picked it again,
+bot.py reconnect), the routine on record isn't asked at all for SETUP_S: it's the one being replaced, and its refusal would tell the owner
+to set up again in the middle of doing so (seen 2027-01-01). What comes meanwhile is kept for the new routine. A message that is too long until the new setup's check is answered waits for that (sink.NotYet), with the rest of its chat.
 
 In grok.json: "kept": [{"id", "d": the event, "m": its message's id, for the reports, "alone": it was refused, so it goes in a wake of its own,
 "no": how often it was refused though a later one got through (0: refused when others had), "at": when that was last counted}], "refused": since when.
@@ -25,6 +27,7 @@ FIRST_S, MOST_S = 60, 1800   # until the next try with no new message: doubled e
 MOST = 300      # messages kept: past that the oldest go
 PART = 1200     # characters of one chat's messages that go out in one wake, as they are in its body: with what a wake says around them, they fit in it
 GIVE_UP = 3
+SETUP_S = 300   # a new setup that's under way gets this long before the routine on record is asked again (a setup takes 1 to 2 minutes)
 DEEPEST = 10    # refusals in a row that end a try. The first try ends after GIVE_UP + 1, and each one after it goes a message further
 NO_WAKE = ("new", "stop", "status")   # commands that wake no routine (sink.deliver)
 HELD_FILE = "grokbot_held.json"   # {"from": the inbox line from which on messages wait}: the bot was disconnected while some were kept
@@ -75,7 +78,7 @@ class Kept:
             if self.g.old: self._save()   # no thread does it
             return self.g.P.deliver(d, u)
         with self._lock:
-            waits = self.waiting or self.g.old
+            waits = self.waiting or self.g.old or self._setting_up()
             if waits:
                 self._keep([d], u=u)
                 if not self.g.old: self._soon()   # and the thread saves it
@@ -165,12 +168,13 @@ class Kept:
         with self.g._edit() as g: g.setdefault("refused", int(time.time()))
 
     def _tell(self, d=None):
-        """The routine began to refuse: the owner is told once, and so is someone else whose message it was, in a chat of their own."""
+        """The routine began to refuse: the owner is told (Bot._alert), and so is who wrote the message in a chat of their own. That's the
+        owner too when the alert was no new message: what they just wrote gets an answer."""
         owner = self.R.state.owner_chat()
         self.t.away_told[owner] = time.time()   # it's that chat's note too (away_due)
         self.t.log("grokbot: the routine refuses messages: they wait.", self.t._alert(self.g.away_note()))
         key = router.key_of(d) if d else owner
-        if d and not d.get("group") and key != owner and self.t.away_due(key): self._tell_sender(key)
+        if d and not d.get("group") and self.t.away_due(key): self._tell_sender(key)
         self.t.keep_state()
 
     def _tell_sender(self, key):
@@ -191,6 +195,11 @@ class Kept:
             except Exception as e: self.t.log("grokbot: the sender couldn't be told:", self.R.config.describe(e))
 
     # ------------------------------------------------------------ sending them
+    def _setting_up(self):
+        """How long the new setup that is under way still has, in seconds: until then nothing goes to the routine it replaces."""
+        since = self.t.reconnecting()
+        return max(since + SETUP_S * TIME_SCALE - time.time(), 0) if since else 0
+
     def _soon(self): self._at(0)
     def _later(self): self._tries += 1; self._at(min(FIRST_S * 2 ** (self._tries - 1), MOST_S) * TIME_SCALE)
 
@@ -204,7 +213,7 @@ class Kept:
             self._save()
             with self._lock:
                 if self.t.stopped or not self.waiting or self.g.old: self._thread = None; return
-                wait = self._next - time.time()
+                wait = max(self._next - time.time(), self._setting_up())
                 if wait <= 0: self._next = float("inf")   # a message that comes during the try brings the next one forward
                 self._go.clear()
             if wait > 0: self._go.wait(min(wait, 30)); continue

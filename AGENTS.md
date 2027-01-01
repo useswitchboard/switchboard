@@ -35,8 +35,15 @@ After moving code between files, also run `python3 tests/lost_code.py <the serve
   - A tap on its button changes that message. It never sends another one.
   - News that comes later is a new message, as a phone tells nobody of an edit. That also goes for news that it's solved or finished, such as "I'm ready". It takes the place of the one before, which is deleted once the new one is there. So it's at the bottom of the chat, also when they wrote something in between.
   - An answer to something a person wrote is a message of its own, and stays.
-  - Only when the agent's own answers already show that it's over does the message change quietly.
-  - For the owner: `tell_owner_instead` for each next word on it, and `retell_owner` for a problem that goes on or comes back. For another chat: `take_back` in Telegram's handler, once the new message is there. WhatsApp can't change or delete a message.
+  - An alert that the agent stopped is the exception (the next rule): it changes quietly.
+  - For the owner: `retell_owner` for a problem that goes on or comes back. For another chat: `take_back` in Telegram's handler, once the new message is there. WhatsApp can't change or delete a message.
+- **An alert that the agent stopped notifies once per outage**, for every agent and every reason. It goes through `Bot.outage` (`server/outage.py`, `Bot._alert`), never straight to `tell_owner` (`tests/test_owner_notices.py` lists what may):
+  - The bot itself says it, in the first person where the text is new ("I haven't answered…"), so its owner sees which bot it is.
+  - When the agent is back, that same message is edited to a 🟢 one, and edited again when the agent stops again. An edit notifies nobody, and that's meant: an agent that comes and goes would notify its owner each time.
+  - A new message comes only when the agent wrote in a chat since the last one, or was set up again. What goes on in the background, such as a computer that connects, makes none. It takes the place of the one before.
+  - Also new, with `remind`: something else that the owner has to do about it, or somebody in a group who waits.
+  - So a new alert also needs what ends it (`Bot._listens_again`, or `Quiet._silence` for a Muse).
+  - A question in it keeps its buttons through those edits, until the owner answers it.
 - When behaviour or setup changes, update the docs with it: the README, [docs/self-hosting.md](docs/self-hosting.md), [docs/messaging-apps/](docs/messaging-apps), [server/README.md](server/README.md), [server/ARCHITECTURE.md](server/ARCHITECTURE.md), the setup page [server/connector/SETUP.md](server/connector/SETUP.md), or the agent's `ARCHITECTURE.md`. Something a user of this repo would notice also gets a line in [CHANGELOG.md](CHANGELOG.md).
 - Keep each pull request to one change. PRs are squash-merged, so the PR title becomes the commit message.
 - Write a pull request's description for someone who sees only this repo, and keep it short:

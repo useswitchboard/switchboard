@@ -139,14 +139,15 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
         self.assertIn("hello", self.call("next_events", wait_s=2, mcp_tool_timeout="60000")); self.assertEqual(t.wait_limit(), 50)
 
     def test_the_computer_sleeps(self):
-        """Its owner hears of it only once messages wait, once, at most every 6 hours, and never that it's back."""
+        """Its owner hears of it only once messages wait, once, with a new message at most every 6 hours, and that one says when it's back."""
         self.dm(OWNER, "/start claim_" + setups.CLAIM); self.call("router_setup", **HERE); t = self.app.BOTS[BOT]
-        alerts = lambda: self.says("It runs on your computer", "stopped listening", "listening again")
+        alerts = lambda: self.says("It runs on your computer", "stopped listening")
         self.call("next_events", wait_s=1, mcp_tool_timeout="2400000")
         self.gone(); self.assertEqual(alerts(), [])
         self.dm(OWNER, "anyone?"); self.gone(); self.gone()
         self.assertEqual(len(alerts()), 1); self.assertIn("Claude Code isn't answering", alerts()[0])
         self.assertIn("anyone?", self.call("next_events", wait_s=2)); t._watchdog_tick(); self.assertEqual(len(alerts()), 1)
+        t._watchdog_tick(); self.assertEqual((self.owner_sees("⚠️ Messages"), len(self.owner_sees("🟢 I was"))), ([], 1)); self.call("send", chat=str(OWNER), text="hi")
         self.dm(OWNER, "and now?"); self.gone(); self.assertEqual(len(alerts()), 1)   # within 6 hours
         self.call("next_events", wait_s=2); t._watchdog_tick()
         with t.R.state.editing(t.R.state.ROUTER) as r: r["computer_alerted"] = 0

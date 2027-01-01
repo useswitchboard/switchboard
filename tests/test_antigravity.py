@@ -79,6 +79,7 @@ class TestAntigravity(setups.OwnBot, unittest.TestCase):
         got = self.call("messages"); self.assertIn("hello", got); self.assertNotIn("NEXT WAKE", got)
         # it took the message, and stopped on a permission card: nobody is at the computer to see it
         with self.t.R.state.editing(self.t.R.state.ROUTER) as r: r["computer_alerted"] = 0
+        self.call("send", chat=str(OWNER), text="hi"); self.t._watchdog_tick()
         self.dm(OWNER, "and now?"); wait_for(self.t.batch_waits, "the message"); self.assertIn("and now?", self.call("messages"))
         away(); self.assertEqual(len(told()), 1)   # it may still be working on it
         typ = self.t.R.config.TYP; key = os.path.join(typ, os.listdir(typ)[0]); os.utime(key, (time.time() - 3600,) * 2)

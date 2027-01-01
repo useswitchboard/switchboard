@@ -59,7 +59,8 @@ class TestSessions(setups.OwnBot, unittest.TestCase):
                 self.assertEqual([m[:12] for m in said], ["🟢 I'm ready."[:12]], said)
                 gone(); t._watchdog_tick(); said = self.bot_says()[before + 1:]
                 self.assertEqual(len(said), 1, said); self.assertIn("https://claude.ai/code/session_A", said[0])
-                self.next(1); t._watchdog_tick(); self.assertEqual(self.bot_says()[-1], "✅ Your Claude agent is back and listening again.")
+                self.next(1); t._watchdog_tick(); self.assertEqual(len(self.bot_says()), before + 2)
+                self.assertEqual(self.owner_sees("🟢", "⚠️")[-1], "🟢 I was disconnected, and now I'm connected again. All good.")
 
     def test_a_session_that_takes_its_bot_back_is_watched_again(self):
         """Told down, replaced by another session, then set up again: its next outage is told."""

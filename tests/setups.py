@@ -181,6 +181,10 @@ class OwnBot:
         self.n += 1; t = self.app.BOTS[BOT]; self.tg.push(BOT, {"update_id": self.n, **update})
         _until(lambda: t.poller._next > self.n, "the bot to take the update")
 
+    def owner_sees(self, *starts):
+        """The messages from the bot in its owner's chat as they read now, edits included, that start so."""
+        return [p["text"] for _, p in sorted(self.tg.chat(BOT, OWNER).items()) if p.get("text", "").startswith(starts)]
+
     def set_up(self):
         self.dm(OWNER, "/start claim_" + CLAIM); self.call("router_setup", session_id="session_A")
         t = self.app.BOTS[BOT]

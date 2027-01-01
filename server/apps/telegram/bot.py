@@ -72,6 +72,7 @@ class TelegramBot(Bot):
         self.R.handler.SUPPORT = self.support_link
         self.R.handler.STILL_OPEN = self.still_open   # a reply answers every message the agent was handed: typing stops
         self.R.handler.TELL_THROUGH = self._through   # for a notice to an owner who never opened its chat (handler.py tell_owner)
+        self.R.handler.ALERT_ANSWERED = lambda key, message: self.outage.tapped("bot", message, key)
         self.R.handler.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
         self.R.handler.GROUP_AWAY = self.group_away   # and when somebody addresses the bot in a group, its owner hears it
 
@@ -280,6 +281,7 @@ class TelegramBot(Bot):
             if r.get("notified"): return bool(r.get("told_creator"))
             r["notified"] = int(time.time())
         self.log("agent set up: bot is ready")
+        self.outage.next_is_new()
         told = set()   # said by the bot itself: to who wrote to it while connecting, and to its creator
         creator = self.creator_fn()
         for chat in dict.fromkeys(str(c) for c in list(self.waiting) + ([creator] if creator else [])):
@@ -335,10 +337,22 @@ class TelegramBot(Bot):
         with self.gen_lock:   # webhooks run in parallel: check and note in one step
             if m["chat"]["id"] in self.waiting: return
             self.waiting.add(m["chat"]["id"])
-        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=(
+        # Grok Bot goes on with its setup by itself once the bot is picked: there is nothing for them to finish
+        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=self.grok.setting_up_note() or (
             f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in {self.agent or 'your agent'} "
             "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
         self._setup_told(m["chat"]["id"], r)
+
+    def tell_setting_up(self):
+        owner, note = self.owner() or self.creator_fn(), self.grok.setting_up_note(first=True)
+        if not owner or not note: return
+        owner = int(owner)
+        with self.gen_lock:
+            if owner in self.waiting: return
+            self.waiting.add(owner)   # told "I'm ready" once it is, and not told again when they write meanwhile
+        try: self._setup_told(owner, self.R.messenger.call("sendMessage", chat_id=owner, text=note))
+        except Exception as e:   # they never opened the bot: they hear it when they write
+            self.waiting.discard(owner); self.log(f"setting-up notice failed: {_tg_error(e)}")
 
     def _setup_told(self, chat, r):
         """This message (Telegram's answer to it, or its id) says how the setup goes in this chat. The one before it goes, and "I'm ready" takes
@@ -353,7 +367,7 @@ class TelegramBot(Bot):
         chat, st = str(chat), self.R.state
         with st.editing(READY_FILE) as r: over = [(r.get("notes") or {}).pop(chat, None)]
         if chat == st.owner_chat():
-            with st.editing(st.ROUTER) as r: r.pop("alert_open", None); over.append(r.pop("alert_msg", None))
+            over.append(self.outage.forget())
         for message in over:
             if message: self.R.handler.take_back(chat, message)
 
@@ -445,10 +459,7 @@ class TelegramBot(Bot):
         text = self.held_alert()
         if not text or said: return
         self.away_due(self.owner())   # counts as this chat's note
-        told = self.tell_owner(text)
-        if not told: return
-        with self.R.state.editing(self.R.state.ROUTER) as r: self._alert_there(r, told)
-        self.log("the owner opened the bot: told what they couldn't be told before")
+        if self.outage.tell(text): self.log("the owner opened the bot: told what they couldn't be told before")
 
     def _app_reply(self, u):
         """The owner sent the bot the words that a note gave them for their agent: say where to send them, every time.
@@ -562,27 +573,20 @@ class TelegramBot(Bot):
         return [(str(uid), "Owner")] if uid else []
 
     def group_away(self, uid, name, title):
-        """Somebody addressed the bot in a group: remind its owner in their own chat when that's due (group_away_due). One outage
-        stays one message there: the reminder takes the place of the note before it (alert_msg)."""
+        """Somebody addressed the bot in a group: remind its owner in their own chat when that's due (group_away_due). That's news to them,
+        so it's a new message, in place of the alert before it (Outage.tell)."""
         if not self.group_away_due(): return
-        st = self.R.state; owner = st.owner_chat(); before = self.R.router.config_().get("alert_msg")
-        told = self.tell_owner_instead(DUET_GROUP_NOTE.format(who="You" if str(uid) == str(owner) else name or "Someone", title=title), before)
+        told = self.outage.tell(DUET_GROUP_NOTE.format(who="You" if str(uid) == str(self.R.state.owner_chat()) else name or "Someone", title=title), remind=True)
         self.log("a group wrote while the agent isn't getting messages:", "told the owner" if told else "the owner couldn't be told")
-        if told.way == "bot":
-            with st.editing(st.ROUTER) as w: self._alert_there(w, told)
-            self.keep_state()
 
-    def tell_owner(self, text, other=None, markdown=False, **extra):
+    def tell_owner(self, text, other=None, markdown=False, buttons=None, **extra):
         owner = self.owner() or self.creator_fn()
-        return self.R.handler.tell_owner(str(owner), text, other, markdown, **extra) if owner else Told()
+        return self.R.handler.tell_owner(str(owner), text, other, markdown, buttons, **extra) if owner else Told()
 
-    def tell_owner_instead(self, text, before, **more):
-        owner = self.owner() or self.creator_fn()
-        return self.R.handler.tell_owner_instead(str(owner), text, before, **more) if owner else Told()
+    def edit_notice(self, way, message, text, buttons=None):
+        return self.R.handler.edit_notice(str(self.owner() or self.creator_fn()), way, message, text, buttons)
 
-    def change_told(self, message, text):
-        try: self.R.messenger.call("editMessageText", chat_id=self.R.state.owner_chat(), message_id=message, **api.with_code(text))
-        except Exception as e: self.log("a notice to the owner didn't change:", self.describe(e))   # they deleted it, say
+    def take_back(self, message): return self.R.handler.take_back(str(self.owner() or self.creator_fn()), message)
 
     def retell_owner(self, text, note=None, anew=False, over=False):
         owner = self.owner() or self.creator_fn()

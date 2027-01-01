@@ -16,6 +16,7 @@ OWNER_NAMES = {"owner", "creator", "creator_fn", "owner_chat"}
 FINE = {
     ("server/apps/telegram/bot.py", "became_ready"): "on_ready gets who was told, and the hosted side tells the creator",
     ("server/apps/telegram/bot.py", "setting_up_note"): "it tries until they open the chat, and the manager bot has just sent them there",
+    ("server/apps/telegram/bot.py", "tell_setting_up"): "the same, for a bot that is set up again: they hear it there when they write",
     ("server/apps/telegram/bot.py", "_not_ready_reply"): "it answers a message, so the chat is open",
     ("server/apps/telegram/handler.py", "tell_owner"): "the one function that decides the way",
     ("server/apps/telegram/handler.py", "_welcome"): "it sends to the group, and to the owner with tell_owner",
@@ -126,8 +127,29 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
         self.assertEqual([p["chat_id"] for m in SENDS for p in self.tg.by(BOT, m)].count("-55"), 2)   # and each time, whoever wrote hears it there
 
 
+# Who tells the owner something without server/outage.py, each with why that's no alert that the agent stopped
+NO_OUTAGE = {
+    ("server/outage.py", "tell"): "the one that decides", ("server/outage.py", "back"): "the one that decides", ("server/outage.py", "tapped"): "the one that decides",
+    ("server/agents/grokbot/__init__.py", "start"): "an update that its owner makes, once",
+    ("server/agents/muse/quiet.py", "_old_job"): "what to paste to repair it, once per bot, after the question went unanswered",
+    ("server/apps/telegram/bot.py", "_app_reply"): "it answers their message", ("server/apps/telegram/bot.py", "tell_owner"): "it is tell_owner",
+    ("server/apps/telegram/bot.py", "waker_note"): "a step of the setup",
+    ("server/apps/telegram/handler.py", "_welcome"): "a group", ("server/apps/telegram/handler.py", "on_membership"): "a group",
+    ("server/apps/telegram/handler.py", "_failed"): "it answers their command", ("server/apps/telegram/handler.py", "owner_command"): "it answers their command",
+    ("server/apps/telegram/handler.py", "tell_owner_instead"): "for retell_owner", ("server/apps/whatsapp/bot.py", "retell_owner"): "any other problem that goes on",
+    ("server/bot.py", "_legacy_update"): "an update that its owner makes, once",
+}
+
 
 class TestEveryNoticeHasAnotherWay(unittest.TestCase):
+    def test_an_alert_that_the_agent_stopped_goes_through_outage(self):
+        found = set()
+        for path in sorted((ROOT / "server").rglob("*.py")):
+            for f in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(f, ast.FunctionDef) and any(isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "tell_owner" for n in ast.walk(f)): found.add((path.relative_to(ROOT).as_posix(), f.name))
+        self.assertEqual(found - set(NO_OUTAGE), set(), "that the agent stopped is for Bot.outage to tell (AGENTS.md, Rules). If this is something else, say in NO_OUTAGE what")
+        self.assertEqual(set(NO_OUTAGE) - found, set(), "no longer needed in NO_OUTAGE")
+
     def test_who_sends_to_the_owner(self):
         found = set()
         for path in sorted((ROOT / "server").rglob("*.py")):

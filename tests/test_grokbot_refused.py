@@ -20,8 +20,32 @@ class TestRefused(GrokBot, unittest.TestCase):
         wait_for(lambda: not self.t.grok._load().get("kept"), "the kept messages"); time.sleep(0.3)
         self.assertEqual((len(self.got("first")), len(self.got("second"))), (1, 1))
         self.assertIsNone(self.t.away_note()); self.assertEqual(self.open(), 1)   # one wake, which one reply answers
-        self.t._alert_ends(); self.assertEqual([p["text"] for p in self.tg.by(BOT, "editMessageText")], ["✅ Grok Bot is back and listening again."])   # what they were told says so
+        self.t._back_tick(); self.assertEqual([p["text"] for p in self.tg.by(BOT, "editMessageText")], ["🟢 I was disconnected, and now I'm connected again. All good."])   # what they were told says so
         self.call("send", chat=str(OWNER), text="both"); self.assertEqual(self.open(), 0); self.assertEqual(len(self.notes()), 1); self.assertEqual(self.t.status(), "Grok Bot connected")
+
+    def test_a_message_during_a_new_setup_waits_for_it(self):
+        """The bot was picked again and its new routine is being set up: the old one refuses, as it did on 2027-01-01 (401). The owner hears
+        that the setup is under way, never that the Bot takes no messages, and the new routine gets the message."""
+        self.t.reconnect(); self.routine.status = 401
+        self.assertEqual(self.said()[-1], "⏳ Grok Bot is setting me up. It takes a minute or two, and I'll message you here when I'm ready."); n = len(self.said())   # before they write
+        self.assertEqual(self.takes("first"), 200); time.sleep(0.3); self.assertEqual(len(self.said()), n)   # and not again
+        self.assertEqual((self.notes(), self.kept(), self.routine.posts), ([], ["first"], []))   # the old routine isn't even asked
+        self.assertNotIn("refused", self.t.grok._load())
+        self.routine.shutdown(); self.routine = Routine(); self.set_routine()
+        wait_for(lambda: self.got("first"), "the message, at the new routine"); wait_for(lambda: not self.t.grok.kept.waiting, "nothing left")
+        self.assertEqual(self.notes(), []); self.assertIn("🟢 I'm ready", self.said()[-1])
+
+    def test_someone_the_owner_let_in_hears_it_when_they_write(self):
+        a = self.t.R.access.load(); a["allowFrom"].append(str(FRIEND)); self.t.R.access.save(a)
+        self.t.reconnect(); self.takes("hi", uid=FRIEND); time.sleep(0.2)
+        self.assertEqual(self.said(FRIEND)[-1], "⏳ Grok Bot is setting me up. It takes a minute or two, and then I'll answer this.")
+
+    def test_a_setup_that_never_ends_is_told_after_a_while(self):
+        """Past SETUP_S nothing says that a setup is still coming: the routine on record is asked, and the owner hears it if that one refuses."""
+        with mock.patch.object(sys.modules["server.agents.grokbot.kept"], "SETUP_S", 100):   # 1 to 2 s here: since when is kept in whole seconds
+            self.t.reconnect(); self.routine.status = 401; self.takes("first"); self.assertEqual(self.notes(), [])
+            wait_for(lambda: len(self.notes()) == 1, "the note"); self.assertEqual(self.kept(), ["first"])
+        self.routine.shutdown(); self.routine = Routine(); self.set_routine(); wait_for(lambda: self.got("first"), "the message")
 
     def test_the_setup_finds_the_bot_whose_routine_is_gone(self):
         """The Bot has no routine of that name any more, so what `bots` says is how it knows which bot to set up again. Others still see it as taken."""
@@ -78,16 +102,16 @@ class TestRefused(GrokBot, unittest.TestCase):
         self.assertTrue(any("given up" in l for l in self.lines)); self.assertFalse(any("poison" in l for l in self.lines)); self.assertEqual(self.woken("fine"), 1)
 
     def test_it_takes_one_and_then_refuses_again(self):
-        """That's the routine, not the messages: none is given up, and the owner hears it."""
+        """That's the routine, not the messages: none is given up, and the owner's alert goes on saying so."""
         post, left = self.t.grok.P._post, [0]
         def one(*a):
             if not left[0]: raise sys.modules["server.agents.grokbot.sink"].Refused("HTTP Error 400")
             left[0] -= 1; post(*a)
         self.t.grok.P._post = one; texts = [f"m{n}" for n in range(5)]
         for x in texts: self.takes(x, 50 if x == "m0" else FRIEND, *([] if x == "m0" else [dict(GROUP_CHAT, id=GROUP - int(x[1]))]), **({} if x == "m0" else REPLY))
-        n = len(self.kept()); self.assertGreater(n, 1); self.t.grok.kept._tries = 0; notes = len(self.notes()); left[0] = 1
+        n = len(self.kept()); self.assertGreater(n, 1); self.t.grok.kept._tries = 0; told = lambda: sum("the routine refuses messages" in l for l in self.lines); before, notes = told(), len(self.notes()); left[0] = 1
         with self.t.grok.kept._lock: self.t.grok.kept._soon()
-        wait_for(lambda: len(self.kept()) == n - 1, "one gets through"); wait_for(lambda: len(self.notes()) > notes, "the owner hears it", 20)
+        wait_for(lambda: len(self.kept()) == n - 1, "one gets through"); wait_for(lambda: told() > before, "it to be noticed", 20); self.assertEqual(len(self.notes()), notes)
         time.sleep(3); self.assertEqual(len(self.kept()), n - 1); self.assertTrue(self.t.grok.kept.refused)
 
     def test_the_order_in_a_chat(self):
