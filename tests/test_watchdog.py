@@ -194,7 +194,8 @@ class TestChatThatLoopsInItsTurn(setups.OwnBot, unittest.TestCase):
     def test_only_when_messages_wait(self):
         t = self.loops(); self.stops(t); self.assertEqual(self.told(), [])
         self.dm(OWNER, "anyone?"); self.stops(t); self.assertEqual(len(self.told()), 1)
-        self.assertTrue(self.told()[0].startswith("⚠️ Codex stopped listening")); self.assertTrue(self.told()[0].endswith("open the bot's Codex thread in ChatGPT and send: continue"))
+        self.assertTrue(self.told()[0].startswith("⚠️ Codex stopped listening")); self.assertTrue(self.told()[0].endswith("open the bot's Codex thread in ChatGPT and send:\nkeep answering until I tell you to stop"))
+        self.assertIn('"pre"', [p for p in self.tg.by(BOT, "sendMessage") if p["text"] == self.told()[0]][0]["entities"])   # one tap copies the words
         self.assertIn("anyone?", self.takes(t)); self.assertEqual(len(self.told()), 1); self.assertEqual(self.owner_sees("⚠️", BACK), [BACK])   # nothing was lost
 
     def test_at_most_once_in_six_hours(self):

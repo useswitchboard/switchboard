@@ -91,6 +91,11 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         # a Codex thread says so (the server can't tell it from a Work chat): the bot becomes Codex, with the Codex mark
         self.ucall(CODEX_UA, "router_setup", session_id="k7f3qz", app="codex")
         self.assertEqual(t.agent, "Codex"); self.assertIn("Codex thread (k7f3qz)", t.R.router.status_text())
+        self.assertTrue(t.R.router.status_text().endswith("send: keep answering until I tell you to stop"))
+        # its turn is all that answers the bot, and only the person's own yes keeps it running (SWI-135): it asks with the setup page's words
+        out, _ = self.ucall(CODEX_UA, "router_setup", session_id="k7f3qz", app="codex"); ask = sys.modules["server.bot"].KEEP_ANSWERING_ASK
+        self.assertIn(ask.replace("your bot", "@bot3001"), out)
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server/agents/codex/SETUP.md"), encoding="utf-8") as f: self.assertIn(ask, f.read())
         wait_for(lambda: self.tg.by(BOT, "setMyName")[-1]["name"] == "Codex", "the Codex name")
         # nothing waits for it: that its turn ended is no news, nor that it's back (test_watchdog.py: TestChatThatLoopsInItsTurn)
         def says(): return [m["text"] for m in self.tg.by(BOT, "sendMessage") if m["text"].startswith(("⚠️", "✅"))]

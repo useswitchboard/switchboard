@@ -83,7 +83,10 @@ class TestClaudeStopped(Stopped, unittest.TestCase):
 class TestChatGPTStopped(Stopped, unittest.TestCase):
     AGENT = "chatgpt"
     def test_a_work_chat(self): self.points(self.stops("chatgpt:q7m4xk", agent="work"), "the bot's ChatGPT Work chat in ChatGPT and send: continue")
-    def test_codex(self): self.points(self.stops("chatgpt:q7m4xk", agent="codex", app="codex"), "the bot's Codex thread in ChatGPT and send: continue")
+    def test_codex(self):
+        t = self.stops("chatgpt:q7m4xk", agent="codex", app="codex"); to = "the bot's Codex thread in ChatGPT and send: keep answering until I tell you to stop"
+        self.assertEqual(self.says("keep answering until I tell you to stop"), [POINTS + to])   # sent to the bot by mistake
+        self.points(t, to)
 
 
 class TestDuet(Stopped, unittest.TestCase):

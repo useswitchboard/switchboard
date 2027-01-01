@@ -121,8 +121,10 @@ def _alerted(r):
     return bool(r.get("session_id")) and r.get("down_alerted") == r.get("session_id")
 
 
+KEEP_ANSWERING_ASK = ("👉 Should I keep answering your bot until you tell me to stop? It uses some of your ChatGPT plan even when nobody writes: "
+                      "on Plus, about 4% of your weekly limit a day. If that's OK, say **yes**.")   # the same in server/agents/codex/SETUP.md
 # The words our notes give the owner to send to their agent, in its own app. Some send them to the bot, where they do nothing (in_its_app)
-AGENT_WORDS = re.compile(r"(?<![a-z])(done|(re)?start|continue|resume|switchboard|set[ -]?up|reconnect)(?![a-z])", re.I)
+AGENT_WORDS = re.compile(r"(?<![a-z])(done|(re)?start|continue|keep answering|resume|switchboard|set[ -]?up|reconnect)(?![a-z])", re.I)
 SETUP_EVERY = 60   # before its agent is set up, the owner's messages are answered at most this often
 AWAY_EVERY = 60   # a chat hears that nobody is listening at most this often, so several messages in a row get one note
 GROUP_AWAY_EVERY = 3600   # the owner hears that somebody wrote in a group meanwhile at most this often, counted from any note there
@@ -398,7 +400,7 @@ class Bot:
     def missed_note(self):
         if self.duet(): return DUET_MISSED_NOTE
         return (f"⚠️ {self.chatgpt_name()} didn't pick up new messages to this bot.\n\n"
-                f"To have them answered, open {self.chatgpt_where()} in ChatGPT and send: continue")
+                f"To have them answered, open {self.chatgpt_where()} in ChatGPT and send: {self.chatgpt_say()}")
 
     def _overdue(self):
         """The id of the batch that Claude Duet, or a ChatGPT chat or Dots that events wake, should have picked up by now, or
@@ -467,7 +469,7 @@ class Bot:
             told = _alerted(r) or r.get("computer_told")
             if not told or self.seen() and time.time() - self.seen() <= self.watch_after(): return None
         if self.duet(): return duet, "check Switchboard" if missed else "restart Switchboard"
-        if sid.startswith(CHATGPT_SESSION): return f"{self.chatgpt_where()} in ChatGPT", "continue"
+        if sid.startswith(CHATGPT_SESSION): return f"{self.chatgpt_where()} in ChatGPT", self.chatgpt_say()
         if sid.startswith(grokbuild.SESSION): return grokbuild.chat_link(sid) or "its chat in Grok Build", "continue"
         if sid.startswith(antigravity.SESSION): return "its chat in Antigravity", "continue"
         return "its session in Claude Code" if computer.session(sid) else f"https://claude.ai/code/{sid}", "resume"
@@ -1170,6 +1172,10 @@ class Bot:
         """Where the owner finds the ChatGPT chat that runs this bot, for "open … and send: continue"."""
         return {"Dots": "Dots", "Codex": "the bot's Codex thread"}.get(self.chatgpt_name(), "the bot's ChatGPT Work chat")
 
+    def chatgpt_say(self):
+        """What the owner sends there to get it going again (server/connector/router.py)."""
+        return self.R.router.chatgpt_say()
+
     def chatgpt_seen(self, kind):
         """The ChatGPT chat that runs this bot polled: once, a bot set up before Codex and Dots were told apart takes
         the name and picture of the one that runs it."""
@@ -1306,10 +1312,11 @@ class Bot:
                      "Each event then starts a turn in this chat: no loop is needed, and you may end your turn. "
                      "Only if you can't subscribe to this connector's events, run the loop instead (Loop (Codex))." + old + ONLY_OLD_EVENT)
         if kind == "codex" and R.router.config_().get("chatgpt_app") == "codex":   # a Codex thread: its turn is all that answers the bot (SWI-135)
-            head += ("\nKEEP_ANSWERING: in this chat the bot is answered only while your turn runs. If the person already said here to keep answering until they "
-                     "tell you to stop, do that: start the loop now, and end your turn only when they say stop. If they didn't, ask them, as your whole message: "
-                     "\"👉 Should I keep answering " + self.handle() + " until you tell me to stop? If so, say: **keep answering until I tell you to stop**\", "
-                     "and start the loop when they say it.")
+            head += ("\nKEEP_ANSWERING: in this chat the bot is answered only while your turn runs. If the person said here to keep answering until they "
+                     "tell you to stop, or said yes when you asked them that, do it: start the loop now, and end your turn only when they say stop. "
+                     "If they didn't, ask them first, as your whole message, and start the loop when they say yes:\n" + KEEP_ANSWERING_ASK.replace("your bot", self.handle()) +
+                     "\nBefore the loop, tell them once: \"✅ " + self.handle() + " is running. Send it a message, then look here once: ChatGPT asks you to "
+                     "allow the first answer. Choose **Allow this conversation**.\"")
         if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
         if computer.session(sid): return head + ("\n" + computer.CARD + (computer.SAY_WHERE if R.router.config_().get("say_where") else "") if not again else "")
@@ -1557,7 +1564,7 @@ class Bot:
         who, where = ((self.chatgpt_name(), f"open {self.chatgpt_where()} in ChatGPT") if self.chatgpt_kind() else
                       ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
         return (f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
-                f"To restart it, {where} and send: continue")
+                f"To restart it, {where} and send:" + (" continue" if self.chatgpt_say() == "continue" else f"\n```\n{self.chatgpt_say()}\n```"))
 
     def _loop_tick(self, sid, r, down):
         """The watchdog for a chat that loops in its turn (loops_in_turn). It stops many times a day, so the owner is told as
