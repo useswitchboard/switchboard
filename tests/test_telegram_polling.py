@@ -214,6 +214,7 @@ class TestTelegramPolling(setups.OwnBot, unittest.TestCase):
         cleaning up that closes one."""
         t = self.set_up(); held, files, C = t.poller._lock, [], self.poll; second, third = self.another(t), self.another(t)
         C.open = lambda *a: files.append(open(*a)) or files[-1]
+        wait_for(lambda: any(int(p["offset"]) == self.n + 1 for p in self.asks()), "its next call")   # on its way when the bot stops, it would count below
         with self.assertRaises(C.Taken): second.poller.claim()
         self.assertTrue(files[-1].closed)   # one that keeps trying doesn't pile them up
         t.stop(); second.poller.claim(); self.assertTrue(held.closed)

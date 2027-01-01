@@ -31,7 +31,8 @@ Send me anything: text, photos, files or voice notes. When I offer choices, answ
 
 
 def help_text(R):
-    return "\n".join(l for l in HELP_TEXT.split("\n") if not (l.startswith("- /new:") and R.handler.NO_NEW()))
+    support = R.handler.SUPPORT()
+    return "\n".join(l for l in HELP_TEXT.split("\n") if not (l.startswith("- /new:") and R.handler.NO_NEW())) + (f"\n\n💬 I need help: {support}" if support else "")
 
 
 GROUP_ONLY = ("/mode", "/groupphoto", "/groupdesc", "/refreshgroup", "/send")
@@ -294,4 +295,5 @@ def per_bot(R):
             "AWAY_NOTE": lambda chat=None: None,   # what to say while nothing hands the agent its messages (Claude Duet without its waker), else None
             "STILL_OPEN": lambda key, n, at: n - 1,   # how many of a chat's n open messages a reply started at `at` (None: skip) leaves open: the bot sets it
             "COMING_IN": threading.Lock(),   # held from counting a message until the agent is handed it: the bot's own update_lock there
+            "SUPPORT": lambda: None,   # the link to the server's support for this agent, or None: the bot sets it
             "NO_NEW": lambda: None}   # for an agent without /new: what to answer when someone types it

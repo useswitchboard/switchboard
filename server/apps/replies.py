@@ -93,6 +93,10 @@ def counted(d):
     """Whether an event is a request that mark_typing counted: not a command, and not one that may need no answer."""
     return "chat_id" in d and not d.get("command") and "owner_claimed" not in d and not d.get("maybe_for_you") and not str(d.get("text") or "").startswith("[reaction]")
 
+def expects_answer(d):
+    """Not another bot's message, nor one in a smart group that may be for someone else, a stop or a correction."""
+    return "chat_id" in d and not (d.get("maybe_for_you") or d.get("edited") or d.get("command") == "stop" or str(d.get("from") or "").endswith("[bot]"))
+
 def not_handed(R, key):
     """The newest request here isn't handed to the agent now, so it doesn't count as pending: mark_typing counts it once it is."""
     n = R.replies._pending(key) - 1

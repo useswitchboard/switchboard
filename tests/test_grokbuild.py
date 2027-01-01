@@ -168,7 +168,7 @@ class TestGrokBuild(setups.OwnBot, unittest.TestCase):
         self.dm(OWNER, "again?"); wait_for(self.t.batch_waits, "the message"); typing = lambda: os.listdir(self.t.R.config.TYP); self.assertEqual(typing(), [str(OWNER)])
         kept = []; self.t.keep_state = lambda: kept.append(1); asleep(); asleep(); self.assertEqual(len(alerts()), 1)   # too soon for another: the first one says it
         (now,) = shown(); self.assertTrue(now.startswith("⚠️")); self.assertEqual(typing(), []); self.assertTrue(kept); kept.clear()   # it isn't on it, and a restart knows what was said
-        next_day(); asleep(); self.assertEqual(len(alerts()), 2); self.assertEqual([x[:2] for x in shown()], ["🟢 ", "⚠️"]); self.assertTrue(kept)
+        next_day(); asleep(); self.assertEqual(len(alerts()), 2); self.assertEqual([x[:2] for x in shown()], ["⚠️"]); self.assertTrue(kept)
         self.assertIn("again?", self.call("messages")); self.dm(OWNER, "and now?"); wait_for(self.t.batch_waits, "the message"); asleep(); self.assertEqual(len(alerts()), 2)
         out, _ = self.listen(chat_id="bc-1")   # and it can move to the cloud
         self.assertIn("subscribe_timer", out); self.assertNotIn("full_network", out); self.assertNotIn("WAKE 5", out)

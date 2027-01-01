@@ -1,6 +1,6 @@
 """Claude Duet's waker was told to wake it, and Duet didn't pick its messages up. Only the person can repair that, in their
 Claude account, so the bot's owner hears it, once, and nothing shows "typing" meanwhile. The server's clock is the test's."""
-import os, sys, time, unittest
+import json, os, sys, time, unittest
 
 import inside as T
 import setups
@@ -201,6 +201,66 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
         self.duet(); self.group("hello"); self.wake(); self.assertTrue(self.typing(self.GROUP)); n = len(self.tg.by(BOT, "sendMessage"))
         self.assertEqual(self.after(95), [self.MISSED]); self.assertFalse(self.typing(self.GROUP)); self.group("anyone?")
         self.assertEqual([p["chat_id"] for p in self.tg.by(BOT, "sendMessage")[n:]], [str(U)]); self.assertFalse(self.typing(self.GROUP))
+
+    def test_the_alert_says_when_its_over(self):
+        """Nothing new comes: the alert changes, quietly. The next one, after Duet answered, takes its place."""
+        t = self.duet(); sees = lambda: [p["text"][:40] for p in self.tg.chat(BOT, U).values() if p["text"].startswith(("⚠️", "🟢 I was"))]; over = "🟢 I was disconnected, and now I'm connected again."[:40]
+        self.dm(U, "first"); self.wake(); self.after(95); t._back_tick(); (note,) = sees(); self.assertTrue(note.startswith("⚠️")); n = len(self.tg.by(BOT, "sendMessage"))
+        self.takes("first"); t._back_tick(); t._back_tick(); self.assertEqual(sees(), [over]); self.assertEqual((len(self.tg.by(BOT, "sendMessage")), len(self.tg.by(BOT, "editMessageText"))), (n, 1))
+        self.answers(); self.hears_no_actions(); self.dm(U, "second"); self.wake(); self.after(95); self.assertEqual([m[0] for m in sees()], ["⚠"])
+        t = self.restart(); self.takes("second"); t._back_tick(); self.assertEqual([m[0] for m in sees()], ["⚠"])   # a deploy: nobody has seen the waker since
+        self.waker_starts(); t._back_tick(); self.assertEqual(sees(), [over])
+
+    # ------------------------------------------------------------ somebody writes in a group, while no waker runs
+    def notes(self): return [p["text"] for p in self.tg.by(BOT, "sendMessage") if "wrote to me in" in p["text"]]
+    def warnings(self): return [m["text"] for m in self.tg.chat(BOT, U).values() if m["text"].startswith("⚠️")]   # what the owner still sees
+    def quiet_group(self): self.assertEqual([p for p in self.tg.by(BOT, "sendMessage") if p["chat_id"].startswith("-") and "⚠️" in p["text"]], [])
+    def member(self, text):
+        self.arrives(message={"message_id": 900 + self.n, "date": int(time.time()), "text": "@bot3001 " + text, "chat": {"id": self.GROUP, "type": "group", "title": "Fam"},
+                              "from": {"id": 99, "first_name": "Ann"}})
+    def outage(self):
+        """The waker stopped, somebody wrote in the group, and the watchdog told the owner."""
+        t = self.duet(); self.clock.ahead += 400; self.group("one"); self.assertEqual(self.notes(), [])   # it may only be late: the watchdog decides
+        (told,) = self.after(1500); self.assertTrue(told.startswith("⚠️ Claude Duet stopped listening"), told); return t
+
+    def test_the_owner_is_reminded_in_private_once_an_hour(self):
+        self.outage(); self.clock.ahead += 3500; self.group("two"); self.assertEqual(self.notes(), [])
+        self.clock.ahead += 101; self.group("three"); (note,) = self.notes()
+        sent = next(p for p in self.tg.by(BOT, "sendMessage") if p["text"] == note); self.assertEqual(sent["chat_id"], str(U))
+        self.assertTrue(note.startswith("⚠️ You wrote to me in “Fam”, but Claude Duet's waker isn't running")); self.assertIn("tell Claude Duet:\nrestart Switchboard\nThen tap Start", note)
+        self.assertEqual(self.warnings(), [note])   # in place of the alert: one outage is one message
+        (code,) = json.loads(sent["entities"]); units = note.encode("utf-16-le")   # a code block, which a tap copies
+        self.assertEqual((code["type"], units[2 * code["offset"]:2 * (code["offset"] + code["length"])].decode("utf-16-le").strip()), ("pre", "restart Switchboard"))
+        self.group("four"); self.dm(U, "@bot3001 five", id=-58, type="group", title="Work"); self.assertEqual(len(self.notes()), 1)   # one an hour, for all groups
+        self.clock.ahead += 3601; self.dm(U, "@bot3001 six", id=-58, type="group", title="Work"); self.assertIn("in “Work”", self.notes()[1])
+        self.assertEqual(self.warnings(), self.notes()[1:])
+        self.assertFalse(self.typing(self.GROUP)); self.quiet_group(); self.takes("one", "two", "three", "four", "five", "six")   # and nothing was lost
+
+    def test_the_owner_hears_who_else_wrote(self):
+        self.duet(); self.group("one"); self.wake(); self.assertEqual(self.after(95), [self.MISSED])   # Duet didn't come, and then its waker stops too
+        self.restart(); self.clock.ahead += 3601; self.member("two"); self.assertEqual(self.warnings(), self.notes())   # also after a deploy
+        self.assertTrue(self.notes()[0].startswith("⚠️ Ann wrote to me in “Fam”")); self.quiet_group()
+
+    def test_the_owner_is_reminded_when_the_waker_never_started(self):
+        self.dm(U, "/start claim_" + CLAIM); self.call("router_setup", session_id="duet", agent="duet"); self.clock.ahead += 301
+        self.group("hi"); self.assertEqual(self.notes(), [])
+        (told,) = [a for a in self.after(4600) if "hasn't started" in a]; self.clock.ahead += 3601; self.group("hi again"); self.assertEqual(len(self.notes()), 1)
+
+    def test_the_owner_hears_nothing_when_nobody_waits_for_it(self):
+        t = self.outage(); a = t.R.access.load(); a["mode"] = "smart"; t.R.access.save(a); self.clock.ahead += 3601
+        self.dm(U, "who takes the bins out?", id=self.GROUP, type="group", title="Fam"); self.assertEqual(self.notes(), [])   # it may be for somebody else
+        self.arrives(message={"message_id": 800, "date": int(time.time()), "text": "@bot3001 your turn", "chat": {"id": self.GROUP, "type": "group", "title": "Fam"},
+                              "from": {"id": 4004, "is_bot": True, "first_name": "Dot", "username": "dot_bot"}}); self.assertEqual(self.notes(), [])   # a bot, not a person
+        self.takes("one", "who takes the bins out?", "your turn"); self.group("and me?"); self.assertEqual(self.notes(), [])   # its owner wrote to Duet: it's reading them
+        self.waker_starts(); self.clock.ahead += 100; self.group("back?"); self.assertEqual(self.notes(), [])   # the waker runs
+
+    def test_a_reminder_that_does_not_go_out_costs_no_message(self):
+        t = self.outage(); self.clock.ahead += 3601; call = t.R.messenger.call
+        def refuse(method, **a):
+            if "wrote to me in" in a.get("text", ""): raise RuntimeError("refused")
+            return call(method, **a)
+        t.R.messenger.call = refuse; self.group("hello"); self.assertEqual(self.notes(), []); self.assertEqual(len(self.warnings()), 1); self.takes("one", "hello")
+        self.assertTrue(any("the owner couldn't be told" in l for l in self.logs))
 
     def test_who_writes_meanwhile_is_told_at_most_once_a_minute(self):
         t = self.duet(); a = t.R.access.load(); a["allowFrom"].append("77"); t.R.access.save(a)

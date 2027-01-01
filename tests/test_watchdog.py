@@ -6,7 +6,7 @@ import setups
 from server.apps.replies import Told  # noqa: E402
 from setups import BOT, OWNER
 
-BACK, IT_IS_BACK = "🟢 I was disconnected, and now I'm connected again. All good.", "🟢 It was disconnected, and now it's connected again. All good."
+BACK = "🟢 I was disconnected, and now I'm connected again. All good."
 
 
 class TestWatchdog(setups.OwnBot, unittest.TestCase):
@@ -41,7 +41,24 @@ class TestWatchdog(setups.OwnBot, unittest.TestCase):
         t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
         self.assertEqual(alerts(), ["down"]); t.last_poll = time.time(); t._watchdog_tick(); self.assertEqual(alerts(), ["back"])   # all of it in one message
         self.call("send", chat=str(OWNER), text="hello"); t.last_poll = time.time() - 3600; t._watchdog_tick(); t._watchdog_tick()
-        self.assertEqual(alerts(), ["back", "down"])
+        self.assertEqual(alerts(), ["down"]); self.assertEqual(len([m for m in self.bot_says() if m.startswith("⚠️")]), 2)   # a new message, in place of the one before
+
+    def test_a_session_on_its_alarm_is_not_an_outage(self):
+        """A session that ended its turn wakes from send_later over 6 minutes after its last call. The gaps are from a real one."""
+        t = self.set_up_day_one(); alerts = lambda: [m for m in self.bot_says() if m.startswith(("⚠️", "✅"))]
+        for gap in (369, 367, 367, 378, 379, 367, 357, 370):
+            t.last_poll = time.time() - gap; t._watchdog_tick()
+            t.last_poll = time.time(); t._watchdog_tick()
+        self.assertEqual(alerts(), [])
+        t.last_poll = time.time() - 590; t._watchdog_tick(); self.assertEqual(alerts(), [])
+        t.last_poll = time.time() - 601; t._watchdog_tick(); self.assertEqual(len(alerts()), 1)   # it really stopped
+
+    def test_only_claude_in_the_cloud_gets_the_longer_wait(self):
+        t = self.set_up_day_one(); t.last_poll = time.time() - 400
+        for sid, silent in (("session_A", False), ("chatgpt:k7", True), ("grokbuild:k7", True), ("claude-computer:k7", True)):
+            with self.subTest(sid=sid):
+                with t.R.state.editing(t.R.state.ROUTER) as r: r["session_id"] = sid
+                self.assertEqual(t.went_silent(), silent)
 
     def test_told_down_and_replaced_there_is_no_back(self):
         """The router that stopped never comes back: another one took over. The new one isn't down before its first poll
@@ -52,6 +69,27 @@ class TestWatchdog(setups.OwnBot, unittest.TestCase):
         self.call("router_setup", session_id="session_B"); t._watchdog_tick()
         for _ in range(3): self.call("next_events", wait_s=1, mcp_tool_timeout="2400000"); t._watchdog_tick()
         self.assertFalse([m for m in self.bot_says()[len(before):] if m.startswith(("⚠️", BACK))]); self.assertEqual(self.owner_sees("⚠️", BACK), [BACK])
+
+    def sees(self): return [p["text"] for p in self.tg.chat(BOT, OWNER).values() if p["text"].startswith(("⚠️", "✅", "🟢"))]
+
+    def test_one_message_says_how_it_goes(self):
+        """It changes, and notifies nobody, until the agent writes again. The next outage's is a new message, at the bottom of the chat,
+        also when they wrote in between. The one before goes."""
+        t = self.set_up_day_one(); ready = "🟢 I'm ready. Claude is listening: say hi!"; back = BACK
+        def down(): t.last_poll = time.time() - 3600; t._watchdog_tick(); t._back_tick()
+        def up(): t.last_poll = time.time(); t._watchdog_tick(); t._back_tick()
+        down(); hi, first = self.sees(); self.assertEqual(hi, ready); self.assertTrue(first.startswith("⚠️"))
+        self.dm(OWNER, "are you there?"); self.assertEqual(len(self.sees()), 2)   # it stays while it's true
+        up(); self.assertEqual(self.sees(), [ready, back])
+        t = self.restart(); t.watch = {"since": time.time() - 3600}; n = len(self.bot_says()); down(); self.assertEqual([m[0] for m in self.sees()], ["🟢", "⚠"])   # again, after a deploy
+        up(); self.assertEqual(self.sees(), [ready, back]); self.assertEqual(len(self.bot_says()), n)
+        self.call("send", chat=str(OWNER), text="here I am"); down(); self.assertEqual([m[0] for m in self.sees()], ["🟢", "⚠"]); self.assertEqual(len(self.bot_says()), n + 2)
+
+    def test_set_up_again_after_it_stopped(self):
+        """"I'm ready" is the news then: the warning goes."""
+        t = self.set_up_day_one(); t.last_poll = time.time() - 3600; t._watchdog_tick(); t.reconnect(); self.dm(OWNER, "hello?")
+        self.assertIn("⏳ Reconnecting", self.bot_says()[-1]); self.call("router_setup", session_id="session_B"); t._back_tick()
+        self.assertEqual([m[0] for m in self.sees()], ["🟢", "🟢"]); self.assertFalse([p for p in self.tg.chat(BOT, OWNER).values() if "Reconnecting" in p["text"]])
 
     def test_the_bot_stops_typing_once_nobody_listens(self):
         """Nothing works on the message any more, so the chat doesn't go on showing that something does."""
@@ -79,7 +117,7 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
     def never_opened(self, other=None):
         """The bot, set up, its owner's chat closed to it. other: what tell_through answers. Returns (bot, what went that way)."""
         t = self.set_up(); self.shut(); went = []
-        if other is not None: t.tell_through = lambda t_, text: (went.append(text), other)[1]
+        if other is not None: t.tell_through = lambda t_, text, **more: (went.append(text), other)[1]
         return t, went
 
     def shut(self): self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Bad Request: chat not found"
@@ -93,7 +131,7 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
         t, went = self.never_opened(other=True)
         self.down(t); self.assertEqual(len(went), 1); self.assertTrue(went[0].startswith(self.DOWN))
         self.assertEqual(self.says("router down, owner alerted another way (once)"), 1); self.assertEqual(self.says("owner alerted (once)"), 0)
-        self.back(t); self.assertEqual(went[1:], [IT_IS_BACK])   # that way gave no id, so it can't be edited there
+        self.back(t); self.assertEqual(went[1:], [BACK])   # that way gave no id, so it can't be edited there
         self.down(t); self.assertEqual(len(went), 3)   # the next outage too
         self.assertEqual(self.opens(), [])   # they know already
 
@@ -110,7 +148,7 @@ class TestOwnerNeverOpenedTheBot(setups.OwnBot, unittest.TestCase):
 
     def test_another_way_that_breaks_is_no_way(self):
         t, _ = self.never_opened()
-        def broken(t_, text): raise RuntimeError("no manager")
+        def broken(t_, text, **more): raise RuntimeError("no manager")
         t.tell_through = broken; self.down(t)
         self.assertEqual(self.says("telling the owner another way failed: RuntimeError no manager"), 1); self.assertEqual(len(self.opens()), 1)
 
@@ -188,7 +226,7 @@ class TestChatThatLoopsInItsTurn(setups.OwnBot, unittest.TestCase):
     def test_it_goes_another_way_or_waits_as_every_alert_does(self):
         t = self.loops(); self.tg.refuse, self.tg.refuse_why = {"sendMessage"}, "Bad Request: chat not found"; went = []
         group = lambda text: self.dm(OWNER, "@bot3001 " + text, id=-57, type="group", title="Fam")
-        t.tell_through = lambda t_, text: (went.append(text), True)[1]
+        t.tell_through = lambda t_, text, **more: (went.append(text), True)[1]
         for i in range(3): group(f"g{i}"); self.stops(t); self.takes(t)
         self.assertEqual(len(went), 1); t.outage.next_is_new()
         t.tell_through = lambda t_, text: False; self.hours_pass(t, 7); group("g4"); self.stops(t)

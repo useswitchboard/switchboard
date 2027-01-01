@@ -335,11 +335,11 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         self.call("next_events", mcp_tool_timeout="60000", wait_s=1); t._watchdog_tick()   # Duet reads, as the person wrote to it
         silent(); self.assertEqual(alerts(), [never])   # it isn't listening: no "back", and no second alert
         self.waker_calls(); T._until(lambda: self.said("🟢 I'm ready")); t._watchdog_tick()
-        self.assertEqual(alerts()[1:], [self.said("🟢")[0][:32]])   # "I'm ready", and no "back" with it
-        silent(); silent(); self.assertEqual(alerts()[2:], [stopped])   # it did run: its outage is told as one
+        self.assertEqual(alerts(), [self.said("🟢")[0][:32]])   # "I'm ready" takes its place, and no "back" with it
+        silent(); silent(); self.assertEqual(alerts()[1:], [stopped])   # it did run: its outage is told as one
         self.assertIn("Then tap Start on the waker card", self.said("⚠️ Claude Duet stopped")[0])
-        self.call("next_events", mcp_tool_timeout="60000", wait_s=1); t._watchdog_tick(); self.assertEqual(alerts()[2:], [stopped])
-        self.waker_calls(); t._watchdog_tick(); self.assertEqual(alerts()[2:], [back])
+        self.call("next_events", mcp_tool_timeout="60000", wait_s=1); t._watchdog_tick(); self.assertEqual(alerts()[1:], [stopped])
+        self.waker_calls(); t._watchdog_tick(); self.assertEqual(alerts()[1:], [back])
 
     def test_picked_again_its_new_waker_gets_time_to_start_and_is_watched(self):
         """Every Duet chat sets up as "duet": signed in again, the old waker's silence isn't the new one's."""

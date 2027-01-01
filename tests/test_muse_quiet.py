@@ -14,7 +14,7 @@ class Quiet(setups.MuseBot):
         super().setUp()
         self.t.watch["since"] = 0; self.told, self.usage = [], []
         def ask(t, where, new):
-            if not t.outage.tell("⏳ I haven't answered.", other="⏳ It hasn't answered.", ask="What did you find?", buttons=[[("🟢 All fine", "ok")]], new=new).edited: self.told.append(where)
+            if not t.outage.tell("⏳ I haven't answered.", ask="What did you find?", buttons=[[("🟢 All fine", "ok")]], new=new).edited: self.told.append(where)
         self.t.on_silent = ask
         self.t.on_usage = lambda t, used, resets: self.usage.append((used, resets))
 
@@ -68,7 +68,7 @@ class TestSilence(Quiet, unittest.TestCase):
     def test_its_message_says_when_it_answers_and_a_new_silence_is_a_new_message(self):
         self.dm(OWNER, "hello"); self.take(); self.after(1801); self.m.command("send", [str(OWNER)], "hi"); self.look(); self.assertEqual(self.shows(), [self.ANSWERS])
         self.dm(OWNER, "and?"); self.take(); self.assertEqual(self.after(1801), []); self.assertEqual(self.shows(), [self.ASK])   # the same day: that one is edited
-        self.assertEqual(self.after(quiet.TOLD_EVERY - 1900), []); self.assertEqual(self.after(200), ["collected"]); self.assertEqual(self.shows(), ["🟢 I was disconnected, and now I'm connected again. All good.", self.ASK])
+        self.assertEqual(self.after(quiet.TOLD_EVERY - 1900), []); self.assertEqual(self.after(200), ["collected"]); self.assertEqual(self.shows(), [self.ASK])   # a new one, in place of it
 
     def test_a_message_it_never_answered_is_asked_about_once(self):
         """It works on in other chats: days later that old message is no reason to ask again. A new one in the same chat is."""
@@ -202,16 +202,16 @@ class TestSilence(Quiet, unittest.TestCase):
         with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job_told"); m["job"] = self.m._state().get("job") or 2
         self.m.command("hooks", []); self.assertEqual(len(off(9999)), 1)   # with today's job there is nothing to fix
 
-    def test_another_bot_says_it_about_this_one_when_its_owner_never_opened_it(self):
-        went = []; self.t.tell_through = lambda t, text: (went.append(text), True)[1]
+    def test_another_bot_passes_its_words_on_when_its_owner_never_opened_it(self):
+        went = []; self.t.tell_through = lambda t, text, **more: (went.append(text), True)[1]
         with self.t.R.state.editing(quiet.MUSE_FILE) as m: m.pop("job")
         self.dm(OWNER, "hello"); self.later(700); self.m.quiet.bell_at = time.time() - 700
         self.tg.refuse, self.tg.refuse_why = {"sendMessage", "sendRichMessage"}, "Bad Request: chat not found"
         try: self.look()
         finally: self.tg.refuse = ()
-        self.assertEqual(went, ["⚠️ It stopped hearing new messages after a change on Muse's side\n\n"
-                                "Update it and it works again. Paste this in the Muse chat you set it up in:\nSet up https://cloud.test/setup.md again\n\n"
-                                "It takes about a minute. Messages sent meanwhile are kept, and it answers them right after."])
+        self.assertEqual(went, ["⚠️ I stopped hearing new messages after a change on Muse's side\n\n"
+                                "Update me and it works again. Paste this in the Muse chat you set me up in:\nSet up https://cloud.test/setup.md again\n\n"
+                                "It takes about a minute. Messages sent meanwhile are kept, and I'll answer them right after."])
 
     def test_a_server_that_just_started_doesnt_call_a_computer_off(self):
         self.t.watch["since"] = time.time() - 590; self.look(); self.assertNotIn("off_at", self.m._state())

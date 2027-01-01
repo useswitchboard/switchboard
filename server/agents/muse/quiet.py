@@ -23,15 +23,17 @@ unasked for long: unasked for GONE_S means that the job isn't doing its work. Wh
 isn't known here.
 
 A bot from before that job waited (Muse.old_job) is the one case with a known reason and a known fix: its hooks are paused, and
-setup, run again by its owner, gives it today's job (one that still hears messages changes the job by itself, Muse.asks_for_job). Its owner is told that, once per bot, as soon as someone has waited GONE_S with the bell unasked
-(_old_job). That takes the place of the question after SILENT_S, until the Muse does something in a chat or is set up again ("job_open").
+setup, run again by its owner, gives it today's job (one that still hears messages changes the job by itself, Muse.asks_for_job). Its
+owner is told that, once per bot, as soon as someone has waited GONE_S with the bell unasked (_old_job). That takes the place of the
+question after SILENT_S, until the Muse does something in a chat or is set up again ("job_open").
 
-State in muse.json: "waits" {chat: since}, "silent" (its owner was asked, and it did nothing since), "silent_at" (the last new question), "asked_at" (the last
-one, also when the message was only edited), "silent_where", "usage_told" (which period), "off_at"
-(since when its computer is off, once that was reported), "job_told" (its owner was told to run setup again)."""
+State in muse.json: "waits" {chat: since}, "silent" (its owner was asked, and it did nothing since), "silent_at" (the last new question),
+"asked_at" (the last one, also when the message was only edited), "silent_where", "usage_told" (which period), "off_at" (since when its
+computer is off, once that was reported), "job_told" (its owner was told to run setup again), "job_open" (and it did nothing since)."""
 import re, threading, time
 
 from server import outage, reports
+from server.apps.replies import expects_answer
 from server.connector import guides
 
 SILENT_S = 30 * 60          # of 681 answers seen from 20 to 28 Dec 2026, half came within a minute, and 36 took longer than this
@@ -45,10 +47,6 @@ MUSE_FILE = "muse.json"
 OLD_JOB = ("⚠️ **I stopped hearing new messages after a change on Muse's side**\n\n"
            "Update me and it works again. Paste this in the Muse chat you set me up in:\n```\nSet up {setup} again\n```\n"
            "It takes about a minute. Messages sent meanwhile are kept, and I'll answer them right after.")
-# The same, when another bot says it about this one, to an owner who never opened its chat (tell_owner's other way)
-OLD_JOB_OTHER = ("⚠️ **It stopped hearing new messages after a change on Muse's side**\n\n"
-                 "Update it and it works again. Paste this in the Muse chat you set it up in:\n```\nSet up {setup} again\n```\n"
-                 "It takes about a minute. Messages sent meanwhile are kept, and it answers them right after.")
 
 
 def _count(q, name):
@@ -57,11 +55,6 @@ def _count(q, name):
 
 
 def _asked(m): return m.get("asked_at") or m.get("silent_at") or 0
-
-
-def expects_answer(d):
-    """Not another bot's message, nor one in a smart group that may be for someone else, a stop or a correction."""
-    return "chat_id" in d and not (d.get("maybe_for_you") or d.get("edited") or d.get("command") == "stop" or str(d.get("from") or "").endswith("[bot]"))
 
 
 class Quiet:
@@ -187,7 +180,7 @@ class Quiet:
         waited = bool(waits) and now - min(waits.values()) >= GONE_S
         if not (waited or st.get("silent_at")) or now - max(self.bell_at, t.watch["since"]) < GONE_S: return
         self._change(lambda m: m.update(job_told=int(now), job_open=True, silent_at=int(now)))   # first, so that nothing that fails tells it again
-        told = t.tell_owner(OLD_JOB.format(setup=guides.SETUP_LINK), other=OLD_JOB_OTHER.format(setup=guides.SETUP_LINK), markdown=True)
+        told = t.tell_owner(OLD_JOB.format(setup=guides.SETUP_LINK), markdown=True)
         t.keep_state(); t.log(f"muse: it has the old keep-awake job and {f'{len(waits)} chat(s) wait' if waited else 'its owner was asked before why it is silent'}: its owner {'was' if told else 'could not be'} told to run setup again")
         reports.muse_job(t.owner(), t.id, "told", bool(told))
 

@@ -33,8 +33,8 @@ class TestBusyDots(setups.OwnBot, unittest.TestCase):
     def listening(self):
         """The bot, set up and subscribed to by its chat a while ago. The chat has made no call since."""
         self.dm(U, "/start claim_" + CLAIM); self.assertIn("RUNNING", self.use("router_setup", session_id="chat-a"))
-        self.events = subscribe(self.app, "@bot" + BOT, self.mcp); self.clock.ahead += 1000
-        return self.app.BOTS[BOT]
+        self.events = subscribe(self.app, "@bot" + BOT, self.mcp)
+        t = self.app.BOTS[BOT]; T.wait_for(lambda: not t.waiting_for_events(), "the bot to see its subscription"); self.clock.ahead += 1000; return t
 
     def use(self, tool, **a): return self.ucall(self.UA, tool, **a)[0]
 

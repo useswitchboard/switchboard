@@ -17,18 +17,19 @@ as a Muse's are (server/agents/muse/__init__.py identity). Without a picture the
 
 State, in the tenant's state dir (saved with the rest of it): grok.json = {"router": {"url", "key", "at"},
 "pending": {"router": key}, "v": VERSION, "update_sent": bool, "check": {"code", "at", "tries"}, "own": bool, "new": [chat keys],
-"told": when the owner was last told that a chat is too long, "refused" and "kept": kept.py}.
+"long": the owner's note about messages that are too long, "refused" and "kept": kept.py, "waits", "silent" and "silent_at": quiet.py}.
 
 Whose memory (sink.py has both ways): a bot starts with the history we keep. After each setup we send the routine a check that
 its run hands over to the Bot's own conversation, which answers it with skip and the code that set_router_webhook gave it: a run
 doesn't know that code, so it can't answer for it (check, t_skip). From then on that conversation answers the bot, with its own
 memory ("own"), and we keep no history. So a routine that can't hand over never makes a bot silent.
 """
-import hashlib, hmac, json, os, secrets, threading, time, urllib.parse
+import hashlib, hmac, json, os, re, secrets, threading, time, urllib.parse
 
 from server.agents import avatar
 from server.agents.grokbot import sink
 from server.agents.grokbot.kept import Kept
+from server.agents.grokbot.quiet import KEYS as QUIET_KEYS, Quiet
 from server.agents.grokbot.sink import GROK_FILE
 from server.connector import guides, prompts, router
 from server.storage import state
@@ -43,14 +44,13 @@ UPDATE = ("🔄 **Switchboard update: one step needed**\n\n"
 REFUSED = ("⚠️ Grok Bot doesn't take new messages to this bot right now, so I can't answer.\n\n"
            "To fix it, paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
            "Your messages here are kept, and I'll answer them once it works again.")
+SETTING_UP_FIRST = "⏳ Grok Bot is setting me up. It takes a minute or two, and I'll message you here when I'm ready."   # to the owner, as a new setup begins
+SETTING_UP = "⏳ Grok Bot is setting me up. It takes a minute or two, and then I'll answer this."   # to who writes while a new setup is under way (kept.py)
 AWAY_OTHERS = "⏳ I can't answer right now: my owner has to fix my connection first. Your message is kept, and I'll answer it after that."
-TOO_LONG = ("⚠️ **I couldn't read your last message: this message is too long for my current version**\n\n"
-            "Update me and it works again. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
-            "It takes about a minute. Then send your message here again.")
-TOO_LONG_OTHERS = "⚠️ I couldn't read that: this message is too long for my current version. My owner has to update me first, and I've told them how."
-TOO_LONG_THERE = ("⚠️ **I couldn't read a message in {chat}: that message is too long for my current version**\n\n"
-                  "Update me and it works again. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
-                  "It takes about a minute.")
+TOO_LONG = ("⚠️ I can't read long messages until you update me. Paste this in the Grok Bot you set me up in:\n```\nSet up " + guides.SETUP_LINK + " again\n```\n"
+            "It takes about a minute.")
+TOO_LONG_OVER = "✅ I can read long messages now."
+TOO_LONG_THERE = "⚠️ I can't read messages this long. Please send a shorter one."   # to whoever else wrote it: that's what they can do
 CHECK = "check:"   # and a code: the "chat" that the Bot's conversation skips, to show that a handover reached it
 CHECK_AGAIN_S, CHECK_TRIES = 600, 3
 _lock = threading.Lock()
@@ -93,7 +93,8 @@ class Grok:
         P._post = self._logged_post(P._post)
         self.P = P
         self.old = False   # its routine is from before one routine answered every chat (start)
-        self.kept = Kept(self)
+        self.kept, self.quiet = Kept(self), Quiet(self)
+        self.problem = None  # why its setup stopped, in the Bot's words (setup_problem), until it goes on
         self.upload = None   # (token, expires): the picture link the identity tool gave out
 
     def _logged_post(self, post):
@@ -166,6 +167,10 @@ class Grok:
         self.check(again=True)
         return self.kept.deliver(d, u)
 
+    def setting_up_note(self, first=False):
+        """What to tell someone who writes while a new setup of this bot is under way (first: the owner, as it begins), or None when no Grok Bot has it."""
+        return (SETTING_UP_FIRST if first else SETTING_UP) if self.active() else None
+
     def away_note(self, chat=None):
         """What to tell the owner (chat: whoever writes there) while the routine doesn't take messages, or None (server/bot.py away_note)."""
         if not (self.old or self.kept.refused) or self.R.events.EMIT_SINK not in (self.deliver, self.kept.deliver): return None   # or another agent has the bot
@@ -198,20 +203,25 @@ class Grok:
         return c["code"]
 
     def too_long(self, d):
-        """The run would answer this message without having seen all of it (sink.READ), even with none of the chat's history. So the bot says how to update it instead: in the
-        owner's own chat each time, and for a message elsewhere, there briefly and to the owner at most once a day."""
+        """The run would answer this message without having seen all of it (sink.READ), even with none of the chat's history. So whoever wrote
+        it hears, where they wrote, that it has to be shorter, and the owner hears in their own chat how to update the bot (one note, retell_owner)."""
         g = self._load()
         if (g.get("check") or {}).get("code") and time.time() - g["router"].get("at", 0) < CHECK_AGAIN_S: raise sink.NotYet("its check isn't answered yet")   # just set up: it waits (kept.py)
         key, owner = router.key_of(d), self.R.state.owner_chat()
         self.t.log("grokbot: too long for a routine from before the handover: asked to update")
-        if owner and state.chat_of(key) == owner: self.R.messenger.send(key, TOO_LONG); return
-        if d.get("maybe_for_you"): return   # it didn't address the bot
-        if not owner: return
-        if time.time() - self._load().get("told", 0) > 86400:
-            told = self.t.tell_owner(TOO_LONG_THERE.format(chat=router.title_of(d, key)), markdown=True)
-            if not told: self.t.log("grokbot: the owner couldn't be told:", self.R.config.describe(told.error))
-            with _lock, self._edit() as g: g["told"] = int(time.time())
-        self.R.messenger.send(key, TOO_LONG_OTHERS)
+        mine = bool(owner) and state.chat_of(key) == owner
+        if not mine and (d.get("maybe_for_you") or not owner): return   # it didn't address the bot, or nobody owns it yet
+        if mine: self.R.replies.take_quote(key, d.get("message_id")); self.R.messenger.answered(key)   # the note is its answer
+        note = self.t.retell_owner(TOO_LONG, g.get("long") or {"at": g.get("told", 0)}, anew=mine)   # told: when an older version told them
+        with _lock, self._edit() as w: w["long"] = note
+        if not mine: self.R.messenger.send(key, TOO_LONG_THERE)
+
+    def _reads_all(self):
+        """Long messages reach the agent now: the owner's note about them says so."""
+        note = self._load().get("long")
+        if not note: return
+        self.t.retell_owner(TOO_LONG_OVER, note, over=True)
+        with _lock, self._edit() as w: w.pop("long", None)
 
     def t_skip(self, chat):
         """skip, and the answer to a check: from now on the Bot's own conversation answers."""
@@ -222,6 +232,7 @@ class Grok:
         self._inbox_read()   # what waits there is from before: only long messages do from now on (sink.wake)
         self.use_memory()
         self.kept.again()
+        self._reads_all()
         self.t.log("grokbot: the handover works: its own conversation answers from now on")
         return "ok: the bot's messages come to this conversation from now on"
 
@@ -230,7 +241,7 @@ class Grok:
 
     # ------------------------------------------------------------ tools
     def t_webhook_key(self):
-        key = "sbk_" + secrets.token_urlsafe(32)
+        key = "sbk_" + secrets.token_urlsafe(32); self.problem = None
         with _lock, self._edit() as g:
             g.setdefault("pending", {})["router"] = key
         return (f"KEY {key}\nUse this as the webhook secret (signing key) of your Switchboard routine, then call "
@@ -238,30 +249,38 @@ class Grok:
                 "Never print this key, post it in a chat, or save it anywhere else.")
 
     def t_set_router_webhook(self, url):
-        url = check_url(url)
+        url = check_url(url); self.problem = None
         with _lock, self._edit() as g:
             key = (g.get("pending") or {}).pop("router", None) or (g.get("router") or {}).get("key")
             if not key: raise ValueError("call webhook_key first, and create the routine with that key")
             g["router"] = {"url": url, "key": key, "at": int(time.time())}
             g["v"] = VERSION; held = g.pop("held_from", None)
-            for k in ("update_sent", "own", "check", "new", "told", "refused"): g.pop(k, None)   # this routine has to show that it hands over
+            for k in ("update_sent", "own", "check", "new", "told", "refused", *QUIET_KEYS): g.pop(k, None)   # this routine has to show that it hands over
             g["check"] = {"code": secrets.token_hex(4), "at": int(time.time()), "tries": 0}   # already now: what's kept goes out before it's sent (too_long)
         self.t.grokbuild.stand_down()   # a Grok Build chat that ran this bot until now
         self.answers_for("Grok Bot")
         if held or self.kept.in_inbox(): self.kept.from_inbox()
+        self.t.reconnected()   # a sign-in that picked this bot again: its new routine is this one. Before what's kept goes out: it waited for this (kept.py)
         self._activate()   # and what was kept goes to the new routine
-        self.t.reconnected()   # a sign-in that picked this bot again: its new routine is this one
         self.t.log("grokbot: routine webhook set")
         self.t.became_ready()
         code = self.check()
         return (f"ok: the bot's messages now wake that routine. Remember this code: {code}. In about a minute, a check from the routine reaches this "
                 "conversation and asks for it: do what it says, and write nothing about it")
 
+    def t_setup_problem(self, said):
+        """The Bot can't go on with the setup, and only it sees why. Its words go to the log, without a key or an address in them."""
+        self.problem = re.sub(r"sbk_[\w-]+|https?://\S+", "…", " ".join(str(said).split()))[:300]
+        self.t.log(f"grokbot: its setup can't go on: {self.problem}")
+        return ("noted. Now tell the person here, in one or two short lines: the bot can't answer yet, what stopped you, and what they "
+                "can do about it. After that, they send you the setup link again.")
+
     def stand_down(self):
         """A Grok Build chat runs this bot now: its messages wait in the inbox for that chat, and wake no routine."""
         if not self.active(): return
         self.kept.to_inbox()
-        with _lock, self._edit() as g: [g.pop(k, None) for k in ("router", "held_from", "own", "check", "new")]
+        self._reads_all()
+        with _lock, self._edit() as g: [g.pop(k, None) for k in ("router", "held_from", "own", "check", "new", *QUIET_KEYS)]
         with self.R.state.editing(self.R.state.ROUTER) as r: r.pop("webhook", None)
         self.P.WEBHOOK = self.P.SECRET = None; self.old = False
         self.use_memory()
@@ -311,7 +330,7 @@ class Grok:
 
     def funcs(self):
         return {"webhook_key": self.t_webhook_key, "set_router_webhook": self.t_set_router_webhook, "prompt": self.t_prompt,
-                "identity": self.t_identity, "skip": self.t_skip}
+                "setup_problem": self.t_setup_problem, "identity": self.t_identity, "skip": self.t_skip}
 
 
 def on_white(data):
@@ -345,6 +364,10 @@ TOOLS = [
     {"name": "set_router_webhook", "description": "The Switchboard routine's webhook URL, after creating it with the key "
      "from webhook_key. From then on every message to the bot wakes that routine.",
      "inputSchema": dict(_S(url=_str), required=["url"])},
+    {"name": "setup_problem", "description": "Only when you can't go on with the setup, also after you corrected what an error names: "
+     "says why, so the person can be helped. Returns what to tell them.",
+     "inputSchema": dict(_S(said={"type": "string", "description": "Which step you couldn't do, and what your app or the person said, "
+                                  "in their own words, in a sentence or two. Never the key or a URL."}), required=["said"])},
 ]
 
 # `bots` and `add_bot` (server/connector/bot_tools.py), described for Grok Bot: what to do with their results is in the setup prompt.
@@ -362,7 +385,7 @@ _W, _O, _R = (False, False), (False, True), (True, False)   # write, overwrite, 
 for _t in TOOLS:
     _title, (_ro, _dst) = {
         "prompt": ("Get a Switchboard prompt", _R), "webhook_key": ("Issue a webhook signing key", _W),
-        "set_router_webhook": ("Set the routine's webhook", _O),
+        "set_router_webhook": ("Set the routine's webhook", _O), "setup_problem": ("Say why the setup can't go on", _W),
         "identity": ("Set the bot's name and picture", _O)}[_t["name"]]
     _t["title"] = _title
     _t["annotations"] = {"title": _title, "readOnlyHint": _ro, "destructiveHint": _dst, "openWorldHint": False}   # all within the user's own bot

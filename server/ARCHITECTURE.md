@@ -113,25 +113,27 @@ A cloud session has no background process to wake it, so `next_events` is the wa
 - The connector proxy ends any call at about 300 s, so a call returns at 270 s at the latest (`CLOUD_WAIT_MAX`).
 - An agent isn't told that its call was cut because the server was replaced: it noticed only at that proxy's 300 s, and heard no message until then. So a server that another one takes over from ends its open `next_events` and `wake_duet` calls itself (`end_waits`), as if their time was up, and the agent's next call reaches the new one.
 - A newer `next_events` call for the same bot supersedes an older one (`SUPERSEDED`), so two calls never get the same events.
-- A call whose computer went to sleep, or whose network is gone, looks open for minutes, and what it returns goes nowhere. An agent that got messages makes a call about them (`send`, `skip`, `progress`, `fetch_image` …) before it asks for more. So when `next_events` comes and none did, the same messages are handed over again with what came since, and an `AGAIN` line at the end: twice at most, and only if they need an answer (`bot._unseen_batch`). Not for ChatGPT, whose events have batch ids. This is kept in memory: a restart in between forgets it.
+- A call whose computer went to sleep, or whose network is gone, looks open for minutes, and what it returns goes nowhere. An agent that got messages makes a call about them (`send`, `skip`, `progress`, `fetch_image` …) before it asks for more. So when `next_events` comes and none did, the same messages are handed over again with what came since, and an `AGAIN` line at the end: twice at most, and only if they need an answer (`bot._unseen_batch`). Not for a ChatGPT chat that events wake, as those have batch ids: one that subscribes after such a loss gets the messages as an event, 5 minutes after they first went out. This is kept in memory: a restart in between forgets it.
 
 The session answers with the reply tools (`send`, `progress`, `skip`, `claim`) between `next_events` calls.
 
 ## Watchdog
 
-A session's long poll dies with its container. When a bot has had no `next_events` call for 6 minutes (`CLOUD_WATCHDOG_S`), the bot DMs its owner once with a link to the session and how to restart it. When it's back, that message says so. Events wait on the server meanwhile.
+A session's long poll dies with its container. When a bot has had no `next_events` call for 6 minutes (`CLOUD_WATCHDOG_S`; 10 for a Claude Code session in the cloud, `CLOUD_WATCHDOG_CLAUDE_S`), the bot DMs its owner once with a link to the session and how to restart it. When it's back, that message says so. Events wait on the server meanwhile.
 
 ### One message per outage
 
-Every alert that the agent stopped goes through `outage.py`, whatever the agent and the reason: a session that stopped listening, a wake that ChatGPT or Claude Duet missed, a subscription that Dots lost, a Grok Bot routine that refuses messages, a computer that sleeps, a Muse that doesn't answer (`agents/muse/quiet.py`). They all follow the same rules:
+Every alert that the agent stopped goes through `outage.py`, whatever the agent and the reason: a session that stopped listening, a wake that ChatGPT or Claude Duet missed, a subscription that Dots lost, a Grok Bot routine that refuses messages, a computer that sleeps, a Muse or a Grok Bot that doesn't answer (`quiet.py` in its folder). They all follow the same rules:
 
-- The first alert is a new message. Another one follows only when the agent wrote in a chat since (`send`, `progress`, `react`, `edit`), or was set up again. Until then the same message is edited, which makes no sound.
+- The first alert is a new message. Another one follows only when the agent wrote in a chat since (`send`, `progress`, `react`, `edit`), or was set up again. Until then the same message is edited, which makes no sound: an agent that comes and goes notifies its owner once.
 - When the agent gets its messages again, the message turns into "🟢 I was disconnected, and now I'm connected again. All good." (`Bot._back_tick`, every 30 s). When it stops again, it turns back.
+- A new alert takes the place of the one before, which is deleted. So does "🟢 I'm ready" after a new setup, as it does that of the setup's own note (`notes` in `cloud_ready.json`).
+- Two are new messages in any case (`remind`), as they ask something new of the owner: somebody wrote to a stopped bot in a group (`group_away`), and Dots' subscription that keeps being ended, the first time the note asks them to write to the support.
 - Some alerts come at most once in a while (6 hours, a day). Sooner than that, only the last message is edited, and the new one follows when its time comes, if it's still true.
-- An alert can ask a question with buttons (a Muse's does, on the hosted service). They stay through the edits until the owner answers. The taps come back to the bot (`relay:alert:<key>`, `alert_tapped` in `apps/telegram/handler.py`) and go to `Bot.on_alert_answer`: the agent never hears of them.
+- An alert can ask a question with buttons (a Muse's and a Grok Bot's do, on the hosted service). They stay through the edits until the owner answers. A tap comes back to the bot (`relay:alert:<key>`, `alert_tapped` in `apps/telegram/handler.py`), and the message itself then says what `Bot.on_alert_answer` makes of it, with new buttons if it has a next step (`Outage.tapped`). The agent never hears of it.
 - Where nothing can be edited (WhatsApp, or a message the owner deleted), the next one is new, but not the same alert again while the last one still stands. There, only "stopped listening" is followed by a message that it's back.
 
-`outage.json` keeps where that message is and what it says, so a restart goes on with it.
+`outage.json` keeps where that message is and what it says, so a restart goes on with it. (An older version kept `alert_msg` and `alert_open` in `router.json`: they are still read.)
 
 ### Who hears what
 
@@ -193,7 +195,7 @@ The web server knows the connector's address as `/mcp`. The self-hosted start's 
 | Its agent (`agent_fn`) | `AUTH.agent_of` | The one named at setup |
 | What it says until its agent is set up (`connect_note`) | Nothing: the bot's own words, which send the person back to the agent they signed in from | To do the setup command's last step, which is where the person comes from |
 | What to do once it's ready (`on_ready`) | `AUTH.step`, and `AUTH.tell` when the bot couldn't tell its owner itself | Nothing: the bot tells its owner itself |
-| Another way to tell its owner something, when they never opened the bot's chat (`tell_through`) | The manager bot, naming the bot | None: an alert that the agent stopped is kept until they open the bot |
+| Another way to tell its owner something, when they never opened the bot's chat (`tell_through`) | The manager bot, which passes the bot's words on as its message | None: an alert that the agent stopped is kept until they open the bot |
 | WhatsApp: codes, `/unlink`, the owner's first message | `check_code`, `approve_code`, `ident`, `linked`, `unlink`, `wa_owner_known`, `step` | None: the bot already works without them |
 
 Two things need no question. Every bot gets the `bots` and `add_bot` tools (`extra_tools`) and the `bot` argument (`extra_args`) from the web server, on both kinds of server. And one setting, `TELEGRAM`, says how its Telegram messages arrive: `webhook`, or `poll` on a server with no public address (`apps/telegram/poll.py`).
@@ -257,6 +259,7 @@ The server is stdlib only. It holds connections open for minutes, so it needs a 
 | `CLOUD_SAVE_EVERY`, `CLOUD_HANDOVER_TIMEOUT` | How often state is snapshotted to Postgres (default 600 s), and how long a new server waits for the old one's `/_handover` save (default 90 s). |
 | `CLOUD_BOOT_THREADS` | How many bots a starting server checks, restores and starts at once (default 8). A deploy is down from the handover until they are all started. |
 | `CLOUD_WA_ONBOARD_WAIT`, `CLOUD_WA_CONFLICT_RETRY`, `CLOUD_WA_FORGET_AFTER` | WhatsApp: how long a pasted key waits for its first message (default 1800 s), the retry after a long-poll conflict (60 s), and a rejected key's grace to be replaced before the bot is forgotten (86400 s). |
+| `CLOUD_WATCHDOG_CLAUDE_S` | How long a Claude Code session in the cloud may be silent before the owner hears that it stopped. Default 600 s: one that resumes from its 5-minute alarm is away for over 6 minutes. |
 | `CLOUD_WATCHDOG_WAKER_S` | How long Claude Duet's waker may be silent (no `wake_duet` call) before the owner hears that it stopped. Default 900 s. |
 | `CLOUD_WATCHDOG_DUET_S` | The same for a Claude Duet bot whose waker never started, or that was set up before the waker existed: if Duet itself hasn't called in either. Default 4500 s. |
 | `POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST` | Optional: product analytics in PostHog: onboarding steps, bots created (`sb_owner_new` for someone's first bot ever, alerted in PostHog; `sb_bot_added` for another one; both with the agent platform the bot is for when a sign-in was waiting for it, kept on the person as `first_platform`; `oauth.json` keeps everyone who ever created one in `owners`), bots started and removed (`sb_bot_onboarded`, `sb_bot_removed` with its `reason`), messages delivered or skipped (a skipped one with its `reason`: `not_addressed`, `member_not_allowed`, `bot_not_allowed`, `rate_limited` or `bot_loop_guard`), and MCP tool calls in MCP Analytics' shape, with the calling model when the client gives it (Codex `_meta`, or the optional `llm_model` argument every tool lists, which no tool ever sees). Ids, flags and timings only, never message text, names or other tool arguments. No event is placed on the map (`$geoip_disable`: it would be where the server runs), except the sign-in's `code_handed`, which carries the person's browser IP (`X-Forwarded-For`) so PostHog sets the person's country and city. Unset = nothing is sent. Host default `https://eu.i.posthog.com`. |

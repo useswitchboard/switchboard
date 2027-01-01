@@ -43,6 +43,7 @@ class WhatsAppBot(Bot):
         self.H.INTERCEPT = self._intercept
         self.H.AGENT = lambda: self.own_name() or self.agent   # named in the /start reply
         self.H.AWAY_NOTE = self.away_note   # Claude Duet without its waker, Dots before it subscribed: /start says so, and nothing shows "typing"
+        self.H.SUPPORT = self.support_link
         self.H.STILL_OPEN = self.still_open   # a reply answers every message the agent was handed: typing stops
         self.H.COMING_IN = self.update_lock
         self.on_code = None      # set by the app: (tenant, agent, user, code) -> agent name if a sign-in took it, else None
@@ -274,3 +275,8 @@ class WhatsAppBot(Bot):
         if not chat: return Told()
         try: self.H.say(chat, text); return Told("bot")
         except Exception as e: self.log("owner message failed:", type(e).__name__, str(e)[:200]); return Told(error=e)
+
+    def retell_owner(self, text, note=None, anew=False, over=False):
+        """WhatsApp's agents can't change a message, so a note is said again: at once when it answers one (anew), else once a day."""
+        if over or not anew and time.time() - (note or {}).get("at", 0) < 86400: return note
+        self.tell_owner(text); return {"at": int(time.time())}
