@@ -221,9 +221,14 @@ def with_code(text):
     """sendMessage's text for a notice of ours: a code block in it is one in Telegram too, which a tap copies, and a line that is only
     "💬 name: https://t.me/…" is a button. Everything else stays as it is, so a group's name can't be taken for formatting."""
     rows = [[{"text": name, "url": url}] for name, url in LINK_BUTTON.findall(text)]
-    plain, blocks = code_blocks(LINK_BUTTON.sub("", text)); units = lambda s: len(s.encode("utf-16-le")) // 2   # what Telegram counts in
+    return {**code_only(LINK_BUTTON.sub("", text)), **({"reply_markup": json.dumps({"inline_keyboard": rows})} if rows else {})}
+
+
+def code_only(text):
+    """with_code without the buttons: such a line stays as it is. The hosted service's manager bot uses it for what it passes on."""
+    plain, blocks = code_blocks(text); units = lambda s: len(s.encode("utf-16-le")) // 2   # what Telegram counts in
     ents = [{"type": "pre", "offset": units(plain[:a]), "length": units(plain[a:b])} for a, b in blocks]
-    return {"text": plain, **({"entities": json.dumps(ents)} if ents else {}), **({"reply_markup": json.dumps({"inline_keyboard": rows})} if rows else {})}
+    return {"text": plain, **({"entities": json.dumps(ents)} if ents else {})}
 
 
 def _is_fence(line): return line.lstrip().startswith("```")
