@@ -103,6 +103,22 @@ class TestSilence(Quiet, unittest.TestCase):
         self.dm(OWNER, "/status"); self.assertEqual(self.waits(), set())   # answered here
         self.dm(OWNER, "a question"); self.assertEqual(self.waits(), {str(OWNER)}); self.dm(OWNER, "/stop"); self.assertEqual(self.waits(), set())
 
+    def test_an_answer_that_quotes_the_message_ends_the_wait(self):
+        """The Muse may write --reply-to before the chat or after it."""
+        for chat, ask in ((str(OWNER), lambda: self.dm(OWNER, "hello")), ("-100555", lambda: self.group("hello"))):
+            for args in ([chat, "--reply-to", "41"], ["--reply-to", "41", chat]):
+                with self.subTest(args=args):
+                    ask(); self.assertEqual(self.waits(), {chat}); self.take(); self.assertIn("sent", self.m.command("send", args, "hi")["out"])
+                    self.assertEqual(self.waits(), set()); self.assertEqual(self.after(quiet.TOLD_EVERY), [])
+        self.dm(OWNER, "hello"); self.group("hello"); self.take(); self.m.command("send", ["--reply-to", "41", "-100555"], "hi")
+        self.assertEqual(self.waits(), {str(OWNER)}); self.assertEqual(self.after(1801), ["collected"])   # the other chat still waits
+
+    def test_a_send_that_was_refused_ends_no_wait(self):
+        self.dm(OWNER, "hello"); self.take()
+        for args in (["--reply-to"], [str(OWNER), "--reply-to"], ["--reply-to", "41"]):
+            with self.subTest(args=args): self.assertRaises(ValueError, self.m.command, "send", args, "hi"); self.assertEqual(self.waits(), {str(OWNER)})
+        self.assertEqual(self.after(1801), ["collected"])
+
     def test_an_answer_elsewhere_shows_its_alive(self):
         self.dm(OWNER, "hello"); self.arrives(message={"message_id": 41, "date": int(time.time()), "chat": GROUP, "from": {"id": OWNER, "first_name": "Ann"}, "text": "@bot3001 hi"})
         self.assertEqual(self.waits(), {str(OWNER), "-100555"}); self.take(); self.later(1700); self.m.command("send", ["-100555"], "hi")
