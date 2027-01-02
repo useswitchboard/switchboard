@@ -180,7 +180,7 @@ class TestSilence(Quiet, unittest.TestCase):
         self.assertEqual(off(601), []); (new,) = [t for t in texts() if t not in before]
         self.assertIn("Set up https://cloud.test/setup.md again", new); self.assertIn("**I stopped hearing new messages after a change on Muse's side**", new)
         self.assertEqual(said, [(str(OWNER), self.t.id, "told", True)]); after = texts()
-        there = "👉 I can't do that from here. Open the Muse app, go to the chat you set me up in, and send: Set up https://cloud.test/setup.md again"
+        there = "👉 I can't do that from here. Open the Muse app, go to the chat you set me up in, and send:\n```\nSet up https://cloud.test/setup.md again\n```"
         self.assertEqual(self.t.in_its_app("Set up https://cloud.test/setup.md again"), there)   # the line, pasted to the bot
         self.m.quiet.bell_at = time.time(); self.assertIsNone(self.t.in_its_app("set up"))   # its computer asks again: the message is the Muse's
         self.m.quiet.bell_at = time.time() - 9999

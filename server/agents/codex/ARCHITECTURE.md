@@ -26,11 +26,13 @@ flowchart TB
 
 **Nothing wakes the thread.** ChatGPT has no hooks, no background commands and no channels for Codex, so the thread must hold the loop inside its own turn: call `next_events`, handle the ANSWER block, call it again at once. While its turn runs, the bot answers; when the turn ends, it doesn't. The guide in `next_events`' description (`Loop (Codex)` in `server/connector/guides.py`) tells it never to end the turn.
 
+**It asks the person first.** The guide isn't enough: a thread set up with only the setup line ended its turn after 14 s, 2.5 min and 16.5 min. With a message of the person's own that asks it to go on, it kept its loop for over 2 hours, each time it was tried. So the setup page has the thread ask whether to keep answering until told to stop, and the person's "yes" is that message. `router_setup`'s `KEEP_ANSWERING` line says the same, for a thread that didn't read the page.
+
 **Waits.** ChatGPT ends a connector call after about 120 s, so each `next_events` call waits up to `CLOUD_CHATGPT_WAIT` (default 90 s), with no `CHECK_TIMEOUT`. Each call counts as listening for the watchdog.
 
 **A message on a dead call.** When the app closes or the computer sleeps, the open call looks alive to the server for a while, and a message can go out on it to nobody. So a batch no call came about (`send`, `progress`, `skip`…) is handed over again by the next `next_events`, twice at most, with a line that says so (`_unseen_batch` in `server/bot.py`), as for Claude. It also holds after a new `router_setup`, and for another chat that takes the bot over.
 
-**When the loop stops.** The watchdog DMs the owner when no `next_events` call has come for `CLOUD_WATCHDOG_S` and messages wait, with a new message at most once in 6 hours ([one message](../../ARCHITECTURE.md#one-message-per-outage) per outage, which says when it's back): "Codex stopped listening, so messages to this bot aren't answered right now", with how to restart it (open the bot's Codex thread in ChatGPT and send "continue").
+**When the loop stops.** The watchdog DMs the owner when no `next_events` call has come for `CLOUD_WATCHDOG_S` and messages wait, with a new message at most once in 6 hours ([one message](../../ARCHITECTURE.md#one-message-per-outage) per outage, which says when it's back): "Codex stopped listening, so messages to this bot aren't answered right now", with how to restart it (open the bot's Codex thread in ChatGPT and send "keep answering until I tell you to stop": the words that keep it going, `chatgpt_say` in `server/connector/router.py`).
 
 | Component | Where it runs | Role |
 |---|---|---|
@@ -56,7 +58,7 @@ sequenceDiagram
             S-->>T: NO ACTIONS
         end
     end
-    Note over T,S: when ChatGPT ends the turn, the calls stop: the watchdog tells the owner to send "continue"
+    Note over T,S: when ChatGPT ends the turn, the calls stop: the watchdog tells the owner to send<br/>"keep answering until I tell you to stop"
 ```
 
 ## Session model
@@ -68,7 +70,7 @@ One Codex thread runs a bot and answers every chat of it.
 | Waking | nothing: the loop runs inside one turn |
 | Wait per call | up to 90 s (ChatGPT ends a call at ~120 s) |
 | Session id | an id the thread makes up, stored as `chatgpt:<id>` |
-| When the loop stops | the owner sends "continue" in that thread |
+| When the loop stops | the owner sends "keep answering until I tell you to stop" in that thread |
 | `/status` | names the Codex thread by its id |
 
 ## Setup
@@ -81,14 +83,16 @@ sequenceDiagram
     participant T as Codex thread
     participant S as Switchboard
     P->>S: adds the connector in ChatGPT and signs in (Plugins → Add custom MCP server)
-    P->>T: "Start Switchboard"
+    P->>T: "Set up https://mcp.useswitchboard.chat/setup.md"
+    T->>P: Should I keep answering your bot until you tell me to stop?
+    P->>T: "yes"
     T->>S: router_setup {"session_id": "#lt;an id it makes up#gt;", "app": "codex"}
     S-->>T: RUNNING @bot (named Codex)
     Note over T: starts the loop, in the same turn
 ```
 
 1. In ChatGPT: open chatgpt.com/plugins → **Add** → **Add custom MCP server**: name `Switchboard Chat`, URL `https://mcp.useswitchboard.chat/mcp`; tick "I understand" and **Create as a plugin**. ChatGPT opens the sign-in page: **Log in with Telegram** (the manager bot creates the bot, or the person picks one of theirs), or WhatsApp.
-2. In a new Codex thread with the connector on: "Start Switchboard".
+2. In a new Codex thread with the connector on, paste "Set up https://mcp.useswitchboard.chat/setup.md". It asks whether to keep answering until told to stop: say "yes".
 3. The thread calls `router_setup` with its id and `app: "codex"`. `RUNNING @<bot>` means it runs the bot, and it loops on `next_events` from then on.
 
 End-to-end test: [docs/e2e/codex.md](../../../docs/e2e/codex.md).
@@ -99,5 +103,5 @@ With `python3 -m server` ([the guide](../../../docs/self-hosting.md)) there is n
 
 ## Limits
 
-- **The bot answers only while the thread's turn runs.** A long turn is fine, but ChatGPT ends it eventually: in a test, a ChatGPT chat looped about 2 hours (165 calls) before ChatGPT ended the turn on its own. The owner gets the watchdog's DM once messages wait, and "continue" in that thread restarts it.
+- **The bot answers only while the thread's turn runs.** A long turn is fine, but ChatGPT ends it eventually: in a test, a ChatGPT chat looped about 2 hours (165 calls) before ChatGPT ended the turn on its own. The owner gets the watchdog's DM once messages wait, and "keep answering until I tell you to stop" in that thread restarts it.
 - **Models.** Use a model that keeps tool-calling in a long turn. Tests used GPT-6.2 Sol.

@@ -442,7 +442,7 @@ class TelegramBot(Bot):
         text = where or (self.still_setting_up() if told else self._not_ready_text(theirs))
         self.waiting.add(m["chat"]["id"])
         button = self.R.handler.support_button() if theirs else None
-        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=text, **({"reply_markup": button} if button else {}))
+        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], **{**api.with_code(text), **({"reply_markup": button} if button else {})})
         self.log(f"not-ready reply sent ({self.agent or 'no agent'}): {r.get('ok')}")
         if not told and not where: self._setup_told(chat, r)
         if theirs: self._note_sent(chat, r, text)

@@ -104,6 +104,14 @@ def title_of(ev, key):
     return str(base)
 
 
+KEEP_ANSWERING = "keep answering until I tell you to stop"
+
+def chatgpt_say(R):
+    """What the owner sends the ChatGPT chat that runs this bot, to get it going again. A Codex thread answers the bot only while its
+    turn runs, and ends that within minutes unless the person's own message asks it to go on (SWI-135)."""
+    return KEEP_ANSWERING if R.router.config_().get("chatgpt_app") == "codex" else "continue"
+
+
 def status_text(R):
     """/status: who answers this bot."""
     sid = R.router.config_().get("session_id")
@@ -114,7 +122,7 @@ def status_text(R):
             return "**Sessions**\n\nDots answers every chat with this bot.\n\nIf it doesn't answer, open Dots in ChatGPT and send: continue"
         who = ("Codex thread" if R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if R.router.config_().get("chatgpt") == "codex" else "ChatGPT chat"
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
-                "If it doesn't answer, open that chat in ChatGPT and send: continue")
+                f"If it doesn't answer, open that chat in ChatGPT and send:\n```\n{R.router.chatgpt_say()}\n```")
     if str(sid).startswith("antigravity:"):
         return ("**Sessions**\n\nOne Antigravity chat on your computer answers every chat with this bot, while the computer is on and awake, with Antigravity open.\n\n"
                 "If it doesn't answer, open it and send: continue")

@@ -1,6 +1,6 @@
 """The bot's notes give its owner words to send to their agent, in the agent's own app: "done", "Start Switchboard", "continue".
 Some send them to the bot, where they do nothing. It says where to send them, each time, whatever else the message has."""
-import os, sys, time, unittest
+import json, os, sys, time, unittest
 
 import inside as T
 import setups
@@ -8,9 +8,15 @@ from fake_whatsapp import FakeWhatsApp
 from setups import BOT, CLAIM, OWNER
 
 POINTS = "👉 I can't do that from here. Open "
-START = "ChatGPT, go to a Work chat (or Dots), and send: Start Switchboard"
-DONE = "Claude, go to the chat where you started the setup, and send: done"
-DUET = "the Claude app, go to your Claude Duet chat, and send: "
+START = "ChatGPT, go to a Work chat (or Dots), and send:\nStart Switchboard"
+DONE = "Claude, go to the chat where you started the setup, and send:\ndone"
+DUET = "the Claude app, go to your Claude Duet chat, and send:\n"
+
+
+def copied(sent):
+    """What a tap on the code block of a message copies."""
+    (code,) = json.loads(sent["entities"]); units = sent["text"].encode("utf-16-le")
+    return units[2 * code["offset"]:2 * (code["offset"] + code["length"])].decode("utf-16-le")
 
 
 class TestBeforeTheSetup(setups.WebServer, unittest.TestCase):
@@ -35,6 +41,7 @@ class TestBeforeTheSetup(setups.WebServer, unittest.TestCase):
         self.bot("Claude"); self.assertIn("say: done", self.writes("hi")[0])
         for text in ("done", "Done!", "I'm done, what now?", "/done done", "restart Switchboard", "please run the set up again", "Switchboardを開始"):
             with self.subTest(text): self.assertEqual(self.writes(text), [] if text[0] == "/" else [POINTS + DONE])   # each time, and right after the note
+        self.assertEqual(copied(self.tg.by(BOT, "sendMessage")[-1]), "done")   # one tap copies the word
         for text in ("hello?", "it's abandoned", "I started it"):
             with self.subTest(text): self.assertEqual(self.writes(text), [])   # as before: the last note was just now
         self.t.call_tool("router_setup", {"session_id": "session_A"}, None, "claude"); self.assertEqual(self.writes("done"), [])   # it's set up: the message is the agent's
@@ -69,6 +76,7 @@ class Stopped(setups.OwnBot):
 
     def points(self, t, to):
         for text in ("continue", "please resume", "continue"): self.assertEqual(self.says(text), [POINTS + to])
+        self.assertEqual(copied(self.tg.by(BOT, "sendMessage")[-1]), to.split("\n")[-1])   # one tap copies the words
         self.assertEqual(os.listdir(t.R.config.TYP), [])   # nobody is on it
         self.assertEqual(self.says("hello?"), [])
         self.assertIn("please resume", open(t.W.INBOX).read())   # the agent still gets it
@@ -77,13 +85,16 @@ class Stopped(setups.OwnBot):
 
 
 class TestClaudeStopped(Stopped, unittest.TestCase):
-    def test_on_the_web(self): self.points(self.stops("session_A"), "https://claude.ai/code/session_A and send: resume")
+    def test_on_the_web(self): self.points(self.stops("session_A"), "https://claude.ai/code/session_A and send:\nresume")
 
 
 class TestChatGPTStopped(Stopped, unittest.TestCase):
     AGENT = "chatgpt"
-    def test_a_work_chat(self): self.points(self.stops("chatgpt:q7m4xk", agent="work"), "the bot's ChatGPT Work chat in ChatGPT and send: continue")
-    def test_codex(self): self.points(self.stops("chatgpt:q7m4xk", agent="codex", app="codex"), "the bot's Codex thread in ChatGPT and send: continue")
+    def test_a_work_chat(self): self.points(self.stops("chatgpt:q7m4xk", agent="work"), "the bot's ChatGPT Work chat in ChatGPT and send:\ncontinue")
+    def test_codex(self):
+        t = self.stops("chatgpt:q7m4xk", agent="codex", app="codex"); to = "the bot's Codex thread in ChatGPT and send:\nkeep answering until I tell you to stop"
+        self.assertEqual(self.says("keep answering until I tell you to stop"), [POINTS + to])   # sent to the bot by mistake
+        self.points(t, to)
 
 
 class TestDuet(Stopped, unittest.TestCase):
@@ -139,9 +150,9 @@ class TestOnWhatsApp(setups.WebServer, unittest.TestCase):
     def test_the_same_there(self):
         t = self.app.start_whatsapp_bot("wa777", keys=[self.key]); t.agent = "Claude"; pointed = lambda: [x for x in map(str, self.wa.sent(self.key)) if "I can't do that from here" in x]
         self.wa.say(self.key, "hi"); T.wait_for(lambda: self.wa.sent(self.key), "the first note"); self.assertEqual(pointed(), [])
-        for n in (1, 2): self.wa.say(self.key, "done"); T.wait_for(lambda: len(pointed()) == n, "where to say it"); self.assertIn(DONE, pointed()[-1])
+        for n in (1, 2): self.wa.say(self.key, "done"); T.wait_for(lambda: len(pointed()) == n, "where to say it"); self.assertIn(DONE.replace("\ndone", r"\n```\ndone\n```"), pointed()[-1])
         t.t_router_setup("session_A", take_over=True); t.last_poll = time.time() - 9000; t._watchdog_tick()
-        self.wa.say(self.key, "resume"); T.wait_for(lambda: len(pointed()) == 3, "where to say it"); self.assertIn("claude.ai/code/session_A and send: resume", pointed()[-1])
+        self.wa.say(self.key, "resume"); T.wait_for(lambda: len(pointed()) == 3, "where to say it"); self.assertIn(r"claude.ai/code/session_A and send:\n```\nresume\n```", pointed()[-1])
 
 
 if __name__ == "__main__":

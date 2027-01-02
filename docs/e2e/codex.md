@@ -30,9 +30,11 @@ In ChatGPT's Plugins, remove custom MCP servers that point at the test server (o
 
 ## S1c. A Codex thread
 
-1. In ChatGPT's Codex section, open a new thread (it runs on a cloud machine with a `/workspace` shell) and send only: `Start Switchboard`. Move the S1 bot there from the manager bot's menu.
+1. In ChatGPT's Codex section, open a new thread (it runs on a cloud machine with a `/workspace` shell) and send only: `Set up <server>/setup.md`. It asks whether to keep answering until told to stop: answer `yes`. Move the S1 bot there from the manager bot's menu.
 2. Pass: the thread calls `router_setup` with `app: "codex"`, says it can't subscribe, and loops on `next_events`; the bot is renamed Codex, with the Codex mark; the Work chat's subscription ends (server log: `events: moved to another chat`).
 3. DM the bot a marker and a question. Pass: answered within 2 min, and only the Codex thread answers.
+4. Leave it alone for 2 hours, then DM the bot again. Pass: it never stopped calling `next_events` (server log), and the second message is answered too.
+5. Type `stop` in the thread. Pass: its loop ends.
 
 ## S5
 
@@ -44,4 +46,4 @@ In a new Work chat, say `Start Switchboard` and ask to run the S1 bot here. Pass
 
 ## Extra: the loop stops
 
-Only for a chat that runs the loop (it couldn't subscribe to events): stop the chat's turn (the stop button) and send the bot a message. Pass: within about 7 minutes the owner gets a DM that ChatGPT stopped listening and how to restart it; after "continue" in that chat, the bot answers again. That DM then says "🟢 I was disconnected, and now I'm connected again", and another stop in the next 6 hours edits it instead of sending a new one. A chat on events doesn't stop listening when a turn stops; if an event isn't picked up for 150 s while the chat is idle (15 minutes from its last call while it's at work), the owner gets "didn't pick up new messages… send: continue" instead.
+Only for a chat that runs the loop (it couldn't subscribe to events): stop the chat's turn (the stop button) and send the bot a message. Pass: within about 7 minutes the owner gets a DM that ChatGPT stopped listening and how to restart it; after the words that it gives ("continue", or for a Codex thread "keep answering until I tell you to stop") in that chat, the bot answers again. That DM then says "🟢 I was disconnected, and now I'm connected again", and another stop in the next 6 hours edits it instead of sending a new one. A chat on events doesn't stop listening when a turn stops; if an event isn't picked up for 150 s while the chat is idle (15 minutes from its last call while it's at work), the owner gets "didn't pick up new messages… send: continue" instead.
