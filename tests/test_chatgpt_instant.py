@@ -1,6 +1,6 @@
 """A ChatGPT chat on Instant can't subscribe to a bot's messages, so nothing would ever wake it. Its calls look like Dots' by their
 User-Agent, and were taken for them: the bot never got ready, and its owner was sent to Dots, which they may not use."""
-import json, sys, unittest
+import json, sys, unittest, unittest.mock
 
 import inside as T
 import setups
@@ -87,6 +87,19 @@ class TestInstant(setups.OwnBot, unittest.TestCase):
         self.assertEqual(raw[2 * code["offset"]:2 * (code["offset"] + code["length"])].decode("utf-16-le"), "Start Switchboard")   # one tap copies it
         self.dm(OWNER, "hello PLUM-2"); self.assertIn("RUNNING @bot3001", self.medium()); self.subscribes(); T.wait_for(lambda: self.events, "what waited"); self.assertIn("PLUM-2", self.events[0])
         self.assertEqual(self.runs(), ("chatgpt:e7q2nm", "codex"))
+
+    def test_its_owner_was_sent_to_dots_before(self):
+        """The version before told them so. They hear once what really helps, in a new message that takes the old one's place."""
+        sent = lambda: [m for m in self.tg.by(BOT, "sendMessage") if m["chat_id"] == str(OWNER)]
+        bot = sys.modules["server.bot"]; self.t.t_router_setup("chatgpt:e7q2nm", agent="dot")
+        with unittest.mock.patch.object(bot, "INSTANT_NOTE", bot.DOT_NOT_SUBSCRIBED_NOTE): self.later(61)
+        with self.t.R.state.editing(bot.READY_FILE) as r: self.assertTrue(r.pop("instant_told"))   # that version didn't write it
+        self.assertIn("open Dots", self.said()[-1]); n = len(sent())
+        self.later(61); self.assertEqual(len(sent()), n + 1); self.assertTrue(self.said()[-1].startswith("⚠️ New messages to this bot don't reach ChatGPT yet"))
+        self.assertEqual(len(self.tg.by(BOT, "deleteMessage")), 1)
+        self.later(3600); self.assertEqual(len(sent()), n + 1)
+        self.t.t_router_setup("chatgpt:dot", agent="dot"); self.later(61); self.assertIn("open Dots", self.said()[-1])   # Dots itself is told of Dots, once
+        n = len(sent()); self.later(3600); self.assertEqual(len(sent()), n)
 
 
 if __name__ == "__main__": unittest.main()

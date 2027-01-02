@@ -338,9 +338,18 @@ class Bot:
         Never on a server without a support: there, all we know is how to subscribe again."""
         return bool(self.support_link()) and self._events_ended() and self.R.state.read_json(READY_FILE, {}).get("events_cut", 0) >= DOT_CUT_OFTEN
 
+    def _is_dots(self):
+        """Whether the chat that was set up as Dots is Dots: its own id is "dot". Until January 2027 a chat on Instant was taken for it too."""
+        return self.R.router.config_().get("session_id") == CHATGPT_SESSION + "dot"
+
+    def _told_of_dots(self, r):
+        """Whether the owner of a bot that a chat on Instant set up was sent to Dots, by a version from before INSTANT_NOTE: they hear once
+        what really helps (r: READY_FILE)."""
+        return bool(r.get("events_told")) and not r.get("instant_told") and not r.get("events_ended") and not self._is_dots()
+
     def _not_subscribed_note(self):
         note = (DOT_KEEPS_ENDING_NOTE if self._keeps_ending() else DOT_ENDED_NOTE if self._events_ended() else
-                DOT_NOT_SUBSCRIBED_NOTE if self.R.router.config_().get("session_id") == CHATGPT_SESSION + "dot" else INSTANT_NOTE)   # Dots' own id is "dot"
+                DOT_NOT_SUBSCRIBED_NOTE if self._is_dots() else INSTANT_NOTE)
         return note.replace("<event>", events_name()).replace("<bot>", self.handle()).replace("<support>", str(self.support_link()))
 
     def subscribed(self):
@@ -1618,13 +1627,15 @@ class Bot:
         "is back" aren't for it: the owner is told once what's missing, and "I'm ready" follows a first one (after an end, the note says that it's back: now_listening)."""
         if self.events_on() or not EVENTS: return self.now_listening()   # a restart came in between, or there's nothing to subscribe to
         r = self.R.state.read_json(READY_FILE, {})
-        if r.get("events_told"): return self._unanswered_tick(r)
+        wrong = self._told_of_dots(r)
+        if r.get("events_told") and not wrong: return self._unanswered_tick(r)
         if not self._subscribe_late(): return
         self._clear_activity()
         self.away_told[self.R.state.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
         with self.R.state.editing(READY_FILE) as w:
-            if not w.get("events_pending") or w.get("events_told"): return   # it subscribed this very moment, or _ended_tick was first
+            if not w.get("events_pending") or w.get("events_told") and not self._told_of_dots(w): return   # it subscribed this very moment, or _ended_tick was first
             w["events_told"] = int(time.time())   # kept, so a restart doesn't say it again
+            if not self._is_dots(): w["instant_told"] = True
             unheard = w.pop("events_unheard", None)
             if unheard: w["events_cut"] = w.get("events_cut", 0) + 1   # here: one that's only replaced doesn't count
             first = w.get("events_cut") == DOT_CUT_OFTEN   # it keeps ending: that asks something else of the owner, so they hear it, once
@@ -1634,7 +1645,7 @@ class Bot:
         if ended: self._report_subscription("told", time.time() - since)
         if ended and never: self._report_subscription("unheard", time.time() - since)   # no event ever woke this Dots, and what one brought still waits
         elif ended: self._unanswered_tick(self.R.state.read_json(READY_FILE, {}))
-        told = self._alert(self._not_subscribed_note(), remind=first and self._keeps_ending())
+        told = self._alert(self._not_subscribed_note(), remind=wrong or first and self._keeps_ending())
         self.keep_state(); self.log(f"watchdog: Dots' subscription to its messages " + ("was ended" if ended else "is missing") + f", {told}")
 
     def _unanswered_tick(self, r):

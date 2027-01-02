@@ -87,6 +87,8 @@ The server knows it by its calls (`chatgpt_kind`). Their User-Agent is a plain `
 
 An account that still has the separate Work mode has levels in its plain chat too, and there Medium doesn't help: such a chat sends the same as one on Instant (tested). When a chat of the same sign-in asks again within an hour, the words also have Work, at the top of ChatGPT (`STILL_ON_INSTANT`).
 
+A bot that such a chat set up before January 2027 waits for a subscription that never comes, and its owner was sent to Dots. So they are told once more, in a new message that takes the old one's place, what really helps (`_told_of_dots` in `server/bot.py`, `instant_told` in `cloud_ready.json`).
+
 ## Session model
 
 One chat runs a bot and answers every chat of it.
