@@ -227,11 +227,69 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
         got = []; self.app.reports.listen(types.SimpleNamespace(subscription=lambda *a: got.append(a))); self.addCleanup(self.app.reports.listen); steps = lambda: [a[3:] for a in got]
         self.runs(); self.assertEqual(got, []); self.later(100); self.app.EVENTS.subs[next(iter(self.app.EVENTS.subs))]["since"] -= 600
         self.ends(); self.assertEqual([a[:4] for a in got], [(str(OWNER), BOT, "Dots", "ended")]); self.assertAlmostEqual(got[0][4], 600, delta=5)
-        self.later(11); self.later(400); self.subscribes(); self.assertEqual([s for s, _ in steps()], ["ended", "told", "back"]); self.assertAlmostEqual(steps()[1][1], 11, delta=3); self.assertAlmostEqual(steps()[2][1], 411, delta=5)
+        self.later(11); self.later(400); self.subscribes(); self.assertEqual([s for s, _ in steps()], ["ended", "told", "unheard", "back"]); self.assertAlmostEqual(steps()[1][1], 11, delta=3); self.assertAlmostEqual(steps()[2][1], 11, delta=3); self.assertAlmostEqual(steps()[3][1], 411, delta=5)
         got.clear(); self.ends(); self.subscribes(); self.assertEqual([s for s, _ in steps()], ["ended", "back"]); got.clear()
         self.subscribes(delivery={**SUBSCRIBE["delivery"], "url": "https://8.8.8.8/b"}); self.ends(); self.later(100); self.assertEqual(got, [])
         self.t.t_router_setup("chatgpt:k7", agent="codex", take_over=True); self.subscribes(delivery={**SUBSCRIBE["delivery"], "url": "https://8.8.8.8/c"})
         self.ends(delivery={**SUBSCRIBE["delivery"], "url": "https://8.8.8.8/c"}); self.later(100); self.assertEqual([(a[2], a[3]) for a in got], [("ChatGPT", "ended")])
+
+    def reported(self):
+        got = []; self.app.reports.listen(types.SimpleNamespace(subscription=lambda *a: got.append(a[3]))); self.addCleanup(self.app.reports.listen); return got
+    def came(self, **d):
+        with open(self.t.W.INBOX, "a") as f: f.write(json.dumps({"chat_id": OWNER, "user_id": OWNER, "from": "U", "message_id": 900, "text": "x", **d}) + "\n")
+    def picks_up(self): self.t.take_event(self.t._new_batch(self.t._held_answer())); self.assertFalse(self.t._held_answer())
+
+    def test_a_dots_that_never_heard_anything_is_reported_at_once(self):
+        """An event took the message, Dots never picked it up, and the subscription ended: each time, once per end."""
+        got = self.reported(); self.runs()
+        for _ in range(2):
+            self.ends(); self.later(11); self.later(400); self.dm(OWNER, "anyone?"); self.later(30); self.assertEqual(got, ["ended", "told", "unheard"])
+            n = len(self.events); self.subscribes(); self.t.event_tick(); T.wait_for(lambda: len(self.events) > n, "what waited"); got.clear()
+
+    def test_when_it_is_not_known_that_no_event_woke_it(self):
+        """A bot from before this was recorded, an event without the messages in it, and a Dots that was picked again in a sign-in: what waits is for
+        somebody else in a smart group, so there's nothing to report."""
+        old = {"name": "bot.message"}; self.sets_up(); self.t.R.access.save({**self.t.R.access.load(), "groups": {"-57": {}}, "groupMode": "smart"}); got = self.reported()
+        def cut(**sub):
+            self.subscribes(**sub); got.clear(); self.came(chat_id=-57, maybe_for_you=True); self.t.event_tick(); self.assertTrue(self.t._held_answer()); self.ends(**sub); self.later(11); return got
+        self.assertEqual(cut(**old), ["ended", "told"]); self.assertEqual(cut(), ["ended", "told", "unheard"])
+        with self.t.R.state.editing("cloud_ready.json") as r: r.pop("events_never")
+        self.assertEqual(cut(), ["ended", "told"]); self.subscribes(); self.t.reconnect(); self.app.EVENTS.connected_again(BOT, "another"); self.sets_up(); self.assertEqual(cut(), ["ended", "told"])
+
+    def test_an_end_is_reported_as_waiting_once_somebody_waits(self):
+        """Dots had worked, and nobody writes: its owner may have ended it for the night. Then a person writes, and it's reported, once."""
+        got = self.reported(); self.runs(); self.picks_up(); self.ends(); self.later(11); self.later(4000); self.assertEqual(got, ["ended", "told"])
+        self.t = self.restart(); self.app.reports.listen(types.SimpleNamespace(subscription=lambda *a: got.append(a[3]))); self.later(60); self.assertEqual(got, ["ended", "told"])
+        self.dm(OWNER, "/status"); self.later(30); self.assertEqual(got, ["ended", "told"])   # answered here
+        self.dm(OWNER, "good morning"); self.later(30); self.later(400); self.dm(OWNER, "hello?"); self.later(30); self.assertEqual(got, ["ended", "told", "waits"])
+        self.subscribes(); self.use("next_events"); self.use("send", chat=str(OWNER), text="hi"); got.clear()
+        self.ends(); self.subscribes(); self.assertEqual(got, ["ended", "back"]); got.clear()   # only replaced
+        self.dm(OWNER, "PLUM-7"); self.t.event_tick(); self.ends(); self.later(11); self.assertEqual(got, ["ended", "told", "waits"])   # it waited when it ended
+
+    def test_who_does_not_wait_after_an_end(self):
+        """Another bot, somebody in a smart group who didn't ask this bot, a reaction to nothing: no answer is due. A message taken back with /stop isn't either."""
+        self.sets_up(); self.subscribes(); self.t.R.access.save({**self.t.R.access.load(), "groups": {"-57": {}}, "groupMode": "smart"}); got = self.reported()
+        came = self.came
+        self.dm(OWNER, "hello"); T.wait_for(lambda: self.events, "the event"); self.picks_up()
+        came(chat_id=-57, maybe_for_you=True); self.t.event_tick(); self.assertTrue(self.t._held_answer())   # sent to it, and not picked up
+        self.ends(); self.later(11); self.assertEqual(got, ["ended", "told"])
+        came(chat_id=-57, maybe_for_you=True); came(chat_id=-57, **{"from": "Ann [bot]"}); came(edited=True); came(text="[reaction] 👍"); came(); came(command="stop", text="/stop")
+        self.later(30); self.assertEqual(got, ["ended", "told"])
+        came(chat_id=-58); came(chat_id=None, group_removed="-58"); self.later(30); self.assertEqual(got, ["ended", "told"])   # the bot has left that group
+        came(chat_id=-57); self.later(30); self.assertEqual(got, ["ended", "told", "waits"])
+
+    def test_who_waits_after_an_end(self):
+        """Who asked for a group's picture waits too, also when that had been sent to Dots. How long it is since the end, also after Dots set the bot up again without subscribing."""
+        self.sets_up(); self.subscribes(); got = []; self.app.reports.listen(types.SimpleNamespace(subscription=lambda *a: got.append(a[3:]))); self.addCleanup(self.app.reports.listen)
+        self.dm(OWNER, "hello"); T.wait_for(lambda: self.events, "the event"); self.picks_up(); self.ends(); self.later(3600); self.sets_up(); self.later(3600)
+        self.came(chat_id=-57, command="groupphoto"); self.later(30); self.assertEqual([s for s, _ in got], ["ended", "told", "waits"]); self.assertAlmostEqual(got[2][1], 7230, delta=5)
+        self.subscribes(); self.t.event_tick(); self.assertIn("GROUP PHOTO TASK -57", self.t._held_answer()); got.clear(); self.ends(); self.later(11); self.assertEqual([s for s, _ in got], ["ended", "told", "waits"])
+
+    def test_an_end_that_an_older_version_told_of(self):
+        """It was reported then. An upgrade in between reports nothing, whoever waits."""
+        self.runs(); self.ends(); self.later(11)
+        with self.t.R.state.editing("cloud_ready.json") as r: r.pop("events_unreported", None)
+        self.t = self.restart(); got = self.reported(); self.dm(OWNER, "hello?"); self.later(60); self.assertEqual(got, [])
 
     def test_the_owner_hears_it_in_seconds(self):
         """Not at the watchdog's next look, which comes every 30 s."""
