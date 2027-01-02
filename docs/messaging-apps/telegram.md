@@ -14,7 +14,7 @@ This page is about the hosted service. Do you run [a server of your own](../self
 
 ## Set it up
 
-1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT Work chat, Codex thread or Dots, Grok Bot, a Grok Build chat, a new Antigravity chat on your computer, or a new Muse chat:
+1. Paste this into a Claude Code cloud session (claude.ai/code), Claude Duet, a ChatGPT chat (on Medium or higher), Codex thread or Dots, Grok Bot, a Grok Build chat, a new Antigravity chat on your computer, or a new Muse chat:
 
    ```
    Set up https://mcp.useswitchboard.chat/setup.md
@@ -24,7 +24,7 @@ This page is about the hosted service. Do you run [a server of your own](../self
 3. Telegram opens the Switchboard manager bot: tap **Start**, then **Create a new bot**, then **Create**. No Telegram app on this computer? The sign-in page has a Telegram Web link.
 4. Go back to your AI and say "done". It finishes the setup and tells you when the bot is running. Then DM your bot `/start`.
 
-**Another agent, another bot.** One bot is one agent. To add one, paste the same setup link into a new Claude Code session or ChatGPT Work chat (Claude Duet and Dots run one bot each): Switchboard is already connected, so it creates the new bot with one tap in Telegram, without signing in again. If that session finds a bot already running in another session, it asks before moving it.
+**Another agent, another bot.** One bot is one agent. To add one, paste the same setup link into a new Claude Code session or ChatGPT chat (Claude Duet and Dots run one bot each): Switchboard is already connected, so it creates the new bot with one tap in Telegram, without signing in again. If that session finds a bot already running in another session, it asks before moving it.
 
 **Signing in again** (a new session, say) with a bot you already have: on the manager bot's sign-in message, tap "✅ Use @yourbot" instead of creating a new bot.
 

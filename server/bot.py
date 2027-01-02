@@ -107,14 +107,17 @@ INSTANT_NOTE = ("⚠️ New messages to this bot don't reach ChatGPT yet: a chat
                 "👉 Open the chat where you set me up, and change Instant to Medium (or higher) next to the message box. Then send there:\n"
                 "```\nStart Switchboard\n```\n\n"
                 "Your messages here are kept until then. I'll message you here when I'm ready.")
-# What a ChatGPT chat on Instant is told instead of being set up (server/app.py): only its person can change the level
-ON_INSTANT = ("ON_INSTANT: this chat is on ChatGPT's Instant level. On it, ChatGPT can't subscribe to this connector's events, so new messages to the "
-              "bot would never reach you, and calling again on this level won't help. Only the person can change "
-              "the level, so send them this as your whole message, word for word:\n\n"
-              "⚡ This chat is on **Instant**, and ChatGPT can't listen for your bot's messages there.\n\n"
-              "👉 Click **Instant** next to the message box, and choose **Medium** (or higher). Then send this here:\n```\nStart Switchboard\n```\n\n"
-              "(End of the message. If they say that this chat is on Medium or higher already: their ChatGPT still has a separate Work mode. "
-              "They choose **Work** at the top of ChatGPT, and send the same words there.)")
+# What a ChatGPT chat that can't listen is told instead of being set up (server/app.py): only its person can change that. Asked again within
+# ON_INSTANT_AGAIN_S, its words also have the way out for an account that still has ChatGPT's separate Work mode: there, Medium doesn't help.
+ON_INSTANT_FOR = ("ON_INSTANT: ChatGPT can't subscribe to this connector's events in this chat, as it does on its Instant level, so new messages to the bot would never "
+                  "reach you here. Calling again won't help until the person changes that, so send them this as your whole message, word for word:\n\n")
+ON_INSTANT = (ON_INSTANT_FOR + "⚡ This chat is on **Instant**, and ChatGPT can't listen for your bot's messages there.\n\n"
+              "👉 Click **Instant** next to the message box, and choose **Medium** (or higher). Then send this here:\n```\nStart Switchboard\n```")
+STILL_ON_INSTANT = (ON_INSTANT_FOR + "⚡ ChatGPT still can't listen for your bot's messages in this chat.\n\n"
+                    "👉 Does it say **Instant** next to the message box? Choose **Medium** (or higher).\n\n"
+                    "🧰 Is it on Medium already? Then choose **Work** at the top of ChatGPT.\n\n"
+                    "Then send this:\n```\nStart Switchboard\n```")
+ON_INSTANT_AGAIN_S = 3600
 # It was subscribed, and ChatGPT ended that: at Dots' own wish, its person's or ChatGPT's (we can't tell)
 DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subscription to them was ended in ChatGPT.\n\n"
                   "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"

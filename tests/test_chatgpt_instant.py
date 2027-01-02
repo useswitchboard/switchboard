@@ -14,8 +14,8 @@ INSTANT = {"openai/userAgent": "Mozilla/5.0 (Macintosh) Chrome/159", "openai/loc
            "timezone_offset_minutes": 0, "openai/subject": "s", "openai/session": "v1/x", "openai/organization": "o"}
 DOTS = {"progressToken": 1, "callId": "c", "sessionId": "s", "windowId": "w", "itemId": "i", "traceparent": "t", "tracestate": "t",
         "openai/userLocation": {"country": "US"}, "openai/subject": "s", "openai/request_id": "r", "openai/session": "v1/x", "openai/organization": "o"}
-REFUSED = "ON_INSTANT: this chat is on ChatGPT's Instant level."
-TELLS = "👉 Click **Instant** next to the message box, and choose **Medium** (or higher). Then send this here:\n```\nStart Switchboard\n```\n"
+REFUSED, WORK = "ON_INSTANT: ", "Is it on Medium already? Then choose **Work** at the top of ChatGPT.\n"
+TELLS = "👉 Click **Instant** next to the message box, and choose **Medium** (or higher). Then send this here:\n```\nStart Switchboard\n```"
 
 
 class TestInstant(setups.OwnBot, unittest.TestCase):
@@ -70,6 +70,11 @@ class TestInstant(setups.OwnBot, unittest.TestCase):
         self.assertEqual(self.runs(), ("chatgpt:dot", "dot")); self.later(61); self.assertTrue(self.said()[-1].startswith(MISSING))
         for meta in ({}, None, [], {**INSTANT, **DOTS}): self.assertEqual(self.app.chatgpt_kind(DOT_UA, meta), "dot", meta)   # nothing that says otherwise: Dots, as before
         self.assertEqual(self.app.chatgpt_kind(DOT_UA, INSTANT), "chat"); self.assertEqual(self.app.chatgpt_kind(CODEX_UA, INSTANT), "codex")
+
+    def test_medium_did_not_help(self):
+        """An account that still has ChatGPT's separate Work mode: its plain chat is no better on Medium. Asked again, it hears of Work too."""
+        self.assertNotIn(WORK, self.instant()); out = self.instant(); self.assertTrue(out.startswith(REFUSED)); self.assertIn(WORK, out); self.assertEqual(out.count("```"), 2)
+        again = self.app.CANT_LISTEN; (who,) = again; again[who] -= 3601; self.assertNotIn(WORK, self.instant())   # another day, another chat
 
     def test_the_model_cannot_say_which_chat_it_is(self):
         self.assertTrue(self.instant(session_id="e7q2nm", agent="codex").startswith(REFUSED)); self.assertNotIn("TypeError", self.medium("next_events", bot="@bot" + BOT, wait_s=1, plain=True))

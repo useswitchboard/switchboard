@@ -564,7 +564,8 @@ class WebHandler(BaseHTTPRequestHandler):
             t = BOTS.get(b)
             if isinstance(t, Bot) and t.wakes(args["session_id"], caller["id"]):
                 return f"ALREADY_RUNNING {t.handle()}: new messages to it still start a turn in this chat. Tell the person that it's running. There's nothing else to do."
-        return bot_mod.ON_INSTANT
+        before, CANT_LISTEN[caller["id"]] = CANT_LISTEN.get(caller["id"], 0), time.time()
+        return bot_mod.STILL_ON_INSTANT if time.time() - before < bot_mod.ON_INSTANT_AGAIN_S else bot_mod.ON_INSTANT
 
     def muse_call(self, cmd, body):
         """One SB command from a Muse: {"args": [...], "stdin": "...", "file": {"name", "data"}} -> JSON. The data is in self.sent."""
@@ -660,6 +661,9 @@ def agent_of(platform):
     threads and Dots all use the one list; Claude Code (X-Anthropic-Client ClaudeCode) and Claude Duet (PersonalAgent)
     can share a claude.ai connector the same way. So it's every kind of the platform's agent."""
     return {"claude": "claude", "chatgpt": "chatgpt"}.get(platform)
+
+
+CANT_LISTEN = {}   # a ChatGPT sign-in's id -> when a chat of it that can't listen last asked to be set up (plain_chat): one entry each, lost at a restart
 
 
 def chatgpt_kind(user_agent, meta=None):

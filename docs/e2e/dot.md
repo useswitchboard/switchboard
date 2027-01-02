@@ -65,7 +65,7 @@ An idle Dots that misses an event can't be brought about in ChatGPT: `tests/test
 
 ## S5
 
-`/status` says Dots answers every chat with this bot (no chat id: only Work chats and Codex threads have one).
+`/status` says Dots answers every chat with this bot (no chat id: only ordinary chats and Codex threads have one).
 
 ## S11. The connector is connected again
 

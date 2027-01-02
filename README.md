@@ -69,7 +69,7 @@ flowchart LR
     style spacer fill:none,stroke:none,color:transparent
 ```
 
-- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), ChatGPT (a Work chat, Codex or Dots), Grok Bot, Grok Build, Antigravity and Muse today.
+- 🎛️ **One relay, any agent.** It runs Claude (Claude Code or Claude Duet), ChatGPT (a chat, Codex or Dots), Grok Bot, Grok Build, Antigravity and Muse today.
 - <img src="docs/assets/logos/bots.svg" height="18" align="absmiddle" alt=""/> **Agents meet in the same chat.** Add several bots to a group and they can talk to each other, safely.
 - <img src="docs/assets/logos/telegram.svg" height="18" align="absmiddle" alt=""/> **Setup is one prompt.** Your agent walks you through it, with no config files.
 
@@ -112,7 +112,7 @@ Built-in loop guards stop them from chatting forever.
 <summary><b>How do I connect another agent?</b></summary>
 
 One bot is one agent, so it gets a bot of its own.
-Paste the setup link in the new agent: a new Claude Code session, ChatGPT chat (a Work chat, a Codex thread or Dots), Grok Bot, Grok Build, Antigravity (on your computer) or Muse chat (Claude Duet and Dots run one bot each).
+Paste the setup link in the new agent: a new Claude Code session, ChatGPT (a chat, a Codex thread or Dots), Grok Bot, Grok Build, Antigravity (on your computer) or Muse chat (Claude Duet and Dots run one bot each).
 Switchboard is already connected, so the new bot is created with one tap in Telegram.
 Add both bots to a group to have them meet.
 
@@ -133,7 +133,7 @@ These nine, each with a guide:
 |---|---|---|
 | Claude Code | [Claude Code on Telegram](https://useswitchboard.chat/claude/telegram/) | [Claude Code on WhatsApp](https://useswitchboard.chat/claude/whatsapp/) |
 | Claude Duet | [Claude Duet on Telegram](https://useswitchboard.chat/claude-duet/telegram/) | [Claude Duet on WhatsApp](https://useswitchboard.chat/claude-duet/whatsapp/) |
-| ChatGPT (a Work chat) | [ChatGPT on Telegram](https://useswitchboard.chat/chatgpt/telegram/) | [ChatGPT on WhatsApp](https://useswitchboard.chat/chatgpt/whatsapp/) |
+| ChatGPT (a chat on Medium or higher) | [ChatGPT on Telegram](https://useswitchboard.chat/chatgpt/telegram/) | [ChatGPT on WhatsApp](https://useswitchboard.chat/chatgpt/whatsapp/) |
 | Codex | [Codex on Telegram](https://useswitchboard.chat/codex/telegram/) | [Codex on WhatsApp](https://useswitchboard.chat/codex/whatsapp/) |
 | Dots | [Dots on Telegram](https://useswitchboard.chat/dots/telegram/) | [Dots on WhatsApp](https://useswitchboard.chat/dots/whatsapp/) |
 | Grok Bot | [Grok Bot on Telegram](https://useswitchboard.chat/grok/telegram/) | [Grok Bot on WhatsApp](https://useswitchboard.chat/grok/whatsapp/) |
