@@ -271,7 +271,7 @@ class TestMissedWake(setups.OwnBot, unittest.TestCase):
         self.assertTrue(any("the agent isn't getting messages: said so in a DM" in l for l in self.logs))
         self.dm(78, "hey"); self.assertEqual(self.alerts(78), [])   # nobody let them in
         note = next(p["text"] for p in self.tg.by(BOT, "sendMessage") if p["chat_id"] == "77")
-        self.assertIn("send: check Switchboard", note); self.assertTrue(note.endswith("Your messages here are kept until then."))
+        self.assertIn("send:\ncheck Switchboard\n", note); self.assertTrue(note.endswith("Your messages here are kept until then."))
         self.dm(U, "/start"); self.assertIn("didn't pick up new messages", reply_text(self.tg.by(BOT, "reply")[-1]))
 
     def test_an_alert_that_does_not_go_out_is_not_tried_again(self):

@@ -38,7 +38,7 @@ class TestBeforeTheSetup(setups.WebServer, unittest.TestCase):
         return said()[before:]
 
     def test_claude(self):
-        self.bot("Claude"); self.assertIn("say: done", self.writes("hi")[0])
+        self.bot("Claude"); self.assertIn("say:\ndone\n", self.writes("hi")[0]); self.assertEqual(copied(self.tg.by(BOT, "sendMessage")[-1]), "done")
         for text in ("done", "Done!", "I'm done, what now?", "/done done", "restart Switchboard", "please run the set up again", "Switchboardを開始"):
             with self.subTest(text): self.assertEqual(self.writes(text), [] if text[0] == "/" else [POINTS + DONE])   # each time, and right after the note
         self.assertEqual(copied(self.tg.by(BOT, "sendMessage")[-1]), "done")   # one tap copies the word

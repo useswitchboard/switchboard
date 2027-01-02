@@ -53,7 +53,7 @@ class TestClaudeOnAComputer(setups.OwnBot, unittest.TestCase):
         self.gone(); told = self.says("stopped listening")[-1]
         self.assertIn("https://claude.ai/code/cse_01abc", told)
         self.assertIn("asking for permission, allow it", told); self.assertIn("choose Auto", told)   # a prompt there stops the loop, and only the owner sees it
-        self.assertTrue(told.endswith("send: resume"), told)
+        self.assertTrue(told.endswith("send:\nresume"), told)
 
     def test_a_word_of_its_own(self):
         """A session that can't read its id makes one up, and says where it runs."""
