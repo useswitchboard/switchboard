@@ -1316,8 +1316,9 @@ class Bot:
             head += ("\nKEEP_ANSWERING: in this chat the bot is answered only while your turn runs. If the person said here to keep answering until they "
                      "tell you to stop, or said yes when you asked them that, do it: start the loop now, and end your turn only when they say stop. "
                      "If they didn't, ask them first, as your whole message, and start the loop when they say yes:\n" + KEEP_ANSWERING_ASK.replace("your bot", self.handle()) +
-                     "\nBefore the loop, tell them once: \"✅ " + self.handle() + " is running. Send it a message in " + guides.APP_NAMES[self.APP] + ", then come back "
-                     "here. ChatGPT will ask if it can reply: choose **Allow this conversation**.\"")
+                     "\nBefore the loop, tell them once, with these lines as they are:\n✅ " + self.handle() + " is running!\n\n"
+                     "💬 Send it a message in " + guides.APP_NAMES[self.APP] + "\n\n👀 Then come back here: ChatGPT will ask if it can reply\n\n"
+                     "👉 Choose **Allow this conversation**")
         if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
         if computer.session(sid): return head + ("\n" + computer.CARD + (computer.SAY_WHERE if R.router.config_().get("say_where") else "") if not again else "")

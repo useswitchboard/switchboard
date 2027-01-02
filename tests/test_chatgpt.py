@@ -95,7 +95,7 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         # its turn is all that answers the bot, and only the person's own yes keeps it running (SWI-135): it asks with the setup page's words
         out, _ = self.ucall(CODEX_UA, "router_setup", session_id="k7f3qz", app="codex"); ask = sys.modules["server.bot"].KEEP_ANSWERING_ASK
         self.assertIn(ask.replace("your bot", "@bot3001"), out)
-        self.assertIn("✅ @bot3001 is running. Send it a message in Telegram, then come back here. ChatGPT will ask if it can reply: choose **Allow this conversation**.", out)
+        self.assertIn("✅ @bot3001 is running!\n\n💬 Send it a message in Telegram\n\n👀 Then come back here: ChatGPT will ask if it can reply\n\n👉 Choose **Allow this conversation**", out)
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server/agents/codex/SETUP.md"), encoding="utf-8") as f: self.assertIn(ask, f.read())
         wait_for(lambda: self.tg.by(BOT, "setMyName")[-1]["name"] == "Codex", "the Codex name")
         # nothing waits for it: that its turn ended is no news, nor that it's back (test_watchdog.py: TestChatThatLoopsInItsTurn)
