@@ -137,7 +137,7 @@ Every alert that the agent stopped goes through `outage.py`, whatever the agent 
 
 ### Who hears what
 
-Some chats stop as a matter of course: Grok Build or Antigravity on a computer that sleeps, and a ChatGPT chat that loops in its turn (a Codex thread, or a Work chat that didn't subscribe to events), which ChatGPT ends sooner or later. Their owner is told only when messages wait (or such a Grok Build or Antigravity chat took one and stopped, as at a permission card), once until the chat is back, and with a new message at most once in 6 hours (`_quiet_alert` in `bot.py`).
+Some chats stop as a matter of course: Grok Build or Antigravity on a computer that sleeps, and a ChatGPT chat that loops in its turn (a Codex thread, or a Work chat that didn't subscribe to events), which ChatGPT ends sooner or later. Their owner is told only when messages wait (or the chat took one and stopped, as at a permission card or on a call that was already dead), once until the chat is back, and with a new message at most once in 6 hours (`_quiet_alert` in `bot.py`).
 
 In Telegram a bot can't write first to someone who never opened its chat, and an owner may only use it in a group. The alert then goes the way the start gives the bot (`tell_through`, which can also edit what it sent). What the owner has to copy from it stays between ``` lines there, so that it can be a code block too. With no such way, or when that fails too, it's kept (`alert_held` in `router.json`) and told once the owner opens the bot, if it's still true. The log says which of these happened, and "owner alerted" only when it was delivered. An owner who blocked the bot isn't told another way.
 
