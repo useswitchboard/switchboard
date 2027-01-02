@@ -41,7 +41,7 @@ def paste_places(app):
 
 def connect_steps(public, app):
     """What to do next with a bot that has no agent yet: the manager bot's and a WhatsApp agent's messages."""
-    return (f"Paste this into {paste_places(app)}:\n\nSet up {public}/setup.md\n\n"
+    return (f"Paste this into {paste_places(app)}:\n```\nSet up {public}/setup.md\n```\n"
             f"When it asks you to sign in, pick {'Telegram' if app == 'telegram' else 'WhatsApp'}.")
 
 
@@ -77,17 +77,17 @@ DUET_NEXT = ("\nDuet mode is on. Duet doesn't loop on next_events: the waker wak
              "description says: offer the waker's Start card (its first message: " + WAKER_CARD + "). If this chat has a "
              "routine from an earlier setup that resumes a next_events loop, the waker replaces it: delete it, and tell the person in one line. Then, when woken, answer until next_events returns NO ACTIONS, and end your turn.")
 DUET_WAKER_NOTE = ("⏳ Almost there: go back to your Claude Duet chat and tap Start on the waker card it shows. That "
-                   "Claude Code session wakes Duet when a message comes. No card there? Tell Claude Duet: restart Switchboard\n\n"
+                   "Claude Code session wakes Duet when a message comes. No card there? Tell Claude Duet:\n```\nrestart Switchboard\n```\n"
                    "I'll message you here when I'm ready.")
-DUET_STOPPED_NOTE = ("⚠️ Claude Duet's waker stopped, so Duet doesn't see new messages by itself. To start it again, tell Claude "
-                     "Duet: restart Switchboard. Then tap Start on the waker card it shows.\n\nYour messages here are kept until then.")
+DUET_STOPPED_NOTE = ("⚠️ Claude Duet's waker stopped, so Duet doesn't see new messages by itself.\n\nTo start it again, tell Claude "
+                     "Duet:\n```\nrestart Switchboard\n```\nThen tap Start on the waker card it shows.\n\nYour messages here are kept until then.")
 # To the owner, in their own chat with the bot, when somebody writes to it in a group later in the same outage. The group hears
 # nothing: nobody else there can do something about it
 DUET_GROUP_NOTE = ("⚠️ {who} wrote to me in “{title}”, but Claude Duet's waker isn't running.\n\n"
                    "To start it, tell Claude Duet:\n```\nrestart Switchboard\n```\n"
                    "Then tap Start on the card it shows. I'm keeping the messages until then.")
 DUET_MISSED_NOTE = ("⚠️ Claude Duet didn't pick up new messages to this bot.\n\n"
-                    "To have them answered, open your Claude Duet chat and send: check Switchboard. If its waker (the Claude Code "
+                    "To have them answered, open your Claude Duet chat and send:\n```\ncheck Switchboard\n```\nIf its waker (the Claude Code "
                     "session) asks for approval, choose Always allow.\n\nYour messages here are kept until then.")
 # next_events' last word to a Duet that no waker wakes: the person may never have seen or tapped the card. A new waker
 # messages Duet before its first wake_duet call, so that moment is named too.
@@ -438,12 +438,12 @@ class Bot:
         agent = self.agent
         if not agent: return self._not_ready_text()
         if self.connect_note and agent != "Muse": check = f"Check your terminal: its last step connects {agent} to me."
-        elif agent in CHATGPT_AGENTS: check = "Check ChatGPT: in a Work chat (or Dots), say: Start Switchboard."
-        elif agent == "Claude": check = "Check Claude: if it's waiting for you, say: done."
+        elif agent in CHATGPT_AGENTS: check = "Check ChatGPT: in a Work chat (or Dots), say:\n```\nStart Switchboard\n```"
+        elif agent == "Claude": check = "Check Claude: if it's waiting for you, say:\n```\ndone\n```"
         else: check = f"Check {agent}: the setup may be waiting for you there."
         support = self.support_fn()
         where = "tap the button below." if self.APP == "telegram" else f"write to @{support} on Telegram for support."   # the button is on the message (handler.support_button)
-        return (f"⏳ Setup is still in progress, so I didn't get your message. {check}\n\n"
+        return (f"⏳ Setup is still in progress, so I didn't get your message. {check}" + ("\n" if check.endswith("```") else "\n\n") +
                 "Send it again once I say I'm ready."
                 + (f" If something is wrong, {where}" if support else ""))
 
@@ -1533,7 +1533,7 @@ class Bot:
             if down: self._quiet_alert(r, "the session on the owner's computer is away",
                 "⚠️ Messages to this bot are waiting, and Claude Code isn't answering.\n\n"
                 "It runs on your computer, and answers while the computer is on and awake, with Claude Code open. If "
-                "it still doesn't answer then, open its session in Claude Code: allow the step if it asks to run one, or send: resume")
+                "it still doesn't answer then, open its session in Claude Code: allow the step if it asks to run one, or send:\n```\nresume\n```")
             elif self.seen() and r.get("computer_told") and not self.batch_waits():
                 with self.R.state.editing(self.R.state.ROUTER) as w: w.pop("computer_told", None)
             return
@@ -1542,7 +1542,7 @@ class Bot:
         if down: self._quiet_alert(r, "the chat on the owner's computer is away",
             f"⚠️ Messages to this bot are waiting, and {who} isn't answering.\n\n"
             f"It runs on your computer, and answers while the computer is on and awake, with {who} open. If "
-            f"it still doesn't answer then, open its chat in {who}: {how}, or send: continue", self._stuck())
+            f"it still doesn't answer then, open its chat in {who}: {how}, or send:\n```\ncontinue\n```", self._stuck())
 
     def _quiet_alert(self, r, what, text, stuck=False):
         """The alert for a chat that stops as a matter of course: only when messages wait for it (stuck: it took
@@ -1658,22 +1658,22 @@ class Bot:
             self._clear_activity()   # nothing is working on them now: no typing, and no "Still working…" over the alert
             if never:   # it never listened by itself, so it didn't stop
                 text = ("⚠️ Claude Duet's waker hasn't started, so messages to this bot are answered only when you write to Claude Duet.\n\n"
-                        "To start it, tell Claude Duet: restart Switchboard. Then tap Start on the waker card it shows.")
+                        "To start it, tell Claude Duet:\n```\nrestart Switchboard\n```\nThen tap Start on the waker card it shows.")
             elif self.duet():
                 text = ("⚠️ Claude Duet stopped listening, so messages to this bot aren't answered right now.\n\n"
-                        "To restart it, tell Claude Duet: restart Switchboard" +
-                        (". Then tap Start on the waker card it shows." if self.uses_waker() else ""))
+                        "To restart it, tell Claude Duet:\n```\nrestart Switchboard\n```" +
+                        ("\nThen tap Start on the waker card it shows." if self.uses_waker() else ""))
             elif str(sid).startswith(CHATGPT_SESSION):
                 text = self._chatgpt_stopped()
             elif str(sid).startswith(grokbuild.SESSION):
                 where = grokbuild.chat_link(sid)
                 text = ("⚠️ Grok Build stopped listening, so messages to this bot aren't answered right now.\n\n"
-                        f"To restart it, open {where} and send: continue")
+                        f"To restart it, open {where} and send:\n```\ncontinue\n```")
             else:
                 text = ("⚠️ Your Claude agent stopped listening, so messages to this bot aren't answered right now.\n\n"
                         f"Open https://claude.ai/code/{sid}\n\n"
                         "• If it's asking for permission, allow it. To be asked less often, choose Auto in the mode menu next to the message box.\n"
-                        "• If not, send: resume")
+                        "• If not, send:\n```\nresume\n```")
             self.away_told[st.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
             told = self._alert(text)
             with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w["back_pending"] = not never   # "I'm ready" follows a first start

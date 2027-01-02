@@ -242,7 +242,7 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
 
     def test_without_a_waker_a_dm_is_told_so_and_nothing_shows_typing(self):
         t = self.set_up(); note = "⏳ Almost there: go back to your Claude Duet chat"
-        self.assertIn("No card there? Tell Claude Duet: restart Switchboard", self.said(note)[0])
+        self.assertIn("No card there? Tell Claude Duet:\nrestart Switchboard\n", self.said(note)[0])
         n = len(self.said(note)); self.writes(1, "hello")
         self.assertEqual(len(self.said(note)), n)   # the setup note came just now
         t.away_told.clear(); self.writes(2, "did it work?"); self.writes(3, "hm")
@@ -362,7 +362,7 @@ class TestDuet(setups.OwnBot, unittest.TestCase):
         with t.R.state.editing("cloud_ready.json") as r: r.pop("waker_pending", None)
         os.remove(t.R.state.path("legacy_update.json")); self.waker_stopped(t, 9000); self.tg.calls.clear()
         self.assertFalse(t.no_waker()); t.last_poll = time.time() - 9000; t._watchdog_tick()
-        self.assertTrue(self.said("⚠️ Claude Duet stopped listening")[0].endswith("tell Claude Duet: restart Switchboard"))
+        self.assertTrue(self.said("⚠️ Claude Duet stopped listening")[0].endswith("tell Claude Duet:\nrestart Switchboard"))
         self.assertEqual(self.call("next_events", mcp_tool_timeout="60000", wait_s=1), "NO ACTIONS")
         t._watchdog_tick(); self.assertEqual(self.owner_sees("⚠️", "🟢 I was"), ["🟢 I was disconnected, and now I'm connected again. All good."])
         self.writes(1, "hello"); self.assertGreater(self.typing(), 0)

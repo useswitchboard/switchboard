@@ -119,25 +119,25 @@ def status_text(R):
     if not sid: return "**Sessions**\n\nNo session yet."
     if str(sid).startswith("chatgpt:"):   # a ChatGPT chat (Codex or Dots): it has no link the relay knows
         if R.router.config_().get("chatgpt") == "dot":
-            return "**Sessions**\n\nDots answers every chat with this bot.\n\nIf it doesn't answer, open Dots in ChatGPT and send: continue"
+            return "**Sessions**\n\nDots answers every chat with this bot.\n\nIf it doesn't answer, open Dots in ChatGPT and send:\n```\ncontinue\n```"
         who = ("Codex thread" if R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if R.router.config_().get("chatgpt") == "codex" else "ChatGPT chat"
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
                 f"If it doesn't answer, open that chat in ChatGPT and send:\n```\n{R.router.chatgpt_say()}\n```")
     if str(sid).startswith("antigravity:"):
         return ("**Sessions**\n\nOne Antigravity chat on your computer answers every chat with this bot, while the computer is on and awake, with Antigravity open.\n\n"
-                "If it doesn't answer, open it and send: continue")
+                "If it doesn't answer, open it and send:\n```\ncontinue\n```")
     if str(sid).startswith("grokbuild:"):
         chat = str(sid)[10:]
         if not chat.startswith("bc-"):
             return ("**Sessions**\n\nOne Grok Build chat on your computer answers every chat with this bot, while the computer is on and awake, with Grok Build open.\n\n"
-                    "If it doesn't answer, open that chat in Grok Build and send: continue")
+                    "If it doesn't answer, open that chat in Grok Build and send:\n```\ncontinue\n```")
         return (f"**Sessions**\n\nOne Grok Build chat answers every chat with this bot: [open it](https://cursor.com/agents/{chat})\n\n"
-                "If it doesn't answer, open it and send: continue")
+                "If it doesn't answer, open it and send:\n```\ncontinue\n```")
     if computer.session(sid):
         return ("**Sessions**\n\nOne Claude Code session on your computer answers every chat with this bot, while the computer is on and awake, with Claude Code open.\n\n"
-                "If it doesn't answer, open that session and send: resume")
+                "If it doesn't answer, open that session and send:\n```\nresume\n```")
     return (f"**Sessions**\n\nOne Claude session answers every chat with this bot: [open it](https://claude.ai/code/{sid})\n\n"
-            "If it doesn't answer, open it and send: resume")
+            "If it doesn't answer, open it and send:\n```\nresume\n```")
 
 
 def group_task(ev):

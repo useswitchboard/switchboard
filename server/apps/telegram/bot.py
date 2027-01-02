@@ -338,9 +338,9 @@ class TelegramBot(Bot):
             if m["chat"]["id"] in self.waiting: return
             self.waiting.add(m["chat"]["id"])
         # Grok Bot goes on with its setup by itself once the bot is picked: there is nothing for them to finish
-        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], text=self.grok.setting_up_note() or (
-            f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in {self.agent or 'your agent'} "
-            "(if it's waiting, say: done). I'll answer this as soon as it's set up."))
+        r = self.R.messenger.call("sendMessage", chat_id=m["chat"]["id"], **api.with_code(self.grok.setting_up_note() or (
+            f"⏳ Reconnecting {self.agent or 'your agent'} to me. Finish the setup in {self.agent or 'your agent'}. If it's waiting, say:\n"
+            "```\ndone\n```\nI'll answer this as soon as it's set up.")))
         self._setup_told(m["chat"]["id"], r)
 
     def tell_setting_up(self):
@@ -382,7 +382,7 @@ class TelegramBot(Bot):
             with self.gen_lock:
                 if self.ready() or self.stopped or creator in self.noted: return
             text = self._not_ready_text()
-            try: r = self.R.messenger.call("sendMessage", chat_id=creator, text=text)
+            try: r = self.R.messenger.call("sendMessage", chat_id=creator, **api.with_code(text))
             except Exception: continue   # mostly "bot can't initiate conversation": they haven't started it yet
             with self.gen_lock: self.noted[creator] = time.time(); self.waiting.add(creator)
             self._setup_told(creator, r); self._note_sent(creator, r, text)
@@ -397,7 +397,7 @@ class TelegramBot(Bot):
                     if told.way == "other": self.log(f"waker note to {chat}: told another way"); continue
                     if not told: raise told.error
                     self._setup_told(chat, told.id)
-                else: self._setup_told(chat, self.R.messenger.call("sendMessage", chat_id=chat, text=DUET_WAKER_NOTE))
+                else: self._setup_told(chat, self.R.messenger.call("sendMessage", chat_id=chat, **api.with_code(DUET_WAKER_NOTE)))
                 self.log(f"waker note to {chat}: sent")
                 self.away_due(chat)   # counts as this chat's note: a message right after it isn't told the same again
                 with self.gen_lock: self.noted[chat] = time.time(); self.waiting.add(chat)   # told "I'm ready" once the waker starts
@@ -416,10 +416,10 @@ class TelegramBot(Bot):
             return ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
                     "I'll message you here when I'm ready.")
         if self.agent in CHATGPT_AGENTS:   # its sign-in ends in ChatGPT's Plugins page, not in a chat waiting for "done"
-            return ("⏳ Almost there: in ChatGPT, open a Work chat (or Dots) and say: Start Switchboard. "
+            return ("⏳ Almost there: in ChatGPT, open a Work chat (or Dots) and say:\n```\nStart Switchboard\n```\n"
                     "I'll message you here when I'm ready.")
         if self.agent:
-            return ("⏳ Almost there: go back to Claude and say: done. "   # Claude Code or Duet: one sign-in for both
+            return ("⏳ Almost there: go back to Claude and say:\n```\ndone\n```\n"   # Claude Code or Duet: one sign-in for both
                     "I'll message you here when I'm ready.")
         return ("⏳ I'm not set up yet. Connect me to Claude, ChatGPT, Grok Bot, Grok Build, Antigravity or Muse first (the Switchboard manager bot has the steps); "
                 "I'll message you here when I'm ready.")
