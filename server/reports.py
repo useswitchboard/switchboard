@@ -117,7 +117,8 @@ def muse_job(owner, bot_id, step, ok):
 def subscription(owner, bot_id, agent, step, seconds):
     """A ChatGPT chat's (Dots', a Work chat's) subscription to its bot's messages. step: "ended": ChatGPT ended the bot's last one,
     after so many seconds. "told": Dots made no new one, so its owner was told, so long after that. "back": it made one after
-    all, so long after the end. Without "told", it only replaced it."""
+    all, so long after the end. Without "told", it only replaced it. After "told", once at most, when it leaves somebody without an
+    answer: "unheard", no event ever woke this Dots and what was sent to it still waits; "waits", a message that expects an answer does."""
     _tell("subscription", owner, bot_id, agent, step, seconds)
 
 def onboard_step(uid, what, bot=None):
