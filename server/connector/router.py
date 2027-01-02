@@ -120,7 +120,7 @@ def status_text(R):
     if str(sid).startswith("chatgpt:"):   # a ChatGPT chat (Codex or Dots): it has no link the relay knows
         if R.router.config_().get("chatgpt") == "dot":
             return "**Sessions**\n\nDots answers every chat with this bot.\n\nIf it doesn't answer, open Dots in ChatGPT and send:\n```\ncontinue\n```"
-        who = ("Codex thread" if R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if R.router.config_().get("chatgpt") == "codex" else "ChatGPT chat"
+        who = "Codex thread" if R.router.config_().get("chatgpt") == "codex" and R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT chat"
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
                 f"If it doesn't answer, open that chat in ChatGPT and send:\n```\n{R.router.chatgpt_say()}\n```")
     if str(sid).startswith("antigravity:"):

@@ -34,7 +34,7 @@ DOT_PICTURE_HOSTS = {h.strip().lower() for h in os.environ.get("CLOUD_DOT_PICTUR
 
 def paste_places(app):
     """The agents a person can paste the setup link into, as our messages name them (WhatsApp has its own Muse built in)."""
-    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a Work chat, Codex or Dots)", "Grok Bot", "Grok Build", "Antigravity (on your computer)"]
+    places = ["Claude Code on the web (claude.ai/code)", "Claude Duet", "ChatGPT (a chat, Codex or Dots)", "Grok Bot", "Grok Build", "Antigravity (on your computer)"]
     if app == "telegram": places.append("a new Muse chat")
     return ", ".join(places[:-1]) + " or " + places[-1]
 
@@ -47,7 +47,7 @@ def connect_steps(public, app):
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k): return None
-# A ChatGPT sign-in is "ChatGPT"; the chat that sets the bot up is a Codex client (a ChatGPT Work chat, or a Codex
+# A ChatGPT sign-in is "ChatGPT"; the chat that sets the bot up is a Codex client (a ChatGPT chat on Medium or higher, or a Codex
 # thread) or Dots: server/app.py tells those two apart by User-Agent. A Codex client's bot is named ChatGPT, or Codex when
 # the chat says it's a Codex thread (router_setup's app: the two look alike to the server). Like Duet does for Claude.
 CHATGPT_KINDS = {"codex": "ChatGPT", "dot": "Dots"}
@@ -102,6 +102,19 @@ DOT_STARTING_NOTE = "⏳ Almost there: Dots is starting to listen for messages t
 DOT_NOT_SUBSCRIBED_NOTE = ("⚠️ Dots is connected, but new messages to this bot don't reach it yet: it skipped the last step of the setup.\n\n"
                            "To finish it, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
                            "Your messages here are kept until then. I'll message you here when I'm ready.")
+# A bot set up before the server could tell Dots from a ChatGPT chat on Instant, which can't listen (ON_INSTANT): it was taken for Dots
+INSTANT_NOTE = ("⚠️ New messages to this bot don't reach ChatGPT yet: a chat on Instant can't listen for them.\n\n"
+                "👉 Open the chat where you set me up, and change Instant to Medium (or higher) next to the message box. Then send there:\n"
+                "```\nStart Switchboard\n```\n\n"
+                "Your messages here are kept until then. I'll message you here when I'm ready.")
+# What a ChatGPT chat on Instant is told instead of being set up (server/app.py): only its person can change the level
+ON_INSTANT = ("ON_INSTANT: this chat is on ChatGPT's Instant level. On it, ChatGPT can't subscribe to this connector's events, so new messages to the "
+              "bot would never reach you, and calling again on this level won't help. Only the person can change "
+              "the level, so send them this as your whole message, word for word:\n\n"
+              "⚡ This chat is on **Instant**, and ChatGPT can't listen for your bot's messages there.\n\n"
+              "👉 Click **Instant** next to the message box, and choose **Medium** (or higher). Then send this here:\n```\nStart Switchboard\n```\n\n"
+              "(End of the message. If they say that this chat is on Medium or higher already: their ChatGPT still has a separate Work mode. "
+              "They choose **Work** at the top of ChatGPT, and send the same words there.)")
 # It was subscribed, and ChatGPT ended that: at Dots' own wish, its person's or ChatGPT's (we can't tell)
 DOT_ENDED_NOTE = ("⚠️ Dots no longer gets new messages to this bot: its subscription to them was ended in ChatGPT.\n\n"
                   "To have them answered again, open Dots in ChatGPT and send:\n```\nSubscribe to Switchboard's <event> event for <bot>\n```\n\n"
@@ -322,7 +335,8 @@ class Bot:
         return bool(self.support_link()) and self._events_ended() and self.R.state.read_json(READY_FILE, {}).get("events_cut", 0) >= DOT_CUT_OFTEN
 
     def _not_subscribed_note(self):
-        note = DOT_KEEPS_ENDING_NOTE if self._keeps_ending() else DOT_ENDED_NOTE if self._events_ended() else DOT_NOT_SUBSCRIBED_NOTE
+        note = (DOT_KEEPS_ENDING_NOTE if self._keeps_ending() else DOT_ENDED_NOTE if self._events_ended() else
+                DOT_NOT_SUBSCRIBED_NOTE if self.R.router.config_().get("session_id") == CHATGPT_SESSION + "dot" else INSTANT_NOTE)   # Dots' own id is "dot"
         return note.replace("<event>", events_name()).replace("<bot>", self.handle()).replace("<support>", str(self.support_link()))
 
     def subscribed(self):
@@ -438,7 +452,7 @@ class Bot:
         agent = self.agent
         if not agent: return self._not_ready_text()
         if self.connect_note and agent != "Muse": check = f"Check your terminal: its last step connects {agent} to me."
-        elif agent in CHATGPT_AGENTS: check = "Check ChatGPT: in a Work chat (or Dots), say:\n```\nStart Switchboard\n```"
+        elif agent in CHATGPT_AGENTS: check = "Check ChatGPT: in a chat on Medium or higher (or in Dots), say:\n```\nStart Switchboard\n```"
         elif agent == "Claude": check = "Check Claude: if it's waiting for you, say:\n```\ndone\n```"
         else: check = f"Check {agent}: the setup may be waiting for you there."
         support = self.support_fn()
@@ -457,7 +471,7 @@ class Bot:
     def _where_to_say(self):
         """(where the owner writes to their agent, what gets it going) while it isn't set up, or stopped and they were told so.
         None when it listens, or when words aren't what it takes."""
-        claude, duet, work = "Claude, go to the chat where you started the setup,", "the Claude app, go to your Claude Duet chat,", "ChatGPT, go to a Work chat (or Dots),"
+        claude, duet, work = "Claude, go to the chat where you started the setup,", "the Claude app, go to your Claude Duet chat,", "ChatGPT, go to a chat on Medium or higher (or to Dots),"
         if not self.ready() or self.reconnecting():
             if self.connect_note: return None   # its last step is in a terminal
             return (work, "Start Switchboard") if self.agent in CHATGPT_AGENTS else (claude, "done") if self.agent in ("Claude", "Claude Duet") else None
@@ -759,9 +773,10 @@ class Bot:
         self.log(f"Claude Code runs in: {place}")
         reports.runs_in(self.owner() or self.creator_fn(), self.id, self.agent, place)
 
-    def next_events(self, ping, wait_s=None, mcp_tool_timeout=None, chatgpt=False, runs_in=None, sign_in=None):
+    def next_events(self, ping, wait_s=None, mcp_tool_timeout=None, chatgpt=False, runs_in=None, sign_in=None, plain=False):
         """Block until events need the session, then return its ANSWER block. A newer call supersedes an older one.
-        ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT)."""
+        ChatGPT: waits of CHATGPT_WAIT at most, and never CHECK_TIMEOUT (it has no MCP_TOOL_TIMEOUT). plain: a chat on Instant, which
+        can't subscribe (server/app.py says so)."""
         if chatgpt and sign_in and self.events_on() and EVENTS.only_other_sign_ins(self.id, sign_in):
             # the connector was connected again, and the chat goes on as before: Dots says it listens, and nothing wakes it
             return ("ROUTER_NOT_SET_UP: this connector was connected again, so your listener from before doesn't wake you any "
@@ -774,6 +789,7 @@ class Bot:
             finally:
                 with self.gen_lock: self.lingering -= 1
             return out + "\nEnd your turn now: an event wakes you when messages arrive." if out == "NO ACTIONS" else out
+        if plain: return self._next_events(ping, 2) + "\n" + ON_INSTANT
         if chatgpt and self.chatgpt_kind() == "dot":   # Dots never waits in its own chat: events wake it
             return self._next_events(ping, 2) + ("\nNOT_SUBSCRIBED: nothing wakes you when messages to " + self.handle() +
                 " arrive. Subscribe to this connector's " + events_name() + " event with {\"bot\": \"" + self.handle() + "\"} now.")
@@ -1165,14 +1181,14 @@ class Bot:
         return k if k in CHATGPT_KINDS else None
 
     def chatgpt_name(self):
-        """The bot's name for the ChatGPT chat that runs it: Dots, Codex (a Codex thread), else ChatGPT (a Work chat)."""
+        """The bot's name for the ChatGPT chat that runs it: Dots, Codex (a Codex thread), else ChatGPT (a chat)."""
         k = self.chatgpt_kind()
         if k == "dot": return "Dots"
         return "Codex" if k and self.R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT"
 
     def chatgpt_where(self):
         """Where the owner finds the ChatGPT chat that runs this bot, for "open … and send: continue"."""
-        return {"Dots": "Dots", "Codex": "the bot's Codex thread"}.get(self.chatgpt_name(), "the bot's ChatGPT Work chat")
+        return {"Dots": "Dots", "Codex": "the bot's Codex thread"}.get(self.chatgpt_name(), "the bot's ChatGPT chat")
 
     def chatgpt_say(self):
         """What the owner sends there to get it going again (server/connector/router.py)."""
@@ -1197,6 +1213,10 @@ class Bot:
     def events_on(self):
         """A ChatGPT chat (Dots or Codex) subscribed to this bot's messages (MCP events)."""
         return bool(EVENTS and self.chatgpt_kind() and EVENTS.has(self.id))
+
+    def wakes(self, sid, sign_in):
+        """Whether new messages start a turn in this ChatGPT chat, with this sign-in's connector."""
+        return self.R.router.config_().get("session_id") == sid and not self.reconnecting() and self.events_on() and not EVENTS.only_other_sign_ins(self.id, sign_in)
 
     def watch_after(self):
         return WATCH_AFTER_DUET if self.duet() else WATCH_AFTER
@@ -1261,7 +1281,7 @@ class Bot:
             with R.state.editing(R.state.ROUTER) as r:
                 r["chatgpt"] = kind
                 if kind == "codex" and str(app or "").lower() == "codex": r["chatgpt_app"] = "codex"   # a Codex thread
-                else: r.pop("chatgpt_app", None)   # a ChatGPT Work chat (or Dots)
+                else: r.pop("chatgpt_app", None)   # a ChatGPT chat (or Dots)
             self.set_agent("ChatGPT")   # the bot's name and picture become Codex's or Dots'
             own = " ".join(str(name or "").split())[:64] if kind == "dot" else ""   # Dots' own name, as its profile shows it
             path = os.path.join(self.dir, "name.txt")
@@ -1560,13 +1580,13 @@ class Bot:
         self.keep_state(); self.log(f"watchdog: {what}, {told}")
 
     def loops_in_turn(self, sid):
-        """A ChatGPT chat no event wakes (a Codex thread, or a Work chat that didn't subscribe): it listens only while its turn
+        """A ChatGPT chat no event wakes (a Codex thread, or a chat that didn't subscribe): it listens only while its turn
         runs, and ChatGPT ends every turn sooner or later. Dots always has events, so without them something is wrong."""
         return str(sid).startswith(CHATGPT_SESSION) and self.chatgpt_kind() != "dot" and not self.events_on()
 
     def _chatgpt_stopped(self):
         who, where = ((self.chatgpt_name(), f"open {self.chatgpt_where()} in ChatGPT") if self.chatgpt_kind() else
-                      ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
+                      ("ChatGPT", "open the ChatGPT chat that runs it (a chat, a Codex thread, or Dots)"))
         return (f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
                 f"To restart it, {where} and send:\n```\n{self.chatgpt_say()}\n```")
 

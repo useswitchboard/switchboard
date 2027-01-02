@@ -116,8 +116,9 @@
    "- **Claude Duet**: tell the person, as your whole message: \"Open https://claude.ai/settings/connectors and tap **Add custom connector**. Name: `Switchboard Chat`. URL: the address that `python3 -m server setup` printed. Then come back here and say: done.\""
   ],
   "chatgpt": [
+   "- **ChatGPT in a chat**: step 2, then read `next_events`' description (its Setup part for you) and call `router_setup` as it says: `{\"session_id\": \"<a short random word you make up once>\"}`.",
    "- **Any other agent**: tell the person \"This Switchboard server is set up for ChatGPT. To change that, run `python3 -m server setup` again.\" Then stop.",
-   "- **ChatGPT** (a Work chat, a Codex thread, or Dots): send this as your whole message, with the name as inline code, and wait:",
+   "- **ChatGPT** (a chat, a Codex thread, or Dots): send this as your whole message, with the name as inline code, and wait:",
    "  > 3. Server URL: the address that `python3 -m server setup` printed",
    "  > 4. Authentication: **No authentication**",
    "  > 5. Tick \"I understand\", tap **Create as a plugin**, and follow the steps there.",

@@ -3,7 +3,7 @@
 Each guide is a list of parts, and each part is tagged with the layer it belongs to:
 - core: every agent, every messaging app (no tag);
 - agent: how one kind of agent sets up, waits and wakes (`agents=`: claude_code, duet, codex, dot; codex covers
-  ChatGPT Work chats and Codex threads; duet covers Duet's waker too);
+  ChatGPT chats and Codex threads; duet covers Duet's waker too);
 - app: what one messaging app can do (`apps=`: telegram, whatsapp).
 build(parts, agent, app) joins the parts for one agent and one app; with neither, it joins them all, which is what every
 session reads today (ANSWER, DUET, WAKER, BOTS below).
@@ -98,12 +98,12 @@ def waker_check_timeout(bot):
             "and pass that number instead.")
 
 
-_NEW_SESSION = ('start a new Claude Code session and paste the setup link there." (ChatGPT: "…start a new Work chat with '
+_NEW_SESSION = ('start a new Claude Code session and paste the setup link there." (ChatGPT: "…start a new chat with '
                 'this connector and say Start Switchboard there.")')
 _NOT_DUET = [(" (Claude Duet runs one bot for now, whichever Duet chat set it up)", ""),
              (' (Claude Duet: "duet" and "agent": "duet")', "")]
 _CHATGPT = [("call get_session and router_setup again;", "call router_setup again with your id;"),
-            (_NEW_SESSION, 'start a new Work chat with this connector and say Start Switchboard there."')] + _NOT_DUET
+            (_NEW_SESSION, 'start a new chat with this connector and say Start Switchboard there."')] + _NOT_DUET
 # Core lines that name another agent's tools or ways, left out of one agent's own guide (layered builds only).
 AGENT_EDITS = {
     "claude_code": [(_NEW_SESSION, 'start a new Claude Code session and paste the setup link there."')] + _NOT_DUET,
@@ -182,7 +182,7 @@ ANSWER_PARTS = [
     Part("""Setup (Claude Code): call get_session with no session_id, then this connector's router_setup with its session id. On a computer (`echo ${CLAUDE_CODE_REMOTE:-no}` in Bash doesn't print true), the id is instead what `echo $CLAUDE_CODE_SESSION_ID` prints, wherever this guide says get_session, and once the person chose to run the bot there, add "on_computer": true. router_setup starts with `RUNNING @<bot>` (or `ALREADY_RUNNING @<bot>`): that is your bot. Its `TITLE "<title>"` line is this session's name: call set_session_title with your session id and that title (skip it if you don't have that tool). Naming the session is routine setup, so it needs no message to the person. Then start the loop. Any other answer (CHOOSE, NO_BOT, WHICH_BOT, LIVE_ELSEWHERE, NOT_CONNECTED): load this connector's bots tool (ToolSearch "Switchboard bots") and do as its description says. """, agents="claude_code"),
     Part("""Claude Duet: router_setup's description has your setup, and when to call next_events; you never loop.
 """, agents="duet"),
-    Part("""Setup (ChatGPT: a Work chat, a Codex thread, or Dots): you need no setup link, this connector is the setup. Make up one id for this chat, once: a short random word such as k7f3qz (Dots: dot). Call router_setup with {"session_id": "<that id>"} (a Codex thread, in ChatGPT's Codex section with a /workspace shell: add "app": "codex"; Dots: first get your saved Dots profile, then add "name": your own name, and "picture": your profile picture's URL, as that profile gives them, in this very first call, so the bot gets your look at once), and use the same id in every router_setup and bots call from then on. RUNNING @<bot> (or ALREADY_RUNNING @<bot>) is your bot: start your loop, below. Any other answer: read the bots tool's description and do as it says.
+    Part("""Setup (ChatGPT: a chat, a Codex thread, or Dots): you need no setup link, this connector is the setup. Make up one id for this chat, once: a short random word such as k7f3qz (Dots: dot). Call router_setup with {"session_id": "<that id>"} (a Codex thread, in ChatGPT's Codex section with a /workspace shell: add "app": "codex"; Dots: first get your saved Dots profile, then add "name": your own name, and "picture": your profile picture's URL, as that profile gives them, in this very first call, so the bot gets your look at once), and use the same id in every router_setup and bots call from then on. RUNNING @<bot> (or ALREADY_RUNNING @<bot>) is your bot: start your loop, below. Any other answer: read the bots tool's description and do as it says.
 """, agents=("codex", "dot")),
     Part("""Your bot: pass "bot": "@<bot>" in every call to this connector. If a call returns WHICH_BOT or NO_BOT, you lost track of it: call get_session and router_setup again; its first line names your bot. That is routine bookkeeping, so it needs no message to the person.
 """),
@@ -279,7 +279,7 @@ What router_setup may return instead of RUNNING:
 """),
     Part("""- CHOOSE {"link", "request"}: the person picks this session's bot in Telegram: the Switchboard manager bot sent a menu to each of their Telegram accounts (move one of their bots here, use one, or create a new bot), and router_setup already waited a minute for their tap. Send them this line as your whole message: "[Choose this session's bot in Telegram](<link>): the Switchboard manager bot sent you a menu." Never list, name or suggest bots yourself: the choice is theirs, in Telegram. Then at once call router_setup again with the same session_id (and agent, if you passed one) plus "request", in this same turn, to wait. It returns RUNNING as usual once they chose (go on with the setup), WAITING (call it again the same way, without a message), or EXPIRED (call router_setup again without request, for a new CHOOSE). If they tell you they chose, call router_setup again with your session_id.
 """),
-    Part("""- ALREADY_RUNNING @x: this session already runs @x. Say "This session already runs <bot>. For another bot, start a new Claude Code session and paste the setup link there." (ChatGPT: "…start a new Work chat with this connector and say Start Switchboard there.") Then go on as before (the loop).
+    Part("""- ALREADY_RUNNING @x: this session already runs @x. Say "This session already runs <bot>. For another bot, start a new Claude Code session and paste the setup link there." (ChatGPT: "…start a new chat with this connector and say Start Switchboard there.") Then go on as before (the loop).
 - NOT_CONNECTED {"bot"}: that bot isn't in this connector: add_bot with that bot.
 """),
     Part("""Only a sign-in with no Telegram account to choose in (WhatsApp only, none linked) gets these three instead of CHOOSE. Asking the person to choose: use the AskUserQuestion tool, so they tap an option (ToolSearch "AskUserQuestion" if it's deferred). Only without that tool, ask in text with the same options.

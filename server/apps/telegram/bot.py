@@ -416,7 +416,7 @@ class TelegramBot(Bot):
             return ("⏳ Connecting Muse to me. Go back to Muse to follow the setup. "
                     "I'll message you here when I'm ready.")
         if self.agent in CHATGPT_AGENTS:   # its sign-in ends in ChatGPT's Plugins page, not in a chat waiting for "done"
-            return ("⏳ Almost there: in ChatGPT, open a Work chat (or Dots) and say:\n```\nStart Switchboard\n```\n"
+            return ("⏳ Almost there: in ChatGPT, open a chat on Medium or higher (or Dots) and say:\n```\nStart Switchboard\n```\n"
                     "I'll message you here when I'm ready.")
         if self.agent:
             return ("⏳ Almost there: go back to Claude and say:\n```\ndone\n```\n"   # Claude Code or Duet: one sign-in for both

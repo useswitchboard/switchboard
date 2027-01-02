@@ -8,7 +8,7 @@ from fake_whatsapp import FakeWhatsApp
 from setups import BOT, CLAIM, OWNER
 
 POINTS = "👉 I can't do that from here. Open "
-START = "ChatGPT, go to a Work chat (or Dots), and send:\nStart Switchboard"
+START = "ChatGPT, go to a chat on Medium or higher (or to Dots), and send:\nStart Switchboard"
 DONE = "Claude, go to the chat where you started the setup, and send:\ndone"
 DUET = "the Claude app, go to your Claude Duet chat, and send:\n"
 
@@ -90,7 +90,7 @@ class TestClaudeStopped(Stopped, unittest.TestCase):
 
 class TestChatGPTStopped(Stopped, unittest.TestCase):
     AGENT = "chatgpt"
-    def test_a_work_chat(self): self.points(self.stops("chatgpt:q7m4xk", agent="work"), "the bot's ChatGPT Work chat in ChatGPT and send:\ncontinue")
+    def test_a_work_chat(self): self.points(self.stops("chatgpt:q7m4xk", agent="work"), "the bot's ChatGPT chat in ChatGPT and send:\ncontinue")
     def test_codex(self):
         t = self.stops("chatgpt:q7m4xk", agent="codex", app="codex"); to = "the bot's Codex thread in ChatGPT and send:\nkeep answering until I tell you to stop"
         self.assertEqual(self.says("keep answering until I tell you to stop"), [POINTS + to])   # sent to the bot by mistake

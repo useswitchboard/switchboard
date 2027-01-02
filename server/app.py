@@ -147,7 +147,7 @@ def muse_provider(public, plain):
 INSTRUCTIONS = """Switchboard Chat puts the user's agents in Telegram and WhatsApp. This connector is its relay. One bot is one agent: one session runs a bot and answers every chat of it.
 - If you run a bot, or should start one (the user asked you to start or set up Switchboard): load this connector's next_events tool (ToolSearch "Switchboard next_events") and follow its description.
 - If you are Claude Duet: load this connector's router_setup tool (ToolSearch "Switchboard router_setup") and follow its description.
-- If you are ChatGPT (a Work chat, a Codex thread or Dots) and the user asked you to start or set up Switchboard: read next_events' description (the ChatGPT parts) and follow it. You don't need the setup link: this connector is the setup.
+- If you are ChatGPT (a chat, a Codex thread or Dots) and the user asked you to start or set up Switchboard: read next_events' description (the ChatGPT parts) and follow it. You don't need the setup link: this connector is the setup.
 - If your first message starts with SWITCHBOARD WAKER: load wake_duet (ToolSearch "Switchboard wake_duet") and follow its description.
 - Another bot or agent: load the bots tool (ToolSearch "Switchboard bots").
 - Any other session: these tools are not for you. Setting it up: {{PUBLIC}}/setup.md
@@ -539,12 +539,16 @@ class WebHandler(BaseHTTPRequestHandler):
         if name in ("router_setup", "next_events"):   # ours to say, never the model's
             args.pop("sign_in", None)
             if platform == "chatgpt": args["sign_in"] = caller["id"]
-        if platform == "chatgpt" and ("session_id" in args or name == "router_setup"):
-            args["session_id"] = chatgpt_session(args.get("session_id"))
-            if name == "router_setup": args["agent"] = chatgpt_kind(self.headers.get("User-Agent"))   # never the model's say
+            args.pop("plain", None)
+        if platform == "chatgpt" and ("session_id" in args or name in ("router_setup", "next_events")):
+            kind = chatgpt_kind(self.headers.get("User-Agent"), p.get("_meta"))   # never the model's say
+            if "session_id" in args or name == "router_setup": args["session_id"] = chatgpt_session(args.get("session_id"))
+            if name == "router_setup": args["agent"] = kind
+            if name == "next_events": args["plain"] = kind == "chat"
         elif name == "router_setup": args.pop("name", None)   # a name is Dots' only
         asked = computer.refuse(name, args, {BOTS[b].R.router.config_().get("session_id") for b in caller["bots"] if isinstance(BOTS.get(b), Bot)}) \
             if platform == "claude" else None   # Claude Code on the person's computer: they say yes to that first
+        if name == "router_setup" and args.get("agent") == "chat": asked = self.plain_chat(caller, args)
         bid, said = (None, asked) if asked else accounts.which_bot(caller, name, args, self.headers.get("Mcp-Session-Id"))
         if isinstance(said, str):
             log(f"[account] {name} for user {caller['user']}: {said.split(chr(10))[0][:80]}")
@@ -552,6 +556,15 @@ class WebHandler(BaseHTTPRequestHandler):
         answers = said or BOTS.get(bid)
         if not answers: return self._send(503, b'{"error":"bot not running"}')
         return self.tool_call(answers, mid, p, platform, (caller["user"], bid))
+
+    def plain_chat(self, caller, args):
+        """What router_setup answers a ChatGPT chat that no event can wake (chatgpt_kind): what its person does, before any bot is
+        chosen or moved. Unless it was set up on a higher level: its subscription still wakes it then, also on Instant."""
+        for b in [bot_tools.find(args["bot"], caller["bots"], BOTS)] if args.get("bot") else caller["bots"]:
+            t = BOTS.get(b)
+            if isinstance(t, Bot) and t.wakes(args["session_id"], caller["id"]):
+                return f"ALREADY_RUNNING {t.handle()}: new messages to it still start a turn in this chat. Tell the person that it's running. There's nothing else to do."
+        return bot_mod.ON_INSTANT
 
     def muse_call(self, cmd, body):
         """One SB command from a Muse: {"args": [...], "stdin": "...", "file": {"name", "data"}} -> JSON. The data is in self.sent."""
@@ -606,7 +619,7 @@ class WebHandler(BaseHTTPRequestHandler):
         try:
             ping()
             if platform == "chatgpt" and name == "next_events" and hasattr(tenant, "chatgpt_seen"):
-                tenant.chatgpt_seen(chatgpt_kind(self.headers.get("User-Agent")))   # a loop from before Codex/Dots were told apart
+                tenant.chatgpt_seen(chatgpt_kind(self.headers.get("User-Agent"), p.get("_meta")))   # a loop from before Codex/Dots were told apart
             out = tenant.call_tool(name, args, ping, platform)
             content = out if isinstance(out, list) else [{"type": "text", "text": str(out)}]
             res = {"content": content}
@@ -643,16 +656,20 @@ def wrong_arguments(tenant, platform, name, args):
 def agent_of(platform):
     """Whose guides the tool list holds (server/connector/guides.py GROUPS), or None (every agent's). Not the caller's
     headers: a client lists the tools once and every session on the connector keeps that list. ChatGPT lists them at
-    sign-in, with a plain User-Agent from the Plugins page or "(Codex)" from a Codex thread, and its Work chats, Codex
+    sign-in, with a plain User-Agent from the Plugins page or "(Codex)" from a Codex thread, and its chats, Codex
     threads and Dots all use the one list; Claude Code (X-Anthropic-Client ClaudeCode) and Claude Duet (PersonalAgent)
     can share a claude.ai connector the same way. So it's every kind of the platform's agent."""
     return {"claude": "claude", "chatgpt": "chatgpt"}.get(platform)
 
 
-def chatgpt_kind(user_agent):
-    """Which ChatGPT chat calls: "codex" for a Work chat (its MCP client is "openai-mcp (Codex)"), else "dot" (plain
-    "openai-mcp", as Dots' calls came in 2026-12-15)."""
-    return "codex" if "(codex)" in str(user_agent or "").lower() else "dot"
+def chatgpt_kind(user_agent, meta=None):
+    """Which ChatGPT chat calls: "codex" for one that events can wake (on Medium or higher: its MCP client is "openai-mcp (Codex)"),
+    "chat" for one on Instant, which can't subscribe to events, else "dot". Those two are both plain "openai-mcp", but only an
+    ordinary chat's calls carry the person's browser in _meta, and only what runs Dots (and Codex) has a sessionId there (seen
+    with the real ones, 2027-01-02). When _meta doesn't say, it's Dots, as before."""
+    if "(codex)" in str(user_agent or "").lower(): return "codex"
+    meta = meta if isinstance(meta, dict) else {}
+    return "chat" if "openai/userAgent" in meta and "sessionId" not in meta else "dot"
 
 
 def chatgpt_session(session_id):

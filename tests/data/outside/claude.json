@@ -474,7 +474,7 @@
       "enum": [
        "codex"
       ],
-      "description": "only \"codex\", from a Codex thread (ChatGPT's Codex section: a cloud machine with a /workspace shell); leave it out in a ChatGPT Work chat or Dots"
+      "description": "only \"codex\", from a Codex thread (ChatGPT's Codex section: a cloud machine with a /workspace shell); leave it out in any other ChatGPT chat or Dots"
      },
      "picture": {
       "type": "string",

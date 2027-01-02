@@ -87,7 +87,7 @@ class TestChatGPT(setups.OwnBot, unittest.TestCase):
         wait_for(lambda: self.tg.by(BOT, "setMyName")[-1]["name"] == "ChatGPT", "the ChatGPT name")
         self.assertIn("ChatGPT", t.status())
         st = t.R.router.status_text()
-        self.assertIn("ChatGPT Work chat (k7f3qz)", st)
+        self.assertIn("ChatGPT chat (k7f3qz)", st)
         # a Codex thread says so (the server can't tell it from a Work chat): the bot becomes Codex, with the Codex mark
         self.ucall(CODEX_UA, "router_setup", session_id="k7f3qz", app="codex")
         self.assertEqual(t.agent, "Codex"); self.assertIn("Codex thread (k7f3qz)", t.R.router.status_text())

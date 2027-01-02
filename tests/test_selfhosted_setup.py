@@ -57,7 +57,7 @@ class TestSetup(Setup):
         os.remove(os.path.join(self.home, "config.json")); self.run_setup(TOKEN, "1", ""); self.assertFalse({got["key"], got["claim"]} & set(self.config().values()))   # made anew each time
 
     def test_the_last_step_of_each_agent(self):
-        words = {"claude": ("claude.ai/settings/connectors", "session at https://claude.ai/code:"), "duet": ("claude.ai/settings/connectors", "to Claude Duet:"), "chatgpt": ("No authentication", "in a Work chat:"),
+        words = {"claude": ("claude.ai/settings/connectors", "session at https://claude.ai/code:"), "duet": ("claude.ai/settings/connectors", "to Claude Duet:"), "chatgpt": ("No authentication", "in a chat on Medium or higher:"),
                  "codex": ("No authentication", "in a Codex thread:"), "dot": ("No authentication", "to Dots:"), "grokbot": ("Run on: Grok Bot's computer", "to Grok Bot:"),
                  "grokbuild": ("https://grok.com/dashboard/plugins?mcp=add", "with Cloud selected:"), "muse": ("never into the chat", "to Muse:")}
         for n, agent in enumerate(AGENTS, 1):
@@ -171,7 +171,7 @@ class TestTelegramAway(setups.OwnBot, unittest.TestCase):
 class TestTheSetupPages(unittest.TestCase):
     def test_each_agent_has_its_own(self):
         """It names this server and nothing that only the hosted one has, and it doesn't hold the key."""
-        only = {"claude": "Claude Code on a computer", "duet": "Claude Duet", "chatgpt": "ChatGPT in a Work chat", "codex": "ChatGPT in a Codex thread", "dot": "Dots", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse"}
+        only = {"claude": "Claude Code on a computer", "duet": "Claude Duet", "chatgpt": "ChatGPT in a chat", "codex": "ChatGPT in a Codex thread", "dot": "Dots", "grokbot": "Grok Bot", "grokbuild": "Grok Build", "muse": "Muse"}
         with World() as w:
             for agent in AGENTS:
                 with self.subTest(agent):

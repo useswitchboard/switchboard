@@ -32,7 +32,7 @@ SAY = """:
 CONNECT = {
     "claude": CLAUDE + "   Then say this in a new session at https://claude.ai/code" + SAY,
     "duet": CLAUDE + "   Then say this to Claude Duet" + SAY,
-    "chatgpt": CHATGPT + "   Then say this in a Work chat" + SAY,
+    "chatgpt": CHATGPT + "   Then say this in a chat on Medium or higher" + SAY,
     "codex": CHATGPT + "   Then say this in a Codex thread" + SAY,
     "dot": CHATGPT + "   Then say this to Dots" + SAY,
     "grokbot": """In Grok Bot's connectors, add a custom connector:
