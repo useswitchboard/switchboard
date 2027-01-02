@@ -326,7 +326,7 @@ class TestDotsReady(setups.OwnBot, unittest.TestCase):
                 self.t.t_router_setup("chatgpt:k7" + str(app), agent="codex", app=app, take_over=True); self.subscribes(); self.dm(OWNER, "hello"); self.t.event_tick()
                 self.clock.ahead += 1000; self.t.event_tick(); self.tg.calls.clear(); self.ends(); self.later(340); self.assertEqual(self.said(), []); self.assertTrue(self.typing())
                 self.t.last_poll = self.clock.time(); self.later(340); self.assertEqual(self.said(), [])   # it loops
-                self.later(30); self.assertEqual(len(self.said()), 1); self.assertIn("stopped listening", self.said()[0]); self.assertTrue(self.said()[0].endswith("send:\nkeep answering until I tell you to stop" if app else "send: continue"))
+                self.later(30); self.assertEqual(len(self.said()), 1); self.assertIn("stopped listening", self.said()[0]); self.assertTrue(self.said()[0].endswith("send:\nkeep answering until I tell you to stop" if app else "send:\ncontinue"))
                 self.clock.ahead += 7 * 3600
 
 

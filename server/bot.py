@@ -401,7 +401,7 @@ class Bot:
     def missed_note(self):
         if self.duet(): return DUET_MISSED_NOTE
         return (f"⚠️ {self.chatgpt_name()} didn't pick up new messages to this bot.\n\n"
-                f"To have them answered, open {self.chatgpt_where()} in ChatGPT and send: {self.chatgpt_say()}")
+                f"To have them answered, open {self.chatgpt_where()} in ChatGPT and send:\n```\n{self.chatgpt_say()}\n```")
 
     def _overdue(self):
         """The id of the batch that Claude Duet, or a ChatGPT chat or Dots that events wake, should have picked up by now, or
@@ -452,7 +452,7 @@ class Bot:
         the message): where to send them. None for any other message, and while the agent listens."""
         if text.startswith("/") or not AGENT_WORDS.search(text): return None
         to = self._where_to_say()
-        return f"👉 I can't do that from here. Open {to[0]} and send: {to[1]}" if to else None
+        return f"👉 I can't do that from here. Open {to[0]} and send:\n```\n{to[1]}\n```" if to else None
 
     def _where_to_say(self):
         """(where the owner writes to their agent, what gets it going) while it isn't set up, or stopped and they were told so.
@@ -1316,8 +1316,8 @@ class Bot:
             head += ("\nKEEP_ANSWERING: in this chat the bot is answered only while your turn runs. If the person said here to keep answering until they "
                      "tell you to stop, or said yes when you asked them that, do it: start the loop now, and end your turn only when they say stop. "
                      "If they didn't, ask them first, as your whole message, and start the loop when they say yes:\n" + KEEP_ANSWERING_ASK.replace("your bot", self.handle()) +
-                     "\nBefore the loop, tell them once: \"✅ " + self.handle() + " is running. Send it a message, then look here once: ChatGPT asks you to "
-                     "allow the first answer. Choose **Allow this conversation**.\"")
+                     "\nBefore the loop, tell them once: \"✅ " + self.handle() + " is running. Send it a message in " + guides.APP_NAMES[self.APP] + ", then come back "
+                     "here. ChatGPT will ask if it can reply: choose **Allow this conversation**.\"")
         if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
         if duet: return head + DUET_NEXT.replace("<bot>", self.handle())
         if computer.session(sid): return head + ("\n" + computer.CARD + (computer.SAY_WHERE if R.router.config_().get("say_where") else "") if not again else "")
@@ -1565,7 +1565,7 @@ class Bot:
         who, where = ((self.chatgpt_name(), f"open {self.chatgpt_where()} in ChatGPT") if self.chatgpt_kind() else
                       ("ChatGPT", "open the ChatGPT chat that runs it (a Work chat, a Codex thread, or Dots)"))
         return (f"⚠️ {who} stopped listening, so messages to this bot aren't answered right now.\n\n"
-                f"To restart it, {where} and send:" + (" continue" if self.chatgpt_say() == "continue" else f"\n```\n{self.chatgpt_say()}\n```"))
+                f"To restart it, {where} and send:\n```\n{self.chatgpt_say()}\n```")
 
     def _loop_tick(self, sid, r, down):
         """The watchdog for a chat that loops in its turn (loops_in_turn). It stops many times a day, so the owner is told as

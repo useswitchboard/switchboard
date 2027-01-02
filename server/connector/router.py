@@ -122,7 +122,7 @@ def status_text(R):
             return "**Sessions**\n\nDots answers every chat with this bot.\n\nIf it doesn't answer, open Dots in ChatGPT and send: continue"
         who = ("Codex thread" if R.router.config_().get("chatgpt_app") == "codex" else "ChatGPT Work chat") if R.router.config_().get("chatgpt") == "codex" else "ChatGPT chat"
         return (f"**Sessions**\n\nOne {who} ({str(sid)[8:]}) answers every chat with this bot.\n\n"
-                f"If it doesn't answer, open that chat in ChatGPT and send: {R.router.chatgpt_say()}")
+                f"If it doesn't answer, open that chat in ChatGPT and send:\n```\n{R.router.chatgpt_say()}\n```")
     if str(sid).startswith("antigravity:"):
         return ("**Sessions**\n\nOne Antigravity chat on your computer answers every chat with this bot, while the computer is on and awake, with Antigravity open.\n\n"
                 "If it doesn't answer, open it and send: continue")
