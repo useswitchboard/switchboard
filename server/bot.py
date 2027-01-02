@@ -9,6 +9,7 @@ import base64, hashlib, json, mimetypes, os, re, secrets, threading, time, trace
 import urllib.parse, urllib.request
 
 from server import bigfiles, reports
+from server.apps import replies
 from server.connector import guides
 from server.connector.router import CHATGPT_SESSION, session_where
 from server.agents.grokbot import AWAY_OTHERS, MAX_PICTURE, REPLY_TOOLS, TOOLS as GROK_TOOLS, UPLOAD_TTL, Grok
@@ -362,7 +363,7 @@ class Bot:
             if EVENTS and not EVENTS.has(self.id): return   # ended again before we got here
             since = r.pop("events_pending", None)
             if not since: return
-            ended = r.pop("events_ended", None); told = r.pop("events_told", None); r.pop("events_unheard", None)
+            ended = r.pop("events_ended", None); told = r.pop("events_told", None); r.pop("events_unheard", None); r.pop("events_unreported", None)
             if told and not ended: r.pop("notified", None)   # they heard that it isn't ready: they hear that it is
             new = not r.get("notified")
         if new:   # "I'm ready" says it's back
@@ -693,7 +694,7 @@ class Bot:
         self.waiting.clear()   # before the flag: a DM right after it must stay noted, or it's told twice
         with st.editing(st.ROUTER) as w: w["down_alerted"] = sid; w.pop("back_pending", None)
         with st.editing(READY_FILE) as r:
-            for k in ("notified", "events_pending", "events_ended", "events_told", "events_cut"): r.pop(k, None)
+            for k in ("notified", "events_pending", "events_ended", "events_told", "events_unreported", "events_cut"): r.pop(k, None)
             r["reconnecting"] = int(time.time())
         self.log("reconnecting: waiting for the new router's setup")
 
@@ -975,8 +976,9 @@ class Bot:
         return instead: the batch was already handled, by next_events or by an earlier event for it; or, for a call that
         ends the answer (answering), more messages came while the chat was waking, so it answers them all together."""
         batch = str(batch).strip(); key = batch.split("-")[0]
-        if self.R.state.read_json(READY_FILE, {}).get("events_cut"):   # an event woke it after all (_keeps_ending)
-            with self.R.state.editing(READY_FILE) as r: r.pop("events_cut", None)
+        r = self.R.state.read_json(READY_FILE, {})
+        if r.get("events_cut") or r.get("events_never"):   # an event woke it after all (_keeps_ending, _subscribe_tick)
+            with self.R.state.editing(READY_FILE) as r: r.pop("events_cut", None); r.pop("events_never", None)
         with self.inbox_lock:
             text = self._read_held()
             if text and _batch_of(text) == key:
@@ -1243,8 +1245,10 @@ class Bot:
             with R.state.editing(R.state.ROUTER) as r:
                 for k in ("back_pending", "down_alerted", "computer_told"): r.pop(k, None)
             with R.state.editing(READY_FILE) as r:
-                r.pop("events_told", None)   # the chat before was told of, not this one
-                if current != sid: r.pop("events_cut", None)
+                r.pop("events_told", None); r.pop("events_unreported", None)   # the chat before was told of, not this one
+                if current != sid:
+                    r.pop("events_cut", None); r.pop("events_never", None)
+                    if kind == "dot" and EVENTS: r["events_never"] = True   # until an event wakes it (take_event)
         self.in_hand = False   # what an earlier chat had to answer isn't this one's
         with R.state.editing(READY_FILE) as r: r.pop("reconnecting", None)
         if R.state.read_json(TIMEOUT_FILE, None) is None:   # a router set up from now on reports its MCP_TOOL_TIMEOUT
@@ -1284,7 +1288,7 @@ class Bot:
             if self.events_on(): self.now_listening()   # it came this very moment
         else:
             with R.state.editing(READY_FILE) as r:
-                for k in ("waker_pending", "events_pending", "events_ended", "events_told"): r.pop(k, None)
+                for k in ("waker_pending", "events_pending", "events_ended", "events_told", "events_unreported"): r.pop(k, None)
             self.became_ready()
         pend = (self.R.access.load().get("name_pending") or [None, 0])
         if pend[0] and pend[1] > time.time():   # Telegram put the rename off: say when, so nobody's told it's done
@@ -1591,18 +1595,50 @@ class Bot:
         "is back" aren't for it: the owner is told once what's missing, and "I'm ready" follows a first one (after an end, the note says that it's back: now_listening)."""
         if self.events_on() or not EVENTS: return self.now_listening()   # a restart came in between, or there's nothing to subscribe to
         r = self.R.state.read_json(READY_FILE, {})
-        if r.get("events_told") or not self._subscribe_late(): return
+        if r.get("events_told"): return self._unanswered_tick(r)
+        if not self._subscribe_late(): return
         self._clear_activity()
         self.away_told[self.R.state.owner_chat()] = time.time()   # the alert is this chat's note too (away_due)
         with self.R.state.editing(READY_FILE) as w:
             if not w.get("events_pending") or w.get("events_told"): return   # it subscribed this very moment, or _ended_tick was first
             w["events_told"] = int(time.time())   # kept, so a restart doesn't say it again
-            if w.pop("events_unheard", None): w["events_cut"] = w.get("events_cut", 0) + 1   # here: one that's only replaced doesn't count
+            unheard = w.pop("events_unheard", None)
+            if unheard: w["events_cut"] = w.get("events_cut", 0) + 1   # here: one that's only replaced doesn't count
             first = w.get("events_cut") == DOT_CUT_OFTEN   # it keeps ending: that asks something else of the owner, so they hear it, once
             ended, since = w.get("events_ended"), w["events_pending"]
+            never = unheard and w.get("events_never")
+            if ended and not never: w["events_unreported"] = since
         if ended: self._report_subscription("told", time.time() - since)
+        if ended and never: self._report_subscription("unheard", time.time() - since)   # no event ever woke this Dots, and what one brought still waits
+        elif ended: self._unanswered_tick(self.R.state.read_json(READY_FILE, {}))
         told = self._alert(self._not_subscribed_note(), remind=first and self._keeps_ending())
         self.keep_state(); self.log(f"watchdog: Dots' subscription to its messages " + ("was ended" if ended else "is missing") + f", {told}")
+
+    def _unanswered_tick(self, r):
+        """Once per end that the owner was told of, report "waits" when a message that expects an answer does, now or later (r: READY_FILE).
+        An owner who ended it on purpose, with nobody writing since, has none. An end that an older version told of isn't reported again."""
+        since = r.get("events_unreported")
+        if not since or not self._someone_waits(): return
+        with self.R.state.editing(READY_FILE) as w:
+            if not w.pop("events_unreported", None): return   # it subscribed this very moment, or another thread was first
+        self._report_subscription("waits", time.time() - since); self.keep_state()
+
+    def _someone_waits(self):
+        """Whether a message that expects an answer hasn't reached the agent: one in the held batch, or one that came since. What the
+        agent won't get any more (router.gather) doesn't wait: before a /stop or /new, and from a group the bot has left."""
+        W, R, waits = self.W, self.R, set()
+        def came(d):
+            if "group_removed" in d: waits.difference_update([k for k in waits if R.state.chat_of(k) == str(d["group_removed"])])
+            elif d.get("command") in ("stop", "new"): waits.discard(R.router.key_of(d))
+            elif d.get("command") in ("groupphoto", "groupdesc", "groupupdate") or replies.counted(d) and replies.expects_answer(d): waits.add(R.router.key_of(d))
+        for line in self._held_answer().splitlines():
+            if line.startswith("EVENT "): [came(d) for _, d in W.items_for([line[6:]])]
+            elif line.startswith("STOP "): waits.discard(line[5:].split(": ")[0])
+            elif re.match(r"GROUP (PHOTO|DESCRIPTION) TASK ", line): waits.add(line.split(" TASK ")[1])
+        try: new = W._lines()[W._int_file(W.DONE):]
+        except OSError: new = []
+        for _, d in W.items_for(new): came(d)
+        return bool(waits)
 
     def _back_tick(self):
         """The other half of every alert: once the agent gets its messages again, the owner's message says so (Outage.back). A Muse's
