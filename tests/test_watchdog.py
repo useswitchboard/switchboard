@@ -198,6 +198,18 @@ class TestChatThatLoopsInItsTurn(setups.OwnBot, unittest.TestCase):
         self.assertIn('"pre"', [p for p in self.tg.by(BOT, "sendMessage") if p["text"] == self.told()[0]][0]["entities"])   # one tap copies the words
         self.assertIn("anyone?", self.takes(t)); self.assertEqual(len(self.told()), 1); self.assertEqual(self.owner_sees("⚠️", BACK), [BACK])   # nothing was lost
 
+    def test_also_when_the_chat_took_the_message_and_did_nothing(self):
+        """Seen 2027-01-02 in the real app: the chat was stopped while it waited, and a message seconds later went out on its dead call. Nothing
+        waited any more, so the owner heard nothing. The same when it waits for a click in ChatGPT: "can I answer?"."""
+        t = self.loops(); self.dm(OWNER, "PLUM-77"); self.assertIn("PLUM-77", t._next_events(lambda: None, 1, again=True)); self.stops(t)
+        self.assertEqual(len(self.told()), 1); self.assertTrue(self.told()[0].startswith("⚠️ Codex stopped listening")); self.assertEqual(os.listdir(t.R.config.TYP), [])
+        self.hours_pass(t, 7); self.stops(t); self.assertEqual(len(self.told()), 1)   # one stop is told once
+        self.assertIn("PLUM-77", t._next_events(lambda: None, 1, again=True)); t._watchdog_tick(); self.assertEqual(self.owner_sees("⚠️", BACK), [BACK])
+
+    def test_not_when_it_answered_or_says_how_it_goes(self):
+        t = self.loops(); takes = lambda: t._next_events(lambda: None, 1, again=True); self.dm(OWNER, "one"); self.assertIn("one", takes()); self.wrote(t); self.stops(t); self.assertEqual(self.told(), [])   # answered, then its turn ended
+        self.dm(OWNER, "two"); self.assertIn("two", takes()); self.call("progress", chat=str(OWNER), text="Reading the files"); self.stops(t); self.assertEqual(self.told(), [])   # at work on it
+
     def test_at_most_once_in_six_hours(self):
         t = self.loops()
         for i in range(5): self.dm(OWNER, f"m{i}"); self.stops(t); self.assertEqual(len(self.owner_sees("⚠️")), 1); self.assertIn(f"m{i}", self.takes(t)); self.wrote(t)

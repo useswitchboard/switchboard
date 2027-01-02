@@ -805,6 +805,7 @@ class Bot:
             self.gen += 1; me = self.gen
         for p in (W.INBOX, W.DONE):
             if not os.path.exists(p): open(p, "a").close()
+        self.last_poll = time.time()   # it's here, also when it gets what it had before at once
         if again and (text := self._unseen_batch()): return self._hand(text, True) + AGAIN
         t_start = time.time()
         end = t_start + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
@@ -1571,13 +1572,16 @@ class Bot:
 
     def _loop_tick(self, sid, r, down):
         """The watchdog for a chat that loops in its turn (loops_in_turn). It stops many times a day, so the owner is told as
-        for a chat on their computer (_quiet_alert)."""
+        for a chat on their computer (_quiet_alert): only when a message waits for it, or it took one and did nothing since."""
         if r.get("down_alerted") or r.get("back_pending"):   # from before this rule, or from when events woke it
             with self.R.state.editing(self.R.state.ROUTER) as w:
                 if w.pop("down_alerted", None) == sid and down: w["computer_told"] = True; w["computer_alerted"] = time.time()   # this outage was told
                 w.pop("back_pending", None); r = dict(w)
             self.keep_state()
-        if down: self._clear_activity(); self._quiet_alert(r, "router down", self._chatgpt_stopped())   # told or not, nothing shows "typing"
+        if down:
+            # it also stops with a message in hand: on a call that was already dead, or while ChatGPT asks the person for a click
+            stuck = bool(self.unseen) or self._stuck()
+            self._clear_activity(); self._quiet_alert(r, "router down", self._chatgpt_stopped(), stuck)   # told or not, nothing shows "typing"
         elif self.seen() and (r.get("computer_told") or r.get("alert_held")):   # a real poll, not just a fresh start after a deploy
             with self.R.state.editing(self.R.state.ROUTER) as w: w.pop("computer_told", None); w.pop("alert_held", None)
             self.keep_state(); self.log("watchdog: router back")
