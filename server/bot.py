@@ -1316,7 +1316,8 @@ class Bot:
             head += ("\nKEEP_ANSWERING: in this chat the bot is answered only while your turn runs. If the person said here to keep answering until they "
                      "tell you to stop, or said yes when you asked them that, do it: start the loop now, and end your turn only when they say stop. "
                      "If they didn't, ask them first, as your whole message, and start the loop when they say yes:\n" + KEEP_ANSWERING_ASK.replace("your bot", self.handle()) +
-                     "\nBefore the loop, tell them once, with these lines as they are:\n✅ " + self.handle() + " is running!\n\n"
+                     "\nBefore the loop, send them this once, as your whole message: copy it word for word, each line on its own with the empty lines between. "
+                     "It tells them what to do next, and they miss a step when it's one paragraph:\n✅ " + self.handle() + " is running!\n\n"
                      "💬 Send it a message in " + guides.APP_NAMES[self.APP] + "\n\n👀 Then come back here: ChatGPT will ask if it can reply\n\n"
                      "👉 Choose **Allow this conversation**")
         if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
