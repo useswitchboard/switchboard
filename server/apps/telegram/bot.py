@@ -408,7 +408,7 @@ class TelegramBot(Bot):
         if theirs and self.setup_note: return self.setup_note
         if self.connect_note: return self.connect_note
         if self.agent == "Grok Bot":
-            return "⏳ Grok Bot is setting me up. It takes about a minute: I'll message you here when I'm ready."
+            return self.grok.setting_up_note(new=True)
         if self.agent in ("Grok Build", "Antigravity"):
             return (f"⏳ Almost there: finish the setup in your {self.agent} chat. "
                     "I'll message you here when I'm ready.")

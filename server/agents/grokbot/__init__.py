@@ -167,9 +167,10 @@ class Grok:
         self.check(again=True)
         return self.kept.deliver(d, u)
 
-    def setting_up_note(self, first=False):
-        """What to tell someone who writes while a new setup of this bot is under way (first: the owner, as it begins), or None when no Grok Bot has it."""
-        return (SETTING_UP_FIRST if first else SETTING_UP) if self.active() else None
+    def setting_up_note(self, first=False, new=False):
+        """What to tell someone who writes while a new setup of this bot is under way (first: the owner, as it begins), or None when no Grok Bot has it.
+        new: the bot's first setup, where nothing of Grok Bot's is here yet: the owner hears the same words."""
+        return (SETTING_UP_FIRST if first or new else SETTING_UP) if new or self.active() else None
 
     def away_note(self, chat=None):
         """What to tell the owner (chat: whoever writes there) while the routine doesn't take messages, or None (server/bot.py away_note)."""
