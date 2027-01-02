@@ -171,8 +171,9 @@ class Muse:
         rules: the id of the texts this Muse has (files), with a take. None: its SB is from before they were kept up to date."""
         if cmd == "status" and len(args or []) == 2 and args[0] == "skip": cmd, args = "skip", args[1:]   # an SB from before "skip" passes this on (cli.py UPDATES_NOTE)
         if cmd == "status" and len(args or []) == 2 and args[0] == "job": cmd, args = "job", args[1:]   # every SB passes on what follows status
+        args, reply = self._quoted(cmd, [str(a) for a in args or []])
         if cmd == "take": self.set_own_memory(bool(own_memory))
-        out = self._command(cmd, args, stdin, upload, note=own_memory and rules is None, got=got)
+        out = self._command(cmd, args, stdin, upload, note=own_memory and rules is None, got=got, reply=reply)
         if cmd == "take" and rules is not None: out["rules"] = self.files()["rules"]
         if cmd == "take" and rules is not None and self.asks_for_job():
             out["reread"] = True   # the summary says that HANDLING.md has a new step (sb.py)
@@ -181,6 +182,16 @@ class Muse:
         self.quiet.did(cmd, args)
         if cmd in SAVE_NOW: self.t.keep_state()
         return out
+
+    @staticmethod
+    def _quoted(cmd, args):
+        """(args without --reply-to, the message id it gave or None). A Muse writes it before the chat or after it. Taken out here, so that
+        everything that reads the chat (_command, quiet.did) finds it first."""
+        if cmd != "send" or "--reply-to" not in args: return args, None
+        i = args.index("--reply-to")
+        if i + 1 >= len(args): raise WrongCommand("--reply-to needs a message id")
+        if len(args) < 3: raise WrongCommand("send needs a chat")
+        return args[:i] + args[i + 2:], args[i + 1]
 
     def old_job(self):
         """Set up before the job waited, so its hooks may be paused: nothing here can see the job itself."""
@@ -222,9 +233,9 @@ class Muse:
         try: self.t.on_setup(self.t, step)
         except Exception as e: self.t.log(f"muse: couldn't show setup's progress: {type(e).__name__}")
 
-    def _command(self, cmd, args, stdin="", upload=None, note=False, got=None):
+    def _command(self, cmd, args, stdin="", upload=None, note=False, got=None, reply=None):
         C, S, s, R = self.C, self.S, self.t.rs, self.R
-        args = [str(a) for a in (args or [])]; stdin = stdin or ""; n = len(args)
+        stdin = stdin or ""; n = len(args)
         if cmd == "take" and n <= 1: return {"out": C.take(args[0] if n else None, own_memory=self.own_memory, note=note, got=got)}
         if cmd == "refresh" and n == 0: return self.files()
         if cmd == "hooks":
@@ -250,11 +261,6 @@ class Muse:
             chat = args[0]; R.state.forget_chat(chat); S.drop_chat(chat); S.forget_history(chat)
             return {"out": f"forgot {chat}"}
         if cmd == "send" and n >= 1:
-            reply = None
-            if "--reply-to" in args:
-                i = args.index("--reply-to")
-                if i + 1 >= len(args): raise WrongCommand("--reply-to needs a message id")
-                reply = args[i + 1]; del args[i:i + 2]
             r = s.t_send(args[0], stdin, reply_to_message_id=reply)
             if r.startswith("sent"): C.replied(args[0], stdin, self.own_memory)
             return {"out": r}
