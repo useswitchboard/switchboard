@@ -805,6 +805,7 @@ class Bot:
             self.gen += 1; me = self.gen
         for p in (W.INBOX, W.DONE):
             if not os.path.exists(p): open(p, "a").close()
+        self.last_poll = time.time()   # it's here, also when it gets what it had before at once
         if again and (text := self._unseen_batch()): return self._hand(text, True) + AGAIN
         t_start = time.time()
         end = t_start + max(1, min(int(wait_s or WAIT_MAX), WAIT_MAX))
@@ -1316,7 +1317,8 @@ class Bot:
             head += ("\nKEEP_ANSWERING: in this chat the bot is answered only while your turn runs. If the person said here to keep answering until they "
                      "tell you to stop, or said yes when you asked them that, do it: start the loop now, and end your turn only when they say stop. "
                      "If they didn't, ask them first, as your whole message, and start the loop when they say yes:\n" + KEEP_ANSWERING_ASK.replace("your bot", self.handle()) +
-                     "\nBefore the loop, tell them once, with these lines as they are:\n✅ " + self.handle() + " is running!\n\n"
+                     "\nBefore the loop, send them this once, as your whole message: copy it word for word, each line on its own with the empty lines between. "
+                     "It tells them what to do next, and they miss a step when it's one paragraph:\n✅ " + self.handle() + " is running!\n\n"
                      "💬 Send it a message in " + guides.APP_NAMES[self.APP] + "\n\n👀 Then come back here: ChatGPT will ask if it can reply\n\n"
                      "👉 Choose **Allow this conversation**")
         if str(sid).startswith(CHATGPT_SESSION): return head   # a ChatGPT chat has no session title to set
@@ -1570,13 +1572,16 @@ class Bot:
 
     def _loop_tick(self, sid, r, down):
         """The watchdog for a chat that loops in its turn (loops_in_turn). It stops many times a day, so the owner is told as
-        for a chat on their computer (_quiet_alert)."""
+        for a chat on their computer (_quiet_alert): only when a message waits for it, or it took one and did nothing since."""
         if r.get("down_alerted") or r.get("back_pending"):   # from before this rule, or from when events woke it
             with self.R.state.editing(self.R.state.ROUTER) as w:
                 if w.pop("down_alerted", None) == sid and down: w["computer_told"] = True; w["computer_alerted"] = time.time()   # this outage was told
                 w.pop("back_pending", None); r = dict(w)
             self.keep_state()
-        if down: self._clear_activity(); self._quiet_alert(r, "router down", self._chatgpt_stopped())   # told or not, nothing shows "typing"
+        if down:
+            # it also stops with a message in hand: on a call that was already dead, or while ChatGPT asks the person for a click
+            stuck = bool(self.unseen) or self._stuck()
+            self._clear_activity(); self._quiet_alert(r, "router down", self._chatgpt_stopped(), stuck)   # told or not, nothing shows "typing"
         elif self.seen() and (r.get("computer_told") or r.get("alert_held")):   # a real poll, not just a fresh start after a deploy
             with self.R.state.editing(self.R.state.ROUTER) as w: w.pop("computer_told", None); w.pop("alert_held", None)
             self.keep_state(); self.log("watchdog: router back")
